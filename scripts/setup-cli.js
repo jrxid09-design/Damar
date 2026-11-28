@@ -450,7 +450,9 @@ async function main() {
     for (const a of report.actions) console.log(`  dipasang/diubah: ${a}`);
     for (const w of report.warnings) console.log(`  PERINGATAN: ${w}`);
     console.log(`setup: laporan tertulis di ${path.join(DATA_DIR, "setup-report.json")}`);
-    console.log("setup: selesai. Buka terminal baru lalu jalankan `damar` dari folder mana pun.");
+    console.log("setup: selesai. Langkah berikutnya: jalankan daemon dengan `npm run damar` di folder ini,");
+    console.log("setup: lalu buka terminal baru dan jalankan `damar` dari folder proyekmu.");
+    console.log("setup: belum punya kunci API provider? Unduh model lokal (±4,7 GB) dengan `npm run model:pull` — Damar memakainya otomatis tanpa kunci.");
     console.log("setup: lepas perintah dengan `npm uninstall -g damar`.");
 }
 

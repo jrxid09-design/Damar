@@ -17,7 +17,13 @@ const DEFAULT_URL =
 async function main() {
 
     const url = process.argv[2] || DEFAULT_URL;
-    const dir = path.resolve(process.env.DAMAR_MODEL_DIR || "models");
+    // Folder model mengikuti akar repo ini, bukan folder kerja pemanggil:
+    // daemon pada alur dokumentasi (`npm run damar` dari folder repo)
+    // membaca models/ dari sana, jadi berkas harus mendarat di tempat
+    // yang sama dari mana pun skrip ini dipanggil.
+    const dir = process.env.DAMAR_MODEL_DIR
+        ? path.resolve(process.env.DAMAR_MODEL_DIR)
+        : path.join(__dirname, "..", "models");
     fs.mkdirSync(dir, { recursive: true });
 
     const { createModelDownloader } = await import("node-llama-cpp");
@@ -33,7 +39,8 @@ async function main() {
     const file = await downloader.download();
 
     console.log(`\nSelesai: ${file}`);
-    console.log("Aktifkan sebagai otak Damar: set AI_PROVIDER=llamacpp (atau pilih di Console → Settings).");
+    console.log("Tidak perlu kunci API atau setelan tambahan: selama belum ada provider lain yang dikonfigurasi, Damar memakai model lokal ini secara otomatis.");
+    console.log("Jalankan daemon (`npm run damar` dari folder repo), lalu panggil `damar` dari folder proyekmu.");
 }
 
 main().catch(err => {

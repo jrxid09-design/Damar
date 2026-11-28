@@ -178,7 +178,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Getting Started
 
-Windows 10 (1809+) or later, x64. Installer: run `DAMAR-Setup-<version>.exe` — see [INSTALL.md](apps/desktop/release/docs/INSTALL.md). From source:
+Windows 10 (1809+) or later, x64, and Git. Installer: run `DAMAR-Setup-<version>.exe` — see [INSTALL.md](apps/desktop/release/docs/INSTALL.md). From source:
 
 ```powershell
 git clone https://github.com/jrxid09-design/Damar.git
@@ -189,6 +189,14 @@ npm run damar
 
 Then open a terminal in your project folder and run `damar`. First run walks you through connecting a provider in Control — see [QUICKSTART.md](apps/desktop/release/docs/QUICKSTART.md).
 
+No API key? DAMAR can run fully locally instead. After setup, download the local model once (Qwen2.5-7B, about 4.7 GB):
+
+```powershell
+npm run model:pull
+```
+
+With no provider configured, DAMAR uses the local model automatically — no key and no further settings needed. You can still connect a cloud provider later in Control.
+
 <div align="center">
   <img src="docs/images/cli-damar-help.png" alt="The damar command" width="100%" />
 </div>
@@ -198,16 +206,17 @@ Then open a terminal in your project folder and run `damar`. First run walks you
 
 <br />
 
-CI targets Node.js 18, 20 and 22.
+The fresh-clone gate in CI runs exactly the source flow above on every push (Windows, Node.js 24). Setup needs Node.js 20 or newer; if none is found, it downloads an official portable Node.js automatically, so a fresh Windows machine only needs Git and an internet connection.
 
 ```bash
 npm start
 npm run damar
-npm test
 ```
 
+Automated tests are not included in the public source tree.
+
 > [!WARNING]
-> Never publish API keys, session files, or private data. Set a `DAMAR_TOKEN` before exposing the runtime on a network — see [`.env.example`](.env.example).
+> Never publish API keys, session files, or private data. Setup creates a local `DAMAR_TOKEN` in `.env` automatically; treat it like a password, especially before exposing the runtime on a network — see [`.env.example`](.env.example).
 
 </details>
 

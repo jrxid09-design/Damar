@@ -95,6 +95,7 @@ function downloadOnce(asset, destAbs) {
         let settled = false;
         const done = (fn, v) => { if (!settled) { settled = true; fn(v); } };
         const attempt = (url, redirects) => {
+            let failStream = null;   // diisi callback respons bila stream tulis sudah dibuat
             const req = https.get(url, { headers }, res => {
                 req.setTimeout(STALL_MS, () => {
                     req.destroy(new Error(`unduhan macet: tidak ada data selama ${Math.round(STALL_MS / 1000)} detik`));
@@ -105,22 +106,63 @@ function downloadOnce(asset, destAbs) {
                     return attempt(new URL(res.headers.location, url).href, redirects - 1);
                 }
                 let flags = "w";
-                if (res.statusCode === 206 && have > 0) flags = "a";
+                if (res.statusCode === 206 && have > 0) {
+                    // Server WAJIB memulai tepat di offset .part yang ada.
+                    // Content-Range yang bergeser berarti byte yang datang
+                    // tidak menyambung isi disk — menerimanya menghasilkan
+                    // berkas berukuran pas tetapi isinya korup (hash gagal).
+                    const m = /^bytes (\d+)-/.exec(res.headers["content-range"] || "");
+                    if (!m || Number(m[1]) !== have) {
+                        res.resume();
+                        try { fs.rmSync(part, { force: true }); } catch { /* abaikan */ }
+                        return done(reject, new Error("Content-Range server tidak cocok dengan .part — mulai dari awal"));
+                    }
+                    flags = "a";
+                }
                 else if (res.statusCode === 200) have = 0;
                 else { res.resume(); return done(reject, new Error(`HTTP ${res.statusCode}`)); }
                 const out = fs.createWriteStream(part, { flags });
-                let got = have, lastPct = -1;
+                let got = have, lastPct = -1, failed = null;
+                // Janji unduhan hanya boleh selesai SETELAH stream tulis
+                // benar-benar tertutup. Insiden 2026-11-28 (audit friksi
+                // cloner): ggml-small dua kali dilanjutkan dari .part,
+                // mencapai ukuran penuh, lalu gagal SHA-256 — byte yang
+                // masih berada di buffer stream percobaan sebelumnya
+                // belum tentu sudah di disk saat percobaan berikutnya
+                // membaca ukuran .part dan menempel byte baru di offset
+                // yang salah. Karena itu: pada error apa pun stream
+                // dihancurkan dan ditunggu tutupnya, dan byte yang
+                // dilaporkan adalah ukuran .part di disk, bukan hitungan
+                // di memori.
+                const settle = err => {
+                    if (err && !failed) failed = err;
+                    try { res.unpipe(out); } catch { /* abaikan */ }
+                    if (!out.destroyed) out.destroy();
+                };
                 res.on("data", chunk => {
                     got += chunk.length;
                     const pct = Math.floor((got / asset.size) * 100);
                     if (pct >= lastPct + 10) { lastPct = pct; console.log(`  ${path.basename(asset.dest)}: ${pct}% (${mb(got)} / ${mb(asset.size)})`); }
                 });
+                failStream = settle;
+                res.on("error", settle);
+                res.on("aborted", () => settle(new Error("unduhan terputus di tengah jalan")));
+                out.on("error", settle);
+                out.on("close", () => {
+                    if (failed) return done(reject, failed);
+                    let disk = 0;
+                    try { disk = fs.statSync(part).size; } catch { /* berkas hilang = 0 */ }
+                    if (disk !== asset.size)
+                        return done(reject, new Error(`ukuran tidak utuh: ${disk} dari ${asset.size} byte`));
+                    done(resolve, disk);
+                });
                 res.pipe(out);
-                out.on("finish", () => out.close(() => done(resolve, got)));
-                out.on("error", e => done(reject, e));
-                res.on("error", e => done(reject, e));
             });
-            req.on("error", e => done(reject, e));
+            // Error request (termasuk watchdog kemacetan) juga harus
+            // melewati penutupan stream dulu — penolakan langsung di sini
+            // akan membiarkan percobaan berikutnya membaca .part yang
+            // masih ditulis stream percobaan ini.
+            req.on("error", e => { if (failStream) failStream(e); else done(reject, e); });
         };
         attempt(asset.url, 5);
     });
@@ -183,12 +225,24 @@ async function ensureAsset(asset) {
     }
     console.log(`unduh ${asset.dest} (${mb(asset.size)})`);
     try {
-        const got = await download(asset, destAbs);
+        let got = await download(asset, destAbs);
         if (got !== asset.size) throw new Error(`ukuran tidak utuh: ${got} dari ${asset.size} byte`);
-        const hash = await sha256File(destAbs + ".part");
+        let hash = await sha256File(destAbs + ".part");
         if (hash !== asset.sha256) {
+            // Satu kali unduh ulang BERSIH di run yang sama sebelum
+            // menyerah: hash yang gagal berarti byte .part tidak bisa
+            // dipercaya, dan menyuruh user mengulang manual membuang
+            // seluruh unduhan yang sudah selesai (insiden ggml-small
+            // 465 MB pada audit friksi cloner 2026-11-28).
             fs.rmSync(destAbs + ".part", { force: true });
-            throw new Error("SHA-256 tidak cocok dengan manifest — berkas dihapus");
+            console.log(`  hash tidak cocok untuk ${asset.dest} — satu kali unduh ulang bersih`);
+            got = await download(asset, destAbs);
+            if (got !== asset.size) throw new Error(`ukuran tidak utuh: ${got} dari ${asset.size} byte`);
+            hash = await sha256File(destAbs + ".part");
+            if (hash !== asset.sha256) {
+                fs.rmSync(destAbs + ".part", { force: true });
+                throw new Error("SHA-256 tidak cocok dengan manifest — berkas dihapus");
+            }
         }
         fs.renameSync(destAbs + ".part", destAbs);
         console.log(`ok ${asset.dest}`);
