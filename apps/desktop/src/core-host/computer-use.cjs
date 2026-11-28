@@ -70,34 +70,92 @@ function enqueue(signal, reason, fn) {
   return run;
 }
 
-// Short-lived helper process: bounded JSON in, one JSON line out, killed on abort/timeout.
+// ONE persistent helper process per Core session ("desktop-broker.py --serve"): bounded JSON
+// commands in, one JSON line out per command, matched by a correlation id. Exactly one
+// command is in flight at a time (helper.queue, on top of the desktop serialization in
+// enqueue). A timeout or a non-cooperative abort kills the process - stop means stop for
+// the in-flight command - and the next command respawns it; a crashed process is respawned
+// the same way. Drag/path stay cooperatively cancellable through their cancel-flag file.
+const helper = { child: null, buf: '', pending: null, seq: 0, spawns: 0, queue: Promise.resolve() };
+
+function killHelper() {
+  const child = helper.child;
+  helper.child = null; helper.buf = '';
+  if (child) try { child.kill(); } catch {}
+}
+
+function helperProcess() {
+  if (helper.child && helper.child.exitCode === null && !helper.child.killed) return helper.child;
+  const child = spawn(state.python, ['-I', HELPER, '--serve'], { cwd: state.scratch, env: { SystemRoot: process.env.SystemRoot, TEMP: state.scratch, TMP: state.scratch }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  helper.child = child; helper.buf = ''; helper.spawns++;
+  const gone = error => {
+    if (helper.child === child) { helper.child = null; helper.buf = ''; }
+    const pending = helper.pending;
+    if (pending && pending.child === child) pending.fail(error);
+  };
+  child.stdout.on('data', d => {
+    if (helper.child !== child) return;
+    helper.buf += d.toString('utf8');
+    if (helper.buf.length > 4 * 1024 * 1024) { killHelper(); return gone(Error('DESKTOP_HELPER_OVERFLOW')); }
+    let nl;
+    while ((nl = helper.buf.indexOf('\n')) >= 0) {
+      const line = helper.buf.slice(0, nl).trim(); helper.buf = helper.buf.slice(nl + 1);
+      if (!line.startsWith('{')) continue;
+      let msg; try { msg = JSON.parse(line); } catch { continue; }
+      const pending = helper.pending;
+      if (pending && pending.child === child && msg.id === pending.id) { delete msg.id; pending.done(msg); }
+    }
+  });
+  child.stderr.on('data', () => {});
+  child.stdin.on('error', () => {});
+  child.on('error', e => gone(Error('DESKTOP_SPAWN_FAILED_' + (e.code || 'UNKNOWN'))));
+  child.on('close', () => gone(Error('DESKTOP_HELPER_NO_RESULT')));
+  // The idle helper must not keep a host process alive on its own; a pending command's
+  // timer keeps the event loop running while an answer is outstanding.
+  child.unref(); child.stdout.unref?.(); child.stderr.unref?.(); child.stdin.unref?.();
+  return child;
+}
+
 function runHelper(command, signal) {
   if (!state.python || !state.scratch) return Promise.reject(Error('DESKTOP_UNAVAILABLE'));
   if (signal?.aborted) return Promise.reject(Error('DESKTOP_CANCELLED'));
+  const run = helper.queue.then(() => helperCall(command, signal));
+  helper.queue = run.catch(() => {});
+  return run;
+}
+
+function helperCall(command, signal) {
   return new Promise((resolve, reject) => {
-    let out = '', done = false;
+    if (signal?.aborted) return reject(Error('DESKTOP_CANCELLED'));
+    let child;
+    try { child = helperProcess(); } catch (e) { return reject(Error('DESKTOP_SPAWN_FAILED_' + (e.code || 'UNKNOWN'))); }
+    const id = ++helper.seq;
+    let finished = false;
     const cooperative = command?.op === 'mouse' && ['drag', 'path'].includes(command.action);
     const cancelFlag = cooperative ? path.join(state.scratch, 'cancel-' + crypto.randomUUID()) : null;
     if (cancelFlag) command = { ...command, cancel_flag: cancelFlag };
-    const child = spawn(state.python, ['-I', HELPER], { cwd: state.scratch, env: { SystemRoot: process.env.SystemRoot, TEMP: state.scratch, TMP: state.scratch }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const finish = (fn, value) => { if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); if (cancelFlag) try { fs.unlinkSync(cancelFlag); } catch {} fn(value); try { child.kill(); } catch {} };
-    const timer = setTimeout(() => finish(() => reject(Error('DESKTOP_HELPER_TIMEOUT'))), HELPER_MS);
+    const finish = (fn, value) => {
+      if (finished) return; finished = true;
+      clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort);
+      if (helper.pending?.id === id) helper.pending = null;
+      if (cancelFlag) try { fs.unlinkSync(cancelFlag); } catch {}
+      fn(value);
+    };
+    const timer = setTimeout(() => { killHelper(); finish(reject, Error('DESKTOP_HELPER_TIMEOUT')); }, HELPER_MS);
     const onAbort = () => {
       if (cooperative) { try { fs.writeFileSync(cancelFlag, 'cancel'); } catch {} }
-      else finish(() => reject(Error('DESKTOP_CANCELLED')));
+      else { killHelper(); finish(reject, Error('DESKTOP_CANCELLED')); }
     };
     signal?.addEventListener?.('abort', onAbort, { once: true });
-    child.stdout.on('data', d => { out = (out + d.toString('utf8')).slice(0, 1024 * 1024); });
-    child.on('error', e => finish(() => reject(Error('DESKTOP_SPAWN_FAILED_' + (e.code || 'UNKNOWN')))));
-    child.on('close', () => finish(() => {
-      if (signal?.aborted) return reject(Error('DESKTOP_CANCELLED'));
-      let line = null;
-      for (const candidate of out.split('\n').reverse()) if (candidate.trim().startsWith('{')) { line = candidate.trim(); break; }
-      if (!line) return reject(Error('DESKTOP_HELPER_NO_RESULT'));
-      resolve(JSON.parse(line));
-    }));
-    child.stdin.end(JSON.stringify(command) + '\n');
+    helper.pending = { id, child,
+      done: msg => (signal?.aborted ? finish(reject, Error('DESKTOP_CANCELLED')) : finish(resolve, msg)),
+      fail: error => finish(reject, signal?.aborted ? Error('DESKTOP_CANCELLED') : error) };
+    child.stdin.write(JSON.stringify({ ...command, id }) + '\n');
   });
+}
+
+function helperStats() {
+  return { module: __filename, helperScript: HELPER, spawns: helper.spawns, pid: helper.child?.pid ?? null, commands: helper.seq };
 }
 
 function windowFingerprint(win) {
@@ -198,6 +256,79 @@ async function act({ title, pid, action, x = null, y = null, endX = null, endY =
   return { target: { title: win.title, pid: win.pid }, rect: win.rect, cursor: sent.cursor, foreground: sent.foreground,
     readback: sent.readback ? { path: readbackFile, width: sent.readback.width, height: sent.readback.height,
       mean: sent.readback.mean, region: sent.readback.region || null } : null };
+}
+
+// Verification shot for act: the target's window list entry plus the broker's area-averaged
+// luminance grid (op "ink": no PNG encode, nothing written). Capture reuse: when the window
+// (hwnd, title, rect) and the grid hash equal the previous act's AFTER shot, that shot IS the
+// new BEFORE shot (identical data, reported as reused). The grid is always re-taken first:
+// skipping it would let a repaint that lands after the previous AFTER shot be credited to
+// the next action as "its" change.
+let lastAfterShot = null;
+async function verifyShot({ title, pid }, signal, { reuse = false } = {}) {
+  const listing = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
+  if (listing.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (listing.error || 'UNKNOWN'));
+  const windows = listing.windows.slice(0, MAX_WINDOWS);
+  const win = findWindow(windows, { title, pid });
+  const grid = await runHelper({ op: 'ink', hwnd: win.hwnd }, signal);
+  if (grid.ok !== true) throw Error('DESKTOP_CAPTURE_FAILED_' + (grid.error || 'UNKNOWN'));
+  const prev = lastAfterShot;
+  if (reuse && prev && prev.hwnd === win.hwnd && prev.title === win.title && prev.rect.join() === win.rect.join() && prev.capture.sha256 === grid.hash)
+    return { ...prev, reused: true };
+  return { hwnd: win.hwnd, title: win.title, rect: win.rect, reused: false,
+    windows: windows.map(w => ({ title: w.title, pid: w.pid, rect: w.rect })),
+    capture: { sha256: grid.hash }, analysis: { ink: grid.ink } };
+}
+
+// Settled AFTER shot: with one persistent helper the AFTER shot lands ~20 ms after dispatch,
+// before the app has processed the input and repainted (the old spawn-per-call stack hid
+// this behind ~200 ms of process start-up). Poll the grid until it has changed from BEFORE
+// and then holds still for one poll interval; an action whose effect never appears within
+// SETTLE_MAX_MS is reported as unchanged (VERIFICATION_FAILED), exactly as before.
+const SETTLE_POLL_MS = 40, SETTLE_MAX_MS = 700;
+function inkChanged(before, after) {
+  const a = before?.analysis?.ink, b = after?.analysis?.ink;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 12) return true;
+  return false;
+}
+async function settledShot(args, signal, before) {
+  const t0 = Date.now();
+  let shot = await verifyShot(args, signal), prev = null, polls = 1;
+  while (Date.now() - t0 < SETTLE_MAX_MS) {
+    if (inkChanged(before, shot) && prev && prev.capture.sha256 === shot.capture.sha256) break;
+    await new Promise(r => setTimeout(r, SETTLE_POLL_MS));
+    if (signal?.aborted) throw Error('DESKTOP_CANCELLED');
+    prev = shot; shot = await verifyShot(args, signal); polls++;
+  }
+  return { ...shot, settleMs: Date.now() - t0, settlePolls: polls };
+}
+
+// Keyboard actions that by nature move focus or the selection instead of drawing anything
+// (Tab, arrows, Home/End, PageUp/PageDown, F6 pane cycling, Ctrl+Shift+F5 Name Box focus in
+// LibreOffice) - with or without modifiers. Their verification is a UIA post-condition (the
+// focused element changed) wherever UIA can see focus inside the app (see uiaBlind); every
+// other action keeps the pixel check.
+const FOCUS_MOVE_VKS = new Set([9, 33, 34, 35, 36, 37, 38, 39, 40, 117]);
+function isFocusMoveKey(args) {
+  if (args?.action !== 'hotkey' || !Number.isSafeInteger(args?.vk)) return false;
+  return FOCUS_MOVE_VKS.has(args.vk) || (args.vk === 116 && !!args.modifiers?.ctrl && !!args.modifiers?.shift);
+}
+async function focusProbe(win, signal) {
+  const r = await runHelper({ op: 'uia_focus', expect_hwnd: win.hwnd, expect_title: win.title }, signal).catch(() => null);
+  if (!r || r.ok !== true || !r.element) return null;
+  const e = r.element;
+  return { inTarget: r.inTargetProcess === true, isWindow: r.isTargetWindow === true, key: JSON.stringify([e.name ?? '', e.type ?? '', e.rect ?? null, e.value ?? null]),
+    name: String(e.name ?? '').slice(0, 80), type: e.type ?? null, value: e.value === undefined ? null : String(e.value).slice(0, 80) };
+}
+
+// UIA decides a focus move only when it sees focus INSIDE the app at both ends. When either
+// end reports just the top-level window (LibreOffice Calc 26.2 mostly reports the frame while
+// the cell cursor moves, and flips between frame and cell element unpredictably) or the probe
+// failed, UIA cannot tell a real move from a reporting flicker, so the pixel check - the only
+// observation left - decides instead.
+function uiaBlind(before, after) {
+  return !before || !after || before.isWindow || after.isWindow;
 }
 
 async function compareRegion(before, after) {
@@ -373,7 +504,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
        execute: async (args, execution) => { try {
          const ctx = ctxOf(execution);
          const pending = state.chain;
-         state.generation++; state.stopped = true; state.activeAbort?.abort(); closeBrowser();
+         state.generation++; state.stopped = true; state.activeAbort?.abort(); closeBrowser(); killHelper();
          await pending;
          ctx.emit({ type: 'tool', badge: 'STOP', target: 'computer-use emergency stop engaged' });
         return out({ ok: true, stopped: true, note: 'desktop control disabled until the Core host restarts' });
@@ -442,7 +573,8 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
-        let before = null, applied = null, after = null;
+        let before = null, applied = null, after = null, focusBefore = null, focusAfter = null;
+        const focusMove = isFocusMoveKey(args);
         const __t0 = Date.now(); const phases = {};
         const r = await authorize(ctx, { op: 'cu-act', scopeToken: 'cu-act:' + fingerprint,
           card: { tool: 'computer_use_act', run: `${args.action} on window "${String(args?.title || '').slice(0, 200)}"${args.action === 'type' ? ` (text ${String(args?.text || '').length} chars)` : ''}`,
@@ -470,16 +602,21 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
                 applied = await act(args, signal);
                 after = await observe({ target: 'window', title: args?.title, pid: args?.pid, region }, signal);
               } else {
-                // Verification captures feed only the coarse ink-grid diff,
-                // so cap them at 1024px: same checks, cheaper capture+encode.
+                // Verification shots feed only the grid diff (and the window
+                // check), so they skip PNG encoding entirely (verifyShot).
                 const __b0 = Date.now();
-                before = await observe({ target: 'window', title: args?.title, pid: args?.pid, maxDim: 1024 }, signal);
+                before = await verifyShot(args, signal, { reuse: true });
+                if (focusMove) focusBefore = await focusProbe(before, signal);
                 phases.beforeMs = Date.now() - __b0;
+                phases.beforeReused = before.reused;
                 const __d0 = Date.now();
                 applied = await act(args, signal);
                 phases.dispatchMs = Date.now() - __d0;
                 const __a0 = Date.now();
-                after = await observe({ target: 'window', title: args?.title, pid: args?.pid, maxDim: 1024 }, signal);
+                after = await settledShot(args, signal, before);
+                phases.settleMs = after.settleMs; phases.settlePolls = after.settlePolls;
+                if (focusMove) focusAfter = await focusProbe(after, signal);
+                lastAfterShot = after;
                 phases.afterMs = Date.now() - __a0;
               }
             });
@@ -491,7 +628,12 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             ...(args.action === 'move' || args.action === 'click' || args.action === 'dblclick' || args.action === 'right' || args.action === 'drag' || args.action === 'path' || args.action === 'wheel' || args.action === 'setfield' || args.action === 'paste'
               ? [{ name: 'cursor at the requested point (±1px)', passed: !!applied?.cursor && Math.abs(applied.cursor[0] - (args.action === 'drag' ? args?.endX : args.action === 'path' ? args.points.at(-1)?.[0] : args?.x)) <= 1 && Math.abs(applied.cursor[1] - (args.action === 'drag' ? args?.endY : args.action === 'path' ? args.points.at(-1)?.[1] : args?.y)) <= 1 }]
               : []),
-            ...(!['move', 'wheel'].includes(args.action) ? [{ name: 'screen region changed (observation)', passed: region ? region.changedCells > 0 : false, observed: region }] : []),
+            ...(focusMove && !uiaBlind(focusBefore, focusAfter)
+              ? [{ name: 'focus/selection moved (UIA post-condition)', passed: focusAfter.inTarget && focusAfter.key !== focusBefore.key,
+                observed: { before: { name: focusBefore.name, type: focusBefore.type, value: focusBefore.value },
+                  after: { name: focusAfter.name, type: focusAfter.type, value: focusAfter.value, inTarget: focusAfter.inTarget } } }]
+              : !['move', 'wheel'].includes(args.action) ? [{ name: focusMove ? 'screen region changed (observation; UIA exposes no inner focus here)' : 'screen region changed (observation)',
+                passed: region ? region.changedCells > 0 : false, observed: region }] : []),
           ] }; } });
         phases.verifyResidualMs = Math.max(0, (Date.now() - __t0) - (phases.gateMs || 0) - (phases.beforeMs || 0) - (phases.dispatchMs || 0) - (phases.afterMs || 0));
         if (r.ok === false) return out(r);
@@ -499,6 +641,9 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         ctx.emit({ type: 'tool', badge: 'CU-ACT', target: `${args.action} ${String(args?.title || '').slice(0, 40)}` });
         const result = { ok: true, outcome: r.outcome, phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
           foreground: applied.foreground, region: r.checks?.find(c => c.name.startsWith('screen region'))?.observed || null,
+          verifiedBy: (r.checks || []).map(c => c.name).find(n => n.startsWith('focus/selection') || n.startsWith('screen region')) || null,
+          ...(focusMove ? { focusCheck: r.checks?.find(c => c.name.startsWith('focus/selection'))?.observed || null } : {}),
+          ...(r.outcome !== 'EXECUTED_VERIFIED' ? { failedChecks: (r.checks || []).filter(c => !c.passed).map(c => c.name) } : {}),
           readback: applied.readback ? { width: applied.readback.width, height: applied.readback.height,
             mean: applied.readback.mean, region: applied.readback.region } : null };
         if (vision() && applied.readback?.path && fs.existsSync(applied.readback.path)) {
@@ -517,10 +662,11 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         return fail(e);
       } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'computer_use_uia', description: 'Structured UI Automation channel for one authorized window. Action "tree" returns the element tree as TEXT (control type, name, bounding rect, current value, actionable patterns) - for native apps (LibreOffice, VS Code, system dialogs) prefer this over a screenshot: it is exact and cheap. Action "invoke" activates an element by name (and optional control type) via its Invoke/Toggle/SelectionItem pattern. Action "setvalue" writes a field through the Value pattern and verifies by reading the value back from the element. Canvas surfaces (games, image-editor canvases, Blender viewport) expose almost nothing here - keep using observe/act for those.',
+    tool({ name: 'computer_use_uia', description: 'Structured UI Automation channel for one authorized window. Action "tree" returns the element tree as TEXT (control type, name, bounding rect, current value, actionable patterns) - for native apps (LibreOffice, VS Code, system dialogs) prefer this over a screenshot: it is exact and cheap. Action "get" reads ONE element - its current value, rect and patterns - without changing anything (use it to confirm a field value). get/invoke/setvalue select the element by name, optional control type, optional automationId, and optional "within" (the name of an ancestor to search under - e.g. the LibreOffice Calc Name Box: type "Edit" within "Formula Tool Bar", since its name is the current cell reference). Action "invoke" activates an element by name (and optional control type) via its Invoke/Toggle/SelectionItem pattern. Action "setvalue" writes a field through the Value pattern and verifies by reading the value back from the element. Canvas surfaces (games, image-editor canvases, Blender viewport) expose almost nothing here - keep using observe/act for those.',
       parameters: { type: 'object', properties: { title: { type: 'string' }, pid: { type: 'integer' },
-        action: { type: 'string', enum: ['tree', 'invoke', 'setvalue'] },
+        action: { type: 'string', enum: ['tree', 'get', 'invoke', 'setvalue'] },
         name: { type: 'string' }, type: { type: 'string' }, value: { type: 'string' },
+        automationId: { type: 'string' }, within: { type: 'string' },
         maxDepth: { type: 'integer' }, maxNodes: { type: 'integer' } },
         required: ['title', 'action'] },
       execute: async (args, execution) => { try {
@@ -533,19 +679,20 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             change: 'read or operate this exact window via UI Automation', scope: 'exact window title+pid, re-verified at dispatch time',
             risk: 'Structured element access on the authorized window only; invoke/setvalue change app state like a user would' },
           parameters: { title: String(args?.title || '').slice(0, 120), pid: args?.pid ?? null, action: args.action,
-            name: args?.name || null, type: args?.type || null },
+            name: args?.name || null, type: args?.type || null, automationId: args?.automationId || null, within: args?.within || null },
           driver: async () => {
             await enqueue(ctx.signal, 'act', async signal => {
               const windows = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
               if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
               const win = findWindow(windows.windows, { title: args?.title, pid: args?.pid });
-              if (args.action !== 'tree') {
+              if (args.action !== 'tree' && args.action !== 'get') {
                 const focused = await runHelper({ op: 'focus', hwnd: win.hwnd }, signal);
                 if (focused.ok !== true || focused.foreground?.hwnd !== win.hwnd) throw Error('FOCUS_REFUSED');
               }
-              const op = args.action === 'tree' ? 'uia_tree' : args.action === 'invoke' ? 'uia_invoke' : 'uia_setvalue';
+              const op = args.action === 'tree' ? 'uia_tree' : args.action === 'get' ? 'uia_get' : args.action === 'invoke' ? 'uia_invoke' : 'uia_setvalue';
               applied = await runHelper({ op, expect_hwnd: win.hwnd, expect_title: win.title,
                 name: args?.name || '', type: args?.type || '', value: args?.value || '',
+                automation_id: args?.automationId || '', within: args?.within || '',
                 max_depth: Number.isSafeInteger(args?.maxDepth) ? args.maxDepth : 6,
                 max_nodes: Number.isSafeInteger(args?.maxNodes) ? args.maxNodes : 300 }, signal);
               if (applied.ok !== true) { const e = Error(applied.error || 'UIA_FAILED'); e.foreground = applied.foreground; throw e; }
@@ -698,4 +845,4 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
   ];
 }
 
-module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable };
+module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper };

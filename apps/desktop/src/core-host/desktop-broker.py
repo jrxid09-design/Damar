@@ -1,14 +1,18 @@
-"""Core-owned Computer-Use desktop helper (real Windows APIs; one JSON command per invocation).
+"""Core-owned Computer-Use desktop helper (real Windows APIs; bounded JSON commands).
 
-This helper is NOT agent code and never runs agent code: it executes exactly one broker
-command supplied as JSON on stdin and answers with one JSON line on stdout. It is spawned
-by the Core host's own process, in isolated mode (-I), without a shell, and only after the
-Owner authorized the exact target. Agent subprocesses stay in the no-capability AppContainer
-(job-run.py) and never run this helper.
+This helper is NOT agent code and never runs agent code: it executes fixed broker commands
+supplied as JSON and answers each with one JSON line. It is spawned by the Core host's own
+process, in isolated mode (-I), without a shell. Two process models, same command set:
+  - one-shot (no arguments): the whole stdin is ONE command, one JSON line out, exit;
+  - persistent ("--serve"): one command per stdin LINE, one JSON line out per command,
+    echoing the caller's correlation "id"; the Core host keeps exactly one such process
+    per Core session, sends one command at a time, and respawns it if it dies.
+Agent subprocesses stay in the no-capability AppContainer (job-run.py) and never run this
+helper.
 
 Invariants (fail closed):
-  - Input dispatching verifies the foreground window BEFORE any input is sent, inside this
-    same short-lived process, so a focus race cannot redirect the input.
+  - Input dispatching verifies the foreground window BEFORE any input is sent, inside the
+    same command that dispatches it, so a focus race cannot redirect the input.
   - Click/keyboard coordinates must fall inside the authorized target window rect.
   - Clipboard is WRITE-ONLY: the paste op may place caller-supplied text on it for an
     immediate paste into the authorized window; nothing ever reads it back.
@@ -23,6 +27,7 @@ import json
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 
@@ -177,7 +182,11 @@ def bring_to_front(hwnd):
     """SetForegroundWindow from a non-input process is restricted. The documented unlock is
     AttachThreadInput with the current foreground thread; it injects NO synthetic keys, so
     the target never arms its menu bar and never swallows a leading keystroke. The classic
-    ALT tap stays only as a fallback, with a CTRL tap to cancel any menu mode it armed."""
+    ALT tap stays only as a fallback, with a CTRL tap to cancel any menu mode it armed.
+    A window that already IS the (non-minimized) foreground window needs no change at all:
+    return at once instead of paying the restore/attach settle sleeps on every action."""
+    if int(user.GetForegroundWindow() or 0) == int(hwnd) and not user.IsIconic(hwnd):
+        return True
     dismiss_shell_overlay()
     user.ShowWindow(hwnd, SW_RESTORE)
     time.sleep(0.04)
@@ -307,21 +316,55 @@ UIA_HELPER_CANDIDATES = [
 ]
 
 
+UIA_TIMEOUT_S = 30
+_uia = {"proc": None, "spawns": 0}
+
+
+def _uia_stop():
+    proc, _uia["proc"] = _uia["proc"], None
+    if proc is not None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def run_uia(request):
     # UI Automation channel: structured element tree + pattern actions via a
     # small compiled helper (source: uia-helper/UiaHelper.cs in this repo).
+    # The helper runs as ONE long-lived "--serve" child of this broker process
+    # (one request line in, one JSON line out), so the .NET/COM cold start is
+    # paid once per broker lifetime instead of once per call. A dead or hung
+    # helper is killed and transparently respawned on the next request.
     # Returns the helper's parsed JSON, or an error dict.
     exe = next((p for p in UIA_HELPER_CANDIDATES if p and os.path.exists(p)), None)
     if exe is None:
         return {"ok": False, "error": "UIA_HELPER_MISSING"}
     try:
-        proc = subprocess.run([exe], input=json.dumps(request).encode("utf-8"),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-        line = proc.stdout.decode("utf-8", "replace").strip().splitlines()
+        proc = _uia["proc"]
+        if proc is None or proc.poll() is not None:
+            proc = subprocess.Popen([exe, "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, creationflags=0x08000000)
+            _uia["proc"] = proc
+            _uia["spawns"] += 1
+        proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+        got = []
+        reader = threading.Thread(target=lambda: got.append(proc.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(UIA_TIMEOUT_S)
+        if reader.is_alive():
+            _uia_stop()
+            return {"ok": False, "error": "UIA_HELPER_TIMEOUT"}
+        line = got[0].decode("utf-8", "replace").strip() if got else ""
         if not line:
+            _uia_stop()
             return {"ok": False, "error": "UIA_HELPER_NO_OUTPUT"}
-        return json.loads(line[-1])
+        result = json.loads(line)
+        result["uiaSpawns"] = _uia["spawns"]
+        return result
     except Exception as error:
+        _uia_stop()
         return {"ok": False, "error": "UIA_HELPER_FAILED:" + type(error).__name__}
 
 
@@ -486,34 +529,74 @@ def capture(path, hwnd=None, region=None, max_dim=None):
             "ink": flat, "mean": sum(flat) // max(1, len(flat)), "scale": scale}
 
 
+HALFTONE = 4
+INK_COLS, INK_ROWS = 160, 90
+
+
+def ink_grid(hwnd):
+    """Verification-only luminance grid of one window: the window rect is
+    area-averaged (GDI HALFTONE StretchBlt) into INK_COLS x INK_ROWS blocks, so
+    a change anywhere inside a block moves that block's mean - unlike the
+    observe capture's 48x27 single-pixel samples, which a 2-px cell cursor or
+    a short typed word slips between. No PNG is encoded and nothing is written
+    to disk; only the bounded grid and its hash are returned."""
+    rect = RECT(); user.GetWindowRect(hwnd, c.byref(rect))
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width < 1 or height < 1:
+        return None
+    hdc = user.GetDC(0)
+    mem = gdi.CreateCompatibleDC(hdc)
+    bmp = gdi.CreateCompatibleBitmap(hdc, INK_COLS, INK_ROWS)
+    old = gdi.SelectObject(mem, bmp)
+    try:
+        gdi.SetStretchBltMode(mem, HALFTONE)
+        gdi.SetBrushOrgEx(mem, 0, 0, None)
+        if not gdi.StretchBlt(mem, 0, 0, INK_COLS, INK_ROWS, hdc, rect.left, rect.top, width, height,
+                              SRCCOPY | CAPTUREBLT):
+            return None
+        class BMIHEADER(c.Structure):
+            _fields_ = [("biSize", w.DWORD), ("biWidth", w.LONG), ("biHeight", w.LONG), ("biPlanes", w.WORD),
+                        ("biBitCount", w.WORD), ("biCompression", w.DWORD), ("biSizeImage", w.DWORD),
+                        ("biXPelsPerMeter", w.LONG), ("biYPelsPerMeter", w.LONG),
+                        ("biClrUsed", w.DWORD), ("biClrImportant", w.DWORD)]
+        bmi = BMIHEADER()
+        c.memset(c.byref(bmi), 0, c.sizeof(BMIHEADER))
+        bmi.biSize = c.sizeof(BMIHEADER); bmi.biWidth = INK_COLS; bmi.biHeight = -INK_ROWS
+        bmi.biPlanes = 1; bmi.biBitCount = 32; bmi.biCompression = 0
+        buf = (c.c_ubyte * (INK_COLS * INK_ROWS * 4))()
+        gdi.GetDIBits(mem, bmp, 0, INK_ROWS, buf, c.byref(bmi), 0)
+        raw = bytes(buf)
+    finally:
+        gdi.SelectObject(mem, old); gdi.DeleteObject(bmp); gdi.DeleteDC(mem); user.ReleaseDC(0, hdc)
+    ink = [(raw[i + 2] * 299 + raw[i + 1] * 587 + raw[i] * 114) // 1000 for i in range(0, len(raw), 4)]
+    return {"ink": ink, "cols": INK_COLS, "rows": INK_ROWS,
+            "rect": [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)],
+            "hash": hashlib.sha256(bytes(ink)).hexdigest()[:32]}
+
+
 def point_in_rect(rect, x, y):
     l, t, r, b = rect
     return l <= int(x) < r and t <= int(y) < b
 
 
-def main():
-    try:
-        # The Core host writes UTF-8 JSON; text-mode stdin would decode with
-        # the locale codepage and garble non-ASCII window titles / typed text.
-        command = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:
-        print(json.dumps({"ok": False, "error": "COMMAND_INVALID"})); return 1
+def handle(command):
+    """Execute ONE bounded broker command and return its JSON-able result dict."""
     op = command.get("op")
     try:
         if op == "hello":
-            print(json.dumps({"ok": True, "desktop": True,
-                              "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}))
+            return {"ok": True, "desktop": True,
+                              "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
         elif op == "windows":
-            print(json.dumps({"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60))))}))
+            return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60))))}
         elif op == "foreground":
-            print(json.dumps({"ok": True, "foreground": foreground_info()}))
+            return {"ok": True, "foreground": foreground_info()}
         elif op == "focus":
             hwnd = int(command["hwnd"])
             bring_to_front(hwnd)
             info = foreground_info()
             if info["hwnd"] != hwnd:
-                print(json.dumps({"ok": False, "error": "FOCUS_REFUSED", "foreground": info})); return 0
-            print(json.dumps({"ok": True, "foreground": info}))
+                return {"ok": False, "error": "FOCUS_REFUSED", "foreground": info}
+            return {"ok": True, "foreground": info}
         elif op == "mouse":
             expect_hwnd = command.get("expect_hwnd")
             expect_title = command.get("expect_title")
@@ -522,52 +605,52 @@ def main():
             def cancel_requested():
                 return isinstance(cancel_flag, str) and os.path.isfile(cancel_flag)
             if cancel_requested():
-                print(json.dumps({"ok": False, "error": "DESKTOP_CANCELLED"})); return 0
+                return {"ok": False, "error": "DESKTOP_CANCELLED"}
             if not isinstance(x, int) or isinstance(x, bool) or not isinstance(y, int) or isinstance(y, bool):
-                print(json.dumps({"ok": False, "error": "POINT_REQUIRED"})); return 0
+                return {"ok": False, "error": "POINT_REQUIRED"}
             if action == "wheel" and (not isinstance(command.get("delta", 1), int) or isinstance(command.get("delta", 1), bool) or abs(command.get("delta", 1)) > 100):
-                print(json.dumps({"ok": False, "error": "WHEEL_DELTA_INVALID"})); return 0
+                return {"ok": False, "error": "WHEEL_DELTA_INVALID"}
             rect = None
             if expect_hwnd is not None:
                 rect = window_info(int(expect_hwnd))["rect"]
                 if not point_in_rect(rect, x, y):
-                    print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET",
-                                      "target_rect": rect})); return 0
+                    return {"ok": False, "error": "POINT_OUTSIDE_TARGET",
+                                      "target_rect": rect}
                 if action == "drag":
                     end_x, end_y = command.get("end_x"), command.get("end_y")
                     if (not isinstance(end_x, int) or isinstance(end_x, bool) or
                             not isinstance(end_y, int) or isinstance(end_y, bool)):
-                        print(json.dumps({"ok": False, "error": "POINT_REQUIRED"})); return 0
+                        return {"ok": False, "error": "POINT_REQUIRED"}
                     if not point_in_rect(rect, end_x, end_y):
-                        print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET",
-                                          "target_rect": rect})); return 0
+                        return {"ok": False, "error": "POINT_OUTSIDE_TARGET",
+                                          "target_rect": rect}
                 if action == "path":
                     points = command.get("points")
                     if not isinstance(points, list) or len(points) < 2 or len(points) > 128 or any(
                             not isinstance(p, list) or len(p) != 2 or
                             any(not isinstance(v, int) or isinstance(v, bool) for v in p) for p in points):
-                        print(json.dumps({"ok": False, "error": "PATH_INVALID"})); return 0
+                        return {"ok": False, "error": "PATH_INVALID"}
                     if not any(a != b for a, b in zip(points, points[1:])):
-                        print(json.dumps({"ok": False, "error": "PATH_INVALID"})); return 0
+                        return {"ok": False, "error": "PATH_INVALID"}
                     if any(not point_in_rect(rect, p[0], p[1]) for p in points):
-                        print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET",
-                                          "target_rect": rect})); return 0
+                        return {"ok": False, "error": "POINT_OUTSIDE_TARGET",
+                                          "target_rect": rect}
             fg = verify_foreground(expect_hwnd, expect_title)
             if fg is None:
-                print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                  "foreground": foreground_info()})); return 0
+                return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                  "foreground": foreground_info()}
             if action == "wheel":
                 if not user.SetCursorPos(int(x), int(y)):
-                    print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                    return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
                 sent = send_wheel(command.get("delta", 1), command.get("horizontal") is True)
             elif action == "hwheel":
                 if not user.SetCursorPos(int(x), int(y)):
-                    print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                    return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
                 sent = send_wheel(command.get("delta", 1), True)
             elif action == "drag":
                 end_x, end_y = int(command["end_x"]), int(command["end_y"])
                 if not user.SetCursorPos(int(x), int(y)):
-                    print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                    return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
                 down = False
                 sent = True
                 last_x, last_y = int(x), int(y)
@@ -591,10 +674,10 @@ def main():
                 points = command["points"]
                 duration_ms = command.get("duration_ms", 500)
                 if not isinstance(duration_ms, int) or isinstance(duration_ms, bool) or not 0 <= duration_ms <= 5000:
-                    print(json.dumps({"ok": False, "error": "DURATION_INVALID"})); return 0
+                    return {"ok": False, "error": "DURATION_INVALID"}
                 first_x, first_y = points[0]
                 if not user.SetCursorPos(int(first_x), int(first_y)):
-                    print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                    return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
                 down = False
                 sent = True
                 last_x, last_y = int(first_x), int(first_y)
@@ -625,19 +708,19 @@ def main():
                         sent = bool(send_mouse("up", last_x, last_y)) and sent
             else:
                 if not user.SetCursorPos(int(x), int(y)):
-                    print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                    return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
                 sent = send_mouse(action, x, y)
             time.sleep(0.06)
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
-            print(json.dumps({"ok": True, "sent": bool(sent), "cursor": [cursor.x, cursor.y],
-                              "foreground": foreground_info(), "target_rect": rect}))
+            return {"ok": True, "sent": bool(sent), "cursor": [cursor.x, cursor.y],
+                              "foreground": foreground_info(), "target_rect": rect}
         elif op == "type":
             fg = verify_foreground(command.get("expect_hwnd"), command.get("expect_title"))
             if fg is None:
-                print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                  "foreground": foreground_info()})); return 0
+                return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                  "foreground": foreground_info()}
             typed = send_text(str(command.get("text", ""))[:2000])
-            print(json.dumps({"ok": True, "typed": typed, "foreground": foreground_info()}))
+            return {"ok": True, "typed": typed, "foreground": foreground_info()}
         elif op == "paste":
             # Composite range fill: anchor-click inside the authorized window,
             # place caller-supplied text on the (write-only) clipboard, then
@@ -647,40 +730,40 @@ def main():
             expect_title = command.get("expect_title")
             x, y = command.get("x"), command.get("y")
             if not isinstance(x, int) or isinstance(x, bool) or not isinstance(y, int) or isinstance(y, bool):
-                print(json.dumps({"ok": False, "error": "POINT_REQUIRED"})); return 0
+                return {"ok": False, "error": "POINT_REQUIRED"}
             if expect_hwnd is None:
-                print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET"})); return 0
+                return {"ok": False, "error": "POINT_OUTSIDE_TARGET"}
             rect = window_info(int(expect_hwnd))["rect"]
             if not point_in_rect(rect, x, y):
-                print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET",
-                                  "target_rect": rect})); return 0
+                return {"ok": False, "error": "POINT_OUTSIDE_TARGET",
+                                  "target_rect": rect}
             fg = verify_foreground(expect_hwnd, expect_title)
             if fg is None:
-                print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                  "foreground": foreground_info()})); return 0
+                return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                  "foreground": foreground_info()}
             text = str(command.get("text", ""))[:20000]
             if not user.SetCursorPos(int(x), int(y)):
-                print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
             if not send_mouse("click", x, y):
-                print(json.dumps({"ok": False, "error": "DISPATCH_FAILED"})); return 0
+                return {"ok": False, "error": "DISPATCH_FAILED"}
             time.sleep(0.12)
             if not set_clipboard_text(text):
-                print(json.dumps({"ok": False, "error": "CLIPBOARD_SET_FAILED"})); return 0
+                return {"ok": False, "error": "CLIPBOARD_SET_FAILED"}
             time.sleep(0.05)
             if not send_hotkey(0x56, {"ctrl": True}):
-                print(json.dumps({"ok": False, "error": "DISPATCH_FAILED"})); return 0
+                return {"ok": False, "error": "DISPATCH_FAILED"}
             time.sleep(0.25)
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
-            print(json.dumps({"ok": True, "sent": True, "pasted_chars": len(text),
+            return {"ok": True, "sent": True, "pasted_chars": len(text),
                               "cursor": [cursor.x, cursor.y],
-                              "foreground": foreground_info()}))
+                              "foreground": foreground_info()}
         elif op == "hotkey":
             fg = verify_foreground(command.get("expect_hwnd"), command.get("expect_title"))
             if fg is None:
-                print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                  "foreground": foreground_info()})); return 0
+                return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                  "foreground": foreground_info()}
             sent = send_hotkey(int(command["vk"]), command.get("modifiers") or {})
-            print(json.dumps({"ok": True, "sent": bool(sent), "foreground": foreground_info()}))
+            return {"ok": True, "sent": bool(sent), "foreground": foreground_info()}
         elif op == "setfield":
             # Composite field entry for small dialog inputs: focus the field,
             # select its current content, type the replacement as real key
@@ -692,21 +775,21 @@ def main():
             expect_title = command.get("expect_title")
             x, y = command.get("x"), command.get("y")
             if not isinstance(x, int) or isinstance(x, bool) or not isinstance(y, int) or isinstance(y, bool):
-                print(json.dumps({"ok": False, "error": "POINT_REQUIRED"})); return 0
+                return {"ok": False, "error": "POINT_REQUIRED"}
             if expect_hwnd is None:
-                print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET"})); return 0
+                return {"ok": False, "error": "POINT_OUTSIDE_TARGET"}
             rect = window_info(int(expect_hwnd))["rect"]
             if not point_in_rect(rect, x, y):
-                print(json.dumps({"ok": False, "error": "POINT_OUTSIDE_TARGET",
-                                  "target_rect": rect})); return 0
+                return {"ok": False, "error": "POINT_OUTSIDE_TARGET",
+                                  "target_rect": rect}
             fg = verify_foreground(expect_hwnd, expect_title)
             if fg is None:
-                print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                  "foreground": foreground_info()})); return 0
+                return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                  "foreground": foreground_info()}
             if not user.SetCursorPos(int(x), int(y)):
-                print(json.dumps({"ok": False, "error": "CURSOR_MOVE_FAILED"})); return 0
+                return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
             if not send_mouse("dblclick", x, y):
-                print(json.dumps({"ok": False, "error": "DISPATCH_FAILED"})); return 0
+                return {"ok": False, "error": "DISPATCH_FAILED"}
             time.sleep(0.18)
             send_hotkey(0x41, {"ctrl": True})
             time.sleep(0.05)
@@ -730,56 +813,106 @@ def main():
             rt = max(0, min(int(y) - rect[1] - rh // 2, win_h - rh))
             readback = capture(command["path"], int(expect_hwnd), [rl, rt, rw, rh])
             if readback is None:
-                print(json.dumps({"ok": False, "error": "CAPTURE_FAILED"})); return 0
+                return {"ok": False, "error": "CAPTURE_FAILED"}
             readback["region"] = [rl, rt, rw, rh]
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
-            print(json.dumps({"ok": True, "sent": True, "typed": typed,
+            return {"ok": True, "sent": True, "typed": typed,
                               "cursor": [cursor.x, cursor.y],
-                              "foreground": foreground_info(), "readback": readback}))
-        elif op in ("uia_tree", "uia_invoke", "uia_setvalue"):
+                              "foreground": foreground_info(), "readback": readback}
+        elif op == "ink":
+            hwnd = command.get("hwnd")
+            if not isinstance(hwnd, int) or isinstance(hwnd, bool) or not user.IsWindow(hwnd):
+                return {"ok": False, "error": "WINDOW_NOT_FOUND"}
+            grid = ink_grid(hwnd)
+            if grid is None:
+                return {"ok": False, "error": "CAPTURE_FAILED"}
+            return {"ok": True, **grid}
+        elif op in ("uia_tree", "uia_invoke", "uia_setvalue", "uia_get", "uia_focus"):
             # Structured channel. The target window must be the authorized one;
             # actions additionally require it to be the foreground window
             # (the Core host focuses it first, same contract as mouse input).
             expect_hwnd = command.get("expect_hwnd")
             expect_title = command.get("expect_title")
             if expect_hwnd is None:
-                print(json.dumps({"ok": False, "error": "WINDOW_REQUIRED"})); return 0
+                return {"ok": False, "error": "WINDOW_REQUIRED"}
             info = window_info(int(expect_hwnd))
             if not info or not same_target(info, expect_hwnd, expect_title):
-                print(json.dumps({"ok": False, "error": "WINDOW_NOT_FOUND"})); return 0
-            if op != "uia_tree":
+                return {"ok": False, "error": "WINDOW_NOT_FOUND"}
+            if op in ("uia_invoke", "uia_setvalue"):
                 fg = verify_foreground(expect_hwnd, expect_title)
                 if fg is None:
-                    print(json.dumps({"ok": False, "error": "FOREGROUND_MISMATCH",
-                                      "foreground": foreground_info()})); return 0
+                    return {"ok": False, "error": "FOREGROUND_MISMATCH",
+                                      "foreground": foreground_info()}
             request = {"hwnd": int(expect_hwnd),
-                       "mode": {"uia_tree": "tree", "uia_invoke": "invoke", "uia_setvalue": "setvalue"}[op]}
+                       "mode": {"uia_tree": "tree", "uia_invoke": "invoke", "uia_setvalue": "setvalue",
+                                "uia_get": "get", "uia_focus": "focus"}[op]}
             if op == "uia_tree":
                 request["maxDepth"] = command.get("max_depth", 6)
                 request["maxNodes"] = command.get("max_nodes", 300)
-            else:
+            elif op != "uia_focus":
                 request["name"] = str(command.get("name", ""))
                 request["type"] = str(command.get("type", ""))
+                request["automationId"] = str(command.get("automation_id", ""))[:200]
+                request["within"] = str(command.get("within", ""))[:200]
                 if op == "uia_setvalue":
                     request["value"] = str(command.get("value", ""))
             result = run_uia(request)
             result["foreground"] = foreground_info()
-            print(json.dumps(result))
+            return result
         elif op == "capture":
             hwnd = command.get("hwnd")
             result = capture(command["path"], int(hwnd) if hwnd else None, command.get("region"),
                              command.get("max_dim"))
             if result is None:
-                print(json.dumps({"ok": False, "error": "CAPTURE_FAILED"})); return 0
+                return {"ok": False, "error": "CAPTURE_FAILED"}
             result["foreground"] = foreground_info()
-            print(json.dumps({"ok": True, **result}))
+            return {"ok": True, **result}
         else:
-            print(json.dumps({"ok": False, "error": "OP_UNKNOWN"})); return 1
+            return {"ok": False, "error": "OP_UNKNOWN"}
     except Exception as error:
-        print(json.dumps({"ok": False, "error": type(error).__name__ + ":" + str(error)[:120]}))
-        return 1
+        return {"ok": False, "error": type(error).__name__ + ":" + str(error)[:120]}
+
+
+def main():
+    try:
+        # The Core host writes UTF-8 JSON; text-mode stdin would decode with
+        # the locale codepage and garble non-ASCII window titles / typed text.
+        command = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        if not isinstance(command, dict):
+            raise ValueError("command")
+    except Exception:
+        print(json.dumps({"ok": False, "error": "COMMAND_INVALID"})); return 1
+    print(json.dumps(handle(command)))
+    return 0
+
+
+def serve():
+    """Persistent mode: one JSON command per stdin line, one JSON line per answer,
+    strictly in order (the Core host keeps one command in flight). The caller's
+    correlation "id" is echoed back; a malformed line answers COMMAND_INVALID
+    and the loop goes on. EOF on stdin ends the process (and its UIA helper)."""
+    inp, outp = sys.stdin.buffer, sys.stdout.buffer
+    while True:
+        raw = inp.readline()
+        if not raw:
+            break
+        if not raw.strip():
+            continue
+        rid = None
+        try:
+            command = json.loads(raw.decode("utf-8"))
+            if not isinstance(command, dict):
+                raise ValueError("command")
+            rid = command.pop("id", None)
+            result = handle(command)
+        except Exception:
+            result = {"ok": False, "error": "COMMAND_INVALID"}
+        result["id"] = rid
+        outp.write((json.dumps(result) + "\n").encode("utf-8"))
+        outp.flush()
+    _uia_stop()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(serve() if sys.argv[1:] == ["--serve"] else main())
