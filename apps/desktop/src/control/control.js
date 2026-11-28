@@ -140,7 +140,7 @@
     'Owner action': 'Aksi Owner', 'Sent to DAMAR Core': 'Dikirim ke DAMAR Core', 'Skip to main content': 'Lewati ke konten utama', 'New Run': 'Run Baru',
     'Search capabilities, models, tools, or jump to view...': 'Cari kapabilitas, model, tool, atau buka tampilan...', 'Idle Presence Surface': 'Permukaan Idle Presence',
     'Core Host': 'Host Core', 'Owner credential required': 'Kredensial Owner diperlukan', 'Nothing reported by Core.': 'Tidak ada data dari Core.',
-    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', '+ New discussion': '+ Diskusi baru', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
+    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', '+ New discussion': '+ Diskusi baru', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.': 'Debat tim berjalan sebagai rantai berurutan: tiap anggota menjawab pembicara sebelumnya, singkat dan tajam, sampai mereka konvergen atau DAMAR memutuskan buntu dan menutup dengan keputusan. Delegasi berjalan paralel.', 'No provider calls yet.': 'Belum ada panggilan provider.', 'Interjection': 'Selaan', '(active)': '(aktif)', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
     'Team': 'Tim', 'Member': 'Anggota', 'Calls': 'Panggilan', 'In': 'Masuk', 'Out': 'Keluar', 'Send': 'Kirim', 'Stop': 'Hentikan', 'Per-member usage': 'Pemakaian per anggota', 'Transcript': 'Transkrip',
     'You (interjection)': 'Anda (sela)', 'did not reply': 'tidak menjawab', 'synthesis (Decision / Rationale / Dissent)': 'sintesis (Keputusan / Alasan / Perbedaan pendapat)',
     'Open a discussion to follow it live.': 'Buka diskusi untuk mengikutinya secara langsung.', 'Add your view to the discussion…': 'Tambahkan pendapat Anda…',
@@ -933,7 +933,7 @@
     else {
       var d = x.data, mine = d.cliSession && d.cliSession === state.control.id, of = d.maxRounds;
       var head = kvList([kv('Mode', d.mode), kv('State', d.state), kv('Cycle', d.round), kv('Turn', d.turns != null ? d.turns : '-'),
-        kv('Team', Object.keys(d.models || {}).map(function (m) { var r = d.models[m]; return m + ' → ' + (r ? r.connection + '/' + r.model + (r.assigned ? '' : ' (active)') : '?'); }).join(' · '))]);
+        kv('Team', Object.keys(d.models || {}).map(function (m) { var r = d.models[m]; return m + ' → ' + (r ? r.connection + '/' + r.model + (r.assigned ? '' : ' ' + L('(active)')) : '?'); }).join(' · '))]);
       var usage = table(['Member', 'Model', 'Calls', 'In', 'Out'], (d.receipts || []).map(function (r) { return [escapeHtml(r.member), mono(r.connection + '/' + r.model), '<span class="td-num">' + r.calls + '</span>', '<span class="td-num">' + r.inputTokens + '</span>', '<span class="td-num">' + r.outputTokens + (r.estimated ? ' ~' : '') + '</span>']; }), 'No provider calls yet.');
       var controls = '';
       if (d.state === 'RUNNING') controls = mine
