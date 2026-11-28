@@ -317,7 +317,8 @@ UIA_HELPER_CANDIDATES = [
 
 
 UIA_TIMEOUT_S = 30
-_uia = {"proc": None, "spawns": 0}
+UIA_HANDSHAKE_S = 5
+_uia = {"proc": None, "spawns": 0, "legacy": set()}
 
 
 def _uia_stop():
@@ -329,37 +330,65 @@ def _uia_stop():
             pass
 
 
+def _uia_line(proc, request, timeout):
+    """One request line to the persistent helper; its answer line, or None on timeout/EOF."""
+    proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+    proc.stdin.flush()
+    got = []
+    reader = threading.Thread(target=lambda: got.append(proc.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(timeout)
+    if reader.is_alive():
+        return None
+    line = got[0].decode("utf-8", "replace").strip() if got else ""
+    return line or None
+
+
+def _uia_one_shot(exe, request):
+    # Original per-call process model; used only for a helper binary that predates
+    # "--serve" (e.g. an older bench build), which would otherwise block reading stdin.
+    proc = subprocess.run([exe], input=json.dumps(request).encode("utf-8"),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=UIA_TIMEOUT_S)
+    line = proc.stdout.decode("utf-8", "replace").strip().splitlines()
+    if not line:
+        return {"ok": False, "error": "UIA_HELPER_NO_OUTPUT"}
+    return json.loads(line[-1])
+
+
 def run_uia(request):
     # UI Automation channel: structured element tree + pattern actions via a
     # small compiled helper (source: uia-helper/UiaHelper.cs in this repo).
     # The helper runs as ONE long-lived "--serve" child of this broker process
     # (one request line in, one JSON line out), so the .NET/COM cold start is
     # paid once per broker lifetime instead of once per call. A dead or hung
-    # helper is killed and transparently respawned on the next request.
+    # helper is killed and transparently respawned on the next request. A fresh
+    # helper must answer a handshake line first; a binary that cannot (built
+    # before "--serve" existed) is remembered and driven one-shot as before.
     # Returns the helper's parsed JSON, or an error dict.
     exe = next((p for p in UIA_HELPER_CANDIDATES if p and os.path.exists(p)), None)
     if exe is None:
         return {"ok": False, "error": "UIA_HELPER_MISSING"}
     try:
+        if exe in _uia["legacy"]:
+            result = _uia_one_shot(exe, request)
+            result["uiaMode"] = "one-shot"
+            return result
         proc = _uia["proc"]
         if proc is None or proc.poll() is not None:
             proc = subprocess.Popen([exe, "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, creationflags=0x08000000)
             _uia["proc"] = proc
             _uia["spawns"] += 1
-        proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
-        proc.stdin.flush()
-        got = []
-        reader = threading.Thread(target=lambda: got.append(proc.stdout.readline()), daemon=True)
-        reader.start()
-        reader.join(UIA_TIMEOUT_S)
-        if reader.is_alive():
+            if _uia_line(proc, {"mode": "tree", "hwnd": 0}, UIA_HANDSHAKE_S) is None:
+                _uia_stop()
+                _uia["legacy"].add(exe)
+                result = _uia_one_shot(exe, request)
+                result["uiaMode"] = "one-shot"
+                return result
+        line = _uia_line(proc, request, UIA_TIMEOUT_S)
+        if line is None:
             _uia_stop()
-            return {"ok": False, "error": "UIA_HELPER_TIMEOUT"}
-        line = got[0].decode("utf-8", "replace").strip() if got else ""
-        if not line:
-            _uia_stop()
-            return {"ok": False, "error": "UIA_HELPER_NO_OUTPUT"}
+            return {"ok": False, "error": "UIA_HELPER_TIMEOUT_OR_NO_OUTPUT"}
         result = json.loads(line)
         result["uiaSpawns"] = _uia["spawns"]
         return result
