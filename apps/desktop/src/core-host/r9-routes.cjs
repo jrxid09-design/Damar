@@ -67,7 +67,11 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     if (!provider.executable) return record(runId, { state: 'FAILED', provider: provider.id, model: provider.model, error: 'LIVE_INFERENCE_NOT_AUTHORIZED', attempts: 0 });
     // Per-member model (pandawa.models.<worker>) and the session's workspace for memory: scoped to this run (cognitive.runScope).
     const route = team?.routeFor?.(run.worker) || null, scope = { route, lang: require('./cognitive.cjs').detectLanguage(run.task), root: (() => { try { return sessions.get(run.cliSession)?.cwd || null; } catch { return null; } })() };
-    record(runId, { state: 'RUNNING', provider: route?.connection || provider.id, model: route?.model || provider.model });
+    // The member route is applied by the provider router ONLY for a live selection (provider-router installCanonical);
+    // otherwise the run uses the active selection. Record what is actually used, and the assignment it replaced.
+    const applied = route && provider.kind === 'live' ? route : null;
+    record(runId, { state: 'RUNNING', provider: applied?.connection || provider.id, model: applied?.model || provider.model,
+      assignedModel: route ? route.connection + '/' + route.model : null, modelFallback: route && !applied ? 'PENUGASAN_TIDAK_DIPAKAI_PROVIDER_AKTIF_TIDAK_LIVE' : null });
     let result;
     try { result = await require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, run.task, { exec: { role: 'user', sessionId: run.pandawaSession, capabilitySet: ['__none__'] } })); }
     catch { result = { ok: false, error: 'WORKER_EXCEPTION' }; }
@@ -75,7 +79,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     for (const e of mine) claimed.add(e.responseId);
     for (const e of mine) {
       const confirmed = e.usageReported && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens);
-      const receipt = { receiptId: `${e.provider}:${e.responseId}`, runId, requestId: run.requestId, cliSession: run.cliSession, provider: route?.connection || e.provider, model: route?.model || e.model,   // the meter row names the selection; a member route served the call
+      const receipt = { receiptId: `${e.provider}:${e.responseId}`, runId, requestId: run.requestId, cliSession: run.cliSession, provider: applied?.connection || e.provider, model: applied?.model || e.model,   // the meter row names the selection; a member route served the call
         status: confirmed ? 'CONFIRMED' : e.estimated ? 'ESTIMATED' : e.status === 'COMPLETED' ? 'UNKNOWN_USAGE' : 'NO_USAGE_' + e.status, estimated: !!e.estimated,   // estimated: conservative meter estimate (model reports no usage)
         inputTokens: confirmed || e.estimated ? e.promptTokens : null, outputTokens: confirmed || e.estimated ? e.completionTokens : null, totalTokens: confirmed || e.estimated ? e.promptTokens + e.completionTokens : null };
       if (!receipts.has(receipt.receiptId)) { appendDurable(receiptsFile, receipt); receipts.set(receipt.receiptId, receipt); }
@@ -91,6 +95,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
   const view = r => ({ runId: r.runId, requestId: r.requestId, worker: r.worker, entityId: 'pandawa:' + r.worker, state: r.state, cancelRequested: !!r.cancelRequested,
     reason: r.reason || null, provider: r.provider || null, model: r.model || null, outputPreview: r.outputPreview || null, error: r.error || null,
     engine: r.engine || null, modelSource: r.modelSource || null, llmError: r.llmError || null,
+    assignedModel: r.assignedModel || null, modelFallback: r.modelFallback || null,
     attempts: r.attempts ?? null, createdAt: r.createdAt, updatedAt: r.updatedAt });
   function usageFor(cliSession) {
     const rows = [...[...receipts.values()].filter(r => r.cliSession === cliSession), ...(team?.receiptsFor?.(cliSession) || [])];   // + Pandawa discussion receipts
