@@ -6,17 +6,32 @@
 // authorized the exact target (window or URL origin). Agent subprocesses stay inside the
 // no-capability AppContainer (job-run.py) and get no desktop access from here.
 //
-// Safety invariants (each covered by a mutation-detecting test):
-//   - serialized desktop control: all desktop operations across every session run one at a time;
+// Safety invariants (enforced in this module; the end-to-end test in the local suite needs an
+// interactive desktop and is not shipped with the repository):
+//   - serialized desktop control: all desktop operations across every session run one at a time
+//     through one persistent broker process with exactly one command in flight;
 //   - emergency stop: computer_use_stop halts the current chain and disables desktop control and
 //     the automation browser for the rest of the host process (stop means stop; no re-arm);
 //   - exact target scope: input dispatch re-verifies the foreground window inside the helper
 //     process before any input is sent, and points must fall inside the target window rect;
-//   - observed-result verification: every action is followed by re-observation and the result
-//     reports what was verified, never what was hoped;
+//   - real desktop only: act is refused before dispatch unless the broker reports an interactive
+//     session, window station and input desktop; observe reports that status as-is;
+//   - ok means verified: a tool result has ok:true only when Core's authority bridge returns
+//     EXECUTED_VERIFIED, i.e. every verification check passed; otherwise ok:false with the
+//     outcome and failedChecks. The checks are what they are, no more: observe = helper answered
+//     and the capture file exists; act = the helper confirmed dispatch, the window still exists,
+//     the cursor sits at the requested point (pointer actions), and either a UI Automation focus
+//     post-condition (focus-moving keys, where UIA sees focus inside the app) or a before/after
+//     luminance-grid change. The grid check is a heuristic: an effect that changes no pixels is
+//     reported unverified, and an unrelated repaint can pass it. uia = helper answered (plus a
+//     value read-back for setvalue); browser = page state read (plus the expect predicate, when
+//     given). A failure after input was dispatched is reported as such (dispatched:true), never
+//     as a refusal;
 //   - truthful model capability: perception reports whether the ACTIVE provider can actually
 //     accept images; without it the result says so and offers deterministic analysis only;
-//   - no raw pixels and no clipboard contents ever leave the scratch directory or the helper.
+//   - no clipboard contents ever leave the helper, and screen pixels leave the scratch directory
+//     only as the PNG attached for a model whose image input is verified; otherwise the model
+//     gets a compact grid summary (mean, changed cells, change bounding box).
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 
 const HELPER = path.join(__dirname, 'desktop-broker.py');
@@ -188,13 +203,24 @@ function requirePoint(action, x, y, endX, endY, points) {
       points.some(p => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isSafeInteger)))) throw Error('PATH_INVALID');
 }
 
+// Real desktop availability from the broker (session, window station, input desktop): a helper
+// running in Session 0, on a non-interactive window station or while the lock/UAC desktop has
+// input can enumerate nothing useful and its input goes nowhere. Reported as-is, never assumed.
+async function desktopStatus(signal) {
+  const hello = await runHelper({ op: 'hello' }, signal);
+  if (hello.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (hello.error || 'UNKNOWN'));
+  return { interactive: hello.desktop === true, session: hello.session ?? null, station: hello.station ?? null,
+    inputDesktop: hello.inputDesktop ?? null, reason: hello.reason ?? null };
+}
+
 async function observe({ target = 'screen', title = null, pid = null, capture: wantCapture = true, region = null, maxDim = null } = {}, signal) {
+  const desktop = await desktopStatus(signal);
   const __ow = Date.now();
   const windows = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
   const __windowsMs = Date.now() - __ow;
   if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
   const list = windows.windows.slice(0, MAX_WINDOWS);
-  const result = { windows: list.map(w => ({ title: w.title, pid: w.pid, rect: w.rect })) };
+  const result = { desktop, windows: list.map(w => ({ title: w.title, pid: w.pid, rect: w.rect })) };
   const fg = await runHelper({ op: 'foreground' }, signal);
   result.foreground = fg.ok ? fg.foreground : null;
   result.phaseMs = { windows: __windowsMs, capture: 0 };
@@ -466,6 +492,50 @@ function closeBrowser() {
   state.ws = null; state.browser = null;
 }
 
+// ok means verified: only Core's canonical EXECUTED_VERIFIED outcome is a success. Every other
+// outcome (UNVERIFIED, FAILED, AMBIGUOUS_AFTER_INVOCATION, ...) is ok:false and names the checks
+// that did not pass, even when the action itself ran. Core's bridge reports the checks under
+// r.verification.checks; a plain authority stub may report them as r.checks.
+const checksOf = r => (Array.isArray(r?.checks) ? r.checks : Array.isArray(r?.verification?.checks) ? r.verification.checks : []);
+const verdict = r => r?.outcome === 'EXECUTED_VERIFIED' ? { ok: true, outcome: r.outcome }
+  : { ok: false, outcome: r?.outcome ?? null, failedChecks: checksOf(r).filter(c => !c.passed).map(c => c.name),
+    ...(r?.error ? { error: String(r.error).slice(0, 160) } : {}) };
+const notExecuted = r => JSON.stringify({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome), outcome: r.outcome ?? null,
+  ...(r.error ? { detail: String(r.error).slice(0, 160) } : {}) });
+// Pre- vs post-dispatch failures of computer_use_act. `applied` is set only once the helper
+// reported the input as sent, so a failure without it is a refusal (nothing reached the
+// desktop) and a failure with it happened AFTER the input landed: the window vanished or
+// could not be re-observed, so the effect is unverified - never reported as "refused".
+const REFUSED_BEFORE_DISPATCH = ['FOREGROUND_MISMATCH', 'POINT_OUTSIDE_TARGET', 'WINDOW_NOT_FOUND', 'DESKTOP_NOT_INTERACTIVE'];
+const dispatchFailure = (message, foreground, applied) => {
+  if (applied) return JSON.stringify({ ok: false, error: message.startsWith('WINDOW_NOT_FOUND') ? 'WINDOW_NOT_FOUND_AFTER_DISPATCH' : message.slice(0, 160),
+    dispatched: true, target: applied.target || null, foreground: foreground || applied.foreground || null,
+    note: 'input WAS dispatched; the target window could not be re-observed afterwards, so the effect is unverified' });
+  if (REFUSED_BEFORE_DISPATCH.some(code => message.startsWith(code)))
+    return JSON.stringify({ ok: false, error: message.slice(0, 160), dispatched: false, foreground, note: 'refused before any input was dispatched' });
+  return null;
+};
+
+// Compact deterministic analysis for the model (AUD-059): the raw 48x27 luminance grid (1,296
+// numbers) stays inside Core for diffing; the model gets the mean and, when the same target was
+// observed before, how many grid cells changed and where (bounding box in captured-area pixels).
+const INK_COLS = 48, INK_ROWS = 27, INK_DELTA = 12;
+function inkSummary(ink, previous, width, height) {
+  const summary = { mean: ink?.length ? Math.round(ink.reduce((a, b) => a + b, 0) / ink.length) : null, grid: `${INK_COLS}x${INK_ROWS}` };
+  if (!Array.isArray(ink) || ink.length !== INK_COLS * INK_ROWS || !Array.isArray(previous) || previous.length !== ink.length) {
+    summary.changedVsPrevious = null; return summary;
+  }
+  let cells = 0, x0 = INK_COLS, y0 = INK_ROWS, x1 = -1, y1 = -1;
+  for (let i = 0; i < ink.length; i++) {
+    if (Math.abs(ink[i] - previous[i]) <= INK_DELTA) continue;
+    const gx = i % INK_COLS, gy = Math.floor(i / INK_COLS);
+    cells++; x0 = Math.min(x0, gx); y0 = Math.min(y0, gy); x1 = Math.max(x1, gx); y1 = Math.max(y1, gy);
+  }
+  summary.changedVsPrevious = { cells, total: ink.length, bbox: cells ? [Math.floor(x0 / INK_COLS * width), Math.floor(y0 / INK_ROWS * height),
+    Math.ceil((x1 + 1) / INK_COLS * width), Math.ceil((y1 + 1) / INK_ROWS * height)] : null };
+  return summary;
+}
+
 function createComputerUseTools({ AITool, authority, broker, settings = null, visionCapable = null }) {
   const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; return t; };
   const out = value => JSON.stringify(value);
@@ -496,6 +566,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
     return result;
   }
 
+  const lastInk = new Map(); // observe target key -> previous grid, bounded
   const vision = () => { try { return visionCapable ? visionCapable() === true : false; } catch { return false; } };
 
   return [
@@ -539,12 +610,18 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             { name: 'helper answered', passed: !!observed && Array.isArray(observed.windows) },
             ...(wantCapture ? [{ name: 'capture written', passed: !!observed?.capture?.path && fs.existsSync(observed.capture.path) }] : []) ] }) });
         if (r.ok === false) return out(r);
-        if (!observed) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
+        if (!observed) return notExecuted(r);
         ctx.emit({ type: 'tool', badge: 'CU-OBSERVE', target: `${target}${args?.title ? ' ' + String(args.title).slice(0, 40) : ''} (${observed.windows.length} windows)` });
-        const result = { ok: true, outcome: r.outcome, windows: observed.windows, foreground: observed.foreground,
+        const result = { ...verdict(r), desktop: observed.desktop, windows: observed.windows, foreground: observed.foreground,
           capture: observed.capture ? { sha256: observed.capture.sha256, width: observed.capture.width, height: observed.capture.height, path: observed.capture.path,
             region: observed.capture.region || null, scale: observed.capture.scale || 1 } : null,
-          analysis: observed.analysis ? { ink: observed.analysis.ink, mean: observed.analysis.mean } : null,
+          analysis: observed.analysis ? (() => {
+            const key = fingerprint + ':' + JSON.stringify(observed.capture?.region || null) + ':' + (observed.capture?.scale || 1);
+            const summary = inkSummary(observed.analysis.ink, lastInk.get(key), observed.capture?.width || 0, observed.capture?.height || 0);
+            lastInk.delete(key); lastInk.set(key, observed.analysis.ink);
+            if (lastInk.size > 16) lastInk.delete(lastInk.keys().next().value);
+            return summary;
+          })() : null,
           phases: observed.phaseMs || null,
           visionCapability: vision() ? 'verified' : 'unverified',
           visionAvailable: vision(), visionNote: vision() ? 'selected model capability is verified' : 'selected model image input is not verified; only deterministic analysis is available' };
@@ -569,11 +646,11 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         commit: { type: 'string', enum: ['enter', 'tab', 'none'] }, regionW: { type: 'integer' }, regionH: { type: 'integer' },
          modifiers: { type: 'object', properties: { ctrl: { type: 'boolean' }, alt: { type: 'boolean' }, shift: { type: 'boolean' }, win: { type: 'boolean' } } }, wheel: { type: 'integer' } },
         required: ['title', 'action'] },
-      execute: async (args, execution) => { try {
+      execute: async (args, execution) => { let applied = null; try {
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
-        let before = null, applied = null, after = null, focusBefore = null, focusAfter = null;
+        let before = null, after = null, focusBefore = null, focusAfter = null;
         const focusMove = isFocusMoveKey(args);
         const __t0 = Date.now(); const phases = {};
         const r = await authorize(ctx, { op: 'cu-act', scopeToken: 'cu-act:' + fingerprint,
@@ -588,6 +665,8 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
           driver: async () => {
             phases.gateMs = Date.now() - __t0;
             await enqueue(ctx.signal, 'act', async signal => {
+              const desktop = await desktopStatus(signal);
+              if (!desktop.interactive) throw Error('DESKTOP_NOT_INTERACTIVE_' + (desktop.reason || 'UNKNOWN'));
               if (args.action === 'setfield') {
                 // Verify against a tight region around the field: a whole-window
                 // grid cannot see a 2-digit change, a native-res crop can.
@@ -637,29 +716,29 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
           ] }; } });
         phases.verifyResidualMs = Math.max(0, (Date.now() - __t0) - (phases.gateMs || 0) - (phases.beforeMs || 0) - (phases.dispatchMs || 0) - (phases.afterMs || 0));
         if (r.ok === false) return out(r);
-        if (!applied) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
+        // Core's bridge turns a driver throw into outcome FAILED + r.error instead of rethrowing.
+        if (r.reason === 'DRIVER_THREW' && r.error) { const failure = dispatchFailure(String(r.error), null, applied); if (failure) return failure; }
+        if (!applied) return notExecuted(r);
         ctx.emit({ type: 'tool', badge: 'CU-ACT', target: `${args.action} ${String(args?.title || '').slice(0, 40)}` });
-        const result = { ok: true, outcome: r.outcome, phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
-          foreground: applied.foreground, region: r.checks?.find(c => c.name.startsWith('screen region'))?.observed || null,
-          verifiedBy: (r.checks || []).map(c => c.name).find(n => n.startsWith('focus/selection') || n.startsWith('screen region')) || null,
-          ...(focusMove ? { focusCheck: r.checks?.find(c => c.name.startsWith('focus/selection'))?.observed || null } : {}),
-          ...(r.outcome !== 'EXECUTED_VERIFIED' ? { failedChecks: (r.checks || []).filter(c => !c.passed).map(c => c.name) } : {}),
+        const result = { ...verdict(r), dispatched: true, phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
+          foreground: applied.foreground, region: checksOf(r).find(c => c.name.startsWith('screen region'))?.observed || null,
+          verifiedBy: checksOf(r).map(c => c.name).find(n => n.startsWith('focus/selection') || n.startsWith('screen region')) || null,
+          ...(focusMove ? { focusCheck: checksOf(r).find(c => c.name.startsWith('focus/selection'))?.observed || null } : {}),
           readback: applied.readback ? { width: applied.readback.width, height: applied.readback.height,
             mean: applied.readback.mean, region: applied.readback.region } : null };
         if (vision() && applied.readback?.path && fs.existsSync(applied.readback.path)) {
           const stat = fs.statSync(applied.readback.path);
           if (stat.size <= 3 * 1024 * 1024) {
             const image = fs.readFileSync(applied.readback.path);
-            if (image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+            if (image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') {
+              result.visionCapability = 'verified';
               result.__damarComputerUseImage = 'data:image/png;base64,' + image.toString('base64');
+            }
           }
         }
         return out(result);
       } catch (e) {
-        const message = String(e?.message || e);
-        if (message.startsWith('FOREGROUND_MISMATCH') || message.startsWith('POINT_OUTSIDE_TARGET') || message.startsWith('WINDOW_NOT_FOUND'))
-          return out({ ok: false, error: message, foreground: e?.foreground || null, note: 'refused before any input was dispatched' });
-        return fail(e);
+        return dispatchFailure(String(e?.message || e), e?.foreground || null, applied) || fail(e);
       } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'computer_use_uia', description: 'Structured UI Automation channel for one authorized window. Action "tree" returns the element tree as TEXT (control type, name, bounding rect, current value, actionable patterns) - for native apps (LibreOffice, VS Code, system dialogs) prefer this over a screenshot: it is exact and cheap. Action "get" reads ONE element - its current value, rect and patterns - without changing anything (use it to confirm a field value). get/invoke/setvalue select the element by name, optional control type, optional automationId, and optional "within" (the name of an ancestor to search under - e.g. the LibreOffice Calc Name Box: type "Edit" within "Formula Tool Bar", since its name is the current cell reference). Action "invoke" activates an element by name (and optional control type) via its Invoke/Toggle/SelectionItem pattern. Action "setvalue" writes a field through the Value pattern and verifies by reading the value back from the element. Canvas surfaces (games, image-editor canvases, Blender viewport) expose almost nothing here - keep using observe/act for those.',
@@ -705,8 +784,8 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             ...(args.action === 'setvalue' ? [{ name: 'element value read-back matches', passed: applied?.element?.value === String(args?.value || '') }] : []),
           ] }) });
         if (r.ok === false) return out(r);
-        if (!applied) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
-        const result = { ok: true, outcome: r.outcome, channel: 'uia', target: applied.__win,
+        if (!applied) return notExecuted(r);
+        const result = { ...verdict(r), channel: 'uia', target: applied.__win,
           ...(args.action === 'tree' ? { tree: applied.tree, truncated: !!applied.truncated }
             : { element: applied.element || null, matches: applied.matches ?? null }) };
         return out(result);
@@ -742,7 +821,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
           },
           verify: async () => ({ checks: [ { name: 'bridge answered ok', passed: !!resp && resp.ok === true } ] }) });
         if (r.ok === false) return out(r);
-        return out({ ok: true, outcome: r.outcome, channel: 'appmodel', response: resp });
+        return out({ ...verdict(r), channel: 'appmodel', response: resp });
       } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'computer_use_dom', description: 'DOM channel for the bench-staged Edge instance (enabled only when DAMAR_CU_DOM_PORT is set): evaluates a JavaScript expression in the current page via CDP and returns its value as JSON text. For web apps with a real DOM (e.g. 2048: tiles and score are DOM elements) this reads EXACT state with zero screenshots - prefer it for reading game/document state; keep using act for input (key presses). Canvas apps expose almost nothing here.',
@@ -780,7 +859,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
           verify: async () => ({ checks: [ { name: 'cdp evaluate answered', passed: evalError === null } ] }) });
         if (r.ok === false) return out(r);
         if (evalError) return out({ ok: false, error: 'DOM_EVAL_EXCEPTION', detail: evalError });
-        return out({ ok: true, outcome: r.outcome, channel: 'dom', value: value === undefined ? null : value });
+        return out({ ...verdict(r), channel: 'dom', value: value === undefined ? null : value });
       } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'computer_use_browser', description: 'Automate a real Core-owned browser window (fresh isolated profile): navigate an Owner-approved origin, click or fill a selector, read the page text, and verify the observed result with an allowlisted predicate. Other origins are refused.',
@@ -830,9 +909,9 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             { name: 'page state observed', passed: !!page && typeof page.url === 'string' },
             ...(args?.expect ? [{ name: 'expect predicate (observed)', passed: page?.verified === true, observed: page?.verified }] : []) ] }) });
         if (r.ok === false) return out(r);
-        if (!page) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
+        if (!page) return notExecuted(r);
         ctx.emit({ type: 'tool', badge: 'CU-WEB', target: `${op} ${String(page.url || '').slice(0, 60)}` });
-        return out({ ok: true, outcome: r.outcome, url: page.url, title: page.title, text: page.text,
+        return out({ ...verdict(r), url: page.url, title: page.title, text: page.text,
           verified: page.verified, expect: page.expect });
       } catch (e) {
         const message = String(e?.message || e);
@@ -845,4 +924,5 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
   ];
 }
 
-module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper };
+module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper,
+  resultContract: { verdict, checksOf, dispatchFailure, inkSummary } };

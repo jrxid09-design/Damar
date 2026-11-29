@@ -607,13 +607,59 @@ def point_in_rect(rect, x, y):
     return l <= int(x) < r and t <= int(y) < b
 
 
+UOI_NAME = 2
+DESKTOP_READOBJECTS = 0x0001
+user.GetProcessWindowStation.restype = c.c_void_p
+user.GetUserObjectInformationW.argtypes = [c.c_void_p, c.c_int, c.c_void_p, w.DWORD, c.POINTER(w.DWORD)]
+user.OpenInputDesktop.restype = c.c_void_p
+user.OpenInputDesktop.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+user.CloseDesktop.argtypes = [c.c_void_p]
+
+
+def _object_name(handle):
+    if not handle:
+        return None
+    buf = c.create_unicode_buffer(256)
+    needed = w.DWORD(0)
+    if not user.GetUserObjectInformationW(handle, UOI_NAME, buf, c.sizeof(buf), c.byref(needed)):
+        return None
+    return buf.value
+
+
+def desktop_status():
+    """Whether this process can actually see and drive the user's desktop: an interactive
+    session (not Session 0), the interactive window station WinSta0, and an input desktop
+    this process may open that is the normal "Default" desktop (not the lock/UAC desktop)."""
+    session = w.DWORD(0xFFFFFFFF)
+    if not kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), c.byref(session)):
+        session = None
+    else:
+        session = int(session.value)
+    station = _object_name(user.GetProcessWindowStation())
+    handle = user.OpenInputDesktop(0, False, DESKTOP_READOBJECTS)
+    input_desktop = _object_name(handle)
+    if handle:
+        user.CloseDesktop(handle)
+    reason = None
+    if session == 0:
+        reason = "SESSION_0"
+    elif (station or "").lower() != "winsta0":
+        reason = "NON_INTERACTIVE_WINDOW_STATION"
+    elif input_desktop is None:
+        reason = "INPUT_DESKTOP_INACCESSIBLE"
+    elif input_desktop.lower() != "default":
+        reason = "INPUT_DESKTOP_NOT_DEFAULT"
+    return {"desktop": reason is None, "session": session, "station": station,
+            "inputDesktop": input_desktop, "reason": reason}
+
+
 def handle(command):
     """Execute ONE bounded broker command and return its JSON-able result dict."""
     op = command.get("op")
     try:
         if op == "hello":
-            return {"ok": True, "desktop": True,
-                              "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
+            return {"ok": True, **desktop_status(),
+                    "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
         elif op == "windows":
             return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60))))}
         elif op == "foreground":
