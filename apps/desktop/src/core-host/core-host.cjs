@@ -507,8 +507,11 @@ async function child(directory, resume, recovered = false) {
         if (!r?.ok || !data) throw Error('PLAN_MODEL_ERROR');
         return { text: data.choices?.[0]?.message?.content ?? '', usage: data.usage || null };
       } } : null });
+    // Skills: built-in catalog shipped with Damar + the Owner's own skills, reached through skill_search / skill_load.
+    const skillCatalog = require('./skill-catalog.cjs').createSkillCatalog({ settings: coreSettings });
+    const skillTools = require('./skill-catalog.cjs').createSkillTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')), catalog: skillCatalog, broker: turns.broker });
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
-    aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools];
+    aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools, ...skillTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();
     await authority.init();
     // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions; members keep their canonical roles, no tools.

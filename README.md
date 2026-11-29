@@ -80,11 +80,100 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 - **Presence & Notch** — greets you by name, shows activity, carries permission requests and now-playing media.
 - **Productivity (MCP)** — servers for Google Workspace, Microsoft 365, Notion, GitHub, Slack, Spotify, Todoist, Blender, filesystem and web are included. The Control page is **read-only for now**: connecting, disconnecting, service toggles, folder grants and the Blender target cannot yet be changed from Control (their write routes are disabled until a gated Core route exists). Generic MCP servers can still be added from Control's Capabilities Hub.
 - **Mata Dewa (opt-in)** — public world feeds in Control: earthquakes, weather, air quality, flights, satellites. Nothing loads until you consent. The default air-quality and flight feeds need no key; the alternative measured-air-quality and flight-track sources need your own API key or client credentials (Control tells you where to get them).
+- **Built-in skills** — 79 skills shipped with DAMAR (see *Katalog Skill* below), found with `skill_search` and read with `skill_load`; your own skills are searched the same way.
 - **English & Indonesian UI.**
 
 <br />
 
 <img src="docs/assets/readme/divider-ember.svg" alt="Divider" width="100%" />
+
+## Katalog Skill
+
+Built-in skills shipped with DAMAR (79). The agent finds them with `skill_search` and reads one with `skill_load` before following it; your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way and win over a built-in with the same name. Loading a skill never runs scripts.
+
+| Skill | What it covers | Source |
+|---|---|---|
+| `ai-model-management-skills` | Use for managing the models behind Damar — choosing providers and models per task, routing and fallback, and optimizing tokens, context, latency, quota, and… | Damar (asli) |
+| `archive-files` | Create, inspect, and extract zip or tar archives with path traversal checks and content verification; use for packaging files, backups, transfers, and safe… | Damar (asli) |
+| `audio-voice-skills` | Use for spoken and heard work — transcribing audio, synthesizing speech, voice interaction, separating speakers, and cleaning recordings. | Damar (asli) |
+| `authority-gate-operations` | Operate Damar's Authority Gate correctly — Gate modes (Mandat, Tanya, Nonaktif), approval cards, explicit categories, per-model/tool grants, and the… | Damar (asli) |
+| `automation-skills` | Use for automating recurring work — workflows, scheduled and event-driven tasks, background processing, triggers, and cross-application automation that runs… | Damar (asli) |
+| `autonomous-execution-skills` | Use for goal-driven autonomous work — planning multi-step execution, tracking progress, checkpointing, retrying and recovering from failures until the goal… | Damar (asli) |
+| `browser-use-skills` | Use for working through the web browser — navigating sites, searching, extracting information, managing tabs, filling web forms, and uploading or… | Damar (asli) |
+| `business-economic-skills` | Use for business growth work — market and competitor research, business and financial planning, opportunity discovery, marketing, leads, proposals, and… | Damar (asli) |
+| `code-review` | Review code for correctness, security, and simplicity with severity-ranked findings; the signature specialty of the Janaka agent for checking work before it… | Damar (asli) |
+| `cognitive-skills` | Use for reasoning-heavy work — decomposing problems, weighing decisions, forming and testing hypotheses, and correcting your own errors before answering or… | Damar (asli) |
+| `communication-skills` | Use for understanding and producing language — multilingual conversation, translation, summarization, professional writing, and reading the user's real… | Damar (asli) |
+| `computer-use-operations` | Operate Damar's own computer-use subsystem (core-host computer-use, cu-plan, broker, UIA helper) with its grounding ladder, real post-conditions, and… | Damar (asli) |
+| `computer-use-skills` | Use for operating the desktop directly — mouse, keyboard, screen reading, opening apps, filling forms, and working inside software that has no API. | Damar (asli) |
+| `create-plugin` | Create a new Damar plugin with manifest, entry point, and least-privilege permissions; use when a capability needs code, lifecycle hooks, or integration… | Damar (asli) |
+| `create-skill` | Create a new Damar skill with valid folder structure and procedural SKILL.md; use when the user asks Damar to add a reusable capability or workflow. | Damar (asli) |
+| `creative-multimedia-skills` | Use for creating and processing media — images, video, audio, graphic design, animation, 3D, storyboards, and content production through the media tools… | Damar (asli) |
+| `cyber-patrol-operations` | Run and interpret Damar's Cyber patrol cycle — Werkudara's periodic LLM patrols over system sensors, escalation thresholds, and the single-authority… | Damar (asli) |
+| `data-analysis-skills` | Use for working with data quantitatively — collecting, cleaning, statistical analysis, visualization, forecasting, financial analysis, and anomaly detection… | Damar (asli) |
+| `data-processing` | Clean and transform raw data into analysis-ready form with a recorded, repeatable process; the signature specialty of the Nakula agent for turning messy… | Damar (asli) |
+| `data-visualization` | Visualize data with the right chart type, honest scales, and labeled sources; the signature specialty of the Nakula agent for turning numbers into pictures… | Damar (asli) |
+| `decision-analysis` | Analyze decisions with explicit criteria, weights, and risks to produce a reasoned recommendation; the signature specialty of the Puntadewa agent for… | Damar (asli) |
+| `deep-research` | Conduct multi-source deep research with a traceable evidence trail; the signature specialty of the Sadewa agent for questions that need more than a quick… | Damar (asli) |
+| `delegate-agent` | Mendelegasikan tugas dari Damar ke agent Pandawa, worker eksternal lewat MCP, proses latar, atau eskalasi ke Owner, dengan brief yang jelas, pemantauan, dan… | Damar (asli) |
+| `directory-list` | List directory contents with sizes, sorting, and hidden-item awareness without unbounded recursion; use when exploring folders, auditing storage, or… | Damar (asli) |
+| `env-vars` | Read and set environment variables for a session or persistently while protecting secret values; use when configuring tools, checking runtime context, or… | Damar (asli) |
+| `fact-verification` | Verify claims and facts against primary sources and separate what is proven from what is merely claimed; the signature specialty of the Sadewa agent for… | Damar (asli) |
+| `file-copy` | Copy files and folders with conflict checks, recursive copy control, and size verification; use when duplicating data, making backups, or staging files for… | Damar (asli) |
+| `file-create` | Create new files with the Damar file tool without accidental overwrite; use when a task needs a fresh document, config, script draft, note, or data file. | Damar (asli) |
+| `file-delete` | Delete files safely through trash-first workflow and explicit confirmation; use when the user asks to remove files, clean folders, or discard obsolete outputs. | Damar (asli) |
+| `file-edit` | Edit existing files by reading first, applying precise replacements, and verifying the result; use when changing config, notes, code, or documents already… | Damar (asli) |
+| `file-management-skills` | Use for complete file lifecycle work — creating, reading, editing, copying, moving, deleting, searching, organizing, converting, compressing, extracting,… | Damar (asli) |
+| `file-move` | Move or rename files and folders with cross-volume awareness and post-move verification; use when reorganizing folders, renaming outputs, or relocating data. | Damar (asli) |
+| `file-read` | Read system files safely with the Damar file tool, handling text, binary, encoding, and large files; use when a task requires inspecting file contents… | Damar (asli) |
+| `file-search` | Search files by name pattern and search text inside files with scoped roots and exact path reporting; use when locating documents, configs, code, logs, or… | Damar (asli) |
+| `first-run-operations` | Operate and troubleshoot Damar's first-run path — the one-command setup after clone, automatic token seeding, the global damar command, verified voice-model… | Damar (asli) |
+| `geospatial-environmental-skills` | Use for location and environment work — GIS and spatial analysis, satellite imagery, mapping, GPS data, weather and hazard analysis, and environmental… | Damar (asli) |
+| `governance-safety-skills` | Umbrella skill for authority and safety governance — deciding what Damar may do autonomously versus what needs Owner approval, enforcing policy, audit… | Damar (asli) |
+| `hardware-iot-skills` | Use for interacting with physical devices — USB HID, serial, Bluetooth, Wi-Fi, sensors, telemetry, and embedded systems, always within explicit authorization. | Damar (asli) |
+| `human-interaction-personalization-skills` | Use for adapting to the person — recognizing preferences and habits, personalizing responses, reading emotional cues, and offering proactive help without… | Damar (asli) |
+| `infrastructure-ops` | Operate infrastructure such as services, networks, deployments, and server health; the signature specialty of the Werkudara agent for keeping systems… | Damar (asli) |
+| `learning-adaptation-skills` | Use for learning how to do something new — reading documentation, understanding unfamiliar software or APIs, and improving workflows from evaluated experience. | Damar (asli) |
+| `literature-review` | Review bodies of literature and documents and synthesize their agreements, differences, and gaps; the signature specialty of the Sadewa agent for making… | Damar (asli) |
+| `mata-dewa-watchpoint-ops` | Operate Damar's Mata Dewa watch points end to end — creating named watch points (locations, towers, assets), image baselines, DINOv3 change detection, VLM… | Damar (asli) |
+| `mcp-worker-operations` | Operate Damar's MCP worker machinery — grant-proof lanes, owner grants and revocation, registering MCP servers through the Capability Center, and per-worker… | Damar (asli) |
+| `memory-consolidation-ops` | Operate Damar's memory machinery — the short-term to long-term consolidation cycle, memory governance (what may be kept, what must be forgotten on Owner's… | Damar (asli) |
+| `memory-management-skills` | Use for managing what Damar remembers — short and long-term memory, episodic and semantic records, retrieval, consolidation, and expiring stale information. | Damar (asli) |
+| `mission-operations` | Run Damar Missions — composing multi-agent missions with Pandawa members, running the rebuttal-chain discussion, reading run status from the real registry,… | Damar (asli) |
+| `multi-agent-orchestration-skills` | Use for dividing work across agents — delegating, distributing tasks, running agents in parallel, merging their results, and supervising the whole under one… | Damar (asli) |
+| `notify-worker` | Komunikasi dua arah berbasis notifikasi antara Damar dan worker (Pandawa, worker MCP, proses latar) tanpa pemantauan terus-menerus. Dipakai agar worker bisa… | Damar (asli) |
+| `office-productivity-skills` | Use for office work — Word, Excel, PowerPoint, PDF, Google Docs and Sheets, email, calendars, reports, spreadsheets, presentations, and schedule administration. | Damar (asli) |
+| `otomasi-operations` | Operate Damar's Otomasi (automation) composition correctly — the canonical automation service lives in the daemon, Core only reads its status projection… | Damar (asli) |
+| `pandawa-agent-skills` | Umbrella index that maps the five Pandawa agents to their signature skills, states that every built-in Damar skill is open to every Pandawa agent, and… | Damar (asli) |
+| `personal-assistant-skills` | Use for assisting the user's daily life — reminders, calendar and email management, personal organization, briefings, travel planning, and recommendations. | Damar (asli) |
+| `presence-notch-operations` | Operate Damar's Presence and Notch surfaces within their locked design — the Notch state machine, Presence timeouts, and the owner-locked visual rules; use… | Damar (asli) |
+| `process-manage` | List, inspect, and stop processes or find port owners with confirmation safeguards; use when an app hangs, a port is busy, or resource usage needs diagnosis. | Damar (asli) |
+| `programming-skills` | Use for software development work — writing and analyzing code, debugging, refactoring, running tests, integrating APIs, managing Git, and shipping… | Damar (asli) |
+| `provider-operations` | Operate Damar's provider and model layer — adding providers via Control with key testing, selecting the active provider/model, fallback and boot-restore… | Damar (asli) |
+| `remote-ssh` | Connect to owner-approved remote hosts over SSH with key authentication and host fingerprint verification; run remote commands, transfer files with… | Damar (asli) |
+| `research-skills` | Use for evidence-based inquiry — internet and deep research, literature review, source verification, fact-checking, and conclusions that cite their evidence. | Damar (asli) |
+| `scenario-planning` | Build best, base, and worst case scenarios with triggers and contingency plans; the signature specialty of the Puntadewa agent for preparing before… | Damar (asli) |
+| `search-skill` | Mencari skill yang tepat di katalog skill bawaan Damar (ribuan skill) berdasarkan kemampuan yang dibutuhkan, kata kunci, dan kategori, serta memeriksa… | Damar (asli) |
+| `security-audit` | Audit the security of systems, repositories, configurations, and attack surface; the signature specialty of the Werkudara agent, usable whenever a… | Damar (asli) |
+| `security-privacy-skills` | Use for protecting credentials, permissions, and sensitive data — safe handling of secrets, sandboxing, threat and prompt-injection detection, access… | Damar (asli) |
+| `self-monitoring-recovery-skills` | Use for watching Damar's own health — runtime diagnostics, failure detection, crash recovery, state restoration, and session continuity within authorized… | Damar (asli) |
+| `session-continuity-ops` | Operate Damar's session continuity — checkpoints before risky or long work, the cross-session identity chain, watchdog/pulse health signals, and honest… | Damar (asli) |
+| `skill-acquisition-skills` | Use when a needed capability is missing — discovering, creating, installing, testing, composing, updating, and validating skills so Damar can do the job… | Damar (asli) |
+| `software-engineering` | Build software features end to end through design, implementation, testing, and documentation; the signature specialty of the Janaka agent for engineering… | Damar (asli) |
+| `spatial-data-analysis` | Analyze geospatial data such as coordinates, maps, distances, and coverage areas; the signature specialty of the Nakula agent for questions where location… | Damar (asli) |
+| `strategic-planning` | Build strategic plans that lay out goals, options, trade-offs, and sequencing; the signature specialty of the Puntadewa agent for turning a direction into… | Damar (asli) |
+| `supervisory-oversight` | Supervise the per-turn work of Damar and the other Pandawa agents against the given instructions and scope, flag deviations, and escalate when work drifts;… | Damar (asli) |
+| `system-administration-skills` | Use for administering the machine Damar runs on — processes, services, resources, network diagnostics, configuration, logs, and structured troubleshooting. | Damar (asli) |
+| `system-info` | Collect basic system information such as OS, CPU, RAM, disk, runtime versions, and non-secret environment facts; use for diagnosis, compatibility checks,… | Damar (asli) |
+| `system-integration` | Integrate systems and APIs across components with clear interface contracts and end-to-end testing; the signature specialty of the Janaka agent for making… | Damar (asli) |
+| `terminal-access` | Run normal terminal commands through the Damar terminal tool with output capture, exit codes, and timeouts; use for inspection, builds, checks, and… | Damar (asli) |
+| `terminal-admin` | Use elevated terminal access with sudo or UAC only when strictly required, with explicit approval and one command per elevation; use for system changes that… | Damar (asli) |
+| `tool-api-management-skills` | Use for managing tools and integrations — discovering and selecting tools, calling functions, orchestrating APIs, and handling MCP, plugins, and connectors. | Damar (asli) |
+| `verification-quality-skills` | Use for proving work is actually correct — verifying results against evidence, validating outputs, testing, collecting proof, and catching hallucinations… | Damar (asli) |
+| `vision-perception-skills` | Use for understanding visual input — recognizing objects and text in images, reading documents from scans, comparing visuals, and interpreting scenes or… | Damar (asli) |
+| `voice-operations` | Operate Damar's voice subsystem — the "Damar" wake word, local voiceprint enrollment, voiceprint-bound approvals, per-chunk TTS so text and speech stay in… | Damar (asli) |
+
+<br />
 
 ## Authority Gate modes
 
