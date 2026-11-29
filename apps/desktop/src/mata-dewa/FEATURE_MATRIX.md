@@ -6,7 +6,7 @@ Revised in round 4, 2026-11-22. Owner decisions recorded on 2026-11-21:
 - CCTV and ALPR are allowed on the Owner's own cameras;
 - public release targets commercial-safe defaults.
 
-The capability list comes from the gods-eye-view README ("What's on the Globe", 23 layers), its API-key section and DATA_SOURCES.md. DAMAR code is in `src/mata-dewa/` (Core) and `src/control/views/mata-dewa.js` (Control). The "Earlier DAMAR code" column names the corresponding module in DAMAR's earlier Mata Dewa provider set.
+The capability list comes from the README of the external gods-eye-view project ("What's on the Globe", 23 layers), its API-key section and its DATA_SOURCES.md (both upstream, not in this repository). DAMAR code is in `apps/desktop/src/mata-dewa/` (Core) and `apps/desktop/src/control/views/mata-dewa.js` (Control). The "Earlier DAMAR code" column names the corresponding module in DAMAR's earlier Mata Dewa provider set.
 
 Status values:
 
@@ -37,7 +37,7 @@ The "Commercial" column is a summary of the source's terms, not legal advice.
 | 15 | Traffic flow | `traffic` | api.tomtom.com | TomTom key | ≥ 120 s | TomTom terms | per plan | keyed provider | **v1-key** |
 | 16 | CCTV: official public cameras | `/cameras/public/{tfl-london, fintraffic, bpjt-tol, atcs-bandung, cctv-jogja}?q=&page=` (server-side search, 24 per page; latest still only) | api.tfl.gov.uk; s3-eu-west-1.amazonaws.com (path `/jamcams.tfl.gov.uk/` only); tie.digitraffic.fi; weathercam.digitraffic.fi; bpjt.pu.go.id; jmlive.jasamarga.com; atcs-dishub.bandung.go.id; cctv.jogjakota.go.id; cctvjss.jogjakota.go.id | none | list 6 h, still 60 s | TfL Open Data terms; Fintraffic CC BY 4.0; Indonesian portals: official public viewing portals | TfL: per its terms; Fintraffic: yes; Indonesian: public viewing | cctv media (concept) | **v1** (regions chosen by the Owner; no ALPR). Indonesian sources added 2026-11-28 (Owner: Indonesia first): BPJT Kementerian PU toll cameras, Dishub Kota Bandung ATCS, Pemerintah Kota Yogyakarta. The Indonesian publishers stream HLS for public viewing; DAMAR grabs one still frame per request via ffmpeg and never records. Checked and NOT integrated: RTTMC Kemenhub (domains dead/unreachable), Bina Marga CCTV page (404), jasamargalive.com as a portal (expired TLS certificate; its streams are reached via BPJT), ATCS Padang (unreachable), ATCS Cirebon (404), Surabaya SITS / Kota Bogor CCTV (subdomains do not resolve), Semarang (HTTP 500), Denpasar (403), private aggregators such as lewatmana.com (not the publisher) |
 | 37 | Lightning | `lightning` | data.api.xweather.com | Xweather client ID + secret | ≥ 60 s; provider window: past 5 min, radius ≤ 100 km | Xweather terms | per plan | — | **v1-key** (keyed-only by design: Blitzortung's terms refuse third-party use of its live data, see THIRD_PARTY_NOTICES; strikes near a watch point alert via the storm rule family) |
-| 38 | Satellite change detection (DINOv3) | proactive rule `imagery-change` over HLS scene chips (NASA CMR catalog + Worldview Snapshot) | local engine only; chips from cmr.earthdata.nasa.gov + wvs.earthdata.nasa.gov | none (local) | per proactive tick; one comparison per new scene pair per point | DINOv3 License (weights); NASA data public | weights per DINOv3 License; DAMAR code MIT | dinov3-poc (2026-11-25) | **v1** (2026-11-28): asset watch points; local ONNX engine (ViT-S/16 default, ViT-B/16 optional) under %LOCALAPPDATA%\DAMAR\dinov3, installed on demand like ALPR; score = localized change strength over mutually clear land; an alert fires only after DAMAR's own VLM verification confirms a material change; attribution "Built with DINOv3" |
+| 38 | Satellite change detection (DINOv3) | proactive rule `imagery-change` over HLS scene chips (NASA CMR catalog + Worldview Snapshot) | local engine only; chips from cmr.earthdata.nasa.gov + wvs.earthdata.nasa.gov | none for detection (local engine); alert verification uses a vision model of the configured provider (needs a live provider and a model grant) | per proactive tick; one comparison per new scene pair per point | DINOv3 License (weights); NASA data public | weights per DINOv3 License; DAMAR code MIT | dinov3-poc (2026-11-25) | **v1** (2026-11-28): asset watch points; local ONNX engine (ViT-S/16 default, ViT-B/16 optional) under %LOCALAPPDATA%\DAMAR\dinov3, installed on demand like ALPR; score = localized change strength over mutually clear land; an alert fires only after a vision model of the configured provider confirms a material change (core-host/imagery-verify.cjs; without one the candidate stays an observation); attribution "Built with DINOv3" |
 | 17 | Owner's own cameras | `/cameras`, `/cameras/own/<id>/frame` | Owner-registered URL only (LAN allowed; loopback and link-local refused) | camera credentials (DPAPI) | on demand | — | — | cctv media | **v1**: HTTP snapshot or MJPEG with Basic or Digest (MD5 / SHA-256, sent only after a 401 challenge); RTSP via optional ffmpeg (credentials go in a one-shot private ffconcat file, never on the command line) |
 | 18 | ALPR | `/alpr`: log, crops, watchlist, alerts, export, delete, install-engine | local only; install downloads from pypi.org, files.pythonhosted.org, github.com and GitHub asset hosts | — | scan interval ≥ 5 s | fast-alpr 0.4.0 stack (MIT); weights need a provenance review | see THIRD_PARTY_NOTICES | — | **v1**: Owner cameras only, after the CCTV and ALPR notices; engine installed on demand |
 | 19 | Mapped ALPR camera locations (OSM / DeFlock) | — | — | — | — | — | — | — | **out**: maps other people's surveillance devices |
@@ -112,6 +112,8 @@ Every public fetch applies these rules:
 
 This runs in the Python child process; the `DAMAR_EGRESS=loopback` socket guard covers only the Core process.
 
+**External alert channels.** Telegram and WhatsApp Cloud alerts (`proactive/alert-channels.cjs`) send free text. WhatsApp accepts free text only inside its 24-hour customer-service window; outside it the platform requires a registered message template, which DAMAR does not send, so such an alert is refused by the platform and recorded as an error with the platform's code.
+
 ## Privacy rules
 
 - **Aircraft** are shown with full public identifiers. LADD and PIA aircraft are withheld. OpenSky has no such flag.
@@ -138,11 +140,11 @@ This runs in the Python child process; the `DAMAR_EGRESS=loopback` socket guard 
 
 The two errors: Dutch `08-54-UB` was not detected, and California `7B 82 644` was read as `7BB2644`. These are mostly close-up plate photos, so camera scenes (distance, angle, night) will score lower. The CC0 and public-domain images are kept as fixtures, and `tests/mata-dewa-cameras.test.cjs` asserts their exact reads whenever the engine is installed.
 
-**RTSP.** Tested end to end with ffmpeg 9.1 (Gyan full build; GPL, never bundled) against a loopback RTSP test camera (`tests/mata-dewa-rtsp-server.cjs`):
+**RTSP.** Tested end to end with ffmpeg 9.1 (Gyan full build; GPL, never bundled) against a loopback RTSP test camera (local test suite, not shipped with the repository):
 
 - Digest auth succeeds.
 - Only TCP-interleaved SETUP requests are made (the ffconcat `option rtsp_transport tcp` line is honoured).
 - No credentials appear in ffmpeg's command line, and the one-shot credential file is removed.
 - A wrong password returns no frame.
 - The product default still refuses loopback.
-- The full chain RTSP → ffmpeg → real ALPR → log entry with crop → watchlist alert passes (`tests/mata-dewa-rtsp.test.cjs`).
+- The full chain RTSP → ffmpeg → real ALPR → log entry with crop → watchlist alert passes (same local test suite).

@@ -8,7 +8,7 @@
 // their own credits. Direct subscription OAuth for OpenAI/Anthropic is NOT
 // implemented - Anthropic's terms prohibit third-party Claude.ai login
 // outright, and OpenAI's Sign in with ChatGPT plan usage runs through a
-// partner/open-source program (see docs/oauth-providers-design.md). The
+// partner/open-source program. The
 // classic API-key route remains the official path for both.
 //
 // The returned key is a SECRET: it is stored only in the Core key vault

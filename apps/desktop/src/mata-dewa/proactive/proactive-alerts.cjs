@@ -44,6 +44,10 @@ function createProactiveAlerts({ getSettings, getProfile, getGps, providers = {}
   const deferredKeys = new Set();  // quiet-hours deferrals already logged
   const knownScenes = {};          // locationId -> last Sentinel scene id (observations)
   const deliveries = [];
+  // A channel send() reports refusals as { delivered: false, status, httpStatus?, platformCode? }; record
+  // them as such instead of 'sent' (a refused WhatsApp free-text message outside the 24-hour window).
+  const sendResult = (r) => !r || r.delivered !== false ? 'sent' : r.status === 'ready' ? 'ready'
+    : 'error:' + ([r.httpStatus, r.platformCode].filter(v => v !== undefined && v !== null).join('/') || r.status || 'unknown');
   let timer = null, lastTickAt = null, lastSummary = null, lastNoLocationAt = null;
 
   const pushDelivery = (entry) => { deliveries.push(entry); if (deliveries.length > maxDeliveries) deliveries.splice(0, deliveries.length - maxDeliveries); };
@@ -102,7 +106,7 @@ function createProactiveAlerts({ getSettings, getProfile, getGps, providers = {}
             for (const name of ['telegram', 'whatsapp']) {
               if (!a.channels?.[name]) { channelResults[name] = 'off'; continue; }
               const ch = channels[name];
-              if (ch?.configured && ch.send) { try { await ch.send(message, alert); channelResults[name] = 'sent'; } catch (e) { channelResults[name] = 'error:' + String(e && e.message || e).slice(0, 60); } }
+              if (ch?.configured && ch.send) { try { channelResults[name] = sendResult(await ch.send(message, alert)); } catch (e) { channelResults[name] = 'error:' + String(e && e.message || e).slice(0, 60); } }
               else channelResults[name] = 'ready';
             }
           }
