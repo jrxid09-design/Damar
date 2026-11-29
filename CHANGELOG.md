@@ -33,6 +33,7 @@ DAMAR is in pre-release development toward 1.0.0. The current state of the
 
 - A Windows desktop installer build (1.0.0) exists as an unsigned release
   candidate; it has not been published as a stable release.
-- The only pre-release tag in the repository history is `v0.1.0-alpha`.
+- The public repository carries the tag `v1.0.0`, which marks that unsigned
+  installer release candidate; it is not a published stable release.
   Changes from before this changelog was introduced are recorded in the
   git history.
