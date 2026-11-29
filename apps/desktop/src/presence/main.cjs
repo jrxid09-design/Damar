@@ -242,15 +242,32 @@ ipcMain.handle('damar-notch-model', event => {
 // file, size cap) and reads it, then Core's binding stores it as a task
 // attachment (core-presence.dropFiles). The renderer never sends bytes and
 // never names a destination.
+// The path still comes from the renderer, so each one is checked on its own (a bad entry never sinks the others):
+// absolute, not a symlink/junction, an existing regular file within the size cap, and outside DAMAR's own data
+// (session credentials, keys). Every refusal is recorded in <session>\dropped-files-rejected.jsonl.
+function dropRefusal(p) {
+  if (!p || !path.isAbsolute(p)) return 'PATH_TIDAK_ABSOLUT';
+  let st;
+  try { st = fs.lstatSync(p); } catch { return 'BERKAS_TIDAK_ADA'; }
+  if (st.isSymbolicLink()) return 'TAUTAN_SIMBOLIK';
+  if (!st.isFile()) return 'BUKAN_BERKAS_REGULER';
+  if (st.size <= 0 || st.size > 25 * 1024 * 1024) return 'UKURAN_DI_LUAR_BATAS';
+  let real; try { real = fs.realpathSync.native(p).toLowerCase(); } catch { return 'BERKAS_TIDAK_ADA'; }
+  const inside = root => { const r = path.resolve(root).toLowerCase(); return real === r || real.startsWith(r + path.sep); };
+  if ([require('./core-presence.cjs').dataRoot(), sessionDirectory && path.dirname(sessionDirectory)].filter(Boolean).some(inside)) return 'LOKASI_DATA_DAMAR';
+  return null;
+}
 ipcMain.handle('damar-drop-files', async (event, entries) => {
   if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
   try {
     const list = [];
     for (const e of Array.isArray(entries) ? entries.slice(0, 5) : []) {
       const p = String(e?.path || '');
-      if (!p || !path.isAbsolute(p)) continue;
-      const st = fs.statSync(p);
-      if (!st.isFile() || st.size <= 0 || st.size > 25 * 1024 * 1024) continue;
+      const reason = dropRefusal(p);
+      if (reason) {
+        try { fs.appendFileSync(path.join(sessionDirectory, 'dropped-files-rejected.jsonl'), JSON.stringify({ at: new Date().toISOString(), path: p.slice(0, 520), reason }) + '\n'); } catch {}
+        continue;
+      }
       list.push({ name: path.basename(p), dataBase64: fs.readFileSync(p).toString('base64') });
     }
     if (!list.length) return { ok: false, error: 'NO_VALID_FILES' };
