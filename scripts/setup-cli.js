@@ -421,6 +421,13 @@ async function main() {
 
     seedEnvToken();
 
+    // UiaHelper (UI Automation untuk computer-use) dibangun dari sumber repo dengan csc
+    // bawaan .NET Framework; tanpa biner ini computer_use_uia menjawab UIA_HELPER_MISSING.
+    const uia = require("./build-uia-helper.js").buildUiaHelper();
+    audit("UiaHelper (computer-use UIA)", uia.status, uia.detail);
+    if (uia.status === "OK" && uia.detail.startsWith("dibangun")) action("UiaHelper.exe dibangun dari sumber (apps/desktop/src/core-host/uia-helper)");
+    else if (uia.status !== "OK" && uia.status !== "SKIPPED") warn(`UiaHelper belum terbangun (${uia.detail}). Computer-use tetap jalan tanpa kanal UIA; ulangi: npm run setup:uia`);
+
     if (!SKIP_VOICE) {
         if (freeGB !== null && freeGB < DISK_WARN_GB) {
             warn(`ruang disk ${freeGB.toFixed(1)} GB terlalu sempit untuk model voice — unduhan model dilewati. Bebaskan ruang lalu jalankan: npm run setup:voice`);
