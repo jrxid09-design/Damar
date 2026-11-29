@@ -438,6 +438,10 @@ class RuntimeExecutor {
 
         const started = Date.now();
 
+        // Batas waktu per tool: bawaan global, atau tool sendiri
+        // menyatakan batasnya (mis. shell dengan timeoutSeconds).
+        let toolTimeoutMs = null;
+
         try {
 
             if (controller) controller.beginTool(call.name, call.arguments);
@@ -478,6 +482,11 @@ class RuntimeExecutor {
 
             call.arguments = verdict.args;
 
+            if (typeof tool.timeoutMs === "function") {
+                const ms = Number(tool.timeoutMs(call.arguments));
+                if (ms > 0) toolTimeoutMs = ms;
+            }
+
             const shadowGuard = executorShadowGuards.get(this);
             if (shadowGuard) shadowGuard.before(call.name, call.arguments, tool);
 
@@ -494,9 +503,15 @@ class RuntimeExecutor {
 
         try {
 
+            // AbortSignal per panggilan: saat batas waktu habis, tool
+            // ikut dibatalkan (proses dihentikan, kartu ditutup), bukan
+            // hanya ditinggalkan berjalan di latar.
+            const toolAbort = new AbortController();
             result = await this.withToolTimeout(
-                executorToolExecutors.get(this).execute(call, exec),
-                call.name
+                executorToolExecutors.get(this).execute(call, exec, { signal: toolAbort.signal }),
+                call.name,
+                toolAbort,
+                toolTimeoutMs
             );
 
             const shadowGuard = executorShadowGuards.get(this);
@@ -532,19 +547,21 @@ class RuntimeExecutor {
     }
 
     /** Batas waktu SATU panggilan tool — hang tak boleh menggantung giliran. */
-    withToolTimeout(promise, name) {
+    withToolTimeout(promise, name, abort = null, overrideMs = null) {
 
-        const ms = Number(process.env.DAMAR_TOOL_TIMEOUT_MS) || 120_000;
+        const ms = overrideMs > 0 ? overrideMs : (Number(process.env.DAMAR_TOOL_TIMEOUT_MS) || 120_000);
 
         if (!(ms > 0)) return promise;
 
         return new Promise((resolve, reject) => {
 
             const timer = setTimeout(() => {
-                reject(ArgumentValidator.make(
+                const error = ArgumentValidator.make(
                     ArgumentValidator.CODES.TIMEOUT,
                     `Tool '${name}' melebihi ${Math.round(ms / 1000)} detik.`
-                ));
+                );
+                try { abort?.abort(error); } catch {}
+                reject(error);
             }, ms);
 
             promise

@@ -74,7 +74,7 @@ async function runTurn({ client, clientId, rl, text, cwd, signal, tr }) {
       if (!card || card.settled) return;   // our own answer, or a card this window never showed
       card.settled = true; cards.delete(event.id);
       rl.dismissPermission?.();
-      add({ role: 'assistant', kind: 'notice', text: (event.surface === 'notch' ? tr('Dijawab dari Damar Notch: ', 'Answered from Damar Notch: ') : tr('Dijawab di tempat lain: ', 'Answered elsewhere: ')) + decided(event.decision) });
+      add({ role: 'assistant', kind: 'notice', text: (event.surface === 'timeout' ? tr('Batas waktu tool habis, kartu ditutup: ', 'Tool time limit reached, card closed: ') : event.surface === 'notch' ? tr('Dijawab dari Damar Notch: ', 'Answered from Damar Notch: ') : tr('Dijawab di tempat lain: ', 'Answered elsewhere: ')) + decided(event.decision) });
     } else if (event.type === 'plan' && Array.isArray(event.steps)) {
       rl.plan = event.steps.slice(0, 12); rl.render();
     } else if (event.type === 'agent' && /^run_[a-f0-9]{32}$/.test(event.runId || '')) {

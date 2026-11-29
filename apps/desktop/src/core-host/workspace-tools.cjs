@@ -148,12 +148,17 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     const ctx = sessionId ? broker.context(sessionId) : null;
     if (!ctx) throw Error('NO_ACTIVE_TURN');
     if (isProtected(ctx.root, protectedRoots)) throw Error('PROTECTED_WORKSPACE');
-    return ctx;
+    // Per-call signal (runtime executor time limit) joins the turn signal: a timed-out call kills its process,
+    // closes its pending card and never executes after a late approval.
+    const call = execution?.signal;
+    if (!call) return ctx;
+    const signal = AbortSignal.any([ctx.signal, call]);
+    return { ...ctx, signal, requestPermission: card => ctx.requestPermission(card, signal) };
   };
   const out = value => JSON.stringify(value);
   const target = (ctx, rel, options) => { const abs = path.resolve(ctx.root, rel); const root = settings?.rootFor(ctx.root, abs) || ctx.root; const file = confine(root, rel, options); if (isProtected(file, protectedRoots)) throw Error('PROTECTED_PATH'); return { root, file }; };
   const fail = error => out({ ok: false, error: String(error?.message || error).slice(0, 160) });
-  const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; return t; };
+  const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; if (flags.timeoutMs) t.timeoutMs = flags.timeoutMs; return t; };
   const rootToken = ctx => 'root:' + crypto.createHash('sha256').update(lower(ctx.root)).digest('hex').slice(0, 16);
 
   async function executeTrustedPlugin(ctx, pluginKey, input) {
@@ -212,12 +217,15 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
   async function consequential(ctx, spec) { return serial(ctx.root, () => consequentialNow(ctx, spec)); }
   async function consequentialNow(ctx, { op, scopeToken, card, parameters, driver, verify }) {
     if (settings?.autonomy() === 'read-only') return { ok: false, error: 'READ_ONLY_PROFILE' };
+    if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };   // timed out while waiting for the workspace lock
     const scope = [scopeToken, rootToken(ctx)];
     let mode = null;
     const existing = await authority.evaluate(op, scope).catch(() => null);
     if (!existing?.allowed) {
       const answer = await ctx.requestPermission(card);
-      if (answer !== 'once' && answer !== 'session') return { ok: false, error: 'DENIED_BY_OWNER' };
+      if (answer !== 'once' && answer !== 'session') return { ok: false, error: ctx.signal?.aborted ? 'CANCELLED_NOT_EXECUTED' : 'DENIED_BY_OWNER' };
+      // An approval that arrives after the call timed out or was cancelled never executes.
+      if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };
       mode = answer;
       await authority.grant({ op, scope, mode, sessionEndsAt: ctx.sessionEndsAt, summary: card.change });
     }
@@ -319,7 +327,8 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         if (!res) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
         ctx.emit({ type: 'run', target: line.slice(0, 200), exitCode: res.exitCode, durationMs: res.durationMs, output: (res.stdout + res.stderr).slice(-4000) });
         return out({ ...res, ok: res.ok && res.exitCode === 0, outcome: r.outcome }); } catch (e) { return fail(e); } } },
-      { canonicalAuthority: true, sideEffects: true, readOnly: false }),
+      // The executor's per-call limit follows the command's own limit (+ grace for the card, kill and verify).
+      { canonicalAuthority: true, sideEffects: true, readOnly: false, timeoutMs: args => (Number.isInteger(args?.timeoutSeconds) ? args.timeoutSeconds : 600) * 1000 + 30000 }),
     tool({ name: 'trusted_plugin_execute', description: 'Execute one Owner-trusted project plugin by its current digest in a no-network AppContainer; plugin code is read-only and only bounded JSON input/output is exchanged. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
       parameters: { type: 'object', properties: { key: { type: 'string', minLength: 24, maxLength: 24 }, input: {} }, required: ['key'] },
       execute: async (args, execution) => { try {

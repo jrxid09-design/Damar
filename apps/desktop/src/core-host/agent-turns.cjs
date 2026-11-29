@@ -142,8 +142,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       return {
         root: turn.root, cliSession: turn.cliSession, turnId: turn.id, signal: turn.abort.signal, sessionEndsAt: turn.sessionEndsAt,
         emit: event => push(turn, event),
-        requestPermission: card => new Promise(resolve => {
-          if (turn.abort.signal.aborted) return resolve('deny');
+        // signal: the turn signal, or the per-call signal (turn + tool time limit) from workspace-tools.
+        requestPermission: (card, signal = turn.abort.signal) => new Promise(resolve => {
+          if (signal.aborted) return resolve('deny');
           const mode = gateMode(settings?.autonomy() || 'ask');
           if (mode === 'read-only') { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'deny', detail: card?.run }); return resolve('deny'); }
           if (mode === 'nonaktif') {
@@ -168,7 +169,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
           turn.pending.set(id, resolve);
           turn.cardModes.set(id, mode);
           push(turn, { type: 'permission', id, card, mode });
-          turn.abort.signal.addEventListener('abort', () => { if (turn.pending.delete(id)) { turn.cardModes.delete(id); resolve('deny'); } }, { once: true });
+          signal.addEventListener('abort', () => {
+            if (!turn.pending.delete(id)) return;
+            turn.cardModes.delete(id); resolve('deny');
+            // Only the call timed out (the turn goes on): close the card everywhere so no surface keeps offering it.
+            if (!turn.abort.signal.aborted) push(turn, { type: 'permission_answer', id, decision: 'deny', mode, surface: 'timeout' });
+          }, { once: true });
         }),
       };
     },

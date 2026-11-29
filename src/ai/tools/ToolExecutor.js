@@ -34,7 +34,7 @@ class ToolExecutor {
 
     }
 
-    async execute(call, exec = null) {
+    async execute(call, exec = null, { signal = null } = {}) {
 
         // INVARIANT G: identitas selalu ada — tanpa identitas eksplisit
         // pemanggil jatuh ke peran terendah (fail-closed).
@@ -76,7 +76,10 @@ class ToolExecutor {
             // that are Manager adapters.  `identity` remains the normalized
             // authorization view; the raw envelope is passed only as an
             // opaque transport value and is still revalidated by Manager.
-            result = await tool.execute(call.arguments, { exec: identity, ingress: exec });
+            // `signal`: per-call AbortSignal from the runtime executor (aborted
+            // when the tool's time limit expires); tools that run processes
+            // or wait for approval must stop on it.
+            result = await tool.execute(call.arguments, { exec: identity, ingress: exec, signal });
         }
         catch (error) {
 
