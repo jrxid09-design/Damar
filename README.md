@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/LIVE%20CHAT-WISESTECHNOLOGY-F5D78E?style=for-the-badge&labelColor=0D0D12" alt="Live Chat" />
   </a>
   <a href="https://nodejs.org/">
-    <img src="https://img.shields.io/badge/NODE.JS-18%20%7C%2020%20%7C%2022-D4AF37?style=for-the-badge&logo=nodedotjs&logoColor=F5D78E&labelColor=0D0D12" alt="Node.js 18, 20 and 22" />
+    <img src="https://img.shields.io/badge/NODE.JS-20%2B-D4AF37?style=for-the-badge&logo=nodedotjs&logoColor=F5D78E&labelColor=0D0D12" alt="Node.js 20 or newer" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/jrxid09-design/Damar?style=for-the-badge&color=D4AF37&labelColor=0D0D12" alt="MIT License" />
@@ -57,7 +57,7 @@
 
 DAMAR is a local AI agent for Windows. One local service (**DAMAR Core**) runs under your account and drives a terminal CLI, a browser Control dashboard, and a desktop Presence with a top-of-screen Notch.
 
-Bring your own model: connect any OpenAI-compatible provider (cloud API or a local server like Ollama / LM Studio), grant the models Core may use — and DAMAR asks your permission before every consequential action.
+Bring your own model: connect any OpenAI-compatible provider (cloud API or a local OpenAI-compatible server), grant the models Core may use, and choose how the Authority Gate asks before DAMAR acts (see **Authority Gate modes** below).
 
 > [!NOTE]
 > Under active development. Source or docs here do not mean a feature is production-ready.
@@ -68,19 +68,32 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Features
 
-- **Terminal agent** — run `damar` in any folder; reads are free, every write or command shows a permission card first.
-- **Sandboxed commands** — approved commands run from a fixed allowlist, network-isolated, workspace-only writes.
+- **Terminal agent** — run `damar` in any folder; reads are free, and every write or command goes through the Authority Gate (evaluated and recorded; whether a permission card appears depends on the Gate mode below).
+- **Commands** — `workspace_run` runs a fixed allowlist (tests, `node`, `python`) in a network-isolated sandbox with workspace-only writes. `workspace_shell` runs any PowerShell line as an ordinary local process with your Windows user rights and network — it is **not** sandboxed.
 - **Undo / redo** — `/undo` and `/redo` revert or re-apply the last turn's file changes.
 - **Resumable sessions** — `damar resume` reopens saved sessions with transcript and state intact.
-- **Project memory** — `/memory add <note>` saves notes (with your approval) for future turns.
+- **Project memory** — `/memory add <note>` saves notes for future turns (a card appears only in Tanya mode).
 - **Parallel sub-agents** — delegate to up to 3 Pandawa specialists at once, each in its own live block.
 - **Model grants** — Core only calls models you granted in Control; grants expire and can carry token limits.
 - **Honest usage** — token counts come from Core's receipts; DAMAR never estimates cost.
-- **Local voice (opt-in)** — off by default; local speech (Supertonic M1), speaker-verified voice ID can gate approvals.
+- **Local voice (opt-in)** — off by default; local speech (Supertonic voice M2 by default), speaker-verified voice ID can gate approvals.
 - **Presence & Notch** — greets you by name, shows activity, carries permission requests and now-playing media.
-- **Productivity (MCP)** — connect Google Workspace, Microsoft 365, Notion, GitHub, Slack, Spotify, Todoist, Blender, filesystem and web from Control. Standard MCP; every write passes the Authority Gate.
-- **Mata Dewa (opt-in)** — public world feeds in Control: earthquakes, weather, air quality, flights, satellites. Nothing loads until you consent.
+- **Productivity (MCP)** — servers for Google Workspace, Microsoft 365, Notion, GitHub, Slack, Spotify, Todoist, Blender, filesystem and web are included. The Control page is **read-only for now**: connecting, disconnecting, service toggles, folder grants and the Blender target cannot yet be changed from Control (their write routes are disabled until a gated Core route exists). Generic MCP servers can still be added from Control's Capabilities Hub.
+- **Mata Dewa (opt-in)** — public world feeds in Control: earthquakes, weather, air quality, flights, satellites. Nothing loads until you consent. The default air-quality and flight feeds need no key; the alternative measured-air-quality and flight-track sources need your own API key or client credentials (Control tells you where to get them).
 - **English & Indonesian UI.**
+
+<br />
+
+<img src="docs/assets/readme/divider-ember.svg" alt="Divider" width="100%" />
+
+## Authority Gate modes
+
+Every consequential tool call (writes, commands, plugins) is evaluated and recorded by the Authority Gate. The Gate mode, set in Control, only decides when a permission card stops the agent:
+
+- **Mandat** (default, also used for older installs whose setting reads `ask`) — your request is the mandate for its ordinary steps. A permission card appears only for actions classified as touching credentials or deleting something. The classification is pattern-based, so treat it as a safeguard, not a guarantee.
+- **Tanya** — a permission card appears before every consequential action.
+- **Nonaktif** — no permission cards at all, **including for credential and deletion actions**. Calls are still recorded in the approval history, marked with the mode.
+- **Read-only** — consequential actions are refused.
 
 <br />
 
@@ -178,7 +191,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Getting Started
 
-Windows 10 (1809+) or later, x64, and Git. Installer: run `DAMAR-Setup-<version>.exe` — see [INSTALL.md](apps/desktop/release/docs/INSTALL.md). From source:
+Windows 10 (1809+) or later, x64, and Git. Installer: run `DAMAR-Setup-<version>.exe` from a published release — see [INSTALL.md](apps/desktop/release/docs/INSTALL.md). The installer is built by a release pipeline whose build driver and bundled runtimes are not in this repository, so it cannot be reproduced from a clone. From source:
 
 ```powershell
 git clone https://github.com/jrxid09-design/Damar.git
@@ -187,7 +200,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 npm run damar
 ```
 
-Then open a terminal in your project folder and run `damar`. First run walks you through connecting a provider in Control — see [QUICKSTART.md](apps/desktop/release/docs/QUICKSTART.md).
+The source flow sets up the CLI and the local services; it does **not** install the desktop Presence (its Electron runtime ships only with the installer), so the `Damar` shortcut that setup creates cannot open Presence from a source checkout. Then open a terminal in your project folder and run `damar`. First run walks you through connecting a provider in Control — see [QUICKSTART.md](apps/desktop/release/docs/QUICKSTART.md).
 
 No API key? DAMAR can run fully locally instead. After setup, download the local model once (Qwen2.5-7B, about 4.7 GB):
 
@@ -246,7 +259,7 @@ Automated tests are not included in the public source tree.
 
 - Windows 10 (1809+) / 11, x64 only. One Core per Windows user.
 - Core listens on `127.0.0.1:29623` by default (`DAMAR_CORE_PORT` to change).
-- Agent commands are limited to the allowlist in Features.
+- `workspace_run` is limited to its allowlist; `workspace_shell` is not sandboxed and runs with your user rights (see Features).
 - Undo covers file changes made by DAMAR's write/edit tools only — not command side effects.
 - The CLI starts in Indonesian. Type `language en` once to switch.
 

@@ -2,7 +2,7 @@
 
 DAMAR is a local AI agent for Windows. A small local service (**DAMAR Core**) runs under your own user account and is driven by:
 
-- **DAMAR CLI**: a full-screen terminal agent. You type requests in plain words; DAMAR reads your project, proposes edits and commands, and asks your permission before each consequential action.
+- **DAMAR CLI**: a full-screen terminal agent. You type requests in plain words; DAMAR reads your project, proposes edits and commands, and runs them through the Authority Gate; the Gate mode decides when it asks your permission (see SECURITY.md).
 - **DAMAR Control**: a browser dashboard served by Core on `127.0.0.1` for providers, model grants, sessions, usage, settings and security state.
 - **DAMAR Presence**: a desktop companion (Idle Presence and a top-of-screen Notch) that shows what Core is doing. When a turn waits for your permission, the Notch shows the full request and lets you answer it, exactly like the CLI card. Voice input is off until you opt in.
 - **Mata Dewa**: an opt-in panel in Control showing public world feeds (earthquakes, weather, air quality, flights, satellites, launches). Nothing is fetched until you consent.
@@ -13,8 +13,8 @@ DAMAR does not ship with a model. You connect any OpenAI-compatible provider (a 
 
 ## Features
 
-- **Agent in your terminal.** The folder you start `damar` from is the agent's workspace. Reads are free; every write, edit, command and delegation shows a permission card (Allow once, Allow for this session, Deny). Ctrl+T on the card shows the diff.
-- **Contained execution.** Approved commands come from a fixed allowlist (`python -m unittest|py_compile|pytest`, `python <file.py>`, `node --test`, `node --check`, `node <file.js>`). They run in a Windows Job Object inside a no-capability AppContainer with no network access, and can write only inside the workspace.
+- **Agent in your terminal.** The folder you start `damar` from is the agent's workspace. Reads are free; writes, edits, commands and delegation go through the Authority Gate, and the Gate mode decides when a permission card (Allow once, Allow for this session, Deny) appears (see SECURITY.md). Ctrl+T on the card shows the diff.
+- **Contained execution (`workspace_run`).** Allowlisted commands come from a fixed list (`python -m unittest|py_compile|pytest`, `python <file.py>`, `node --test`, `node --check`, `node <file.js>`). They run in a Windows Job Object inside a no-capability AppContainer with no network access, and can write only inside the workspace. `workspace_shell` is different: it runs any PowerShell line as an ordinary local process with your user rights and network, and is not contained.
 - **Undo and checkpoints.** `/undo` restores every file DAMAR changed in its last turn and `/redo` re-applies it. Both are verified, and both are refused if you edited the file afterwards.
 - **Sessions that survive restarts.** `damar resume` reopens a saved session with its transcript, usage and sub-agent state. Nothing is re-run and no approval is replayed.
 - **Project memory.** `/memory add <note>` stores notes for this workspace, after you approve them. They reach later turns in any session.
@@ -55,7 +55,7 @@ DAMAR is free and open source under the MIT License (`LICENSE.txt`). Third-party
 - Windows 10 (1809+) or Windows 11, x64 only.
 - Core listens on `127.0.0.1:29623` by default. Set `DAMAR_CORE_PORT` if that port is taken.
 - Only one Core runs per Windows user. A session can be open in one CLI window at a time.
-- Agent commands are limited to the allowlist above. Python packages installed outside the bundled interpreter are not visible to sandboxed commands.
+- `workspace_run` is limited to the allowlist above; `workspace_shell` is not sandboxed. Python packages installed outside the bundled interpreter are not visible to sandboxed commands.
 - Undo covers files DAMAR changed through its write and edit tools, up to 512 KiB per file. It does not cover the effects of commands DAMAR ran.
 - Core sends the 8 most recent messages plus older ones it judges relevant, so very old turns of a long session may not reach the model.
 - Cancelling a running sub-agent discards its result, but a provider call already in flight still completes and is still counted.

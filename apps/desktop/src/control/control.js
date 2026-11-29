@@ -108,8 +108,8 @@
   }
 
   // Human text for a failed Core mutation (error code is Core's, never invented).
-  // Interface language: Core setting cli.language (shared by the CLI and Control). English is the default.
-  var LANG = 'en';
+  // Interface language: Core setting cli.language (shared by the CLI and Control). Indonesian is the product default.
+  var LANG = 'id';
   var ID = {
     'Workspace': 'Ruang kerja', 'Overview': 'Ikhtisar', 'Sessions': 'Sesi', 'Usage': 'Pemakaian', 'Automations': 'Otomasi', 'AI Infrastructure': 'Infrastruktur AI',
     'Capabilities Hub': 'Pusat Kapabilitas', 'Models': 'Model', 'Providers': 'Provider', 'Skills': 'Skill', 'Plugins': 'Plugin', 'MCP Servers': 'Server MCP',
@@ -1098,7 +1098,7 @@
   var GATE_MODE_INFO = {
     mandat: 'Permintaan Anda adalah mandatnya. Kartu izin hanya muncul untuk tindakan yang menyentuh kredensial dan penghapusan; langkah biasa berjalan tanpa kartu.',
     tanya: 'Setiap tindakan berdampak meminta persetujuan Anda lebih dulu lewat kartu izin, termasuk langkah biasa.',
-    nonaktif: 'Kartu izin dimatikan. Semua tindakan berjalan langsung dan tetap tercatat di riwayat persetujuan dengan tanda mode Nonaktif. Evaluasi Authority dan audit di dalam tool tetap berjalan.',
+    nonaktif: 'Kartu izin dimatikan sepenuhnya, termasuk untuk tindakan yang menyentuh kredensial dan penghapusan. Semua tindakan berjalan langsung dan tetap tercatat di riwayat persetujuan dengan tanda mode Nonaktif. Evaluasi Authority dan audit di dalam tool tetap berjalan.',
     'read-only': 'Semua tindakan berdampak ditolak tanpa bertanya.'
   };
   function gateModePanel(st) {

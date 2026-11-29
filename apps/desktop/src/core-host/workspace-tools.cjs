@@ -287,7 +287,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         if (ok) { checkpoints?.record({ session: ctx.cliSession, turnId: ctx.turnId, root, rel: path.relative(root, file), before, after }); ctx.emit({ type: 'diff', badge: 'EDIT', path: args.path, diff }); }
         return out({ ok, path: args.path, outcome: r.outcome, reason: r.reason, diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'workspace_run', description: 'Run an allowlisted command in the workspace: python -m pytest|py_compile|unittest, python <file.py>, node --test, node --check <file>, node <file.js> (asks the Owner).',
+    tool({ name: 'workspace_run', description: 'Run an allowlisted command in the workspace: python -m pytest|py_compile|unittest, python <file.py>, node --test, node --check <file>, node <file.js>. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
       parameters: { type: 'object', properties: { command: { type: 'string', enum: ['python', 'node'] }, args: { type: 'array', items: { type: 'string' } } }, required: ['command'] },
       execute: async (args, execution) => { try { const ctx = ctxOf(execution); const { exe, args: argv } = allowCommand(ctx.root, args.command, args.args || [], exes);
         const line = [args.command, ...argv].join(' ');
@@ -303,7 +303,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         ctx.emit({ type: 'run', target: line, exitCode: res.exitCode, durationMs: res.durationMs, output: (res.stdout + res.stderr).slice(-4000) });
         return out({ ...res, ok: res.ok && res.exitCode === 0, outcome: r.outcome }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'workspace_shell', description: 'Run any PowerShell command line in the workspace with the Owner\'s user rights and network (npm, git, pip, builds, scripts). Asks the Owner for every command; prefer workspace_run for tests.',
+    tool({ name: 'workspace_shell', description: 'Run any PowerShell command line in the workspace with the Owner\'s user rights and network (npm, git, pip, builds, scripts). Not sandboxed. Goes through the Authority Gate: a card for every command in Tanya mode, only for credential/deletion commands in Mandat mode, none in Nonaktif. Prefer workspace_run for tests.',
       parameters: { type: 'object', properties: { command: { type: 'string', maxLength: 4000 }, timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800 } }, required: ['command'] },
       execute: async (args, execution) => { try { const ctx = ctxOf(execution);
         const line = String(args?.command || '');
@@ -320,7 +320,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         ctx.emit({ type: 'run', target: line.slice(0, 200), exitCode: res.exitCode, durationMs: res.durationMs, output: (res.stdout + res.stderr).slice(-4000) });
         return out({ ...res, ok: res.ok && res.exitCode === 0, outcome: r.outcome }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'trusted_plugin_execute', description: 'Execute one Owner-trusted project plugin by its current digest in a no-network AppContainer; plugin code is read-only and only bounded JSON input/output is exchanged. Asks the Owner for this exact plugin and input.',
+    tool({ name: 'trusted_plugin_execute', description: 'Execute one Owner-trusted project plugin by its current digest in a no-network AppContainer; plugin code is read-only and only bounded JSON input/output is exchanged. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
       parameters: { type: 'object', properties: { key: { type: 'string', minLength: 24, maxLength: 24 }, input: {} }, required: ['key'] },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);

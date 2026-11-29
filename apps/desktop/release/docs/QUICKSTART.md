@@ -33,7 +33,7 @@ damar
 - The CLI starts in Indonesian. Type `language en` to switch to English; the choice is saved.
 - Type `model` to pick a model of the active provider with the arrow keys, then press Enter and confirm.
 - Type a request in plain words, for example `Explain this project` or `Run the tests and fix the failing one`.
-- When DAMAR wants to write a file, edit a file, run a command or delegate work, it shows a permission card: `1` Allow once, `2` Allow always for this session (this exact request only), `3`/`n`/Esc Deny. Deny is the default.
+- In the default Gate mode (Mandat) your request is the mandate for its ordinary steps; a permission card appears only for actions classified as touching credentials or deleting something. In Tanya mode every write, edit, command and delegation shows a card; in Nonaktif no card appears at all (see SECURITY.md). The card offers: `1` Allow once, `2` Allow always for this session (this exact request only), `3`/`n`/Esc Deny. Deny is the default.
 - Esc stops the current turn. `exit` saves the session and prints the command to resume it, for example `damar resume 7f2b1282`.
 
 Other useful commands: `help`, `status`, `settings`, `connect`, `usage`, `/diff`, `/undo`, `/sessions`, and `/` to open the command palette. Keys are listed in [KEYBINDINGS.md](KEYBINDINGS.md).
