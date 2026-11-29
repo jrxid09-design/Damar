@@ -64,6 +64,7 @@ const find = (list, re) => list.find(x => re.test(normName(x))) || null;
 // before anything was written). Dialogs that guard user work (format choice on save, overwrite
 // confirmation) are never dismissed unasked: they are committed only when the running step
 // expects exactly that dialog, else reported.
+const ERROR_TEXT_RE = /error|fail|cannot|can't|could not|couldn't|unable|denied|invalid|not saved|lost|corrupt|disk full|no space|read-only|warning|galat|gagal|kesalahan|tidak dapat|tidak bisa|ditolak/i;
 const DIALOGS = [
   { id: 'replace-existing', describe: 'confirmation to replace an existing file',
     recognize: c => has(c.buttons, /^yes$/) && has(c.buttons, /^no$/) && c.texts.some(t => /already exists|replace/i.test(t)),
@@ -89,8 +90,16 @@ const DIALOGS = [
   { id: 'startup-tip', describe: 'start-up tip window',
     recognize: c => c.checks.some(t => /tips? on start|show tips/i.test(t)) && has(c.buttons, /^(ok|close)$/),
     commit: c => find(c.buttons, /^(ok|close)$/), dismiss: c => find(c.buttons, /^(ok|close)$/), safeDismiss: true, post: 'dialog gone' },
+  // A single-button message is acknowledged only after its text was read: a message that reports a
+  // failure (write error, disk full, access denied, ...) or whose text cannot be read is never
+  // dismissed as if nothing happened - the step fails and the text is reported.
   { id: 'message', describe: 'informational message with a single acknowledge button',
     recognize: c => c.buttons.length === 1 && /^(ok|close)$/.test(normName(c.buttons[0])) && c.fields.length === 0,
+    refuse: c => {
+      const bad = c.texts.find(t => ERROR_TEXT_RE.test(t));
+      if (bad) return `the message reports a failure: ${JSON.stringify(String(bad).slice(0, 200))}; not dismissed as success`;
+      return c.texts.length ? null : 'the message text could not be read; not dismissed blind';
+    },
     commit: c => c.buttons[0], dismiss: c => c.buttons[0], safeDismiss: true, post: 'dialog gone' },
 ];
 
@@ -105,6 +114,8 @@ function recognizeDialog(controls) {
 function decideDialog(controls, { expect = [], format = null } = {}) {
   const contract = recognizeDialog(controls);
   if (!contract) return { contract: null, action: 'report', button: null, reason: 'no contract recognizes this dialog from its real controls; left untouched' };
+  const refused = contract.refuse?.(controls);
+  if (refused) return { contract: contract.id, action: 'report', button: null, reason: refused };
   const wanted = expect.find(e => e.id === contract.id);
   if (wanted) {
     const button = wanted.mode === 'dismiss' ? contract.dismiss(controls, { format }) : contract.commit(controls, { format });
@@ -243,5 +254,5 @@ function fileTypeItem(format, names) {
   return null;
 }
 
-module.exports = { DIALOGS, FILE_TYPE_ITEMS, fileTypeItem, controlsOf, recognizeDialog, decideDialog, normName, flattenTree, resolveSelector,
+module.exports = { DIALOGS, ERROR_TEXT_RE, FILE_TYPE_ITEMS, fileTypeItem, controlsOf, recognizeDialog, decideDialog, normName, flattenTree, resolveSelector,
   readZip, readXlsxCells, cellMatches, checkSavedFile, FORMATS };

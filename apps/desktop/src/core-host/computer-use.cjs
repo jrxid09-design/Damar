@@ -2,8 +2,10 @@
 // Core-owned Computer-Use broker for DAMAR and Pandawa (host bridge; no Core file edited).
 // Real desktop control through src/core-host/desktop-broker.py (real Windows APIs) and a real
 // Chromium-class browser over the DevTools protocol. The broker never runs agent code: the
-// helpers are fixed Core-owned scripts driven by bounded JSON, spawned only after the Owner
-// authorized the exact target (window or URL origin). Agent subprocesses stay inside the
+// helpers are fixed Core-owned scripts driven by bounded JSON, spawned only after the exact target
+// (window title+pid, screen or URL origin) was authorized: every computer_use_* card is an explicit
+// Gate category (agent-turns.cjs gateExplicit), so Mandat and Tanya show the Owner a card per
+// target; only Gate Nonaktif, set by the Owner, answers automatically (and records it). Agent subprocesses stay inside the
 // no-capability AppContainer (job-run.py) and get no desktop access from here.
 //
 // Safety invariants (enforced in this module; the end-to-end test in the local suite needs an
@@ -19,14 +21,16 @@
 //   - ok means verified: a tool result has ok:true only when Core's authority bridge returns
 //     EXECUTED_VERIFIED, i.e. every verification check passed; otherwise ok:false with the
 //     outcome and failedChecks. The checks are what they are, no more: observe = helper answered
-//     and the capture file exists; act = the helper confirmed dispatch, the window still exists,
+//     and the capture file exists; act = the helper confirmed ALL input was sent, the window still exists,
 //     the cursor sits at the requested point (pointer actions), and either a UI Automation focus
 //     post-condition (focus-moving keys, where UIA sees focus inside the app) or a before/after
 //     luminance-grid change. The grid check is a heuristic: an effect that changes no pixels is
-//     reported unverified, and an unrelated repaint can pass it. uia = helper answered (plus a
+//     reported unverified, and an unrelated repaint can pass it - which is why computer_use_plan
+//     never counts it as proof of a state-changing step (set/invoke/goto/save: real-state reads
+//     only). uia = helper answered (plus a
 //     value read-back for setvalue); browser = page state read (plus the expect predicate, when
-//     given). A failure after input was dispatched is reported as such (dispatched:true), never
-//     as a refusal;
+//     given). A failure after input was dispatched - including a composite paste/setfield that
+//     failed midway (partial_input) - is reported as such (dispatched:true), never as a refusal;
 //   - truthful model capability: perception reports whether the ACTIVE provider can actually
 //     accept images; without it the result says so and offers deterministic analysis only;
 //   - no clipboard contents ever leave the helper, and screen pixels leave the scratch directory
@@ -334,8 +338,12 @@ async function act({ title, pid, action, x = null, y = null, endX = null, endY =
     : action === 'path' ? { op: 'mouse', action: 'path', x: points[0][0], y: points[0][1], points, duration_ms: durationMs, expect_hwnd: win.hwnd, expect_title: win.title }
     : { op: 'mouse', action, x, y, expect_hwnd: win.hwnd, expect_title: win.title };
   const sent = await runHelper(dispatch, signal);
-  if (sent.ok !== true) { const e = Error(sent.error || 'DISPATCH_FAILED'); e.foreground = sent.foreground; throw e; }
-  return { target: { title: win.title, pid: win.pid }, rect: win.rect, cursor: sent.cursor, foreground: sent.foreground,
+  // A composite helper operation (paste, setfield) that failed after its first input event reports
+  // partial_input: that failure happened AFTER input reached the window (dispatched, unverified).
+  if (sent.ok !== true) { const e = Error(sent.error || 'DISPATCH_FAILED'); e.foreground = sent.foreground; if (sent.partial_input === true) e.partialInput = { title: win.title, pid: win.pid }; throw e; }
+  // sent:false = the helper answered but not all input went out (drag/path interrupted, SendInput
+  // refused, text stopped early or cut): kept so the check below never calls it verified.
+  return { target: { title: win.title, pid: win.pid }, rect: win.rect, cursor: sent.cursor, foreground: sent.foreground, sent: sent.sent !== false, typed: sent.typed ?? null,
     readback: sent.readback ? { path: readbackFile, width: sent.readback.width, height: sent.readback.height,
       mean: sent.readback.mean, region: sent.readback.region || null } : null };
 }
@@ -569,7 +577,8 @@ const REFUSED_BEFORE_DISPATCH = ['FOREGROUND_MISMATCH', 'POINT_OUTSIDE_TARGET', 
 const dispatchFailure = (message, foreground, applied, extra = null) => {
   if (applied) return JSON.stringify({ ok: false, error: message.startsWith('WINDOW_NOT_FOUND') ? 'WINDOW_NOT_FOUND_AFTER_DISPATCH' : message.slice(0, 160),
     dispatched: true, target: applied.target || null, foreground: foreground || applied.foreground || null,
-    note: 'input WAS dispatched; the target window could not be re-observed afterwards, so the effect is unverified' });
+    note: applied.target && !applied.rect ? 'input WAS (at least partly) dispatched before the operation failed, so the effect is unverified; do not repeat it blind'
+      : 'input WAS dispatched; the target window could not be re-observed afterwards, so the effect is unverified' });
   if (REFUSED_BEFORE_DISPATCH.some(code => message.startsWith(code)))
     return JSON.stringify({ ok: false, error: message.slice(0, 160), dispatched: false, foreground, note: 'refused before any input was dispatched', ...(extra || {}) });
   return null;
@@ -628,16 +637,34 @@ async function officeConvert({ title, pid, input, output, format }, signal) {
   return { exe: path.basename(exe), output };
 }
 
+// One signal that fires when any of the given signals fires (turn cancel + per-call tool limit).
+function anySignal(signals) {
+  const list = signals.filter(Boolean);
+  if (list.length <= 1) return list[0] || null;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+  const c = new AbortController();
+  for (const s of list) { if (s.aborted) { c.abort(s.reason); break; } s.addEventListener?.('abort', () => c.abort(s.reason), { once: true }); }
+  return c.signal;
+}
+
+// computer_use_plan runs many gated steps in one call: an explicit time limit (instead of the
+// executor's per-tool default), and the call's abort signal stops it - no input after the limit.
+const PLAN_TIMEOUT_MS = 600000;
+
 function createComputerUseTools({ AITool, authority, broker, settings = null, visionCapable = null, planModel = null, planLog = null }) {
-  const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; return t; };
+  const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; if (flags.timeoutMs) t.timeoutMs = flags.timeoutMs; return t; };
   const out = value => JSON.stringify(value);
   const fail = error => out({ ok: false, error: String(error?.message || error).slice(0, 160),
     ...(error?.focusEvidence ? { focusEvidence: error.focusEvidence } : {}) });
+  // ctx.signal is the turn signal combined with the per-call signal (execution.signal) that the
+  // runtime executor aborts when the tool's time limit is reached (RT-001): queued desktop work,
+  // the in-flight helper command, permission cards and plan steps all stop on either.
   const ctxOf = execution => {
     const sessionId = execution?.ingress?.sessionId ?? execution?.exec?.sessionId ?? null;
     const ctx = sessionId ? broker.context(sessionId) : null;
     if (!ctx) throw Error('NO_ACTIVE_TURN');
-    return ctx;
+    const signal = anySignal([ctx.signal, execution?.signal]);
+    return signal === ctx.signal ? ctx : { ...ctx, signal, requestPermission: (card, s = signal) => ctx.requestPermission(card, s) };
   };
 
   // Owner authorization identical to the workspace tools: real grants through Core's bridge.
@@ -658,6 +685,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
     return result;
   }
 
+  const appmodelAvailable = () => Number(process.env.DAMAR_CU_APPMODEL_PORT || 0) > 0;
   const lastInk = new Map(); // observe target key -> previous grid, bounded
   const vision = () => { try { return visionCapable ? visionCapable() === true : false; } catch { return false; } };
 
@@ -673,7 +701,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         return out({ ok: true, stopped: true, note: 'desktop control disabled until the Core host restarts' });
       } catch (e) { return fail(e); } } },
       { readOnly: true }),
-    tool({ name: 'computer_use_observe', description: 'Observe the desktop: list windows, optionally capture the screen or one window, and report what the active model can actually perceive. Capture requires Owner authorization; analysis is deterministic, never raw pixels. For a window target, regionX/regionY/regionW/regionH capture a tight window-relative region at native resolution (use it to READ small values such as dialog fields), and maxDim downscales the delivered image for fast loops (the result reports the scale; window coordinates stay authoritative).',
+    tool({ name: 'computer_use_observe', description: 'Observe the desktop: list windows, optionally capture the screen or one window, and report what the active model can actually perceive. Capture asks the Owner to approve each exact target (one window, or the whole screen) unless the Owner set Gate Nonaktif; analysis is deterministic, never raw pixels. For a window target, regionX/regionY/regionW/regionH capture a tight window-relative region at native resolution (use it to READ small values such as dialog fields), and maxDim downscales the delivered image for fast loops (the result reports the scale; window coordinates stay authoritative).',
       parameters: { type: 'object', properties: { target: { type: 'string', enum: ['screen', 'window'] }, title: { type: 'string' }, pid: { type: 'integer' }, capture: { type: 'boolean' },
         regionX: { type: 'integer' }, regionY: { type: 'integer' }, regionW: { type: 'integer' }, regionH: { type: 'integer' }, maxDim: { type: 'integer' } } },
       execute: async (args, execution) => { try {
@@ -751,7 +779,9 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         // only verification. Never applies to setfield (its read-back IS the act).
         const deferred = args?.verify === 'deferred' && args.action !== 'setfield';
         const focusMove = !deferred && isFocusMoveKey(args);
-        const actOnce = async signal => { try { return await act(args, signal); } catch (e) { if (e.modal) modalSeen = e.modal; throw e; } };
+        // partial: input that already reached the window before a composite operation failed.
+        let partial = null;
+        const actOnce = async signal => { try { return await act(args, signal); } catch (e) { if (e.modal) modalSeen = e.modal; if (e.partialInput) partial = { target: e.partialInput, foreground: e.foreground || null }; throw e; } };
         const __t0 = Date.now(); const phases = {};
         const r = await authorize(ctx, { op: 'cu-act', scopeToken: 'cu-act:' + fingerprint,
           card: { tool: 'computer_use_act', run: `${args.action} on window "${String(args?.title || '').slice(0, 200)}"${args.action === 'type' ? ` (text ${String(args?.text || '').length} chars)` : ''}`,
@@ -807,7 +837,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             return { applied: true };
           },
           verify: async () => { const region = await compareRegion(before, after); return { checks: [
-            { name: 'dispatch verified in helper', passed: !!applied && !!applied.target },
+            { name: 'dispatch verified in helper (all input sent)', passed: !!applied && !!applied.target && applied.sent !== false },
             { name: 'window still exists', passed: !!after && after.windows.some(w => w.title === String(args?.title || '') && (args?.pid == null || w.pid === args.pid)) },
             ...(args.action === 'move' || args.action === 'click' || args.action === 'dblclick' || args.action === 'right' || args.action === 'drag' || args.action === 'path' || args.action === 'wheel' || args.action === 'setfield' || args.action === 'paste'
               ? [{ name: 'cursor at the requested point (±1px)', passed: !!applied?.cursor && Math.abs(applied.cursor[0] - (args.action === 'drag' ? args?.endX : args.action === 'path' ? args.points.at(-1)?.[0] : args?.x)) <= 1 && Math.abs(applied.cursor[1] - (args.action === 'drag' ? args?.endY : args.action === 'path' ? args.points.at(-1)?.[1] : args?.y)) <= 1 }]
@@ -823,7 +853,8 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         phases.verifyResidualMs = Math.max(0, (Date.now() - __t0) - (phases.gateMs || 0) - (phases.beforeMs || 0) - (phases.dispatchMs || 0) - (phases.afterMs || 0));
         if (r.ok === false) return out(r);
         // Core's bridge turns a driver throw into outcome FAILED + r.error instead of rethrowing.
-        if (r.reason === 'DRIVER_THREW' && r.error) { const failure = dispatchFailure(String(r.error), null, applied, modalSeen ? { modal: modalSeen } : null); if (failure) return failure; }
+        if (r.reason === 'DRIVER_THREW' && r.error) { const failure = dispatchFailure(String(r.error), null, applied || partial, modalSeen ? { modal: modalSeen } : null); if (failure) return failure; }
+        if (!applied && partial) return dispatchFailure(String(r.error || 'DISPATCH_FAILED'), null, partial);
         if (!applied) return notExecuted(r, modalSeen ? { modal: modalSeen } : null);
         ctx.emit({ type: 'tool', badge: 'CU-ACT', target: `${args.action} ${String(args?.title || '').slice(0, 40)}` });
         const result = { ...verdict(r), dispatched: true, ...(deferred ? { deferred: true } : {}), phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
@@ -844,7 +875,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         }
         return out(result);
       } catch (e) {
-        return dispatchFailure(String(e?.message || e), e?.foreground || null, applied, e?.modal || modalSeen ? { modal: e?.modal || modalSeen } : null) || fail(e);
+        return dispatchFailure(String(e?.message || e), e?.foreground || null, applied || partial, e?.modal || modalSeen ? { modal: e?.modal || modalSeen } : null) || fail(e);
       } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'computer_use_uia', description: 'Structured UI Automation channel for one authorized window. Action "tree" returns the element tree as TEXT (control type, name, bounding rect, current value, actionable patterns) - for native apps (LibreOffice, VS Code, system dialogs) prefer this over a screenshot: it is exact and cheap. Action "get" reads ONE element - its current value, rect and patterns - without changing anything (use it to confirm a field value). get/invoke/setvalue select the element by name, optional control type, optional automationId, and optional "within" (the name of an ancestor to search under - e.g. the LibreOffice Calc Name Box: type "Edit" within "Formula Tool Bar", since its name is the current cell reference). Action "invoke" activates an element by name (and optional control type) via its Invoke/Toggle/SelectionItem pattern. Action "setvalue" writes a field through the Value pattern and verifies by reading the value back from the element. Canvas surfaces (games, image-editor canvases, Blender viewport) expose almost nothing here - keep using observe/act for those.',
@@ -1060,30 +1091,50 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
 
   // Plan-once on the product path: the caller (the agent) sends the whole step program in ONE
   // call; cu-plan.cjs runs it through the tools above (each act/uia/appmodel/convert passes the
-  // Authority Gate and its own verification). ok:true only when every step passed AND the plan
-  // post-conditions read true; otherwise the result names the step, rung attempts and checks.
+  // Authority Gate and its own verification). The plan's own outcome comes from Core's authority
+  // bridge (op cu-plan) over checks read from real state: ok:true only when every step verified,
+  // the required plan post-conditions read true and no dialog is left open; otherwise the result
+  // names the step, rung attempts and checks.
   const byName = () => new Map(list.map(t => [t.name, t]));
-  list.push(tool({ name: 'computer_use_plan', description: 'Run a whole desktop step program in ONE call (plan-once) against one authorized window, with a grounding ladder per step (app object model -> UI Automation with selectors resolved against the LIVE tree -> deterministic CLI conversion -> vision), generic modal-dialog handling through per-dialog contracts, guarded chunks, and bounded small-context repair of a failed step (' + REPAIR_LIMITS.perPlan + ' per plan, ' + REPAIR_LIMITS.perStep + ' per step) when a plan model is available. Every step passes only on verified tool outcomes plus its post-conditions read from real state; save/export steps pass only when the file reads back in the requested format (and the given cells match).\n' + STEP_VOCABULARY,
+  list.push(tool({ name: 'computer_use_plan', description: 'Run a whole desktop step program in ONE call (plan-once) against one authorized window, with a grounding ladder per step (app object model -> UI Automation with selectors resolved against the LIVE tree -> deterministic CLI conversion -> vision), generic modal-dialog handling through per-dialog contracts, guarded chunks, and bounded small-context repair of a failed step (' + REPAIR_LIMITS.perPlan + ' per plan, ' + REPAIR_LIMITS.perStep + ' per step) when a plan model is available. Every step passes only on verified tool outcomes plus its post-conditions read from real state; save/export steps pass only when the file reads back in the requested format (and the given cells match). The plan REQUIRES a real-state "post" (refused otherwise, nothing dispatched); its outcome is decided by the Core authority bridge from those reads, and it is EXECUTED_VERIFIED only when every step verified, the post reads true and no dialog is left open. Time limit ' + Math.round(PLAN_TIMEOUT_MS / 60000) + ' minutes; on the limit, a cancel or the emergency stop no further input is sent.\n' + STEP_VOCABULARY,
     parameters: { type: 'object', properties: { title: { type: 'string' }, pid: { type: 'integer' }, goal: { type: 'string' },
-      steps: { type: 'array', maxItems: 160, items: { type: 'object' } }, post: { type: 'array', items: { type: 'object' } } }, required: ['title', 'steps'] },
+      steps: { type: 'array', maxItems: 160, items: { type: 'object' } }, post: { type: 'array', minItems: 1, items: { type: 'object' } } }, required: ['title', 'steps', 'post'] },
     execute: async (args, execution) => { try {
       const ctx = ctxOf(execution);
       if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+      const title = String(args?.title || ''), pid = Number.isSafeInteger(args?.pid) ? args.pid : null;
+      const steps = Array.isArray(args?.steps) ? args.steps : [], post = Array.isArray(args?.post) ? args.post : [];
       const tools = byName();
       const call = async (name, a) => { const t = tools.get(name); if (!t || name === 'computer_use_plan') return { ok: false, error: 'TOOL_UNKNOWN' }; return JSON.parse(await t.execute(a, execution)); };
       const trace = [];
-      const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: () => Number(process.env.DAMAR_CU_APPMODEL_PORT || 0) > 0,
-        log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
-      const res = await runner.run({ title: String(args?.title || ''), pid: Number.isSafeInteger(args?.pid) ? args.pid : null,
-        steps: Array.isArray(args?.steps) ? args.steps : [], post: Array.isArray(args?.post) ? args.post : [], context: { goal: args?.goal || null } });
-      // The plan outcome is derived ONLY from verified sub-results and real post-condition reads.
-      // A step superseded by a repair is reported (verdict FAIL, replacedByRepair) but not counted:
-      // its replacement steps and the re-read of its post-conditions are.
-      const checks = [...res.steps.filter(s => !s.replacedByRepair).map(s => ({ name: `step ${s.i}${s.repaired ? ' (repair)' : ''} ${s.do}`, passed: s.verdict === 'PASS' })),
-        { name: 'plan ran to its end', passed: !res.stopped }, ...(res.post || []).map(c => ({ name: 'plan post: ' + c.name, passed: c.passed }))];
-      const outcome = res.ok && checks.every(c => c.passed) ? 'EXECUTED_VERIFIED' : 'UNVERIFIED';
+      const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: () => appmodelAvailable(),
+        stopped: () => state.stopped, log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
+      let res = null;
+      // The plan verdict goes through Core's authority bridge like every other result point: the
+      // driver runs the plan (each step is itself a gated, verified tool call), the verifier's
+      // checks come from the runner's real-state reads, and the bridge alone decides the outcome.
+      const r = await authorize(ctx, { op: 'cu-plan', scopeToken: 'cu-plan:' + windowFingerprint({ title, pid }),
+        card: { tool: 'computer_use_plan', run: `run a ${steps.length}-step desktop plan on window "${title.slice(0, 200)}"`,
+          change: 'operate this exact window with a multi-step plan (mouse, keyboard, UI Automation)', scope: 'exact window title+pid; any other window asks again',
+          risk: `Real input events are sent to the desktop for up to ${Math.round(PLAN_TIMEOUT_MS / 60000)} minutes; serialized and immediately stoppable` },
+        parameters: { title: title.slice(0, 120), pid, steps: steps.length, planDigest: crypto.createHash('sha256').update(JSON.stringify({ steps, post })).digest('hex').slice(0, 24) },
+        driver: async () => {
+          res = await runner.run({ title, pid, steps, post, context: { goal: args?.goal || null }, signal: ctx.signal });
+          return { ran: true };
+        },
+        // A step superseded by a repair is reported (verdict FAIL, replacedByRepair) but not counted:
+        // its replacement steps and the re-read of ITS OWN real-state post-condition are.
+        verify: async () => ({ checks: !res ? [{ name: 'plan ran', passed: false }] : [
+          ...res.steps.filter(s => !s.replacedByRepair).map(s => ({ name: `step ${s.i}${s.repaired ? ' (repair)' : ''} ${s.do}`, passed: s.verdict === 'PASS' })),
+          { name: 'plan ran to its end', passed: !res.stopped },
+          ...(res.post || []).map(c => ({ name: 'plan post: ' + c.name, passed: c.passed })),
+          { name: 'plan post-condition read from real state', passed: (res.post || []).length > 0 },
+          { name: 'every step verified, none skipped', passed: res.ok === true },
+        ] }) });
+      if (r.ok === false) return out(r);
+      if (!res) return notExecuted(r);
       ctx.emit({ type: 'tool', badge: 'CU-PLAN', target: `${res.steps.filter(s => s.verdict === 'PASS').length}/${res.steps.length} steps verified` });
-      const result = { ...verdict({ outcome, checks }), channel: 'plan', window: res.window, elapsedMs: res.elapsedMs, model: res.model, repairs: res.repairs,
+      const result = { ...verdict(r), channel: 'plan', window: res.window, elapsedMs: res.elapsedMs, model: res.model, repairs: res.repairs,
         stopped: res.stopped || null, post: res.post || [],
         steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, replacedByRepair: s.replacedByRepair || undefined, skippedByRepair: s.skippedByRepair || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
           rungs: s.attempts.map(a => `${a.rung}:${a.status}`), ...(s.verdict === 'PASS' ? {} : { failInfo: s.failInfo, failedChecks: s.failedChecks }),
@@ -1095,7 +1146,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       }
       return out(result);
     } catch (e) { return fail(e); } } },
-    { canonicalAuthority: true, sideEffects: true, readOnly: false }));
+    { canonicalAuthority: true, sideEffects: true, readOnly: false, timeoutMs: () => PLAN_TIMEOUT_MS }));
   return list;
 }
 

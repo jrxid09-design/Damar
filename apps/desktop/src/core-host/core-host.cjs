@@ -497,11 +497,12 @@ async function child(directory, resume, recovered = false) {
       visionCapable: () => { try { return registry.active()?.capabilities?.imageInput === 'verified'; } catch { return false; } },
       // computer_use_plan repair/vision rung: bounded completions on the active connection through the
       // router (metered, grant-covered targets only); no live connection -> no plan model (reported).
-      planModel: providerRuntime ? { complete: async ({ messages, maxTokens }) => {
+      planModel: providerRuntime ? { complete: async ({ messages, maxTokens, signal = null }) => {
         const a = registry.active();
         const targets = a && a.kind === 'live' && a.model ? registry.targets(a.id, a.model) : [];
         if (!targets.length) throw Error('PLAN_MODEL_UNAVAILABLE');
-        const r = await providerRouter.dispatch({ targets, body: { messages, max_tokens: maxTokens }, extra: { source: 'computer-use-plan' } });
+        // signal: the plan's per-call abort (tool time limit / cancel) cancels the upstream request too.
+        const r = await providerRouter.dispatch({ targets, body: { messages, max_tokens: maxTokens }, extra: { source: 'computer-use-plan' }, ...(signal ? { signal } : {}) });
         const data = r?.value?.data;
         if (!r?.ok || !data) throw Error('PLAN_MODEL_ERROR');
         return { text: data.choices?.[0]?.message?.content ?? '', usage: data.usage || null };
