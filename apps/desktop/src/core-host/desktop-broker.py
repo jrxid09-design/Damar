@@ -904,8 +904,10 @@ def handle(command):
             if fg is None:
                 return {"ok": False, "error": "FOREGROUND_MISMATCH",
                                   "foreground": foreground_info()}
-            typed = send_text(str(command.get("text", ""))[:2000])
-            return {"ok": True, "typed": typed, "foreground": foreground_info()}
+            text = str(command.get("text", ""))[:2000]
+            typed = send_text(text)
+            # sent: every character went out (a refused SendInput stops send_text early).
+            return {"ok": True, "sent": typed == len(text), "typed": typed, "foreground": foreground_info()}
         elif op == "paste":
             # Composite range fill: anchor-click inside the authorized window,
             # place caller-supplied text on the (write-only) clipboard, then
@@ -929,8 +931,10 @@ def handle(command):
             text = str(command.get("text", ""))[:20000]
             if not user.SetCursorPos(int(x), int(y)):
                 return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
+            # From here on input may already have reached the window: every failure says so
+            # (partial_input), so Core reports it as dispatched and never retries it blind.
             if not send_mouse("click", x, y):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.12)
             if command.get("select_all") is True:
                 # Replace the field's content (a file-name box pre-filled by the dialog)
@@ -938,10 +942,10 @@ def handle(command):
                 send_hotkey(0x41, {"ctrl": True})
                 time.sleep(0.05)
             if not set_clipboard_text(text):
-                return {"ok": False, "error": "CLIPBOARD_SET_FAILED"}
+                return {"ok": False, "error": "CLIPBOARD_SET_FAILED", "partial_input": True}
             time.sleep(0.05)
             if not send_hotkey(0x56, {"ctrl": True}):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.25)
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
             return {"ok": True, "sent": True, "pasted_chars": len(text),
@@ -979,11 +983,13 @@ def handle(command):
             if not user.SetCursorPos(int(x), int(y)):
                 return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
             if not send_mouse("dblclick", x, y):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.18)
             send_hotkey(0x41, {"ctrl": True})
             time.sleep(0.05)
-            typed = send_text(str(command.get("text", ""))[:64])
+            full_text = str(command.get("text", ""))
+            field_text = full_text[:64]
+            typed = send_text(field_text)
             time.sleep(0.08)
             commit = command.get("commit", "enter")
             if commit == "enter":
@@ -1003,10 +1009,11 @@ def handle(command):
             rt = max(0, min(int(y) - rect[1] - rh // 2, win_h - rh))
             readback = capture(command["path"], int(expect_hwnd), [rl, rt, rw, rh])
             if readback is None:
-                return {"ok": False, "error": "CAPTURE_FAILED"}
+                return {"ok": False, "error": "CAPTURE_FAILED", "partial_input": True}
             readback["region"] = [rl, rt, rw, rh]
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
-            return {"ok": True, "sent": True, "typed": typed,
+            # sent: the whole requested text went out (cut at 64 chars or stopped early = not sent).
+            return {"ok": True, "sent": typed == len(field_text) and len(full_text) <= 64, "typed": typed,
                               "cursor": [cursor.x, cursor.y],
                               "foreground": foreground_info(), "readback": readback}
         elif op == "ink":
