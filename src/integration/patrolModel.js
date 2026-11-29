@@ -13,9 +13,13 @@
  *      (`pandawa.models.werkudara`, '<connectionId>/<model>' or null;
  *      the same contract the desktop Core's pandawa-team.cjs validates
  *      and the Control Pandawa page writes). The assignment decides the
- *      MODEL; transport is the daemon's configured OpenAI-compatible
- *      endpoint, which may be the same local router
- *      the Core connection points at.
+ *      MODEL and the CONNECTION: the connection's base URL is read from
+ *      the Core's connection store (provider-connections.json, no keys).
+ *      Transport: when that base URL is the daemon's own configured
+ *      endpoint, the daemon's credentials are used; a loopback connection
+ *      is called directly without a key; any other connection needs a key
+ *      only the Core holds, so the patrol reports it as unavailable
+ *      instead of sending the model to a different endpoint.
  *   2. Only when Werkudara has no assignment: the daemon's own provider
  *      selection (src/services/providerConfigService resolveActive(),
  *      configs/providers.json) — provider + model as configured there.
@@ -48,6 +52,25 @@ function defaultCoreSettingsFile(env = process.env) {
     return path.join(local, "DAMAR", "profile", "core-settings.json");
 }
 
+/** The Core's connection store (base URLs only; keys stay in the Core's DPAPI store). */
+function defaultCoreConnectionsFile(settingsFile, env = process.env) {
+    const dir = env.DAMAR_KEY_STORE && path.isAbsolute(env.DAMAR_KEY_STORE) ? env.DAMAR_KEY_STORE
+        : path.join(path.dirname(path.dirname(settingsFile)), "provider-keys");
+    return path.join(dir, "provider-connections.json");
+}
+
+/** One Core connection { id, baseUrl } by id, or null. */
+function readCoreConnection(file, id) {
+    try {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        const c = (Array.isArray(parsed && parsed.connections) ? parsed.connections : []).find(x => x && x.id === id);
+        return c && typeof c.baseUrl === "string" && /^https?:\/\//i.test(c.baseUrl) ? { id: c.id, baseUrl: c.baseUrl } : null;
+    } catch { return null; }
+}
+
+const normalBase = u => { try { const x = new URL(u); const host = ["localhost", "[::1]", "::1"].includes(x.hostname) ? "127.0.0.1" : x.hostname; return `${x.protocol}//${host}:${x.port || (x.protocol === "https:" ? 443 : 80)}${x.pathname.replace(/\/+$/, "")}`; } catch { return null; } };
+const isLoopback = u => { try { return ["127.0.0.1", "localhost", "[::1]", "::1"].includes(new URL(u).hostname); } catch { return false; } };
+
 /** Werkudara's per-Pandawa assignment from the Core settings file, or null. */
 function readWerkudaraAssignment(settingsFile) {
     try {
@@ -68,7 +91,7 @@ function readWerkudaraAssignment(settingsFile) {
  * endpoint (e.g. the local GGUF selection), in which case an assignment
  * alone cannot be dispatched from the daemon either.
  */
-function resolveWerkudaraPatrolModel({ providerConfig, settingsFile, env = process.env } = {}) {
+function resolveWerkudaraPatrolModel({ providerConfig, settingsFile, connectionsFile, env = process.env } = {}) {
     const cfg = providerConfig || require("../services/providerConfigService");
     const file = settingsFile || defaultCoreSettingsFile(env);
     let resolved = null;
@@ -77,8 +100,12 @@ function resolveWerkudaraPatrolModel({ providerConfig, settingsFile, env = proce
         ? { baseUrl: resolved.baseUrl, apiKey: resolved.apiKey } : null;
     const assignment = readWerkudaraAssignment(file);
     if (assignment) {
-        return { model: assignment.model, modelSource: "pandawa", provider: assignment.connection, assignmentRef: assignment.ref,
-            endpoint, unavailableReason: endpoint ? null : "ENDPOINT_DAEMON_TIDAK_TERSEDIA" };
+        const base = { model: assignment.model, modelSource: "pandawa", provider: assignment.connection, assignmentRef: assignment.ref };
+        const conn = readCoreConnection(connectionsFile || defaultCoreConnectionsFile(file, env), assignment.connection);
+        if (!conn) return { ...base, endpoint: null, unavailableReason: "KONEKSI_PENUGASAN_TIDAK_DITEMUKAN" };
+        if (endpoint && normalBase(conn.baseUrl) === normalBase(endpoint.baseUrl)) return { ...base, endpoint, unavailableReason: null };
+        if (isLoopback(conn.baseUrl)) return { ...base, endpoint: { baseUrl: conn.baseUrl, apiKey: null }, unavailableReason: null };
+        return { ...base, endpoint: null, unavailableReason: "KONEKSI_PENUGASAN_BUTUH_KUNCI_CORE" };
     }
     if (endpoint && resolved.model) {
         return { model: resolved.model, modelSource: "daemon", provider: resolved.id, assignmentRef: null,
@@ -122,9 +149,9 @@ function parseAssessment(content) {
  * `target` is a resolveWerkudaraPatrolModel() result with an endpoint.
  * Returns { summary, findings }; throws with a short coded reason on any
  * failure (transport, HTTP status, empty or invalid output). The default
- * timeout is deliberately generous (300 s): the owner's provider route
- * shows wide latency variance (tens of seconds to over two minutes under
- * load), and patrol cycles sit 15/30 minutes apart with an in-flight
+ * timeout is deliberately generous (300 s): a provider route can show wide
+ * latency variance (tens of seconds to over two minutes under load), and
+ * patrol cycles sit 15/30 minutes apart with an in-flight
  * guard, so a slow judgment costs nothing but patience.
  */
 async function assessPatrolWithLlm({ kind, evidence, target, fetchImpl, timeoutMs = 300_000 } = {}) {
@@ -135,7 +162,7 @@ async function assessPatrolWithLlm({ kind, evidence, target, fetchImpl, timeoutM
     try {
         response = await transport(url, {
             method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-            headers: { "content-type": "application/json", authorization: "Bearer " + target.endpoint.apiKey },
+            headers: target.endpoint.apiKey ? { "content-type": "application/json", authorization: "Bearer " + target.endpoint.apiKey } : { "content-type": "application/json" },
             body: JSON.stringify({
                 model: target.model,
                 messages: [
@@ -157,11 +184,11 @@ async function assessPatrolWithLlm({ kind, evidence, target, fetchImpl, timeoutM
 }
 
 /** Composition seam: the patrol loop's `llm` dependency. */
-function createPatrolLlm({ providerConfig, settingsFile, env = process.env, fetchImpl, timeoutMs } = {}) {
+function createPatrolLlm({ providerConfig, settingsFile, connectionsFile, env = process.env, fetchImpl, timeoutMs } = {}) {
     return {
-        resolveTarget: () => resolveWerkudaraPatrolModel({ providerConfig, settingsFile, env }),
+        resolveTarget: () => resolveWerkudaraPatrolModel({ providerConfig, settingsFile, connectionsFile, env }),
         assess: ({ kind, evidence, target }) => assessPatrolWithLlm({ kind, evidence, target, fetchImpl, timeoutMs })
     };
 }
 
-module.exports = { createPatrolLlm, resolveWerkudaraPatrolModel, readWerkudaraAssignment, defaultCoreSettingsFile, assessPatrolWithLlm, parseAssessment, MODEL_REF };
+module.exports = { createPatrolLlm, resolveWerkudaraPatrolModel, readWerkudaraAssignment, readCoreConnection, defaultCoreSettingsFile, defaultCoreConnectionsFile, assessPatrolWithLlm, parseAssessment, MODEL_REF };
