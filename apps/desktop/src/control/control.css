@@ -861,8 +861,10 @@ body {
   gap: 8px;
 }
 .page-kicker::before {
-  content: '❖';
-  color: var(--gold-bright);
+  content: '';
+  width: 2px;
+  height: 12px;
+  background: var(--gold-bright);
 }
 .page-title {
   font-family: var(--font-serif);

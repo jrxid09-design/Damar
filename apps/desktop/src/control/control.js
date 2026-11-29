@@ -201,6 +201,41 @@
     "Load a session's receipts to see which Pandawa member used how many tokens.": 'Muat bukti sesi untuk melihat token yang dipakai tiap anggota Pandawa.', 'Help & Support': 'Bantuan & Dukungan', 'Report a problem': 'Laporkan masalah', 'License': 'Lisensi',
     'Questions and ideas': 'Pertanyaan dan ide', 'DAMAR is free and open source.': 'DAMAR gratis dan open source.', 'Core enforces Owner authority; nothing changes until Core accepts.': 'Core menegakkan otoritas Owner; tidak ada yang berubah sebelum Core menerima.'
   };
+  Object.assign(ID, {
+    'Loading from Core:': 'Memuat dari Core:', 'Live DAMAR Core': 'Core DAMAR aktif', 'same origin': 'asal yang sama',
+    'no model': 'tanpa model', 'AUTHORIZED': 'DIIZINKAN', 'NOT AUTHORIZED': 'TIDAK DIIZINKAN', 'ENGAGED': 'AKTIF', 'OFF': 'NONAKTIF',
+    'queued': 'antre', 'queued (last 32 shown)': 'antre (32 terakhir ditampilkan)', 'active': 'aktif',
+    'cancel requested': 'pembatalan diminta', 'Ledger disclosure': 'Kondisi ledger', 'Corrupt lines:': 'Baris rusak:',
+    'Torn tail:': 'Baris akhir terpotong:', 'none': 'tidak ada', 'yes': 'ya', 'no': 'tidak', 'unknown': 'tidak diketahui',
+    '(incomplete)': '(belum lengkap)', 'sessions': 'sesi', 'Report a problem (GitHub Issues)': 'Laporkan masalah (GitHub Issues)',
+    'Ask a question (GitHub Discussions)': 'Ajukan pertanyaan (GitHub Discussions)',
+    'Mode Authority Gate': 'Mode gerbang otoritas', 'auto': 'otomatis', 'off': 'nonaktif', 'never': 'belum pernah',
+    'Voice pitch (semitones, -12 to +12)': 'Nada suara (semiton, -12 hingga +12)', 'Voice style': 'Gaya suara',
+    'Jarvis pitch offset (semitones, -6 to 0)': 'Perubahan nada Jarvis (semiton, -6 hingga 0)',
+    'Jarvis ring modulator (Hz, 5-120)': 'Modulator cincin Jarvis (Hz, 5 hingga 120)',
+    'Jarvis ring depth (0-0.9)': 'Kedalaman modulasi Jarvis (0 hingga 0,9)',
+    'Jarvis reverb wet (0-0.5)': 'Reverb Jarvis (0 hingga 0,5)',
+    'Jarvis reverb decay (ms, 40-400)': 'Durasi reverb Jarvis (ms, 40 hingga 400)',
+    'Jarvis EQ low shelf (dB, -6 to 6)': 'EQ frekuensi rendah Jarvis (dB, -6 hingga 6)',
+    'Jarvis EQ presence (dB, -6 to 6)': 'EQ kejelasan Jarvis (dB, -6 hingga 6)',
+    'Jarvis EQ high shelf (dB, -6 to 6)': 'EQ frekuensi tinggi Jarvis (dB, -6 hingga 6)',
+    'Pitch and the Jarvis robot preset are post-processing on the local Supertonic M1 output, Indonesian synthesis is unchanged.': 'Nada dan preset robot Jarvis diterapkan setelah keluaran Supertonic M1 lokal. Sintesis Bahasa Indonesia tetap sama.',
+    'Primary Navigation': 'Navigasi utama', 'DAMAR Control Center': 'Pusat Kontrol DAMAR', 'Toggle Sidebar (Ctrl+B)': 'Tampilkan atau sembunyikan bilah samping (Ctrl+B)',
+    'Collapse Sidebar': 'Sembunyikan bilah samping', 'Views': 'Tampilan', 'Open command palette': 'Buka palet perintah',
+    'Search views and actions (Ctrl + K)': 'Cari tampilan dan aksi (Ctrl + K)', 'Open runtime status': 'Buka status runtime',
+    'Live DAMAR Core lifecycle state': 'Status siklus hidup Core DAMAR', 'Owner session': 'Sesi Owner',
+    'Delegate a Pandawa run through Core': 'Delegasikan run Pandawa melalui Core', 'Pending permissions reported by Core': 'Izin tertunda yang dilaporkan Core',
+    'Open settings': 'Buka pengaturan', 'Command Palette': 'Palet Perintah', 'Search commands and modules': 'Cari perintah dan modul',
+    'Type a view or action name...': 'Ketik nama tampilan atau aksi...', 'Close command palette': 'Tutup palet perintah',
+    'Close dialog': 'Tutup dialog', 'Inspector Drawer': 'Panel pemeriksaan', 'Detail View': 'Tampilan detail', 'Close inspector drawer': 'Tutup panel pemeriksaan',
+    'Idle Presence is a separate desktop surface': 'Idle Presence adalah tampilan desktop terpisah', 'Open navigation menu': 'Buka menu navigasi', 'Breadcrumb': 'Jejak navigasi',
+    'normal': 'biasa', 'jarvis': 'Jarvis', 'enabled': 'aktif', 'disabled': 'nonaktif', 'system': 'sistem', 'on': 'aktif',
+    'CONNECTING': 'MENGHUBUNGKAN', 'READY': 'SIAP', 'RUNNING': 'BERJALAN', 'IDLE': 'SIAGA', 'UNREACHABLE': 'TIDAK TERJANGKAU',
+    'UNAUTHORIZED': 'TANPA IZIN', 'WARN': 'PERINGATAN', 'CLOSED': 'DITUTUP', 'ATTACHED': 'TERHUBUNG', 'OUTCOME_UNKNOWN': 'HASIL BELUM PASTI',
+    'Control Center': 'Pusat Kontrol', 'Updated': 'Diperbarui', 'turns': 'giliran', 'runs': 'run', 'jobs': 'tugas',
+    'Pandawa runs': 'Run Pandawa', 'offline': 'luring', 'lifecycle': 'siklus hidup', 'provider': 'provider', 'tools': 'tool', 'context': 'konteks',
+    'Core receipts': 'Bukti Core', 'cost unavailable': 'biaya belum tersedia', 'tools registered in Core': 'tool terdaftar di Core'
+  });
   // Provider connections, router-grade keys/combos and the DAMAR gateway (provider work). Existing entries win.
   (function (add) { Object.keys(add).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(ID, k)) ID[k] = add[k]; }); })({
       "+ Add provider…": "+ Tambah provider…",
@@ -458,8 +493,8 @@
   // Uniform rendering of a read that is loading, failed, or not served.
   function readState(key, label) {
     var r = state.core[key];
-    if (!r) return '<div style="padding:14px;color:var(--text-muted);font-size:12px;">Loading ' + escapeHtml(label) + ' from Core…</div>';
-    if (!r.ok) return '<div style="padding:14px;font-size:12px;">' + statusBadgeHtml('UNAVAILABLE', 'Core ' + (r.status || 'offline')) + ' <span style="color:var(--text-secondary);">' + escapeHtml(label) + ': ' + escapeHtml(r.error) + '</span></div>';
+    if (!r) return '<div style="padding:14px;color:var(--text-muted);font-size:12px;">' + escapeHtml(L('Loading from Core:')) + ' ' + escapeHtml(L(label)) + '</div>';
+    if (!r.ok) return '<div style="padding:14px;font-size:12px;">' + statusBadgeHtml('UNAVAILABLE', 'Core ' + (r.status || L('offline'))) + ' <span style="color:var(--text-secondary);">' + escapeHtml(L(label)) + ': ' + escapeHtml(r.error) + '</span></div>';
     return null;
   }
   function when(ms) { if (!ms) return '-'; var d = new Date(typeof ms === 'number' ? ms : Date.parse(ms)); return isNaN(d) ? '-' : d.toLocaleString(); }
@@ -469,13 +504,13 @@
   function liveStrip() {
     var lc = LIVE.d('lifecycle'), pv = LIVE.d('provider'), sf = LIVE.d('safety');
     var st = lc ? lc.state.state : (state.core.lifecycle ? 'UNREACHABLE' : 'CONNECTING');
-    return '<div class="governance-strip" role="region" aria-label="Live Core status"><div class="gov-strip-items">' +
-      '<span class="badge badge-gold">Live DAMAR Core · ' + escapeHtml(state.endpoint || 'same origin') + '</span>' +
-      '<span class="gov-kv"><span class="gov-k">Lifecycle:</span><span class="gov-v">' + escapeHtml(st) + '</span></span>' +
-      '<span class="gov-kv"><span class="gov-k">Active provider:</span><span class="gov-v">' + escapeHtml(pv ? pv.active + ' / ' + (pv.model || 'no model') : '-') + '</span></span>' +
-      '<span class="gov-kv"><span class="gov-k">Live inference:</span><span class="gov-v" style="color:' + (pv && pv.liveInference ? 'var(--status-success)' : 'var(--status-critical)') + ';">' + (pv ? (pv.liveInference ? 'AUTHORIZED' : 'NOT AUTHORIZED') : '-') + '</span></span>' +
-      '<span class="gov-kv"><span class="gov-k">Emergency stop:</span><span class="gov-v">' + (sf ? (sf.stopped ? 'ENGAGED' : 'OFF') : '-') + '</span></span>' +
-      '</div><button type="button" class="btn btn-ghost btn-sm" data-jump-view="runtime">Inspect Runtime →</button></div>';
+    return '<div class="governance-strip" role="region" aria-label="' + escapeHtml(L('Live DAMAR Core')) + '"><div class="gov-strip-items">' +
+      '<span class="badge badge-gold">' + escapeHtml(L('Live DAMAR Core')) + ' · ' + escapeHtml(state.endpoint || L('same origin')) + '</span>' +
+      '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Lifecycle:')) + '</span><span class="gov-v">' + escapeHtml(L(st)) + '</span></span>' +
+      '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Active provider:')) + '</span><span class="gov-v">' + escapeHtml(pv ? pv.active + ' / ' + (pv.model || L('no model')) : '-') + '</span></span>' +
+      '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Live inference:')) + '</span><span class="gov-v" style="color:' + (pv && pv.liveInference ? 'var(--status-success)' : 'var(--status-critical)') + ';">' + (pv ? L(pv.liveInference ? 'AUTHORIZED' : 'NOT AUTHORIZED') : '-') + '</span></span>' +
+      '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Emergency stop:')) + '</span><span class="gov-v">' + (sf ? L(sf.stopped ? 'ENGAGED' : 'OFF') : '-') + '</span></span>' +
+      '</div><button type="button" class="btn btn-ghost btn-sm" data-jump-view="runtime">' + escapeHtml(L('Inspect Runtime →')) + '</button></div>';
   }
 
   // ==========================================================================
@@ -524,18 +559,18 @@
     var active = runs ? runs.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length : null;
     var tokens = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0) : null;
     var html = '<div class="page-header"><div class="page-title-group">' +
-      '<h1 class="page-title" style="display:flex;align-items:center;gap:12px;"><img src="damaricon-clean.png" alt="DAMAR" style="width:32px;height:36px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(247,223,148,0.5));" /><span><span class="gold-gradient-text">DAMAR</span> Control Center</span></h1>' +
+       '<h1 class="page-title" style="display:flex;align-items:center;gap:12px;"><img src="damaricon-clean.png" alt="DAMAR" style="width:32px;height:36px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(247,223,148,0.5));" /><span><span class="gold-gradient-text">DAMAR</span> ' + escapeHtml(L('Control Center')) + '</span></h1>' +
       '<p class="page-subtitle">' + escapeHtml(L('Manage intelligence, runtime operations, tools and system governance.')) + '</p></div>' +
       '<div class="page-actions"><button type="button" class="btn btn-secondary" data-jump-view="activity"><span>' + escapeHtml(L('View Sessions')) + '</span></button><button type="button" class="btn btn-primary" data-jump-view="pandawa"><span>' + escapeHtml(L('Pandawa Runs')) + '</span></button></div></div>';
     html += liveStrip();
     html += onboarding();
     html += '<div class="status-strip-grid">';
-    html += tile('Runtime State', statusBadgeHtml(lc ? lc.state.state : 'UNREACHABLE'), lc ? lc.state.state : '-', 'SYS-01', lc ? 'Updated ' + when(lc.state.updatedAt) : readErr('lifecycle'), 'runtime');
-    html += tile('Outstanding Work', statusBadgeHtml(out && (out.activeTurns || out.activePandawaRuns || out.activeJobs) ? 'RUNNING' : 'IDLE'), out ? String(out.activeTurns + out.activePandawaRuns + out.activeJobs) : '-', 'SYS-02', out ? out.activeTurns + ' turns • ' + out.activePandawaRuns + ' runs • ' + out.activeJobs + ' jobs' : readErr('lifecycle'), 'runtime');
-    html += tile('Active Provider', statusBadgeHtml(pv ? (pv.executable ? 'EXECUTABLE' : 'BLOCKED') : 'UNAVAILABLE'), pv ? pv.active : '-', 'SYS-03', pv ? (pv.model || 'no model') : readErr('provider'), 'providers');
-    html += tile('Pandawa Runs', statusBadgeHtml(active ? 'RUNNING' : 'IDLE', active === null ? '-' : active + ' active'), runs ? String(runs.runs.length) : '-', 'SYS-04', runs ? runs.queued + ' queued (last 32 shown)' : readErr('runs'), 'pandawa');
-    html += tile('Session Tokens', statusBadgeHtml(ss ? 'CONFIRMED' : 'UNAVAILABLE', 'Core receipts'), tokens === null ? '-' : String(tokens), 'SYS-05', ss ? ss.sessions.length + ' sessions • cost unavailable' : readErr('sessions'), 'tasks');
-    html += tile('Capabilities', statusBadgeHtml(tl ? 'READY' : 'UNAVAILABLE'), tl ? String(tl.total) : '-', 'SYS-06', tl ? 'tools registered in Core' : readErr('tools'), 'capabilities');
+    html += tile('Runtime State', statusBadgeHtml(lc ? lc.state.state : 'UNREACHABLE'), lc ? L(lc.state.state) : '-', 'SYS-01', lc ? L('Updated') + ' ' + when(lc.state.updatedAt) : readErr('lifecycle'), 'runtime');
+    html += tile('Outstanding Work', statusBadgeHtml(out && (out.activeTurns || out.activePandawaRuns || out.activeJobs) ? 'RUNNING' : 'IDLE'), out ? String(out.activeTurns + out.activePandawaRuns + out.activeJobs) : '-', 'SYS-02', out ? out.activeTurns + ' ' + L('turns') + ' • ' + out.activePandawaRuns + ' ' + L('runs') + ' • ' + out.activeJobs + ' ' + L('jobs') : readErr('lifecycle'), 'runtime');
+    html += tile('Active Provider', statusBadgeHtml(pv ? (pv.executable ? 'EXECUTABLE' : 'BLOCKED') : 'UNAVAILABLE'), pv ? pv.active : '-', 'SYS-03', pv ? (pv.model || L('no model')) : readErr('provider'), 'providers');
+    html += tile('Pandawa Runs', statusBadgeHtml(active ? 'RUNNING' : 'IDLE', active === null ? '-' : active + ' ' + L('active')), runs ? String(runs.runs.length) : '-', 'SYS-04', runs ? runs.queued + ' ' + L('queued (last 32 shown)') : readErr('runs'), 'pandawa');
+    html += tile('Session Tokens', statusBadgeHtml(ss ? 'CONFIRMED' : 'UNAVAILABLE', L('Core receipts')), tokens === null ? '-' : String(tokens), 'SYS-05', ss ? ss.sessions.length + ' ' + L('sessions') + ' • ' + L('cost unavailable') : readErr('sessions'), 'tasks');
+    html += tile('Capabilities', statusBadgeHtml(tl ? 'READY' : 'UNAVAILABLE'), tl ? String(tl.total) : '-', 'SYS-06', tl ? L('tools registered in Core') : readErr('tools'), 'capabilities');
     html += '</div>';
     html += '<div class="workspace-grid-12">';
     html += panel('Recent Pandawa Runs', runsTable(runs ? runs.runs.slice(-6).reverse() : [], !runs), { span: 7, flush: true, subtitle: 'From Core run ledger' });
@@ -567,7 +602,7 @@
   function runsTable(list, loading) {
     if (loading) return readState('runs', 'Pandawa runs') || '';
     return table(['Run', 'Worker', 'State', 'Provider / model', 'Attempts', 'Result', ''], list.map(function (r) {
-      return [mono(r.runId), '<span style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(r.worker) + '</span>', statusBadgeHtml(r.state) + (r.cancelRequested ? ' <span class="badge badge-review">cancel requested</span>' : ''),
+      return [mono(r.runId), '<span style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(r.worker) + '</span>', statusBadgeHtml(r.state) + (r.cancelRequested ? ' <span class="badge badge-review">' + escapeHtml(L('cancel requested')) + '</span>' : ''),
         escapeHtml((r.provider || '-') + ' / ' + (r.model || '-')), '<span class="td-num">' + num(r.attempts) + '</span>',
         '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(r.error || r.reason || r.outputPreview || '') + '</span>',
         TERMINAL.indexOf(r.state) < 0 && !r.cancelRequested ? btn('Cancel', 'data-cancel-run="' + escapeHtml(r.runId) + '"', 'btn-danger') : ''];
@@ -578,13 +613,13 @@
     var ss = LIVE.d('sessions');
     var html = pageHeader('WORKSPACE • CORE SESSION LEDGER', 'Sessions', 'CLI and Control sessions recorded by Core (append-only ledger). Open a session to inspect its conversation, operations and usage.');
     if (!ss) return html + panel('Sessions', readState('sessions', 'sessions'), { flush: true });
-    if (ss.ledger && (ss.ledger.corruptLines.length || ss.ledger.tornTail)) html += '<div class="governance-strip"><div class="gov-strip-items">' + statusBadgeHtml('WARN', 'Ledger disclosure') + '<span class="gov-kv"><span class="gov-k">Corrupt lines:</span><span class="gov-v">' + escapeHtml(ss.ledger.corruptLines.join(', ') || 'none') + '</span></span><span class="gov-kv"><span class="gov-k">Torn tail:</span><span class="gov-v">' + (ss.ledger.tornTail ? 'yes' : 'no') + '</span></span></div></div>';
+    if (ss.ledger && (ss.ledger.corruptLines.length || ss.ledger.tornTail)) html += '<div class="governance-strip"><div class="gov-strip-items">' + statusBadgeHtml('WARN', L('Ledger disclosure')) + '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Corrupt lines:')) + '</span><span class="gov-v">' + escapeHtml(ss.ledger.corruptLines.join(', ') || L('none')) + '</span></span><span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Torn tail:')) + '</span><span class="gov-v">' + L(ss.ledger.tornTail ? 'yes' : 'no') + '</span></span></div></div>';
     html += panel('Session Ledger', table(['Title', 'Session', 'Workspace', 'Model', 'State', 'Tokens', 'Updated', ''], ss.sessions.map(function (s) {
       return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(s.title) + '</span>', mono(s.sessionId.slice(0, 12) + '…'), '<span style="font-size:11.5px;">' + escapeHtml(s.cwd) + '</span>',
-        escapeHtml((s.provider || '-') + ' / ' + (s.model || '-')), statusBadgeHtml(s.closed ? 'CLOSED' : s.attached ? 'ATTACHED' : 'IDLE') + (s.unresolvedOperations.length ? ' ' + statusBadgeHtml('OUTCOME_UNKNOWN', s.unresolvedOperations.length + ' unknown') : ''),
-        '<span class="td-num">' + num(s.tokens.total) + (s.tokens.complete ? '' : ' <span style="color:var(--text-muted);">(incomplete)</span>') + '</span>', escapeHtml(when(s.updatedAt)),
+        escapeHtml((s.provider || '-') + ' / ' + (s.model || '-')), statusBadgeHtml(s.closed ? 'CLOSED' : s.attached ? 'ATTACHED' : 'IDLE') + (s.unresolvedOperations.length ? ' ' + statusBadgeHtml('OUTCOME_UNKNOWN', s.unresolvedOperations.length + ' ' + L('unknown')) : ''),
+        '<span class="td-num">' + num(s.tokens.total) + (s.tokens.complete ? '' : ' <span style="color:var(--text-muted);">' + escapeHtml(L('(incomplete)')) + '</span>') + '</span>', escapeHtml(when(s.updatedAt)),
         btn('Inspect', 'data-inspect-session="' + escapeHtml(s.sessionId) + '"')];
-    }), 'No sessions yet. Sessions are created by the DAMAR CLI.'), { flush: true, subtitle: ss.sessions.length + ' sessions' });
+    }), 'No sessions yet. Sessions are created by the DAMAR CLI.'), { flush: true, subtitle: ss.sessions.length + ' ' + L('sessions') });
     return html;
   }
 
@@ -826,7 +861,7 @@
       });
     });
     chain.then(function () {
-      if (groupKey) state.picker.groupMsg[groupKey] = okCount + ' lolos · ' + (ids.length - okCount) + ' gagal' + (fails.length ? ' — ' + fails.join('; ') : '');
+      if (groupKey) state.picker.groupMsg[groupKey] = okCount + ' lolos · ' + (ids.length - okCount) + ' gagal' + (fails.length ? ': ' + fails.join('; ') : '');
       refresh().then(renderAll);
     });
   }
@@ -905,7 +940,7 @@
   function discussionEvent(e, of) {
     // Conversation-style transcript: each turn is a bubble in chain order (member name, turn, model),
     // Owner interjections sit on the right in gold, and DAMAR's closing decision is its own gold card.
-    if (e.type === 'round') return '<div class="page-kicker" style="margin-top:10px;">' + escapeHtml(L('Cycle') + ' ' + e.round) + '</div>';
+    if (e.type === 'round') return '<div class="discussion-cycle" style="margin-top:10px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Cycle') + ' ' + e.round) + '</div>';
     if (e.type === 'continued') return '<div style="text-align:center;font-size:11px;color:var(--text-muted);margin:10px 0;">' + escapeHtml(L('Discussion continued by the Owner')) + '</div>';
     if (e.type === 'message' || e.type === 'owner') {
       var own = e.type === 'owner';
@@ -997,7 +1032,7 @@
     html += panel('Model per Pandawa', '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">' +
       ['werkudara', 'sadewa', 'puntadewa', 'nakula', 'janaka'].map(function (m) { return field('pp_' + m, m, ppSel(m)); }).join('') +
       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">Kosong berarti anggota itu mewarisi model utama DAMAR. Pilihan berlaku untuk run dan diskusi anggota tersebut, dan tersimpan di pengaturan Core.</span>' + btn('Save Pandawa models…', 'data-save-pandawa-models="1"', 'btn-primary') + '</div>', { span: 12 });
-    html += panel('Run Ledger', runsTable(runs ? runs.runs.slice().reverse() : [], !runs), { flush: true, subtitle: runs ? runs.queued + ' queued' : '' });
+    html += panel('Run Ledger', runsTable(runs ? runs.runs.slice().reverse() : [], !runs), { flush: true, subtitle: runs ? runs.queued + ' ' + L('queued') : '' });
     return html;
   }
 
@@ -1062,7 +1097,7 @@
     var ss = LIVE.d('sessions');
     var html = pageHeader('DEVELOPMENT • DAMAR CLI', 'Damar CLI', 'The CLI is a terminal surface on the same Core. Control lists its sessions; it does not emulate a terminal.');
     html += '<div class="workspace-grid-12">';
-    html += panel('Launch', kvList([kv('Command', 'damar.cmd', true), kv('Resume a session', 'damar resume <sessionId>', true), kv('Core endpoint', state.endpoint || 'same origin', true)]), { span: 5 });
+    html += panel('Launch', kvList([kv('Command', 'damar.cmd', true), kv('Resume a session', 'damar resume <sessionId>', true), kv('Core endpoint', state.endpoint || L('same origin'), true)]), { span: 5 });
     html += panel('CLI Sessions', ss ? table(['Title', 'Attached', 'Messages', 'Sub-agent runs'], ss.sessions.map(function (s) { return [escapeHtml(s.title), statusBadgeHtml(s.attached ? 'ATTACHED' : 'IDLE'), '<span class="td-num">' + num(s.messages) + '</span>', '<span class="td-num">' + num(s.subagentRuns) + '</span>']; }), 'No CLI sessions.') : readState('sessions', 'sessions'), { span: 7, flush: true });
     return html + '</div>';
   }
@@ -1073,7 +1108,7 @@
     html += '<div class="workspace-grid-12">';
     html += panel('Lifecycle', lc ? kvList([kv('State', lc.state.state), kv('Reason', lc.state.reason || '-'), kv('Updated', when(lc.state.updatedAt)), kv('Restart attempts', num(lc.state.attempt)),
       kv('Active turns', num(lc.outstanding.activeTurns)), kv('Pending permissions', num(lc.outstanding.pendingPermissions)), kv('Active Pandawa runs', num(lc.outstanding.activePandawaRuns)),
-      kv('Queued Pandawa runs', num(lc.outstanding.queuedPandawaRuns)), kv('Active jobs', num(lc.outstanding.activeJobs)), kv('Job state available', lc.outstanding.jobStateAvailable ? 'yes' : 'no'),
+      kv('Queued Pandawa runs', num(lc.outstanding.queuedPandawaRuns)), kv('Active jobs', num(lc.outstanding.activeJobs)), kv('Job state available', L(lc.outstanding.jobStateAvailable ? 'yes' : 'no')),
       kv('Restart limit', lc.restartLimit + ' per ' + lc.restartWindowSeconds + ' s')]) +
       '<div style="display:flex;justify-content:flex-end;margin-top:12px;">' + btn('Restart Core…', 'data-lifecycle-restart="1"', 'btn-danger') + '</div>' : readState('lifecycle', 'lifecycle'), { span: 6, badge: lc ? statusBadgeHtml(lc.state.state) : '' });
     html += panel('Host', cx ? kvList([kv('Host', cx.system.host), kv('CPU', cx.system.cpu + ' %'), kv('Memory', cx.system.memory + ' %'), kv('Core uptime', Math.round(cx.system.uptime) + ' s'), kv('AI platform', cx.ai.platform), kv('Model', cx.ai.model || '-')]) : readState('context', 'context'), { span: 6 });
@@ -1140,14 +1175,14 @@
     var st = state.settings;
     if (!st) ensureSettings();
     var html = pageHeader('ADMINISTRATION • CORE SETTINGS', 'Settings', 'Persistent Core settings (Owner). Changes take effect for every session on this Core profile.');
-    if (!st || !st.ok) return html + panel('Core Settings', '<div style="display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--text-secondary);"><div>Settings are read and written through an Owner Control session on Core.</div>' +
+    if (!st || !st.ok) return html + panel('Core Settings', '<div style="display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--text-secondary);"><div>' + escapeHtml(L('Settings are read and written through an Owner Control session on Core.')) + '</div>' +
       (st ? '<div>' + statusBadgeHtml('ERROR', st.error) + '</div>' : '') + '<div>' + btn('Load settings from Core', 'data-load-settings="1"', 'btn-primary') + '</div></div>');
     var d = st.data, profiles = [['mandat', 'Mandat'], ['tanya', 'Tanya dulu'], ['nonaktif', 'Nonaktif'], ['read-only', 'Hanya baca (read-only)']];
     var curGateMode = gateModeOf(d.autonomy);
     html += '<div class="workspace-grid-12">';
-    html += panel('Agent Permissions', '<div style="display:flex;flex-direction:column;gap:12px;"><label for="settingsAutonomy" style="font-size:11.5px;color:var(--text-secondary);">Mode Authority Gate</label><select class="select-field" id="settingsAutonomy">' +
+    html += panel('Agent Permissions', '<div style="display:flex;flex-direction:column;gap:12px;"><label for="settingsAutonomy" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Mode Authority Gate')) + '</label><select class="select-field" id="settingsAutonomy">' +
       profiles.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === curGateMode ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select>' +
-      '<label for="settingsRouting" style="font-size:11.5px;color:var(--text-secondary);">Skill routing</label><select class="select-field" id="settingsRouting">' + ['auto', 'off'].map(function (p) { return '<option value="' + p + '"' + (p === d.skills.routing ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select>' +
+      '<label for="settingsRouting" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Skill routing')) + '</label><select class="select-field" id="settingsRouting">' + ['auto', 'off'].map(function (p) { return '<option value="' + p + '"' + (p === d.skills.routing ? ' selected' : '') + '>' + escapeHtml(L(p)) + '</option>'; }).join('') + '</select>' +
       '<div style="display:flex;justify-content:flex-end;">' + btn('Save…', 'data-save-settings="1"', 'btn-primary') + '</div></div>', { span: 6 });
     html += panel('Workspace Access', kvList([kv('Extra folders', d.extraDirs.length ? d.extraDirs.join(' • ') : 'none'), kv('Updated', d.updatedAt ? when(d.updatedAt) : 'never'), kv('Control session', state.control.id ? state.control.id.slice(0, 12) + '…' : '-', true)]), { span: 6 });
     var tb = d.tokenBudget || { totalTokens: null, maxOutputTokens: null, completions: null };
@@ -1158,7 +1193,7 @@
       field('tbCompletions', 'Jumlah permintaan per sesi Core (kosong = tanpa batas)', '<input type="number" class="input-field" id="tbCompletions" min="1" style="width:100%;" value="' + (tb.completions == null ? '' : escapeHtml(tb.completions)) + '" />') +
       '<div style="display:flex;justify-content:flex-end;">' + btn('Simpan anggaran…', 'data-save-token="1"', 'btn-primary') + '</div></div>', { span: 6 });
     var pr = (LIVE.d('presence') && LIVE.d('presence').presence) || d.presence || {};
-    var sel = function (id, opts, cur) { return '<select class="select-field" id="' + id + '" style="width:100%;">' + opts.map(function (o) { return '<option value="' + escapeHtml(o) + '"' + (o === cur ? ' selected' : '') + '>' + escapeHtml(o) + '</option>'; }).join('') + '</select>'; };
+    var sel = function (id, opts, cur) { return '<select class="select-field" id="' + id + '" style="width:100%;">' + opts.map(function (o) { return '<option value="' + escapeHtml(o) + '"' + (o === cur ? ' selected' : '') + '>' + escapeHtml(L(o)) + '</option>'; }).join('') + '</select>'; };
     html += panel('Idle Presence & Notch', '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">' +
       field('prIdleOrb', 'Presence → orb (detik, 5–3600)', '<input type="number" class="input-field" id="prIdleOrb" min="5" max="3600" style="width:100%;" value="' + escapeHtml(pr.idleToOrbSec) + '" />') +
       field('prOrbNotch', 'Orb → Notch (detik, 5–3600)', '<input type="number" class="input-field" id="prOrbNotch" min="5" max="3600" style="width:100%;" value="' + escapeHtml(pr.orbToNotchSec) + '" />') +
@@ -1205,19 +1240,19 @@
       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Model options come from your connected providers. Empty = DAMAR\'s model (or the active provider for DAMAR).')) + '</span>' + btn('Save team…', 'data-save-team="1"', 'btn-primary') + '</div>', { span: 12 });
     var vx = d.voice || {}, vnum = function (id, label, min, max, step, v) { return field(id, label, '<input type="number" class="input-field" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" style="width:100%;" value="' + escapeHtml(v) + '" />'); };
     html += panel('Voice', '<div style="display:flex;flex-direction:column;gap:6px;">' +
-      '<label for="vcPitch" style="font-size:11.5px;color:var(--text-secondary);">Voice pitch (semitones, -12 to +12), <span id="vcPitchVal" style="color:var(--text-primary);font-family:var(--font-mono);">' + escapeHtml(vx.pitchSemitones) + '</span></label>' +
+      '<label for="vcPitch" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Voice pitch (semitones, -12 to +12)')) + ': <span id="vcPitchVal" style="color:var(--text-primary);font-family:var(--font-mono);">' + escapeHtml(vx.pitchSemitones) + '</span></label>' +
       '<input type="range" class="input-field" id="vcPitch" min="-12" max="12" step="0.5" style="width:100%;" value="' + escapeHtml(vx.pitchSemitones) + '" oninput="document.getElementById(\'vcPitchVal\').textContent=this.value" />' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:6px;">' +
-      field('vcStyle', 'Voice style', sel('vcStyle', ['normal', 'jarvis'], vx.style)) +
-      vnum('vcJarvisPitch', 'Jarvis pitch offset (semitones, -6 to 0)', -6, 0, 0.5, vx.jarvisPitchSemitones) +
-      vnum('vcRingHz', 'Jarvis ring modulator (Hz, 5-120)', 5, 120, 1, vx.jarvisRingModHz) +
-      vnum('vcRingDepth', 'Jarvis ring depth (0-0.9)', 0, 0.9, 0.05, vx.jarvisRingModDepth) +
-      vnum('vcReverbWet', 'Jarvis reverb wet (0-0.5)', 0, 0.5, 0.01, vx.jarvisReverbWet) +
-      vnum('vcReverbDecay', 'Jarvis reverb decay (ms, 40-400)', 40, 400, 10, vx.jarvisReverbDecayMs) +
-      vnum('vcEqLow', 'Jarvis EQ low shelf (dB, -6 to 6)', -6, 6, 0.5, vx.jarvisEqLowDb) +
-      vnum('vcEqPresence', 'Jarvis EQ presence (dB, -6 to 6)', -6, 6, 0.5, vx.jarvisEqPresenceDb) +
-      vnum('vcEqHigh', 'Jarvis EQ high shelf (dB, -6 to 6)', -6, 6, 0.5, vx.jarvisEqHighDb) +
-      '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">Pitch and the Jarvis robot preset are post-processing on the local Supertonic M1 output, Indonesian synthesis is unchanged.</span>' + btn('Save voice…', 'data-save-voice="1"', 'btn-primary') + '</div></div>', { span: 12 });
+       field('vcStyle', 'Voice style', sel('vcStyle', ['normal', 'jarvis'], vx.style)) +
+       vnum('vcJarvisPitch', L('Jarvis pitch offset (semitones, -6 to 0)'), -6, 0, 0.5, vx.jarvisPitchSemitones) +
+       vnum('vcRingHz', L('Jarvis ring modulator (Hz, 5-120)'), 5, 120, 1, vx.jarvisRingModHz) +
+       vnum('vcRingDepth', L('Jarvis ring depth (0-0.9)'), 0, 0.9, 0.05, vx.jarvisRingModDepth) +
+       vnum('vcReverbWet', L('Jarvis reverb wet (0-0.5)'), 0, 0.5, 0.01, vx.jarvisReverbWet) +
+       vnum('vcReverbDecay', L('Jarvis reverb decay (ms, 40-400)'), 40, 400, 10, vx.jarvisReverbDecayMs) +
+       vnum('vcEqLow', L('Jarvis EQ low shelf (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqLowDb) +
+       vnum('vcEqPresence', L('Jarvis EQ presence (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqPresenceDb) +
+       vnum('vcEqHigh', L('Jarvis EQ high shelf (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqHighDb) +
+       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Pitch and the Jarvis robot preset are post-processing on the local Supertonic M1 output, Indonesian synthesis is unchanged.')) + '</span>' + btn('Save voice…', 'data-save-voice="1"', 'btn-primary') + '</div></div>', { span: 12 });
     html += panel('Mobile', '<div data-unavailable="mobile" style="font-size:12px;color:var(--text-secondary);">' + statusBadgeHtml('NOT_AVAILABLE', 'Belum tersedia') + ' Damar Mobile belum terhubung sebagai pendamping. Core saat ini tidak menyimpan pengaturan mobile; pengaturan tampil di sini saat pendamping terhubung.</div>', { span: 6 });
     var pv = LIVE.d('provider');
     var pvRows = pv ? pv.providers.filter(function (p) { return p.kind === 'live' && !p.virtual; }).map(function (p) {
@@ -1475,7 +1510,7 @@
         return core.post('/api/r9/provider/model-grant', Object.assign(grantRequest(id, r.data.baseUrl, 'control-owner-' + Date.now(), '*', 30, '', Date.now()), { expectedVersion: r.data.configurationVersion }))
           .then(function (g) {
             state.picker.open[id] = false;
-            showToast(g.ok ? L('Terhubung: ') + id + ' — ' + L('model ditemukan otomatis, semua model diizinkan 30 hari.') : describeFailure(g));
+             showToast(g.ok ? L('Terhubung: ') + id + ': ' + L('model ditemukan otomatis, semua model diizinkan 30 hari.') : describeFailure(g));
             refresh().then(renderAll);
           });
       });
@@ -1867,11 +1902,13 @@
     document.documentElement.lang = LANG;
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (el) { el.textContent = L(el.getAttribute('data-i18n')); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-aria]'), function (el) { el.setAttribute('aria-label', L(el.getAttribute('data-i18n-aria'))); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-title]'), function (el) { el.setAttribute('title', L(el.getAttribute('data-i18n-title'))); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function (el) { el.setAttribute('placeholder', L(el.getAttribute('data-i18n-placeholder'))); });
     var lc = LIVE.d('lifecycle'), r = state.core.lifecycle;
     var st = lc ? lc.state.state : r ? (r.status === 401 ? 'UNAUTHORIZED' : 'UNREACHABLE') : 'CONNECTING';
-    document.getElementById('runtimeTruthState').textContent = st;
+    document.getElementById('runtimeTruthState').textContent = L(st);
     document.getElementById('runtimeTruthDot').className = 'status-dot ' + (st === 'READY' ? 'dot-healthy' : lc ? 'dot-simulated' : r ? 'dot-blocked' : 'dot-neutral');
-    document.getElementById('runtimeTruthDetail').textContent = '• Owner session';
+    document.getElementById('runtimeTruthDetail').textContent = L('Owner session');
     document.getElementById('topbarPendingCount').textContent = lc ? String(lc.outstanding.pendingPermissions) : '–';
     document.getElementById('sidebarEndpointLabel').textContent = state.endpoint || '-';
   }
@@ -1923,8 +1960,8 @@
     entries.push({ label: L('Delegate Pandawa run'), cat: 'Action', action: openDelegate });
     entries.push({ label: L('Refresh from Core'), cat: 'Action', action: function () { refresh().then(renderAll); } });
     var sl = root.DAMAR_SUPPORT || {};
-    if (sl.issues) entries.push({ label: 'Report a problem (GitHub Issues)', cat: 'Help', action: function () { root.open(sl.issues, '_blank', 'noopener'); } });
-    if (sl.discussions) entries.push({ label: 'Ask a question (GitHub Discussions)', cat: 'Help', action: function () { root.open(sl.discussions, '_blank', 'noopener'); } });
+    if (sl.issues) entries.push({ label: L('Report a problem (GitHub Issues)'), cat: 'Help', action: function () { root.open(sl.issues, '_blank', 'noopener'); } });
+    if (sl.discussions) entries.push({ label: L('Ask a question (GitHub Discussions)'), cat: 'Help', action: function () { root.open(sl.discussions, '_blank', 'noopener'); } });
     var matched = entries.filter(function (e) { return !q || e.label.toLowerCase().indexOf(q) !== -1 || e.cat.toLowerCase().indexOf(q) !== -1; });
     box.innerHTML = matched.map(function (m, i) { return '<button type="button" class="nav-item" data-cmd-idx="' + i + '" style="padding:9px 12px;"><span style="color:var(--text-ivory);">' + escapeHtml(m.label) + '</span><span class="badge badge-neutral">' + escapeHtml(L(m.cat)) + '</span></button>'; }).join('') ||
       '<div style="padding:18px;text-align:center;color:var(--text-muted);">' + escapeHtml(L('No matching commands.')) + '</div>';

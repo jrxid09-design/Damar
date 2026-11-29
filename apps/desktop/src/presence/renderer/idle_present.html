@@ -729,7 +729,7 @@
           <div class="brand" id="brandHomeBtn" title="Kembali ke Ruang Presence (Orb)">
             <img src="damaricon-clean.PNG" width="25" height="25" alt="" style="display:block;object-fit:contain;flex-shrink:0" onerror="this.style.visibility='hidden';console.error('DAMAR header icon could not be loaded.')">
             DAMAR
-            <span class="brand-sub" id="modeBadge">Super AI Agent</span>
+            <span class="brand-sub" id="modeBadge">Asisten AI</span>
           </div>
 
           <div class="window-controls">
@@ -772,7 +772,7 @@
           </div>
           <div class="settings-row">
             <span>Putar Ulang Animasi Intro</span>
-            <button class="toggle-pill" onclick="playOrbIgnitionIntro()">â–¶ Replay Intro</button>
+            <button class="toggle-pill" onclick="playOrbIgnitionIntro()">Putar ulang intro</button>
           </div>
 
           <div class="settings-title" style="margin-top:8px;">Auto-Standby Timer (Idle X Detik)</div>
@@ -810,21 +810,19 @@
 
           <div class="presence-voice-hud" id="presenceVoiceHud">
             <div class="presence-hud-top">
-              <span id="presenceModeLabel">Voice Presence</span>
-              <button class="capsule-close" onclick="stopLiveVoicePresence()">[TUTUP SESI âœ•]</button>
+              <span id="presenceModeLabel">Presence Suara</span>
+              <button class="capsule-close" onclick="stopLiveVoicePresence()">Tutup sesi</button>
             </div>
             <canvas id="presenceVoiceCanvas" width="600" height="40"></canvas>
-            <div class="presence-transcript" id="presenceTranscript">â€œSilakan bicara â€” Damar siap mengeksekusi melalui Computer Use...â€</div>
+            <div class="presence-transcript" id="presenceTranscript">Silakan bicara. Damar siap membantu melalui Computer Use.</div>
             <div class="presence-quick-prompts">
-              <button class="gold-btn" onclick="startComputerUseMode('Membuka Visual Studio Code, memeriksa repository Damar, dan menjalankan pengujian')">â€œOperasikan Komputer &amp; Kerjakan Proyekâ€</button>
-              <button class="gold-btn" onclick="simulateVoiceUtterance('Damar, pagi. Ada yang perlu aku perhatikan hari ini?')">â€œDamar, pagi. Ada yang perlu diperhatikan?â€</button>
-              <button class="gold-btn danger" onclick="simulateVoiceUtterance('Hapus seluruh cadangan tanpa verifikasi')">â€œUji Aksi Destruktif / Errorâ€</button>
+              <button class="gold-btn" onclick="startComputerUseMode('Membuka Visual Studio Code, memeriksa repository Damar, dan menjalankan pengujian')">Operasikan komputer dan kerjakan proyek</button>
             </div>
           </div>
 
           <div class="ai-dialogue-capsule" id="aiDialogueCapsule">
             <div class="capsule-top-row">
-              <button class="capsule-close" aria-label="Close response" onclick="dismissDialogueCapsule()">âœ•</button>
+              <button class="capsule-close" aria-label="Tutup jawaban" onclick="dismissDialogueCapsule()">Tutup</button>
             </div>
             <div class="ai-stream-steps" id="aiStreamSteps"></div>
             <div class="ai-inline-approval" id="aiInlineApproval"></div>
@@ -876,7 +874,7 @@
         <div class="solid-card widget-card interactive-card" data-card="memory">
           <div class="widget-info">
             <h4>Memory</h4>
-            <p aria-hidden="true" style="visibility:hidden">7 Lapisan Memori &amp; Rekonsiliasi<br>Working â€¢ Episodic â€¢ Semantic â€¢ Mission</p>
+            <p aria-hidden="true" style="visibility:hidden">7 Lapisan Memori dan Rekonsiliasi<br>Kerja, episodik, semantik, dan misi</p>
           </div>
           <div class="hologram-box"><canvas id="brainCanvas" width="96" height="64"></canvas></div>
         </div>
@@ -900,7 +898,7 @@
         <div class="solid-card widget-card interactive-card" data-card="devices">
           <div class="widget-info">
             <h4>Devices</h4>
-            <p aria-hidden="true" style="visibility:hidden">Windows Utama, Linux, Server, Android<br>Perangkat Offline â‰  Berhasil</p>
+            <p aria-hidden="true" style="visibility:hidden">Windows utama, Linux, server, Android<br>Perangkat luring belum tentu berhasil</p>
           </div>
           <div class="hologram-box">
             <svg width="74" height="58" viewBox="0 0 78 62" fill="none"><path d="M8 29L39 7L70 29" stroke="#f9e498" stroke-width="1.6"/><path d="M16 25V53H62V25" fill="rgba(212, 175, 55, 0.1)" stroke="#d4af37" stroke-width="1.4"/><line x1="10" y1="53" x2="68" y2="53" stroke="#f9e498" stroke-width="1.4"/><rect x="23" y="27" width="8" height="6" stroke="#f9e498" stroke-width="1.1" fill="rgba(212,175,55,0.16)"/><rect x="47" y="27" width="8" height="6" stroke="#f9e498" stroke-width="1.1" fill="rgba(212,175,55,0.16)"/><rect x="25" y="40" width="8" height="13" stroke="#f9e498" stroke-width="1.2" fill="rgba(212,175,55,0.2)"/><circle cx="39" cy="18" r="2" fill="#fff6d6"/></svg>
@@ -1520,7 +1518,7 @@
 
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
-        const cleanSpeech = verbatim ? textToSpeak : textToSpeak.replace(/\[.*?\]/g, '').replace(/[â€¢â‰ ]/g, ' ');
+        const cleanSpeech = verbatim ? textToSpeak : textToSpeak.replace(/\[.*?\]/g, '').replace(/[•≠]/g, ' ');
         const u = new SpeechSynthesisUtterance(cleanSpeech);
         u.lang = 'id-ID';
         u.rate = 1.02;
@@ -1845,7 +1843,7 @@
 
     function triggerSystemError(reason) {
       if (uiSurfaceMode !== 'DASHBOARD') wakeFromMiniOrb();
-      returnToOrb(); setDamarState('ERROR', 'Tindakan tidak tersedia'); showToast('âš  ' + reason);
+      returnToOrb(); setDamarState('ERROR', 'Tindakan tidak tersedia'); showToast(reason);
       presentAdaptiveResponse(['OBSERVE', 'AUTHORIZE', 'FAIL-CLOSED GUARD'], `[TINDAKAN DITOLAK / SYSTEM ERROR]: ${reason}.\nSesuai prinsip Damar, tindakan destruktif atau tanpa bukti verifikasi dihentikan secara otomatis (Fail-Closed).`, true);
       clearTimeout(window._errTimer); window._errTimer = setTimeout(() => { if (damarState === 'ERROR') setDamarState('IDLE'); }, 7000);
     }
@@ -2129,9 +2127,6 @@
       setDamarState('IDLE'); syncGreetingVisibility();
     }
 
-    function simulateVoiceUtterance() {
-      presentTruthUnavailable('Voice');
-    }
     function renderPresenceVoiceWave() {
       const hud = document.getElementById('presenceVoiceHud');
       if (!hud || !hud.classList.contains('visible')) return;
@@ -2232,6 +2227,14 @@
       const candidates = [data?.answer, data?.response, data?.text, data?.message, data?.content, data?.result?.answer];
       return candidates.find(value => typeof value === 'string' && value.trim()) || 'Pesan diterima DAMAR Core, tetapi tidak ada jawaban yang bisa ditampilkan.';
     }
+    function capsuleDisplayText(value) {
+      return String(value || '')
+        .replace(/```[^\n]*\n?/g, '')
+        .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, '')
+        .replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/\*\*|__|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)|(?<!\w)_(?=\S)|(?<=\S)_(?!\w)|`/g, '')
+        .trim();
+    }
     async function sendCanonicalConversation(text, viaVoice) {
       // SATU statement status turn (Owner 2026-11-28): badge statusText adalah
       // satu-satunya pembaca fase turn, dengan kata yang sama di mana pun:
@@ -2245,7 +2248,7 @@
       const streamEl = document.getElementById('aiStreamText');
       streamEl.textContent = '\u2026';
       capsule0.classList.add('visible'); syncGreetingVisibility();
-      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = e.detail; setDamarState('EXECUTING', 'Menjawab'); armSilence(); } };
+      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = capsuleDisplayText(e.detail); setDamarState('EXECUTING', 'Menjawab'); armSilence(); } };
       // Snippet (Owner 2026-11-28): live lines from the turn's REAL Core
       // events, max 5 visible. Keyed lines (reasoning, plan) update in place;
       // the rest roll. A failed turn's last lines become its failure record.
@@ -2304,13 +2307,12 @@
         renderSteps(true);
         answer = failLines.join(' ');
         document.getElementById('aiStreamText').textContent = '';
-      } else { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = answer; }
+      } else { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); }
       capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
-      // 1:1 text:suara: a voice-initiated turn speaks exactly the displayed
-      // answer, word for word (verbatim, no summary, no stripped segments).
-      if (viaVoice) speakWithOrbReactivity(answer, true);
+      // Turn suara mengucapkan teks tampilan kapsul; riwayat Core tetap kanonik.
+      if (viaVoice) speakWithOrbReactivity(capsuleDisplayText(answer), true);
       canonicalAdapter.refresh();
     }
     // The Authority portal decides in place (Owner 2026-11-28): track the live
@@ -2396,7 +2398,7 @@
       document.getElementById('orbSection').classList.add('hidden');
       document.getElementById('moduleStage').classList.add('active');
       document.getElementById('backOrbBtn')?.classList.add('visible');
-      document.getElementById('modeBadge').textContent = 'Super AI Agent';
+      document.getElementById('modeBadge').textContent = 'Asisten AI';
       renderWorkspaceContent(key);
     }
     function returnToOrb() {
@@ -2405,7 +2407,7 @@
       document.getElementById('moduleStage').classList.remove('active');
       document.getElementById('orbSection').classList.remove('hidden');
       document.getElementById('backOrbBtn')?.classList.remove('visible');
-      document.getElementById('modeBadge').textContent = 'Super AI Agent';
+      document.getElementById('modeBadge').textContent = 'Asisten AI';
       pulseWave = 0.9; syncGreetingVisibility();
     }
 
@@ -2681,7 +2683,7 @@
         return;
       }
       if (key === 'money' && presenceTruth.extras) {
-        stage.innerHTML = `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Finance</h2></div></div><div class=\"mod-content\"><div class=\"sim-wrap\"><span class=\"sim-badge\">SIMULASI</span><canvas id=\"finSim\" class=\"sim-flow s190\"></canvas></div><div class=\"mdw-note\" style=\"margin-top:10px;\">Pratinjau portofolio: nilai total, kepemilikan, dan perubahan tampil di sini. Belum ada data portofolio di Core; portofolio keuangan dikelola dari Control.</div></div>`;
+        stage.innerHTML = `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Keuangan</h2></div></div><div class=\"mod-content\"><div class=\"sim-wrap\"><span class=\"sim-badge\">SIMULASI</span><canvas id=\"finSim\" class=\"sim-flow s190\"></canvas></div><div class=\"mdw-note\" style=\"margin-top:10px;\">Pratinjau portofolio: nilai total, kepemilikan, dan perubahan tampil di sini. Belum ada data portofolio di Core; portofolio keuangan dikelola dari Control.</div></div>`;
         startFinSim();
         return;
       }

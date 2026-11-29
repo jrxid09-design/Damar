@@ -240,7 +240,6 @@
     .dob2-field .dob2-line { height: 1px; width: 100%;
       background: linear-gradient(90deg, transparent, rgba(255,196,86,.75) 22%, rgba(255,214,130,.95) 50%, rgba(255,196,86,.75) 78%, transparent);
       box-shadow: 0 6px 24px rgba(255,176,66,.25); }
-    .dob2-mode { font-size: 11px; letter-spacing: .5em; text-transform: uppercase; color: rgba(240,232,214,.34); margin-bottom: 18px; }
     .dob2-oke { margin-top: 24px; font-size: 18px; font-weight: 300; letter-spacing: .04em; min-height: 24px;
       color: rgba(255,217,138,.85); opacity: 0; transform: translateY(4px); transition: opacity .5s ease, transform .5s ease; }
     .dob2-oke.show { opacity: 1; transform: translateY(0); }
@@ -302,7 +301,6 @@
         </div>
       </div>
       <div class="dob2-view off" data-view="name">
-        <div class="dob2-mode" id="dobNameMode" hidden></div>
         <div class="dob2-spoken" id="dobNameSpoken"></div>
         <div class="dob2-q" id="dobNameQ"></div>
         <div class="dob2-sub" id="dobNameSub"></div>
@@ -568,9 +566,6 @@
     orb.set('damarState', 'IDLE'); orb.palette(GOLD);
     setStatus('');
     show('name');
-    const mode = document.getElementById('dobNameMode');
-    mode.hidden = dest !== 'template';
-    mode.textContent = dest === 'template' ? C().templateMode : '';
     document.getElementById('dobNameSpoken').textContent = dest === 'live' ? C().voiceGreeting : C().intro;
     if (dest === 'live') announce(C().voiceGreeting); else announce(C().intro);
     orb.set('pulseWave', 0.75);

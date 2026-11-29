@@ -32,7 +32,8 @@
       cloud: 'cloud', passDate: 'Pass', notLive: 'Dated satellite pass, not a live view.', noScenes: 'No dated pass found for the configured locations yet.',
       testKey: 'Test key', testing: 'Testing…', testOk: 'Key works: the provider accepted it.', testFail: 'Test failed', strikesNow: 'strikes in the last 5 minutes',
       pasteLabel: 'Paste a Maps link, Plus Code, or coordinates', pasteBtn: 'Check', pasteAdd: 'Add this point', pasteErr: 'Could not resolve that input',
-      pasteHint: 'A Google Maps pin link, a Plus Code, or plain coordinates (lat, lon). Core resolves it and shows a preview; nothing is saved until you add the point and press Save to Core.' },
+       pasteHint: 'A Google Maps pin link, a Plus Code, or plain coordinates (lat, lon). Core resolves it and shows a preview; nothing is saved until you add the point and press Save to Core.',
+       feed: 'Feed', feedSource: 'Source', licenceTerms: 'Licence / terms', seeTerms: 'see terms', attributionNote: "Capabilities adapted from God's Eye View by Bilawal Sidhu (MIT)." },
     id: { subtitle: 'Umpan dunia publik, gempa, siklon, cuaca, kualitas udara, pesawat, kapal, kebakaran, satelit dan peluncuran, serta kamera Anda sendiri.',
       consentTitle: 'Persetujuan & pengungkapan koneksi keluar', consentOn: 'Saya setuju, aktifkan umpan publik', consentOff: 'Cabut persetujuan (hentikan semua umpan)', hosts: 'Host',
       given: 'persetujuan diberikan', none: 'belum ada persetujuan · tidak ada yang diambil', loading: 'Memuat dari Core…', plot: 'Peta dunia', noBasemap: 'Tanpa peta dasar: koordinat pada grid polos.',
@@ -51,10 +52,11 @@
       cloud: 'awan', passDate: 'Lintasan', notLive: 'Citra satelit bertanggal, bukan pantauan langsung.', noScenes: 'Belum ada lintasan bertanggal untuk lokasi yang diatur.',
       testKey: 'Uji kunci', testing: 'Menguji…', testOk: 'Kunci berfungsi: penyedia menerimanya.', testFail: 'Uji gagal', strikesNow: 'sambaran dalam 5 menit terakhir',
       pasteLabel: 'Tempel tautan Maps, Plus Code, atau koordinat', pasteBtn: 'Periksa', pasteAdd: 'Tambahkan titik ini', pasteErr: 'Masukan itu tidak dapat dikenali',
-      pasteHint: 'Tautan pin Google Maps, Plus Code, atau koordinat biasa (lat, lon). Core menguraikannya dan menampilkan pratinjau; belum ada yang tersimpan sampai titik ditambahkan lalu Anda menekan Simpan ke Core.' }
+       pasteHint: 'Tautan pin Google Maps, Plus Code, atau koordinat biasa (lat, lon). Core menguraikannya dan menampilkan pratinjau; belum ada yang tersimpan sampai titik ditambahkan lalu Anda menekan Simpan ke Core.',
+       feed: 'Umpan', feedSource: 'Sumber', licenceTerms: 'Lisensi / ketentuan', seeTerms: 'lihat ketentuan', attributionNote: 'Kapabilitas diadaptasi dari God\'s Eye View karya Bilawal Sidhu (MIT).' }
   };
   function T(k) { return (STR[md.lang] && STR[md.lang][k]) || STR.en[k] || k; }
-  function esc(v) { return H.escapeHtml(v == null ? '-' : v); }
+  function esc(v) { return H.escapeHtml(String(v == null ? '-' : v).replace(/—/g, ' - ')); }
   function fmt(v, unit) { return v === null || v === undefined ? '-' : String(v) + (unit || ''); }
   function owner() { return !!(md.status && md.status.alpr && md.status.alpr.engine !== undefined); }
 
@@ -396,12 +398,12 @@
     if (st.consent) {
       html += H.panel(T('plot'), renderMap(st), { span: 12 });
       on.forEach(function (f) { html += feedPanel(f); });
-      if (!on.length) html += H.panel('Feeds', '<div style="font-size:12px;color:var(--text-muted);">' + esc(T('disabledAll')) + '</div>', { span: 12 });
+       if (!on.length) html += H.panel(T('feed'), '<div style="font-size:12px;color:var(--text-muted);">' + esc(T('disabledAll')) + '</div>', { span: 12 });
     }
     html += camerasSection(st);
-    html += H.panel(T('attribution'), H.table(['Feed', 'Source', 'Licence / terms', T('commercial')], st.feeds.map(function (f) { return [esc(f.label), esc(f.attribution), esc(f.license), esc(f.commercial)]; })
-      .concat(st.cctv.available.map(function (s) { return [esc(s.label), esc(s.attribution), esc(s.license), 'see terms']; }))) +
-      '<div style="font-size:10.5px;color:var(--text-muted);padding:6px 12px;">Capabilities adapted from God\'s Eye View by Bilawal Sidhu (MIT).</div>', { span: 12, flush: true });
+    html += H.panel(T('attribution'), H.table([T('feed'), T('feedSource'), T('licenceTerms'), T('commercial')], st.feeds.map(function (f) { return [esc(f.label), esc(f.attribution), esc(f.license), esc(f.commercial)]; })
+      .concat(st.cctv.available.map(function (s) { return [esc(s.label), esc(s.attribution), esc(s.license), esc(T('seeTerms'))]; }))) +
+      '<div style="font-size:10.5px;color:var(--text-muted);padding:6px 12px;">' + esc(T('attributionNote')) + '</div>', { span: 12, flush: true });
     if (owner()) html += settingsPanel(st);
     html += deliveriesPanel();
     return html + '</div>';

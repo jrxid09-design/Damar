@@ -1,42 +1,41 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="no-referrer" />
-  <title>DAMAR - Super AI Agent | Pusat Kontrol</title>
+  <title>DAMAR | Pusat Kontrol</title>
   <link rel="icon" type="image/png" href="damaricon-clean.png" />
   <!-- Design tokens and layout: verbatim CC2-M2 accepted stylesheet (src/control/control.css). -->
   <link rel="stylesheet" href="control.css" />
 </head>
 <body>
-  <a class="skip-link" href="#mainWorkspaceContent" data-i18n="Skip to main content">Skip to main content</a>
+  <a class="skip-link" href="#mainWorkspaceContent" data-i18n="Skip to main content">Lewati ke konten utama</a>
 
   <div class="app-shell" id="dashboardShell">
-    <aside class="sidebar" id="appSidebar" aria-label="Primary Navigation">
+    <aside class="sidebar" id="appSidebar" aria-label="Navigasi utama" data-i18n-aria="Primary Navigation">
       <div class="sidebar-brand">
-        <div class="brand-identity" id="brandHomeBtn" role="button" tabindex="0" title="DAMAR Control Center">
+        <div class="brand-identity" id="brandHomeBtn" role="button" tabindex="0" title="Pusat Kontrol DAMAR" data-i18n-title="DAMAR Control Center">
           <div class="brand-monogram"><img src="damaricon-clean.png" alt="DAMAR" class="brand-logo-img" /></div>
           <div class="brand-titles">
             <span class="brand-wordmark">DAMAR</span>
-            <span class="brand-descriptor">Super AI Agent</span>
+            <span class="brand-descriptor">Asisten AI</span>
           </div>
         </div>
-        <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="Toggle Sidebar (Ctrl+B)" aria-label="Collapse Sidebar">
+        <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="Tampilkan atau sembunyikan bilah samping (Ctrl+B)" data-i18n-title="Toggle Sidebar (Ctrl+B)" aria-label="Sembunyikan bilah samping" data-i18n-aria="Collapse Sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
         </button>
       </div>
-      <nav class="sidebar-nav" id="sidebarNavContainer" aria-label="Views"></nav>
+      <nav class="sidebar-nav" id="sidebarNavContainer" aria-label="Tampilan" data-i18n-aria="Views"></nav>
       <div class="sidebar-footer">
-        <button type="button" class="idle-surface-link" id="openIdlePresenceSidebarBtn" title="Idle Presence is a separate desktop surface">
+        <button type="button" class="idle-surface-link" id="openIdlePresenceSidebarBtn" title="Idle Presence adalah tampilan desktop terpisah" data-i18n-title="Idle Presence is a separate desktop surface">
           <span style="display:inline-flex;align-items:center;gap:8px;">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--damar-accent)" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            <span class="sidebar-footer-text" data-i18n="Idle Presence Surface">Idle Presence Surface</span>
+            <span class="sidebar-footer-text" data-i18n="Idle Presence Surface">Tampilan Idle Presence</span>
           </span>
-          <span class="sidebar-footer-text" style="color:var(--damar-accent);font-size:12px;">↗</span>
         </button>
         <div class="sidebar-endpoint-meta sidebar-footer-text">
-          <span data-i18n="Core Host">Core Host</span>
+          <span data-i18n="Core Host">Host Core</span>
           <span id="sidebarEndpointLabel">-</span>
         </div>
       </div>
@@ -45,39 +44,39 @@
     <div class="workspace-wrapper">
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="appSidebar">
+          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Buka menu navigasi" data-i18n-aria="Open navigation menu" aria-expanded="false" aria-controls="appSidebar">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
-          <div class="breadcrumb" aria-label="Breadcrumb">
-            <span class="breadcrumb-root" id="breadcrumbGroup">Workspace</span>
+          <div class="breadcrumb" aria-label="Jejak navigasi" data-i18n-aria="Breadcrumb">
+            <span class="breadcrumb-root" id="breadcrumbGroup">Ruang kerja</span>
             <span class="breadcrumb-sep">/</span>
-            <span class="breadcrumb-current" id="breadcrumbTitle">Overview</span>
+            <span class="breadcrumb-current" id="breadcrumbTitle">Ikhtisar</span>
           </div>
         </div>
         <div class="topbar-center">
-          <button type="button" class="cmd-trigger" id="cmdPaletteTriggerBtn" aria-label="Open command palette" title="Search views and actions (Ctrl + K)">
+          <button type="button" class="cmd-trigger" id="cmdPaletteTriggerBtn" aria-label="Buka palet perintah" data-i18n-aria="Open command palette" title="Cari tampilan dan aksi (Ctrl + K)" data-i18n-title="Search views and actions (Ctrl + K)">
             <span class="cmd-trigger-left">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <span data-i18n="Search capabilities, models, tools, or jump to view...">Search capabilities, models, tools, or jump to view...</span>
+              <span data-i18n="Search capabilities, models, tools, or jump to view...">Cari kapabilitas, model, tool, atau buka tampilan...</span>
             </span>
             <span class="kbd-shortcut">Ctrl + K</span>
           </button>
         </div>
         <div class="topbar-right">
-          <button type="button" class="runtime-truth-pill" id="runtimeTruthBadgeBtn" aria-label="Open runtime status" title="Live DAMAR Core lifecycle state">
+          <button type="button" class="runtime-truth-pill" id="runtimeTruthBadgeBtn" aria-label="Buka status runtime" data-i18n-aria="Open runtime status" title="Status siklus hidup Core DAMAR" data-i18n-title="Live DAMAR Core lifecycle state">
             <span class="status-dot dot-neutral" id="runtimeTruthDot"></span>
             <span id="runtimeTruthState">CONNECTING</span><span class="hide-xs">CORE</span>
-            <span class="hide-xs" style="color:var(--text-secondary);font-weight:400;" id="runtimeTruthDetail">• Owner session</span>
+            <span class="hide-xs" style="color:var(--text-secondary);font-weight:400;" id="runtimeTruthDetail">Sesi Owner</span>
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" id="topbarNewTaskBtn" title="Delegate a Pandawa run through Core" aria-label="Delegate Pandawa run">
+          <button type="button" class="btn btn-secondary btn-sm" id="topbarNewTaskBtn" title="Delegasikan run Pandawa melalui Core" data-i18n-title="Delegate a Pandawa run through Core" aria-label="Delegasikan run Pandawa" data-i18n-aria="Delegate Pandawa run">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span class="hide-xs" data-i18n="New Run">New Run</span>
+            <span class="hide-xs" data-i18n="New Run">Run Baru</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="topbarNotifBtn" aria-label="Pending permissions reported by Core" title="Pending permissions reported by Core" style="position:relative;">
+          <button type="button" class="btn btn-ghost btn-sm" id="topbarNotifBtn" aria-label="Izin tertunda yang dilaporkan Core" data-i18n-aria="Pending permissions reported by Core" title="Izin tertunda yang dilaporkan Core" data-i18n-title="Pending permissions reported by Core" style="position:relative;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="badge badge-neutral" id="topbarPendingCount" style="padding:0 5px;font-size:10px;">–</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="topbarSettingsBtn" title="Core Settings" aria-label="Open settings">
+          <button type="button" class="btn btn-ghost btn-sm" id="topbarSettingsBtn" title="Pengaturan Core" data-i18n-title="Core Settings" aria-label="Buka pengaturan" data-i18n-aria="Open settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
@@ -87,12 +86,12 @@
   </div>
 
   <!-- Command palette (Ctrl + K) -->
-  <div class="overlay-backdrop" id="cmdPaletteBackdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Command Palette" tabindex="-1">
+  <div class="overlay-backdrop" id="cmdPaletteBackdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Palet Perintah" data-i18n-aria="Command Palette" tabindex="-1">
     <div class="modal-dialog">
       <div style="padding:12px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--damar-accent)" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" class="cli-cmd-input" id="cmdPaletteSearchInput" aria-label="Search commands and modules" placeholder="Type a view or action name..." />
-        <button type="button" class="btn btn-ghost btn-sm" id="closeCmdPaletteBtn" aria-label="Close command palette">Esc</button>
+        <input type="text" class="cli-cmd-input" id="cmdPaletteSearchInput" aria-label="Cari perintah dan modul" data-i18n-aria="Search commands and modules" placeholder="Ketik nama tampilan atau aksi..." data-i18n-placeholder="Type a view or action name..." />
+        <button type="button" class="btn btn-ghost btn-sm" id="closeCmdPaletteBtn" aria-label="Tutup palet perintah" data-i18n-aria="Close command palette">Esc</button>
       </div>
       <div style="max-height:360px;overflow-y:auto;padding:8px;" id="cmdPaletteResults"></div>
     </div>
@@ -103,19 +102,19 @@
     <div class="modal-dialog">
       <div class="panel-header">
         <div class="panel-title-wrap">
-          <span class="panel-title" id="actionModalTitle">Owner action</span>
-          <span class="badge badge-gold" data-i18n="Sent to DAMAR Core">Sent to DAMAR Core</span>
+          <span class="panel-title" id="actionModalTitle">Aksi Owner</span>
+          <span class="badge badge-gold" data-i18n="Sent to DAMAR Core">Dikirim ke DAMAR Core</span>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="closeActionModalBtn" aria-label="Close dialog">✕</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeActionModalBtn" aria-label="Tutup dialog" data-i18n-aria="Close dialog">Tutup</button>
       </div>
       <div class="panel-body" style="display:flex;flex-direction:column;gap:14px;">
         <div id="actionModalBody"></div>
         <div id="actionModalError" role="alert" style="font-size:12px;color:var(--status-critical);"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">
-          <span style="font-size:11px;color:var(--text-muted);" id="actionModalNote">Core enforces Owner authority; nothing changes until Core accepts.</span>
+          <span style="font-size:11px;color:var(--text-muted);" id="actionModalNote">Core menegakkan otoritas Owner; tidak ada yang berubah sebelum Core menerima.</span>
           <div style="display:flex;gap:8px;">
-            <button type="button" class="btn btn-secondary" id="cancelActionModalBtn" data-i18n="Cancel">Cancel</button>
-            <button type="button" class="btn btn-primary" id="submitActionModalBtn" data-i18n="Confirm">Confirm</button>
+            <button type="button" class="btn btn-secondary" id="cancelActionModalBtn" data-i18n="Cancel">Batal</button>
+            <button type="button" class="btn btn-primary" id="submitActionModalBtn" data-i18n="Confirm">Konfirmasi</button>
           </div>
         </div>
       </div>
@@ -123,14 +122,13 @@
   </div>
 
   <!-- Inspector drawer -->
-  <div class="drawer-backdrop" id="detailDrawerBackdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Inspector Drawer" tabindex="-1">
+  <div class="drawer-backdrop" id="detailDrawerBackdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Panel pemeriksaan" data-i18n-aria="Inspector Drawer" tabindex="-1">
     <aside class="detail-drawer">
       <div class="drawer-head">
         <div>
-          <div class="page-kicker" id="drawerKicker">INSPECTOR</div>
-          <div style="font-size:15px;font-weight:600;color:var(--text-ivory);" id="drawerTitle">Detail View</div>
+          <div style="font-size:15px;font-weight:600;color:var(--text-ivory);" id="drawerTitle">Tampilan detail</div>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="closeDetailDrawerBtn" aria-label="Close inspector drawer">✕</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeDetailDrawerBtn" aria-label="Tutup panel pemeriksaan" data-i18n-aria="Close inspector drawer">Tutup</button>
       </div>
       <div class="drawer-body" id="drawerBodyContent"></div>
     </aside>
