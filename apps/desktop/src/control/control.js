@@ -209,7 +209,7 @@
     'Torn tail:': 'Baris akhir terpotong:', 'none': 'tidak ada', 'yes': 'ya', 'no': 'tidak', 'unknown': 'tidak diketahui',
     '(incomplete)': '(belum lengkap)', 'sessions': 'sesi', 'Report a problem (GitHub Issues)': 'Laporkan masalah (GitHub Issues)',
     'Ask a question (GitHub Discussions)': 'Ajukan pertanyaan (GitHub Discussions)',
-    'Mode Authority Gate': 'Mode gerbang otoritas', 'auto': 'otomatis', 'off': 'nonaktif', 'never': 'belum pernah',
+    'auto': 'otomatis', 'off': 'nonaktif', 'never': 'belum pernah',
     'Voice pitch (semitones, -12 to +12)': 'Nada suara (semiton, -12 hingga +12)', 'Voice style': 'Gaya suara',
     'Jarvis pitch offset (semitones, -6 to 0)': 'Perubahan nada Jarvis (semiton, -6 hingga 0)',
     'Jarvis ring modulator (Hz, 5-120)': 'Modulator cincin Jarvis (Hz, 5 hingga 120)',
@@ -219,7 +219,7 @@
     'Jarvis EQ low shelf (dB, -6 to 6)': 'EQ frekuensi rendah Jarvis (dB, -6 hingga 6)',
     'Jarvis EQ presence (dB, -6 to 6)': 'EQ kejelasan Jarvis (dB, -6 hingga 6)',
     'Jarvis EQ high shelf (dB, -6 to 6)': 'EQ frekuensi tinggi Jarvis (dB, -6 hingga 6)',
-    'Pitch and the Jarvis robot preset are post-processing on the local Supertonic M1 output, Indonesian synthesis is unchanged.': 'Nada dan preset robot Jarvis diterapkan setelah keluaran Supertonic M1 lokal. Sintesis Bahasa Indonesia tetap sama.',
+    'Pitch and the Jarvis robot preset are post-processing on the local Supertonic output; Indonesian synthesis is unchanged.': 'Nada dan preset robot Jarvis diterapkan setelah keluaran Supertonic lokal. Sintesis Bahasa Indonesia tetap sama.',
     'Primary Navigation': 'Navigasi utama', 'DAMAR Control Center': 'Pusat Kontrol DAMAR', 'Toggle Sidebar (Ctrl+B)': 'Tampilkan atau sembunyikan bilah samping (Ctrl+B)',
     'Collapse Sidebar': 'Sembunyikan bilah samping', 'Views': 'Tampilan', 'Open command palette': 'Buka palet perintah',
     'Search views and actions (Ctrl + K)': 'Cari tampilan dan aksi (Ctrl + K)', 'Open runtime status': 'Buka status runtime',
@@ -1252,7 +1252,7 @@
        vnum('vcEqLow', L('Jarvis EQ low shelf (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqLowDb) +
        vnum('vcEqPresence', L('Jarvis EQ presence (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqPresenceDb) +
        vnum('vcEqHigh', L('Jarvis EQ high shelf (dB, -6 to 6)'), -6, 6, 0.5, vx.jarvisEqHighDb) +
-       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Pitch and the Jarvis robot preset are post-processing on the local Supertonic M1 output, Indonesian synthesis is unchanged.')) + '</span>' + btn('Save voice…', 'data-save-voice="1"', 'btn-primary') + '</div></div>', { span: 12 });
+       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Pitch and the Jarvis robot preset are post-processing on the local Supertonic output; Indonesian synthesis is unchanged.')) + '</span>' + btn('Save voice…', 'data-save-voice="1"', 'btn-primary') + '</div></div>', { span: 12 });
     html += panel('Mobile', '<div data-unavailable="mobile" style="font-size:12px;color:var(--text-secondary);">' + statusBadgeHtml('NOT_AVAILABLE', 'Belum tersedia') + ' Damar Mobile belum terhubung sebagai pendamping. Core saat ini tidak menyimpan pengaturan mobile; pengaturan tampil di sini saat pendamping terhubung.</div>', { span: 6 });
     var pv = LIVE.d('provider');
     var pvRows = pv ? pv.providers.filter(function (p) { return p.kind === 'live' && !p.virtual; }).map(function (p) {

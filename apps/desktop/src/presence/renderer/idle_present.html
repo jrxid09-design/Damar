@@ -2230,9 +2230,12 @@
     function capsuleDisplayText(value) {
       return String(value || '')
         .replace(/```[^\n]*\n?/g, '')
-        .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, '')
+        .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?)/gm, '')
+        .replace(/^\s{0,3}[-*+]\s+/gm, '? ')
         .replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1')
-        .replace(/\*\*|__|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)|(?<!\w)_(?=\S)|(?<=\S)_(?!\w)|`/g, '')
+        .replace(/\*\*(?=\S)([^*\n]*?\S)\*\*/g, '$1')
+        .replace(/(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1')
+        .replace(/`/g, '')
         .trim();
     }
     async function sendCanonicalConversation(text, viaVoice) {
