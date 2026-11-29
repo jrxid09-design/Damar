@@ -40,7 +40,8 @@
       noteAntigravity: 'Belum bisa dihubungkan: tidak ada login pihak ketiga dan tidak ada endpoint kunci API resmi.',
       endpointPlaceholder: 'https://… /v1', apiKeyPlaceholder: 'API key',
       connecting: 'Menghubungi endpoint…',
-      connectedDisclosure: 'Terhubung. Aku memakai {model}, paling seimbang di endpoint ini.',
+      connectedDisclosure: 'Terhubung. Aku memakai {model}, model paling mampu yang menjawab cukup cepat di endpoint ini.',
+      tokenHeavyNote: ' Catatan: model ini memakai token besar per putaran; dipilih karena tidak ada model lain yang menjawab. Bisa diganti kapan saja di Control Dashboard.',
       connectedPlain: 'Terhubung.',
       connectFail: 'Belum terhubung, {error}. Periksa lagi endpoint atau kuncinya, atau lanjut tanpa model.',
       skipConnect: 'Lewati dulu', toTemplate: 'Lanjut tanpa model',
@@ -88,7 +89,8 @@
       noteAntigravity: 'Cannot be connected yet: no third-party login and no official API-key endpoint.',
       endpointPlaceholder: 'https://… /v1', apiKeyPlaceholder: 'API key',
       connecting: 'Contacting the endpoint…',
-      connectedDisclosure: 'Connected. I am using {model}, the most balanced on this endpoint.',
+      connectedDisclosure: 'Connected. I am using {model}, the most capable model that answered fast enough on this endpoint.',
+      tokenHeavyNote: ' Note: this model uses many tokens per turn; it was chosen because no other model answered. You can change it any time in the Control Dashboard.',
       connectedPlain: 'Connected.',
       connectFail: 'Not connected yet, {error}. Check the endpoint or the key, or continue without a model.',
       skipConnect: 'Skip for now', toTemplate: 'Continue without a model',
@@ -531,7 +533,7 @@
     }
     connState = 'connected'; branch = 'live'; connModel = r.model || null;
     setBottomLink('', false);
-    setStatus(r.probeUnavailable ? C().connectedPlain : C().connectedDisclosure.replace('{model}', String(r.model || '')));
+    setStatus(r.probeUnavailable ? C().connectedPlain : C().connectedDisclosure.replace('{model}', String(r.model || '')) + (r.brainTokenHeavy === true ? C().tokenHeavyNote : ''));
     orb.set('damarIsSpeaking', false); orb.set('pulseWave', 0.75);
     setTimeout(() => beginTransition('live'), 1500);
   }
