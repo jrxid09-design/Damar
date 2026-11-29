@@ -14,8 +14,8 @@
  *      the same contract the desktop Core's pandawa-team.cjs validates
  *      and the Control Pandawa page writes). The assignment decides the
  *      MODEL; transport is the daemon's configured OpenAI-compatible
- *      endpoint, which in the owner's installation is the same local
- *      9router the Core connection points at.
+ *      endpoint, which may be the same local router
+ *      the Core connection points at.
  *   2. Only when Werkudara has no assignment: the daemon's own provider
  *      selection (src/services/providerConfigService resolveActive(),
  *      configs/providers.json) — provider + model as configured there.

@@ -303,8 +303,7 @@ def _send_unicode_char(ch):
 UIA_HELPER_CANDIDATES = [
     os.environ.get("CU_UIA_HELPER") or "",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "uia-helper", "UiaHelper.exe"),
-    r"C:\Users\jrxid\cu-l5-test\tools\UiaHelper.exe",
-]
+]  # env override or the helper shipped beside this broker only; no machine-specific paths
 
 
 def run_uia(request):

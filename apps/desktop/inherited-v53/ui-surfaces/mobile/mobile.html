@@ -743,7 +743,7 @@
         </div>
 
         <div class="mobile-greeting" id="mobileGreetingBlock">
-          <h1>Good morning, Maronns.</h1>
+          <h1>Good morning.</h1>
           <p>One Damar • One Identity • One Continuity • One Authority</p>
         </div>
 
@@ -850,7 +850,7 @@
 
         <div class="sovereign-card">
           <div class="resp-trace-bar"><span>MULTI-DEVICE ROUTING</span><span>OFFLINE ≠ BERHASIL</span></div>
-          <div class="resp-body-text">• <b>Android Maronns:</b> ONLINE (Surface Aktif).
+          <div class="resp-body-text">• <b>Android:</b> ONLINE (Surface Aktif).
 • <b>Windows 11 Workstation:</b> ONLINE (1.1ms • Rute Coding &amp; QA).
 • <b>Linux Host:</b> OFFLINE (Status backup: UNKNOWN, dialihkan ke Windows).</div>
         </div>
@@ -894,7 +894,7 @@
           <div class="sovereign-card" onclick="inspectMobileModule('Memory · 7 Lapisan', 'Working, Episodic, Semantic, Preference, Procedural, Spatial, dan Mission Memory tersinkronisasi.')">
             <div class="deck-title">7-Layer Memory</div><div class="deck-sub">Kontinuitas &amp; Koreksi</div>
           </div>
-          <div class="sovereign-card" onclick="inspectMobileModule('Models & Resource Governor', '9router Dahl (Unlimited) & Radox (1B). Resource Governor membatasi CPU 35% & RAM 512MB.')">
+          <div class="sovereign-card" onclick="inspectMobileModule('Models & Resource Governor', 'Router lokal & model ringan terkonfigurasi. Resource Governor membatasi CPU 35% & RAM 512MB.')">
             <div class="deck-title">Models &amp; Quota</div><div class="deck-sub">Provider-Agnostic</div>
           </div>
           <div class="sovereign-card" onclick="inspectMobileModule('Developer & Bridge V2R3', 'PR #2 merged (c8cfe005). Control Bridge V2R3 lulus 150/150 pengujian.')">
@@ -1048,7 +1048,7 @@
     function triggerAodVoiceTest() {
       playMobileTone('chime');
       window.dispatchEvent(new CustomEvent('damar-mobile-orb-activity'));
-      speakMobile('Ya, Maronns. Damar aktif menjaga perangkatmu dalam mode Always-On Standby.');
+      speakMobile('Ya. Damar aktif menjaga perangkatmu dalam mode Always-On Standby.');
     }
 
     window.damarMobile?.on('toggle-aod-standby', () => toggleAodStandbyMode());
@@ -1090,7 +1090,7 @@
       targetEnergy = 2.1;
       setTimeout(() => { targetEnergy = 1.0; }, 700);
       document.getElementById('meshPillText').textContent = 'HANDOFF -> WINDOWS PC';
-      const msg = 'Meneruskan konteks misi dan checkpoint aktif dari HP ke Workstation Windows utama Maronns. Eksekusi berlanjut tanpa terputus.';
+      const msg = 'Meneruskan konteks misi dan checkpoint aktif dari HP ke Workstation Windows utama. Eksekusi berlanjut tanpa terputus.';
       document.getElementById('mobileTraceSteps').textContent = 'CONTINUITY HANDOFF · ANDROID → PC';
       document.getElementById('mobileRespText').textContent = '• ' + msg;
       speakMobile(msg);

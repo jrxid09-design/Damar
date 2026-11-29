@@ -18,7 +18,7 @@ class AIProviderFactory {
                 return this.createOpenRouter(options);
 
             // Semua platform OpenAI-compatible (OpenAI, Google AI
-            // Studio, Groq, 9router, custom, ...) memakai jalur yang
+            // Studio, Groq, router lokal, custom, ...) memakai jalur yang
             // sama — hanya baseUrl + key yang berbeda.
             case "openai":
             case "openai-compatible":
