@@ -1085,7 +1085,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       ctx.emit({ type: 'tool', badge: 'CU-PLAN', target: `${res.steps.filter(s => s.verdict === 'PASS').length}/${res.steps.length} steps verified` });
       const result = { ...verdict({ outcome, checks }), channel: 'plan', window: res.window, elapsedMs: res.elapsedMs, model: res.model, repairs: res.repairs,
         stopped: res.stopped || null, post: res.post || [],
-        steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, replacedByRepair: s.replacedByRepair || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
+        steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, replacedByRepair: s.replacedByRepair || undefined, skippedByRepair: s.skippedByRepair || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
           rungs: s.attempts.map(a => `${a.rung}:${a.status}`), ...(s.verdict === 'PASS' ? {} : { failInfo: s.failInfo, failedChecks: s.failedChecks }),
           ...(s.dialog ? { dialog: s.dialog } : {}), ...(s.chunk ? { chunk: { acts: s.chunk.acts.length, individuallyVerified: false, verifiedBy: s.chunk.verifiedBy } } : {}) })) };
       const handed = [...res.steps].reverse().find(s => s.capture?.path);

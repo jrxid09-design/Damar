@@ -107,7 +107,14 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
       S.records.push(rec);
       if (rec.verdict === 'PASS') continue;
       const replacement = await repair(S, item, rec);
-      if (!replacement) return out(false, { stopped: { step: item.origin, reason: rec.failInfo, failedChecks: rec.failedChecks, repair: rec.repair || null } });
+      // The repair judged a promise-free key step unnecessary (e.g. a second Escape with nothing left to
+      // close): skip it. Its record stays FAIL and counts against the plan, so the plan can never claim
+      // ok through a skip; later steps and the end-state contract decide.
+      if (Array.isArray(replacement) && !replacement.length) {
+        const original = item.st?.__recheck ? item.st.of : item.st;
+        if (original?.do === 'key' && !(Array.isArray(original.post) && original.post.length)) { rec.skippedByRepair = true; continue; }
+      }
+      if (!replacement?.length) return out(false, { stopped: { step: item.origin, reason: rec.failInfo, failedChecks: rec.failedChecks, repair: rec.repair || null } });
       // The replacement must achieve what the failed step promised: after it, the ORIGINAL step's
       // post-conditions are read again (a repair that drops the step's intent cannot pass).
       rec.replacedByRepair = true;
@@ -116,7 +123,7 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
     }
     const final = post.length ? await checkAll(S, post) : { ok: true, checks: [] };
     if (!final.ok) return out(false, { stopped: { reason: 'PLAN_POSTCONDITION_FAILED', failedChecks: final.checks.filter(c => !c.passed).map(c => c.name) }, post: final.checks });
-    return out(true, { post: final.checks });
+    return out(!S.records.some(r => r.skippedByRepair), { post: final.checks });
   }
 
   // ---------- observation ----------
@@ -590,7 +597,8 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
     const steps = Array.isArray(j?.steps) ? j.steps.slice(0, REPAIR_LIMITS.stepsPerRepair).filter(x => x && typeof x === 'object') : [];
     rec.repair = { attempted: true, n: S.repairs.used, steps: steps.length, giveUp: j?.giveUp ? String(j.giveUp).slice(0, 200) : null, imageSent: !!image, packetChars: text.length };
     log({ kind: 'plan-repair', step: item.origin, ...rec.repair, replacement: steps });
-    return steps.length ? steps : null;
+    // An explicit empty list (no giveUp) means "this step is not needed"; anything else is a failed repair.
+    return steps.length ? steps : Array.isArray(j?.steps) && !j.steps.length && !j.giveUp ? [] : null;
   }
 
   // ---------- guarded chunk ----------
