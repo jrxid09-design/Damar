@@ -351,12 +351,12 @@ undo invalidates the redo history.
 
 ```json
 {
-  "model": "river/deepseek-ai/DeepSeek-V4.1-Flash",
-  "model_fallbacks": ["dahal/deepseek-ai/DeepSeek-V4-Flash-0731",
-                      "omop/deepseek-v4.1-flash"],
+  "model": "default",
+  "model_fallbacks": ["lane-a/model-x",
+                      "lane-b/model-y"],
   "max_turns": 100,
-  "base_url": "http://127.0.0.1:20128/v1",
-  "api_key_env": "NINEROUTER_API_KEY",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "api_key_env": "DAMAR_API_KEY",
   "secret_ref": "damar:default",
   "stream": true,
   "telemetry": "local",

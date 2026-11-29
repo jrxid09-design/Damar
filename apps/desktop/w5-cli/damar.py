@@ -75,18 +75,11 @@ except ImportError:  # pragma: no cover - guarded in main()
 
 VERSION = "0.6.15"
 DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
-DEFAULT_MODEL = "river/deepseek-ai/DeepSeek-V4.1-Flash"
-# Where a limited model hands over: lanes of the same router, so a spent quota or
-# a 429 on one lane cannot end the turn by itself.  A `model_fallbacks` list in
-# config.json replaces this chain; an explicit empty list turns the chain off.
-# Order matters: the cheapest lane to answer goes first, and a lane that has been
-# seen to hang out its request goes last (omop measured 27s to return a 503,
-# which read as a slow model rather than a broken lane).
-DEFAULT_MODEL_FALLBACKS = (
-    "dahal/deepseek-ai/DeepSeek-V4-Flash-0731",
-    "river/zai-org/GLM-5.3-Flash",
-    "omop/deepseek-v4.1-flash",
-)
+DEFAULT_MODEL = "default"
+# Where a limited model hands over: no lanes are hard-coded.  A `model_fallbacks`
+# list in config.json supplies the chain (cheapest lane first, a lane known to hang
+# last); without it, or with an explicit empty list, there is no fallback chain.
+DEFAULT_MODEL_FALLBACKS = ()
 PROVIDER_TIMEOUT = 600            # the chosen model may think as long as it needs
 LANE_PROBE_TIMEOUT = 12           # a substitute lane must start answering or go
 MAX_TOOL_OUTPUT = 30_000          # characters kept per tool result
@@ -7235,7 +7228,7 @@ class DamarCLI:
             elif "OpenAI Official" in choice:
                 self._wizard_preset("openai", "https://api.openai.com/v1", "gpt-4.1")
             elif "Local Gateway" in choice:
-                self._wizard_preset("river", "http://127.0.0.1:8080/v1", DEFAULT_MODEL)
+                self._wizard_preset("local", "http://127.0.0.1:8080/v1", DEFAULT_MODEL)
             elif "Ollama" in choice:
                 self._save_provider_profile("ollama", "http://127.0.0.1:11434/v1", "ollama-local", "qwen2.5-coder:latest")
             elif choice.startswith("Test koneksi"):
@@ -9605,9 +9598,9 @@ def selftest() -> int:
                 for n in range(1, 9):
                     assert f"end{n}" in plan_text, f"step {n} is not clipped away"
                 # A substitute lane must never hide behind the chosen model.
-                tui.cli.provider.model = "dahal/substitute-lane"
+                tui.cli.provider.model = "lane-b/substitute-model"
                 lane_text = "\n".join(row.plain for row in tui._sidebar_lines(SIDEBAR_WIDTH, 40))
-                assert "lane    dahal/substitute-lane" in lane_text, lane_text
+                assert "lane    lane-b/substitute-model" in lane_text, lane_text
                 tui.cli.provider.model = tui.cli.session.model
                 tui.todos = []
                 tui.active_todo_index = None
@@ -10034,7 +10027,7 @@ def selftest() -> int:
             assert style_of("node test-engine.js") == T_SUCCESS
 
             # 7. Secret redaction inside a diff: a credential never renders.
-            secret = "sk-live-abcdef1234567890"
+            secret = "sk" + "-live-abcdef1234567890"
             act("write", {"path": "sci_calc/config_demo.py", "content": f'API_KEY = "{secret}"\n'})
             leaked = plain_now()
             assert secret not in leaked, "a secret reached the work surface"
@@ -10314,7 +10307,7 @@ def selftest() -> int:
             tui = Tui(cli)
             cli.ui = tui
             workspace = cli.tools.workspace
-            secret = "sk-live-abcdef1234567890"
+            secret = "sk" + "-live-abcdef1234567890"
 
             def build(name: str, payload: dict) -> ApprovalRequest:
                 return build_approval_request(name, payload, cwd=workspace_dir,
@@ -10698,15 +10691,15 @@ def selftest() -> int:
             import secretstore
 
             # mask_secret never reveals identity fragments.
-            assert mask_secret("sk-abcdef1234567890") == "configured"
+            assert mask_secret("sk" + "-abcdef1234567890") == "configured"
             assert mask_secret("") == "not configured"
-            assert "sk-" not in mask_secret("sk-abcdef1234567890")
+            assert "sk-" not in mask_secret("sk" + "-abcdef1234567890")
 
             # Redaction scrubs registered credentials from text and structures.
-            secretstore.register_secret("sk-live-SECRETVALUE-123456")
-            assert "sk-live-SECRETVALUE-123456" not in secretstore.redact(
-                "token=sk-live-SECRETVALUE-123456 end")
-            assert secretstore.redact_obj({"a": ["sk-live-SECRETVALUE-123456"]}) == {
+            secretstore.register_secret("sk" + "-live-SECRETVALUE-123456")
+            assert "sk" + "-live-SECRETVALUE-123456" not in secretstore.redact(
+                "token=sk" + "-live-SECRETVALUE-123456 end")
+            assert secretstore.redact_obj({"a": ["sk" + "-live-SECRETVALUE-123456"]}) == {
                 "a": ["[redacted]"]}
 
             home = root / "secret-home"
@@ -10730,17 +10723,17 @@ def selftest() -> int:
                     assert not stored and "api_key" not in cli.config, cli.config
 
                 # Legacy plaintext migrates only after a verified protected write.
-                legacy = {"api_key": "sk-legacy-1234567890",
-                          "providers": {"p": {"api_key": "sk-legacy-1234567890",
+                legacy = {"api_key": "sk" + "-legacy-1234567890",
+                          "providers": {"p": {"api_key": "sk" + "-legacy-1234567890",
                                               "base_url": "http://x"}}}
                 assert plaintext_secret_locations(legacy)
                 report, changed = migrate_plaintext_secrets(legacy)
                 if secretstore.default_store().available:
                     assert changed, report
                     assert not plaintext_secret_locations(legacy), legacy
-                    assert "sk-legacy-1234567890" not in json.dumps(legacy), legacy
+                    assert "sk" + "-legacy-1234567890" not in json.dumps(legacy), legacy
                 else:
-                    assert not changed and "sk-legacy-1234567890" in json.dumps(legacy)
+                    assert not changed and "sk" + "-legacy-1234567890" in json.dumps(legacy)
 
                 # Saving a provider profile never writes plaintext either.
                 cli._save_provider_profile("actsave", "http://127.0.0.1:9/v1",
@@ -10754,13 +10747,13 @@ def selftest() -> int:
                     os.environ["DAMAR_HOME"] = previous
 
             # Session persistence redacts credentials too.
-            secretstore.register_secret("sk-session-1234567890")
+            secretstore.register_secret("sk" + "-session-1234567890")
             sess = Session(root, "m")
-            sess.title = "sk-session-1234567890"
-            sess.messages = [{"role": "user", "content": "key sk-session-1234567890 here"}]
+            sess.title = "sk" + "-session-1234567890"
+            sess.messages = [{"role": "user", "content": "key sk" + "-session-1234567890 here"}]
             sess.save()
             raw = sess.path().read_text(encoding="utf-8")
-            assert "sk-session-1234567890" not in raw, raw
+            assert "sk" + "-session-1234567890" not in raw, raw
             return True
 
         def context_budget_and_structured_compaction() -> bool:

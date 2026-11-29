@@ -31,7 +31,7 @@ def redact(value):
         value = re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1[REDACTED]@", value, flags=re.I)
         value = re.sub(r"([?&](?:key|api_key|token|secret|password)=)[^&#\s]*", r"\1[REDACTED]", value, flags=re.I)
         value = re.sub(r"Bearer\s+[^\s\"']+", "Bearer [REDACTED]", value, flags=re.I)
-        for name in ("DAMAR_TOKEN", "DAMAR_API_KEY", "NINEROUTER_API_KEY"):
+        for name in ("DAMAR_TOKEN", "DAMAR_API_KEY"):
             secret = os.environ.get(name)
             if secret:
                 value = value.replace(secret, "[REDACTED]")
