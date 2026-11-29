@@ -19,15 +19,17 @@
 // service's own governed submit. The daemon console's legacy action
 // ingress stays disabled and is not revived.
 const path = require('node:path');
-const { readDaemonToken } = require('./cyber.cjs');
+const { readDaemonToken, daemonBase, isDamarDaemon } = require('./cyber.cjs');
 
 function createOtomasiBinding({ installRoot, fetchImpl } = {}) {
   if (!installRoot || !path.isAbsolute(installRoot)) throw Error('OTOMASI_INSTALL_ROOT_REQUIRED');
-  const base = String(process.env.DAMAR_OTOMASI_DAEMON_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
   const transport = typeof fetchImpl === 'function' ? fetchImpl : ((...a) => fetch(...a));
+  // PORT from the install's .env and the daemon identity check: see cyber.cjs (daemonBase, isDamarDaemon).
   async function daemonStatus() {
     const token = readDaemonToken(installRoot);
     if (!token) return { available: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    const base = daemonBase(installRoot, process.env.DAMAR_OTOMASI_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
     let response;
     try {
       response = await transport(base + '/api/ui/automation/status', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
@@ -46,6 +48,8 @@ function createOtomasiBinding({ installRoot, fetchImpl } = {}) {
   async function daemonPost(pathname, payload, timeoutMs) {
     const token = readDaemonToken(installRoot);
     if (!token) return { available: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    const base = daemonBase(installRoot, process.env.DAMAR_OTOMASI_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
     let response;
     try {
       response = await transport(base + pathname, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),

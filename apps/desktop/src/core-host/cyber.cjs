@@ -12,11 +12,11 @@
 // its projection cannot be reached.
 const fs = require('node:fs'), path = require('node:path');
 
-function readDaemonToken(installRoot) {
+function readEnvValue(installRoot, key) {
   let raw;
   try { raw = fs.readFileSync(path.join(installRoot, '.env'), 'utf8'); } catch { return null; }
   for (const line of String(raw).split(/\r?\n/)) {
-    const m = /^\s*DAMAR_TOKEN\s*=\s*(.*?)\s*$/.exec(line);
+    const m = new RegExp('^\\s*' + key + '\\s*=\\s*(.*?)\\s*$').exec(line);
     if (!m) continue;
     let v = m[1];
     if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) v = v.slice(1, -1);
@@ -25,14 +25,37 @@ function readDaemonToken(installRoot) {
   }
   return null;
 }
+const readDaemonToken = installRoot => readEnvValue(installRoot, 'DAMAR_TOKEN');
+
+// The daemon's loopback base URL: an explicit (loopback-validated) override, else the PORT the install's .env
+// configures for the daemon (src/config/env.js reads the same file), else 3000.
+function daemonBase(installRoot, override) {
+  if (override) return String(override).replace(/\/+$/, '');
+  const port = Number(readEnvValue(installRoot, 'PORT'));
+  return 'http://127.0.0.1:' + (Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3000);
+}
+
+// Identity check BEFORE the token is sent: the daemon's public root route (no credential) answers
+// { success: true, message: 'Welcome to Damar', data: { status: 'online' } } (src/controllers/systemController.js).
+// Any other listener on that port never receives DAMAR_TOKEN. This proves "a Damar daemon answers here", not a
+// cryptographic identity; it stops the token going to an unrelated process that took the port.
+async function isDamarDaemon(base, transport) {
+  try {
+    const r = await transport(base + '/', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(2500), headers: { accept: 'application/json' } });
+    if (!r.ok) return false;
+    const b = await r.json();
+    return !!b && b.success === true && b.message === 'Welcome to Damar' && b.data?.status === 'online';
+  } catch { return false; }
+}
 
 function createCyberBinding({ installRoot, fetchImpl } = {}) {
   if (!installRoot || !path.isAbsolute(installRoot)) throw Error('CYBER_INSTALL_ROOT_REQUIRED');
-  const base = String(process.env.DAMAR_CYBER_DAEMON_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
   const transport = typeof fetchImpl === 'function' ? fetchImpl : ((...a) => fetch(...a));
   async function daemonPosture() {
     const token = readDaemonToken(installRoot);
     if (!token) return { available: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    const base = daemonBase(installRoot, process.env.DAMAR_CYBER_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
     let response;
     try {
       response = await transport(base + '/api/ui/cyber/posture', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
@@ -51,4 +74,4 @@ function createCyberBinding({ installRoot, fetchImpl } = {}) {
   return { daemonPosture };
 }
 
-module.exports = { createCyberBinding, readDaemonToken };
+module.exports = { createCyberBinding, readDaemonToken, daemonBase, isDamarDaemon };
