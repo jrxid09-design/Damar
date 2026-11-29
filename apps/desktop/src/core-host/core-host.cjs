@@ -5,8 +5,10 @@
 // hash-pinned canonical Damar snapshot (core-snapshot/) for: a fixed allowlist of authenticated read-only
 // console GET routes, the Produktivitas (MCP) console mounts (GET reads + OAuth provider callback; write
 // paths are forwarded untouched so the canonical manager gate decides them — this host never bypasses
-// that gate), and Owner-gated Pandawa runs through canonical agentHub against an OFFLINE fixture
-// provider. Outbound network is restricted to loopback. No other canonical route is reachable.
+// that gate), and Owner-gated Pandawa runs through canonical agentHub with the configured providers
+// (offline fixture providers only under DAMAR_CORE_TEST_FIXTURES=1). Outbound network is OPEN by Owner
+// policy (web tools, Mata Dewa feeds, remote providers); DAMAR_EGRESS=loopback restores the loopback-only
+// guard (see child()). The HTTP listener itself binds loopback. No other canonical route is reachable.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -451,7 +453,9 @@ async function child(directory, resume, recovered = false) {
       }
     } catch (e) { console.warn('DAMAR provider selection restore skipped:', e.code || e.message); }
     syncVoiceRuntimeConfig(coreSettings.voice().voice);
-    const authority = require('./workspace-authority.cjs').createWorkspaceAuthority({ coreSrc: path.join(copyRoot, 'src'), dataDir: path.join(directory, 'workspace-authority') });
+    const authority = require('./workspace-authority.cjs').createWorkspaceAuthority({ coreSrc: path.join(copyRoot, 'src'), dataDir: path.join(directory, 'workspace-authority'),
+      // Authority audit is profile-scoped (append-only, next to the Owner settings) so it survives session pruning.
+      auditDir: path.join(path.dirname(settingsFile), 'authority-audit') });
     let r9 = null;
     shutdownTurns = () => Promise.all([turns.shutdown(), team.shutdown()]);
     require('./agent-turns.cjs').installTurnFetch(u => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(u));

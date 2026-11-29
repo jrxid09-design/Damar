@@ -8,11 +8,14 @@
 //   - a host-owned instance of Core's CanonicalCapabilityExecution with Core's replay ledger + rollback witness and
 //     Core's audit acknowledger; every execution is authorized by loadAndEvaluateAuthority against the real store.
 // "Allow once" = maxExecutions 1, consumed right after the call. "Allow always this session" = expires at session end.
+// Authority domains: this is the desktop Core host's OWN authority domain (separate process, separate Owner enrolment,
+// grant store, replay ledger and audit). The daemon composes a second, independent domain in
+// src/integration/riProductionComposition.js; its "AUTHORITY_SOURCE_COUNT = 1" holds per process, not across the two.
 const crypto = require('node:crypto'), path = require('node:path'), fs = require('node:fs');
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const OWNER = 'owner-cli-local';
 
-function createWorkspaceAuthority({ coreSrc, dataDir }) {
+function createWorkspaceAuthority({ coreSrc, dataDir, auditDir = path.join(dataDir, 'audit') }) {
   const core = m => require(path.join(coreSrc, m));
   let ready = null;
   function init() {
@@ -30,11 +33,11 @@ function createWorkspaceAuthority({ coreSrc, dataDir }) {
       const { createCanonicalReplayLedger } = core('manager/internal/canonicalReplayLedger.js');
       const { createCanonicalReplayWitness } = core('manager/internal/canonicalReplayWitness.js');
       const { createCanonicalAuditAcknowledger } = core('manager/internal/canonicalAuditAcknowledger.js');
-      fs.mkdirSync(path.join(dataDir, 'audit'), { recursive: true });
+      fs.mkdirSync(auditDir, { recursive: true });
       const replayStore = createCanonicalReplayLedger({ file: path.join(dataDir, 'workspace-replay.sqlite'),
         rollbackAnchor: createCanonicalReplayWitness(path.join(dataDir, 'workspace-replay.witness.jsonl')) });
       const bridge = new CanonicalCapabilityExecution({ replayStore });
-      bridge.installAuditAcknowledger(createCanonicalAuditAcknowledger({ dir: path.join(dataDir, 'audit') }));
+      bridge.installAuditAcknowledger(createCanonicalAuditAcknowledger({ dir: auditDir }));
       return { comp, prod, owner, bridge, evaluate: core('authority/evaluate.js').loadAndEvaluateAuthority, registered: new Set(), pending: new Map() };
     })();
     ready.catch(() => { ready = null; });
