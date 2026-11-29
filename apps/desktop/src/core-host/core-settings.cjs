@@ -46,7 +46,7 @@ const PRESENCE_RULES = {
 };
 // voice: Voice FX for the local Supertonic TTS output (Owner request 2026-11-26). pitchSemitones is the
 // Dashboard pitch slider (spec key voice.pitch_semitones, -12..+12 in 0.5 steps, default 0); style is the
-// voice.style selector ('normal' | 'jarvis'). Jarvis is a post-processing preset over the M1 synthesis
+// voice.style selector ('normal' | 'jarvis'). Jarvis is a post-processing preset over the Supertonic synthesis
 // (pitch offset + ring modulation + EQ + short reverb, applied in src/voice/local/voice_fx.py), so it stays
 // language-agnostic and Indonesian keeps working. The jarvis* fields are its tuning parameters.
 const VOICE_DEFAULTS = () => ({ pitchSemitones: 0, style: 'normal', jarvisPitchSemitones: -2, jarvisRingModHz: 32, jarvisRingModDepth: 0.4, jarvisReverbWet: 0.15, jarvisReverbDecayMs: 110, jarvisEqLowDb: 2, jarvisEqPresenceDb: 3, jarvisEqHighDb: 2 });
