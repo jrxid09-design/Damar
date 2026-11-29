@@ -203,24 +203,26 @@ function requirePoint(action, x, y, endX, endY, points) {
       points.some(p => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isSafeInteger)))) throw Error('PATH_INVALID');
 }
 
-// Real desktop availability from the broker (session, window station, input desktop): a helper
-// running in Session 0, on a non-interactive window station or while the lock/UAC desktop has
-// input can enumerate nothing useful and its input goes nowhere. Reported as-is, never assumed.
-async function desktopStatus(signal) {
-  const hello = await runHelper({ op: 'hello' }, signal);
-  if (hello.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (hello.error || 'UNKNOWN'));
-  return { interactive: hello.desktop === true, session: hello.session ?? null, station: hello.station ?? null,
-    inputDesktop: hello.inputDesktop ?? null, reason: hello.reason ?? null };
+// Real desktop availability, reported by the broker with every window listing (session, window
+// station, input desktop): a helper in Session 0, on a non-interactive window station or while
+// the lock/UAC desktop has input sees nothing useful and its input goes nowhere. Reported as-is.
+function desktopOf(listing) {
+  const d = listing?.desktop;
+  return { interactive: d?.desktop === true, session: d?.session ?? null, station: d?.station ?? null,
+    inputDesktop: d?.inputDesktop ?? null, reason: d ? d.reason ?? null : 'BROKER_DID_NOT_REPORT' };
+}
+function requireInteractive(listing) {
+  const desktop = desktopOf(listing);
+  if (!desktop.interactive) throw Error('DESKTOP_NOT_INTERACTIVE_' + (desktop.reason || 'UNKNOWN'));
 }
 
 async function observe({ target = 'screen', title = null, pid = null, capture: wantCapture = true, region = null, maxDim = null } = {}, signal) {
-  const desktop = await desktopStatus(signal);
   const __ow = Date.now();
   const windows = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
   const __windowsMs = Date.now() - __ow;
   if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
   const list = windows.windows.slice(0, MAX_WINDOWS);
-  const result = { desktop, windows: list.map(w => ({ title: w.title, pid: w.pid, rect: w.rect })) };
+  const result = { desktop: desktopOf(windows), windows: list.map(w => ({ title: w.title, pid: w.pid, rect: w.rect })) };
   const fg = await runHelper({ op: 'foreground' }, signal);
   result.foreground = fg.ok ? fg.foreground : null;
   result.phaseMs = { windows: __windowsMs, capture: 0 };
@@ -258,6 +260,7 @@ async function act({ title, pid, action, x = null, y = null, endX = null, endY =
   if (!Number.isSafeInteger(durationMs) || durationMs < 0 || durationMs > 5000) throw Error('DURATION_INVALID');
   const windows = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
   if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
+  requireInteractive(windows);
   const win = findWindow(windows.windows, { title, pid });
   const focused = await runHelper({ op: 'focus', hwnd: win.hwnd }, signal);
   if (focused.ok !== true || focused.foreground?.hwnd !== win.hwnd) {
@@ -294,6 +297,7 @@ let lastAfterShot = null;
 async function verifyShot({ title, pid }, signal, { reuse = false } = {}) {
   const listing = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
   if (listing.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (listing.error || 'UNKNOWN'));
+  requireInteractive(listing);
   const windows = listing.windows.slice(0, MAX_WINDOWS);
   const win = findWindow(windows, { title, pid });
   const grid = await runHelper({ op: 'ink', hwnd: win.hwnd }, signal);
@@ -665,8 +669,6 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
           driver: async () => {
             phases.gateMs = Date.now() - __t0;
             await enqueue(ctx.signal, 'act', async signal => {
-              const desktop = await desktopStatus(signal);
-              if (!desktop.interactive) throw Error('DESKTOP_NOT_INTERACTIVE_' + (desktop.reason || 'UNKNOWN'));
               if (args.action === 'setfield') {
                 // Verify against a tight region around the field: a whole-window
                 // grid cannot see a 2-digit change, a native-res crop can.

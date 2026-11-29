@@ -661,7 +661,8 @@ def handle(command):
             return {"ok": True, **desktop_status(),
                     "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
         elif op == "windows":
-            return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60))))}
+            return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60)))),
+                    "desktop": desktop_status()}
         elif op == "foreground":
             return {"ok": True, "foreground": foreground_info()}
         elif op == "focus":
