@@ -90,7 +90,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 Every consequential tool call (writes, commands, plugins) is evaluated and recorded by the Authority Gate. The Gate mode, set in Control, only decides when a permission card stops the agent:
 
-- **Mandat** (default, also used for older installs whose setting reads `ask`) — your request is the mandate for its ordinary steps. A permission card appears only for actions classified as touching credentials or deleting something. The classification is pattern-based, so treat it as a safeguard, not a guarantee.
+- **Mandat** (default, also used for older installs whose setting reads `ask`) — your request is the mandate for its ordinary steps. A permission card appears only for actions classified as touching credentials or deleting something, and for every computer-use target (each window, the screen, or a browser origin is approved on its own). The credential/deletion classification is pattern-based, so treat it as a safeguard, not a guarantee.
 - **Tanya** — a permission card appears before every consequential action.
 - **Nonaktif** — no permission cards at all, **including for credential and deletion actions**. Calls are still recorded in the approval history, marked with the mode.
 - **Read-only** — consequential actions are refused.

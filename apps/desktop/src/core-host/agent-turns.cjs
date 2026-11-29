@@ -26,6 +26,10 @@ function gateExplicit(card) {
   if (GATE_CREDENTIAL_RE.test(text)) return true;
   if (/delete|remove|erase/i.test(String(card?.tool || ''))) return true;
   if ((card?.tool === 'workspace_shell' || card?.tool === 'workspace_run') && GATE_DELETE_RE.test(text)) return true;
+  // Computer use (screen capture, input, UI Automation, browser, plans, conversions) is its own
+  // explicit category: the Owner approves each exact target (window title+pid, screen, URL origin)
+  // even under Mandat, as SECURITY.md promises. A "session" answer covers that exact target only.
+  if (/^computer_use_/.test(String(card?.tool || ''))) return true;
   return false;
 }
 // Authority Gate mode (Owner 2026-11-28): the single autonomy setting resolves to one broker mode.
@@ -158,8 +162,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
           }
           // Mandat Owner (2026-11-28): an owner-initiated request is itself
           // the mandate for its ordinary steps, so the broker no longer stops
-          // per step. Only the two explicit categories in gateExplicit()
-          // (credentials, deletions) still raise a permission card. This
+          // per step. Only the explicit categories in gateExplicit()
+          // (credentials, deletions, computer-use targets) still raise a permission card. This
           // supersedes the former per-profile card flow and the memory-consent
           // card: a project memory note is neither category, so it now runs
           // under the mandate like any other ordinary step. In 'tanya' mode

@@ -1131,7 +1131,7 @@
   function gateModeOf(profile) { return profile === 'read-only' ? 'read-only' : profile === 'tanya' ? 'tanya' : profile === 'nonaktif' ? 'nonaktif' : 'mandat'; }
   function gateModeLabel(mode) { return mode === 'tanya' ? 'Tanya dulu' : mode === 'nonaktif' ? 'Nonaktif' : mode === 'read-only' ? 'Hanya baca' : 'Mandat'; }
   var GATE_MODE_INFO = {
-    mandat: 'Permintaan Anda adalah mandatnya. Kartu izin hanya muncul untuk tindakan yang menyentuh kredensial dan penghapusan; langkah biasa berjalan tanpa kartu.',
+    mandat: 'Permintaan Anda adalah mandatnya. Kartu izin hanya muncul untuk tindakan yang menyentuh kredensial, penghapusan, dan setiap target computer use (jendela, layar, atau origin browser); langkah biasa berjalan tanpa kartu.',
     tanya: 'Setiap tindakan berdampak meminta persetujuan Anda lebih dulu lewat kartu izin, termasuk langkah biasa.',
     nonaktif: 'Kartu izin dimatikan sepenuhnya, termasuk untuk tindakan yang menyentuh kredensial dan penghapusan. Semua tindakan berjalan langsung dan tetap tercatat dengan tanda mode Nonaktif di jurnal persetujuan profil (approvals.jsonl), yang bertahan melewati restart Core. Evaluasi Authority dan audit di dalam tool tetap berjalan.',
     'read-only': 'Semua tindakan berdampak ditolak tanpa bertanya.'
