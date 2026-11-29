@@ -3,7 +3,8 @@
 # tree no longer ships the root tests/ folder, so `npm test` has nothing to
 # run. The gate mirrors the manual fresh-clone check (setup + boot smoke).
 # Unit suites are not published (runtime-only tree), so CI also runs the one check a clone
-# can run honestly: `node --check` on every tracked JavaScript file (scripts/check-syntax.js).
+# can run honestly: `node --check` on every tracked JavaScript file plus a Python compile of every
+# tracked .py file (scripts/check-syntax.js).
 
 name: Fresh-clone gate
 
@@ -26,7 +27,7 @@ jobs:
       with:
         node-version: 24.x
 
-    - name: Syntax check (node --check on every tracked .js/.cjs/.mjs)
+    - name: Syntax check (node --check on tracked .js/.cjs/.mjs, Python compile on tracked .py)
       run: node scripts/check-syntax.js
 
     - name: Setup from a fresh clone
