@@ -10,6 +10,12 @@
   'use strict';
   var mp = { data: null, error: null, loading: false, lastLoad: 0, message: '', health: {} };
   var H = null;
+  // Read-only for now (audit AUD-010): every write route under /api/v1/console/mcp/productivity/* is
+  // refused by the daemon's legacy boundary (503 LEGACY_ACTION_ROUTE_DISABLED, src/routes/api/v1/console.js
+  // mcpManagerOnly) and no canonical Core write route exists yet. Write controls render disabled with this
+  // explanation; reads (list, Blender health) still work. The ACTIONS below stay for when a gated route lands.
+  var READ_ONLY_NOTE = 'Baca-saja untuk sekarang: menghubungkan, memutus, menyimpan client, folder izin, target Blender, dan daftar server belum bisa dilakukan dari Control karena jalur tulisnya belum tersedia di Core. Server MCP umum tetap bisa ditambahkan dari Pusat Kapabilitas.';
+  function wbtn(label, attrs, kind) { return H.btn(label, attrs + ' disabled aria-disabled="true" title="' + esc(READ_ONLY_NOTE) + '"', kind); }
 
   function esc(v) { return H.escapeHtml(v == null ? '' : v); }
   function load() {
@@ -105,33 +111,27 @@
     if (s.authType === 'oauth2') {
       if (s.services) {
         body += '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">' + s.services.map(function (sv) {
-          return '<label style="font-size:12px;display:flex;gap:8px;align-items:center;"><input type="checkbox" data-mp-service="' + esc(s.id) + '" data-service="' + esc(sv.id) + '"' + (sv.enabled ? ' checked' : '') + ' /> ' + esc(sv.displayName) + '</label>';
+          return '<label style="font-size:12px;display:flex;gap:8px;align-items:center;"><input type="checkbox" data-mp-service="' + esc(s.id) + '" data-service="' + esc(sv.id) + '"' + (sv.enabled ? ' checked' : '') + ' disabled /> ' + esc(sv.displayName) + '</label>';
         }).join('') + '</div>';
       }
-      if (!s.clientConfigured) {
-        body += '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">' +
-          '<input type="text" class="input-field" data-mp-client-id="' + esc(s.id) + '" placeholder="Client ID" autocomplete="off" style="width:100%;font-family:var(--font-mono);" />' +
-          '<input type="password" class="input-field" data-mp-client-secret="' + esc(s.id) + '" placeholder="Client secret (tersimpan di vault, tidak ditampilkan lagi)" autocomplete="off" style="width:100%;font-family:var(--font-mono);" />' +
-          '<div style="font-size:11px;color:var(--text-muted);">' + esc(s.clientSetupHint || '') + '</div></div>';
-      }
       body += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">' +
-        (!s.clientConfigured ? H.btn('Simpan client ke vault', 'data-mp-action="save-client" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
-        (s.clientConfigured && !s.connected ? H.btn('Connect…', 'data-mp-action="connect" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
-        (s.connected ? H.btn('Putuskan koneksi', 'data-mp-action="disconnect" data-id="' + esc(s.id) + '"') : '') +
-        (s.clientConfigured ? H.btn('Hapus client', 'data-mp-action="forget-client" data-id="' + esc(s.id) + '"') : '') +
+        (!s.clientConfigured ? wbtn('Simpan client ke vault', 'data-mp-action="save-client" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
+        (s.clientConfigured && !s.connected ? wbtn('Connect…', 'data-mp-action="connect" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
+        (s.connected ? wbtn('Putuskan koneksi', 'data-mp-action="disconnect" data-id="' + esc(s.id) + '"') : '') +
+        (s.clientConfigured ? wbtn('Hapus client', 'data-mp-action="forget-client" data-id="' + esc(s.id) + '"') : '') +
         '</div>';
     }
     if (s.id === 'filesystem') {
       body += '<div style="margin-top:10px;"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">Folder yang diizinkan (satu per baris). Tool filesystem hanya bisa menyentuh folder ini.</div>' +
-        '<textarea class="input-field" data-mp-grants rows="4" style="width:100%;font-family:var(--font-mono);">' + esc((s.grants || []).join('\n')) + '</textarea>' +
-        '<div style="display:flex;justify-content:flex-end;margin-top:8px;">' + H.btn('Simpan folder izin', 'data-mp-action="save-grants"', 'btn-primary') + '</div></div>';
+        '<textarea class="input-field" data-mp-grants rows="4" readonly style="width:100%;font-family:var(--font-mono);">' + esc((s.grants || []).join('\n')) + '</textarea>' +
+        '<div style="display:flex;justify-content:flex-end;margin-top:8px;">' + wbtn('Simpan folder izin', 'data-mp-action="save-grants"', 'btn-primary') + '</div></div>';
     }
     if (s.id === 'blender') {
       var t = s.target || { host: '127.0.0.1', port: 9876 };
       body += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
-        '<input type="text" class="input-field" data-mp-blender-host value="' + esc(t.host) + '" style="width:140px;font-family:var(--font-mono);" />' +
-        '<input type="text" class="input-field" data-mp-blender-port value="' + esc(t.port) + '" style="width:80px;font-family:var(--font-mono);" />' +
-        H.btn('Simpan target', 'data-mp-action="save-blender"') +
+        '<input type="text" class="input-field" data-mp-blender-host readonly value="' + esc(t.host) + '" style="width:140px;font-family:var(--font-mono);" />' +
+        '<input type="text" class="input-field" data-mp-blender-port readonly value="' + esc(t.port) + '" style="width:80px;font-family:var(--font-mono);" />' +
+        wbtn('Simpan target', 'data-mp-action="save-blender"') +
         H.btn('Cek bridge', 'data-mp-action="health" data-id="blender"') + '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:6px;">Pasang addon tools/blender-mcp/damar_blender_addon.py di Blender, lalu Start Server di panel DAMAR MCP (sidebar 3D View).</div>';
       var hb = mp.health.blender;
@@ -147,8 +147,8 @@
     H = helpers;
     if (Date.now() - mp.lastLoad > 15000) load();
     var head = H.pageHeader('AI INFRASTRUCTURE • MCP PRODUKTIVITAS', 'Produktivitas (MCP)',
-      'Hubungkan layanan produktivitas sekali, setelah itu tool-nya hidup di Damar dan setiap aksi tulis lewat Authority Gate. Damar bersifat lokal: tidak ada server cloud Damar, jadi setiap pengguna memakai client OAuth miliknya sendiri (dibuat sekali di konsol penyedia, ditempel di sini, tersimpan terenkripsi di vault).',
-      H.btn('Daftarkan semua server ke MCP', 'data-mp-action="seed"', 'btn-primary'));
+      'Status suite MCP produktivitas yang terpasang di Damar. ' + READ_ONLY_NOTE,
+      wbtn('Daftarkan semua server ke MCP', 'data-mp-action="seed"', 'btn-primary'));
     if (mp.message) head += '<div class="panel" style="border-left:3px solid var(--damar-accent);"><div class="panel-body" style="font-size:12.5px;">' + esc(mp.message) + '</div></div>';
     if (!mp.data) return head + H.panel('Produktivitas (MCP)', mp.error ? H.statusBadgeHtml('UNAVAILABLE', 'Core ' + mp.error.status + ' · ' + mp.error.error) : '<div style="font-size:12px;color:var(--text-muted);">Memuat dari Core…</div>', { span: 12 });
     var html = head + '<div class="workspace-grid-12">';
