@@ -34,6 +34,7 @@ const REPAIR_LIMITS = Object.freeze({ perPlan: 4, perStep: 2, stepsPerRepair: 4 
 const PLAN_LIMITS = Object.freeze({ steps: 160, chunkSteps: 40, dialogRounds: 4 });
 const RUNGS = ['appmodel', 'uia', 'cli', 'vision'];
 const IDEMPOTENT = new Set(['set', 'goto', 'save', 'export', 'appmodel', 'fill_down']);
+const CHUNK_DO = new Set(['key', 'type', 'act', 'wait']);
 const VK = { enter: 13, return: 13, tab: 9, escape: 27, esc: 27, space: 32, home: 36, end: 35, left: 37, up: 38, right: 39, down: 40,
   delete: 46, del: 46, backspace: 8, pageup: 33, pagedown: 34, insert: 45 };
 const CELL_RE = /^[A-Z]{1,3}\d{1,7}(:[A-Z]{1,3}\d{1,7})?$/;
@@ -73,7 +74,7 @@ const STEP_VOCABULARY = [
   '{"do":"invoke","target":{"name":"OK","type":"Button"}} | {"do":"appmodel","command":{"cmd":"set_cell","cell":"A1","value":"x"}}',
   '{"do":"save","path":"C:\\\\dir\\\\file.xlsx","format":"xlsx","cells":{"F1":"amount"}} | {"do":"export","path":"C:\\\\dir\\\\file.pdf","format":"pdf"}',
   '{"do":"act","args":{"action":"click","x":100,"y":200}} | {"do":"wait","ms":500}',
-  '{"chunk":[<key/type/act/wait steps>],"post":[<at least one real-state predicate that a no-op would fail: uia/namebox/file/appmodel or {"window":{...,"absent":true}}>]}',
+  '{"chunk":[<key/type/act/wait steps; any other step makes the chunk run step by step, each verified>],"post":[<at least one real-state predicate that a no-op would fail: uia/namebox/file/appmodel or {"window":{...,"absent":true}}>]}',
   'Predicates: {"namebox":"F2"} | {"uia":{"name":"..","type":"..","within":"..","equals":".."}} | {"file":{"path":"..","format":"xlsx","cells":{"A1":"x"}}}',
   '| {"appmodel":{"command":{"cmd":"get_cell","cell":"F2"},"expect":{"formula":"~D2*E2"}}} | {"window":{"titleContains":".."}} | {"noModal":true}',
   'A targeted set/invoke without target.window addresses the dialog that currently blocks the window (if any).',
@@ -103,6 +104,15 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
     let index = 0;
     while (queue.length) {
       const item = queue.shift();
+      if (Array.isArray(item.st?.chunk) && item.st.chunk.some(sub => !CHUNK_DO.has(sub?.do))) {
+        // A chunk holding full plan steps (goto/set/invoke/...) cannot run blind: it is expanded into
+        // ordinary steps, each verified on its own, and the chunk's post is read after them.
+        const posts = Array.isArray(item.st.post) ? item.st.post : [];
+        queue.unshift(...item.st.chunk.map(st => ({ st, origin: item.origin, repaired: item.repaired })),
+          ...(posts.length ? [{ st: { __recheck: true, of: { post: posts } }, origin: item.origin, repaired: item.repaired }] : []));
+        log({ kind: 'plan-chunk-expanded', step: item.origin, steps: item.st.chunk.length });
+        continue;
+      }
       const rec = await runStep(S, item.st, { origin: item.origin, repaired: item.repaired, index: index++ });
       S.records.push(rec);
       if (rec.verdict === 'PASS') continue;
