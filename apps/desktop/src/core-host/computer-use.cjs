@@ -770,7 +770,9 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         selectAll: { type: 'boolean', description: 'paste only: replace the field content (Ctrl+A before pasting).' },
         verify: { type: 'string', enum: ['deferred'], description: 'Only inside a guarded chunk: skip the per-act check; the result is then ok:false (unverified) by construction.' } },
         required: ['title', 'action'] },
-      execute: async (args, execution) => { let applied = null, modalSeen = null; try {
+      // partial (declared outside try: the catch below reports it): input that already reached the
+      // window before a composite operation failed.
+      execute: async (args, execution) => { let applied = null, modalSeen = null, partial = null; try {
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
@@ -780,8 +782,6 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         // only verification. Never applies to setfield (its read-back IS the act).
         const deferred = args?.verify === 'deferred' && args.action !== 'setfield';
         const focusMove = !deferred && isFocusMoveKey(args);
-        // partial: input that already reached the window before a composite operation failed.
-        let partial = null;
         const actOnce = async signal => { try { return await act(args, signal); } catch (e) { if (e.modal) modalSeen = e.modal; if (e.partialInput) partial = { target: e.partialInput, foreground: e.foreground || null }; throw e; } };
         const __t0 = Date.now(); const phases = {};
         const r = await authorize(ctx, { op: 'cu-act', scopeToken: 'cu-act:' + fingerprint,
