@@ -30,7 +30,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: files.SCHEME, privileges: { stan
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let win = null, tray = null, savedBounds = null, isClosingConfirmed = false, cliFocusYielded = false, brandIcon = null;
-let sessionDirectory = null, config = { source: 'defaults-not-loaded', ...DEFAULTS }, core = null, coreState = null, projection = project(null), lang = 'en', watcher = null;
+let sessionDirectory = null, config = { source: 'defaults-not-loaded', ...DEFAULTS }, core = null, coreState = null, projection = project(null), lang = 'id', watcher = null;
 let activityBaseline = null; // feed rows older than the first poll are history: not replayed as live ticker/emotes
 let permDetail = { id: null, detail: null }; // owner-credential command detail for the pending permission (renderer feed redacts it)
 let histCache = { at: 0, rows: [] }; // approval history for the Authority surface (owner read, 10 s cache)

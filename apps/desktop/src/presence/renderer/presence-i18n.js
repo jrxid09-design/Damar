@@ -88,7 +88,7 @@
       tool: t => ({ workspace_run: 'Sebuah perintah', workspace_shell: 'Perintah shell', project_memory_add: 'Catatan memori', pandawa_delegate: 'Delegasi Pandawa', trusted_plugin_execute: 'Plugin' })[t] || (/^computer_use/.test(t || '') ? 'Aksi Computer Use' : 'Sebuah aksi'),
     },
   };
-  let lang = 'en';
+  let lang = 'id'; // product default (Indonesian page source); Core cli.language may switch it to 'en'
   const originals = new WeakMap(); // node -> original (repaired) Owner text, so switching back restores it
 
   function translateNode(node) {
@@ -121,7 +121,7 @@
   const GREETING_WORDS = { en: { morning: 'morning', afternoon: 'afternoon', evening: 'evening', night: 'night' }, id: { morning: 'pagi', afternoon: 'siang', evening: 'sore', night: 'malam' } };
   const t = (key, ...args) => { const v = UI[lang][key] ?? UI.en[key]; return typeof v === 'function' ? v(...args) : v; };
   window.DAMAR_I18N = Object.freeze({ t, setLang, apply, repair, lang: () => lang, PAGE_EN, UI, greetingBand });
-  document.documentElement.lang = 'en';
+  document.documentElement.lang = 'id';
   const start = () => {
     apply();
     // Dynamic Owner text (toasts, greeting, transcript) passes through the same mapping.

@@ -23,7 +23,7 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const PROFILES = ['mandat', 'tanya', 'nonaktif', 'ask', 'workspace-auto', 'full-access', 'read-only'];
 const NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 // presence: Idle Presence / Notch surface config (read by the presence surface via GET /api/r9/presence/settings).
-const PRESENCE_DEFAULTS = () => ({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: 'Maronns', salutation: '', onboardingCompleted: false });
+const PRESENCE_DEFAULTS = () => ({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: '', salutation: '', onboardingCompleted: false });
 const PRESENCE_RULES = {
   // Inactivity timers are stored and shown in SECONDS (Owner rule 2026-11-27: no ms in settings);
   // consumers convert to ms at their own boundary. Defaults: Presence 120 s -> orb, orb 120 s -> Notch,
@@ -41,7 +41,7 @@ const PRESENCE_RULES = {
   position: v => v === 'top-center',
   voiceEnabled: v => typeof v === 'boolean', // opt-in microphone for the presence surface (Electron 'media' audio only)
   displayName: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v),
-  salutation: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v), // how DAMAR addresses the Owner (greeting, alerts); '' = use displayName // greeting name; default is the Owner's name, '' = no name in the greeting
+  salutation: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v), // how DAMAR addresses the Owner (greeting, alerts); '' = use displayName // '' (default) = no name in the greeting
   onboardingCompleted: v => typeof v === 'boolean', // first-run onboarding gate: set by POST /api/r9/presence/onboarding when the first-run flow completes
 };
 // voice: Voice FX for the local Supertonic TTS output (Owner request 2026-11-26). pitchSemitones is the

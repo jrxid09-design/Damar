@@ -11,8 +11,8 @@ const { boundedResponse } = require('../cli/service.cjs');
 
 const READS = Object.freeze(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/presence/settings', '/api/r9/cli/settings', '/api/r9/activity', '/api/r9/media', '/api/r9/provider', '/api/r9/mata-dewa/status']);
 const readAllowed = route => READS.includes(route) || /^\/api\/r9\/activity\?from=\d{1,9}$/.test(route) || /^\/api\/r9\/mata-dewa\/feeds\/[a-zA-Z]{1,32}$/.test(route) || /^\/api\/r9\/mata-dewa\/imagery\/chip\?point=[a-z0-9-]{1,24}&day=\d{4}-\d{2}-\d{2}&product=(?:S30|L30)$/.test(route);
-// Contract agreed with Control (presence.* namespace). Defaults equal the Owner prototype values.
-const DEFAULTS = Object.freeze({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: 'Maronns', salutation: '', onboardingCompleted: false });
+// Contract agreed with Control (presence.* namespace). Defaults equal core-settings.cjs PRESENCE_DEFAULTS (displayName '' = no name until onboarding sets one).
+const DEFAULTS = Object.freeze({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: '', salutation: '', onboardingCompleted: false });
 const KEYS = Object.freeze(Object.keys(DEFAULTS).map(k => 'presence.' + k));
 
 // Snippet vocabulary (Owner 2026-11-28): friendly Indonesian labels for the
@@ -181,9 +181,9 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           activity: [...activityLog.values()], activityAvailable: !!fresh };
       } catch { return { reachable: false, status: 0 }; }
     },
-    // UI language: Core's shared CLI appearance key cli.language ('en'|'id'); unset or unavailable -> English.
+    // UI language: Core's shared CLI appearance key cli.language ('en'|'id'); unset -> Core's CLI default; unavailable -> Indonesian (product default).
     async language() {
-      try { const r = await get('/api/r9/cli/settings'); return r.ok && r.body?.data?.cli?.language === 'id' ? 'id' : 'en'; } catch { return 'en'; }
+      try { const r = await get('/api/r9/cli/settings'); const d = r.ok ? r.body?.data : null; return (d?.cli || d?.defaults)?.language === 'en' ? 'en' : 'id'; } catch { return 'id'; }
     },
     // The pending permission's command detail, read with the OWNER credential:
     // the presence-role activity feed redacts `detail`, but the owner deciding
@@ -385,7 +385,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!r.ok || r.body?.success !== true) return { ok: false, stage: 'select', status: r.status, error: r.body?.error || 'PROVIDER_SELECT_FAILED' };
       return { ok: true, provider, baseUrl: prov.baseUrl, model: brain, reflex, models: models.length, probes, brainTokenHeavy, ...(probeUnavailable ? { probeUnavailable: true } : {}) };
     },
-    // Step 0 picker state: Core's own preset list + live connections + the OpenRouter OAuth status,
+    // Step 0 picker state: Core's own preset list + live connections + the hosted-router OAuth status,
     // trimmed to what the picker renders (no keys, no secrets - the routes never return any).
     async providerPickerState() {
       const st = await ownerGet('/api/r9/provider');
@@ -399,7 +399,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         providers: (Array.isArray(d.providers) ? d.providers : []).filter(p => p && p.kind === 'live' && !p.virtual).map(p => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, configured: !!p.configured })),
         oauth };
     },
-    // Step 0 OAuth: start the one officially offered third-party login (OpenRouter PKCE). Main opens the
+    // Step 0 OAuth: start the one officially offered third-party login (hosted-router PKCE). Main opens the
     // authorize URL in the Owner's browser; the callback lands on Core itself (state is the CSRF proof).
     async oauthStart() {
       const r = await ownerPost('/api/r9/oauth/openrouter/start', {});
@@ -407,7 +407,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       return { ok: true, authorizeUrl: r.body.data.authorizeUrl };
     },
     // Poll the OAuth status until the browser login lands (bounded), then run the same connect tail as
-    // the key path on the synced OpenRouter connection.
+    // the key path on the synced hosted-router connection.
     async oauthWaitAndFinish() {
       const deadline = Date.now() + 150000;
       for (;;) {
