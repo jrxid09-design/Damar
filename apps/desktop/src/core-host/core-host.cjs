@@ -494,7 +494,18 @@ async function child(directory, resume, recovered = false) {
     require('./computer-use.cjs').configureComputerUse({ python, scratch: path.join(directory, 'cu'), browserExe: null });
     const cuTools = require('./computer-use.cjs').createComputerUseTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')),
       authority, broker: turns.broker, settings: coreSettings,
-      visionCapable: () => { try { return registry.active()?.capabilities?.imageInput === 'verified'; } catch { return false; } } });
+      visionCapable: () => { try { return registry.active()?.capabilities?.imageInput === 'verified'; } catch { return false; } },
+      // computer_use_plan repair/vision rung: bounded completions on the active connection through the
+      // router (metered, grant-covered targets only); no live connection -> no plan model (reported).
+      planModel: providerRuntime ? { complete: async ({ messages, maxTokens }) => {
+        const a = registry.active();
+        const targets = a && a.kind === 'live' && a.model ? registry.targets(a.id, a.model) : [];
+        if (!targets.length) throw Error('PLAN_MODEL_UNAVAILABLE');
+        const r = await providerRouter.dispatch({ targets, body: { messages, max_tokens: maxTokens }, extra: { source: 'computer-use-plan' } });
+        const data = r?.value?.data;
+        if (!r?.ok || !data) throw Error('PLAN_MODEL_ERROR');
+        return { text: data.choices?.[0]?.message?.content ?? '', usage: data.usage || null };
+      } } : null });
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
     aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();

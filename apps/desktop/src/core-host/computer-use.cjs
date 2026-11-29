@@ -34,6 +34,9 @@
 //     gets a compact grid summary (mean, changed cells, change bounding box).
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 
+const procedures = require('./cu-procedures.cjs');
+const { createPlanRunner, STEP_VOCABULARY, REPAIR_LIMITS } = require('./cu-plan.cjs');
+
 const HELPER = path.join(__dirname, 'desktop-broker.py');
 const MAX_WINDOWS = 60, MAX_INK = 1296, HELPER_MS = 15000, BROWSER_WAIT_MS = 20000, ACTION_MS = 30000;
 const CAPTURES = 12, MAX_TEXT = 4000;
@@ -100,7 +103,11 @@ function killHelper() {
 }
 
 function helperProcess() {
-  if (helper.child && helper.child.exitCode === null && !helper.child.killed) return helper.child;
+  // A process killed from outside is gone before its 'close' event is delivered: probe the pid
+  // so the next command never goes to a dead broker (it would fail DESKTOP_HELPER_NO_RESULT).
+  const alive = c => { try { process.kill(c.pid, 0); return true; } catch { return false; } };
+  if (helper.child && helper.child.exitCode === null && !helper.child.killed && alive(helper.child)) return helper.child;
+  if (helper.child) killHelper();
   const child = spawn(state.python, ['-I', HELPER, '--serve'], { cwd: state.scratch, env: { SystemRoot: process.env.SystemRoot, TEMP: state.scratch, TMP: state.scratch }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   helper.child = child; helper.buf = ''; helper.spawns++;
   const gone = error => {
@@ -178,7 +185,8 @@ function windowFingerprint(win) {
 }
 
 function findWindow(windows, { title, pid } = {}) {
-  if (typeof title !== 'string' || !title) throw Error('WINDOW_TARGET_INVALID');
+  // An empty title is a valid target only together with the pid (an untitled dialog of that process).
+  if (typeof title !== 'string' || (!title && !Number.isSafeInteger(pid))) throw Error('WINDOW_TARGET_INVALID');
   const matches = windows.filter(w => w.title === title && (pid === undefined || pid === null || w.pid === pid));
   if (!matches.length) throw Error('WINDOW_NOT_FOUND');
   const [l, t, r, b] = matches[0].rect;
@@ -216,6 +224,53 @@ function requireInteractive(listing) {
   if (!desktop.interactive) throw Error('DESKTOP_NOT_INTERACTIVE_' + (desktop.reason || 'UNKNOWN'));
 }
 
+// Generic modal state of one window (broker op modal_state; no title lists). "blocked" is the
+// strong Win32 signal (the window refuses input); "popup" is an owned dialog holding the
+// foreground while the window stays enabled (toolkit-managed modality) - modal only if focusing
+// the window is then refused. With describe, the dialog's REAL controls are read through UIA
+// and matched against the per-dialog contracts (cu-procedures.cjs); nothing is acted on here.
+const brief = w => w ? { hwnd: w.hwnd, pid: w.pid, title: w.title, class: w.class } : null;
+async function modalOf(win, signal, { describe = true } = {}) {
+  const m = await runHelper({ op: 'modal_state', hwnd: win.hwnd }, signal).catch(() => null);
+  if (!m || m.ok !== true) return null;
+  const out = { blocked: m.blocked === true, blocking: brief(m.blocking), detectedBy: m.detectedBy || null,
+    popup: m.popup ? { ...brief(m.popup), holdsForeground: m.popup.holdsForeground === true } : null, owned: m.owned || [] };
+  if (describe) await describeDialog(out, out.blocking || out.popup, signal);
+  return out;
+}
+async function describeDialog(out, dialog, signal) {
+  if (!dialog) return out;
+  const t = await runHelper({ op: 'uia_tree', expect_hwnd: dialog.hwnd, expect_title: dialog.title, max_depth: 8, max_nodes: 600 }, signal).catch(() => null);
+  if (t?.ok === true && t.tree) {
+    out.controls = procedures.controlsOf(t.tree);
+    const d = procedures.decideDialog(out.controls, {});
+    out.contract = d.contract; out.unanticipated = { action: d.action, button: d.button, reason: d.reason };
+  } else out.controlsError = t?.error || 'UIA_TREE_FAILED';
+  return out;
+}
+
+// Focus the target, telling a modal dialog apart from any other refusal. Throws MODAL_BLOCKING
+// (with the dialog and its real controls) or FOCUS_REFUSED (with focus evidence); both happen
+// before any input is dispatched.
+async function focusTarget(win, signal) {
+  const pre = await modalOf(win, signal, { describe: false });
+  if (pre?.blocked) {
+    const e = Error(pre.blocking ? 'MODAL_BLOCKING' : 'WINDOW_DISABLED');
+    e.modal = await describeDialog(pre, pre.blocking, signal);
+    throw e;
+  }
+  const focused = await runHelper({ op: 'focus', hwnd: win.hwnd }, signal);
+  if (focused.ok === true && focused.foreground?.hwnd === win.hwnd) return focused;
+  const after = await modalOf(win, signal, { describe: false });
+  const holder = after?.blocking || (after?.popup && focused.foreground?.hwnd === after.popup.hwnd ? after.popup : null);
+  const error = Error(holder ? 'MODAL_BLOCKING' : 'FOCUS_REFUSED');
+  error.foreground = focused.foreground;
+  error.focusEvidence = { target: { hwnd: win.hwnd, pid: win.pid }, helperError: focused.error || null,
+    helperSucceeded: focused.ok === true, foreground: focused.foreground || null };
+  if (holder) { after.blocking = holder; after.detectedBy = after.detectedBy || 'owned-popup-took-focus-back'; error.modal = await describeDialog(after, holder, signal); }
+  throw error;
+}
+
 async function observe({ target = 'screen', title = null, pid = null, capture: wantCapture = true, region = null, maxDim = null } = {}, signal) {
   const __ow = Date.now();
   const windows = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
@@ -226,6 +281,11 @@ async function observe({ target = 'screen', title = null, pid = null, capture: w
   const fg = await runHelper({ op: 'foreground' }, signal);
   result.foreground = fg.ok ? fg.foreground : null;
   result.phaseMs = { windows: __windowsMs, capture: 0 };
+  // Generic modal state of the named window (no title lists): whether a dialog blocks it.
+  if (title) {
+    const named = list.find(w => w.title === title && (pid === null || pid === undefined || w.pid === pid));
+    if (named) result.modal = await modalOf(named, signal, { describe: false });
+  }
   if (wantCapture) {
     const win = target === 'window' ? findWindow(list, { title, pid }) : null;
     // Optional tight read-back: a window-relative region captured at native
@@ -254,7 +314,7 @@ async function observe({ target = 'screen', title = null, pid = null, capture: w
 
 // Bring the authorized target to the front and keep re-verifying inside the helper process.
 async function act({ title, pid, action, x = null, y = null, endX = null, endY = null, points = null, durationMs = 500,
-  text = null, vk = null, modifiers = null, wheel = 1, horizontal = false,
+  text = null, vk = null, modifiers = null, wheel = 1, horizontal = false, selectAll = false,
   commit = 'enter', regionW = 280, regionH = 64 } = {}, signal) {
   requirePoint(action, x, y, endX, endY, points);
   if (!Number.isSafeInteger(durationMs) || durationMs < 0 || durationMs > 5000) throw Error('DURATION_INVALID');
@@ -262,19 +322,12 @@ async function act({ title, pid, action, x = null, y = null, endX = null, endY =
   if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
   requireInteractive(windows);
   const win = findWindow(windows.windows, { title, pid });
-  const focused = await runHelper({ op: 'focus', hwnd: win.hwnd }, signal);
-  if (focused.ok !== true || focused.foreground?.hwnd !== win.hwnd) {
-    const error = Error('FOCUS_REFUSED');
-    error.foreground = focused.foreground;
-    error.focusEvidence = { target: { hwnd: win.hwnd, pid: win.pid }, helperError: focused.error || null,
-      helperSucceeded: focused.ok === true, foreground: focused.foreground || null };
-    throw error;
-  }
+  await focusTarget(win, signal);
   const readbackFile = action === 'setfield' ? path.join(newCaptureDir(), crypto.randomUUID() + '.png') : null;
   const dispatch = action === 'type' ? { op: 'type', text: String(text || ''), expect_hwnd: win.hwnd, expect_title: win.title }
     : action === 'setfield' ? { op: 'setfield', x, y, text: String(text || ''), commit, region_w: regionW, region_h: regionH,
         path: readbackFile, expect_hwnd: win.hwnd, expect_title: win.title }
-    : action === 'paste' ? { op: 'paste', x, y, text: String(text || ''), expect_hwnd: win.hwnd, expect_title: win.title }
+    : action === 'paste' ? { op: 'paste', x, y, text: String(text || ''), select_all: selectAll === true, expect_hwnd: win.hwnd, expect_title: win.title }
     : action === 'hotkey' ? { op: 'hotkey', vk, modifiers: modifiers || {}, expect_hwnd: win.hwnd, expect_title: win.title }
     : action === 'wheel' ? { op: 'mouse', action: 'wheel', x, y, delta: wheel, horizontal, expect_hwnd: win.hwnd, expect_title: win.title }
     : action === 'drag' ? { op: 'mouse', action: 'drag', x, y, end_x: endX, end_y: endY, expect_hwnd: win.hwnd, expect_title: win.title }
@@ -504,19 +557,21 @@ const checksOf = r => (Array.isArray(r?.checks) ? r.checks : Array.isArray(r?.ve
 const verdict = r => r?.outcome === 'EXECUTED_VERIFIED' ? { ok: true, outcome: r.outcome }
   : { ok: false, outcome: r?.outcome ?? null, failedChecks: checksOf(r).filter(c => !c.passed).map(c => c.name),
     ...(r?.error ? { error: String(r.error).slice(0, 160) } : {}) };
-const notExecuted = r => JSON.stringify({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome), outcome: r.outcome ?? null,
-  ...(r.error ? { detail: String(r.error).slice(0, 160) } : {}) });
+const notExecuted = (r, extra = null) => JSON.stringify({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome), outcome: r.outcome ?? null,
+  ...(r.error ? { detail: String(r.error).slice(0, 160) } : {}), ...(extra || {}) });
 // Pre- vs post-dispatch failures of computer_use_act. `applied` is set only once the helper
 // reported the input as sent, so a failure without it is a refusal (nothing reached the
 // desktop) and a failure with it happened AFTER the input landed: the window vanished or
 // could not be re-observed, so the effect is unverified - never reported as "refused".
-const REFUSED_BEFORE_DISPATCH = ['FOREGROUND_MISMATCH', 'POINT_OUTSIDE_TARGET', 'WINDOW_NOT_FOUND', 'DESKTOP_NOT_INTERACTIVE'];
-const dispatchFailure = (message, foreground, applied) => {
+const REFUSED_BEFORE_DISPATCH = ['FOREGROUND_MISMATCH', 'POINT_OUTSIDE_TARGET', 'WINDOW_NOT_FOUND', 'DESKTOP_NOT_INTERACTIVE', 'MODAL_BLOCKING', 'WINDOW_DISABLED'];
+// A modal dialog holding the target is reported with its real controls and the contract that
+// recognizes it (cu-procedures.cjs); the caller (agent or computer_use_plan) decides what to do.
+const dispatchFailure = (message, foreground, applied, extra = null) => {
   if (applied) return JSON.stringify({ ok: false, error: message.startsWith('WINDOW_NOT_FOUND') ? 'WINDOW_NOT_FOUND_AFTER_DISPATCH' : message.slice(0, 160),
     dispatched: true, target: applied.target || null, foreground: foreground || applied.foreground || null,
     note: 'input WAS dispatched; the target window could not be re-observed afterwards, so the effect is unverified' });
   if (REFUSED_BEFORE_DISPATCH.some(code => message.startsWith(code)))
-    return JSON.stringify({ ok: false, error: message.slice(0, 160), dispatched: false, foreground, note: 'refused before any input was dispatched' });
+    return JSON.stringify({ ok: false, error: message.slice(0, 160), dispatched: false, foreground, note: 'refused before any input was dispatched', ...(extra || {}) });
   return null;
 };
 
@@ -540,7 +595,40 @@ function inkSummary(ink, previous, width, height) {
   return summary;
 }
 
-function createComputerUseTools({ AITool, authority, broker, settings = null, visionCapable = null }) {
+// Fixed-vocabulary CLI rung: the office suite that owns the authorized window converts a SAVED
+// document in a separate headless instance (own profile, so the user's running instance is never
+// touched). Only executables named soffice(.bin/.exe) qualify; anything else is unavailable.
+const CONVERT_FORMATS = new Set(['pdf', 'xlsx', 'ods', 'csv', 'docx', 'odt']);
+async function officeConvert({ title, pid, input, output, format }, signal) {
+  const listing = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
+  if (listing.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (listing.error || 'UNKNOWN'));
+  const win = findWindow(listing.windows, { title, pid });
+  const img = await runHelper({ op: 'process_image', hwnd: win.hwnd }, signal);
+  if (img.ok !== true || !/^soffice(\.bin|\.exe)?$/i.test(path.basename(String(img.image || '')))) throw Error('CONVERTER_UNAVAILABLE');
+  const exe = path.join(path.dirname(img.image), 'soffice.exe');
+  if (!fs.existsSync(exe)) throw Error('CONVERTER_UNAVAILABLE');
+  const work = path.join(state.scratch, 'cu-convert', crypto.randomUUID());
+  fs.mkdirSync(work, { recursive: true });
+  const profile = 'file:///' + path.join(state.scratch, 'cu-convert-profile').replace(/\\/g, '/');
+  await new Promise((resolve, reject) => {
+    const child = spawn(exe, ['--headless', '--norestore', '--nologo', `-env:UserInstallation=${profile}`, '--convert-to', format, '--outdir', work, input],
+      { shell: false, windowsHide: true, stdio: 'ignore', env: { SystemRoot: process.env.SystemRoot, TEMP: state.scratch, TMP: state.scratch } });
+    const timer = setTimeout(() => { try { child.kill(); } catch {} reject(Error('CONVERT_TIMEOUT')); }, 120000);
+    const onAbort = () => { try { child.kill(); } catch {} };
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    child.on('error', e => { clearTimeout(timer); reject(Error('CONVERT_SPAWN_FAILED_' + (e.code || 'UNKNOWN'))); });
+    child.on('close', () => { clearTimeout(timer); signal?.removeEventListener?.('abort', onAbort); resolve(); });
+  });
+  // soffice.exe may hand off and return before the headless worker finished: wait for the file.
+  const produced = path.join(work, path.basename(input, path.extname(input)) + '.' + format);
+  for (let k = 0; k < 150 && !fs.existsSync(produced); k++) await new Promise(r => setTimeout(r, 200));
+  if (!fs.existsSync(produced)) throw Error('CONVERT_NO_OUTPUT');
+  fs.copyFileSync(produced, output);
+  try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
+  return { exe: path.basename(exe), output };
+}
+
+function createComputerUseTools({ AITool, authority, broker, settings = null, visionCapable = null, planModel = null, planLog = null }) {
   const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; return t; };
   const out = value => JSON.stringify(value);
   const fail = error => out({ ok: false, error: String(error?.message || error).slice(0, 160),
@@ -573,7 +661,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
   const lastInk = new Map(); // observe target key -> previous grid, bounded
   const vision = () => { try { return visionCapable ? visionCapable() === true : false; } catch { return false; } };
 
-  return [
+  const list = [
     tool({ name: 'computer_use_stop', description: 'EMERGENCY STOP: immediately halt all Computer-Use desktop and browser control for the rest of this Core session (serialization queue drained, automation browser killed). No re-approval re-enables it.',
       parameters: { type: 'object', properties: {} },
        execute: async (args, execution) => { try {
@@ -617,6 +705,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         if (!observed) return notExecuted(r);
         ctx.emit({ type: 'tool', badge: 'CU-OBSERVE', target: `${target}${args?.title ? ' ' + String(args.title).slice(0, 40) : ''} (${observed.windows.length} windows)` });
         const result = { ...verdict(r), desktop: observed.desktop, windows: observed.windows, foreground: observed.foreground,
+          ...(observed.modal ? { modal: observed.modal } : {}),
           capture: observed.capture ? { sha256: observed.capture.sha256, width: observed.capture.width, height: observed.capture.height, path: observed.capture.path,
             region: observed.capture.region || null, scale: observed.capture.scale || 1 } : null,
           analysis: observed.analysis ? (() => {
@@ -648,14 +737,21 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         durationMs: { type: 'integer', minimum: 0, maximum: 5000 }, horizontal: { type: 'boolean' },
         text: { type: 'string' }, vk: { type: 'integer' },
         commit: { type: 'string', enum: ['enter', 'tab', 'none'] }, regionW: { type: 'integer' }, regionH: { type: 'integer' },
-         modifiers: { type: 'object', properties: { ctrl: { type: 'boolean' }, alt: { type: 'boolean' }, shift: { type: 'boolean' }, win: { type: 'boolean' } } }, wheel: { type: 'integer' } },
+         modifiers: { type: 'object', properties: { ctrl: { type: 'boolean' }, alt: { type: 'boolean' }, shift: { type: 'boolean' }, win: { type: 'boolean' } } }, wheel: { type: 'integer' },
+        selectAll: { type: 'boolean', description: 'paste only: replace the field content (Ctrl+A before pasting).' },
+        verify: { type: 'string', enum: ['deferred'], description: 'Only inside a guarded chunk: skip the per-act check; the result is then ok:false (unverified) by construction.' } },
         required: ['title', 'action'] },
-      execute: async (args, execution) => { let applied = null; try {
+      execute: async (args, execution) => { let applied = null, modalSeen = null; try {
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
         let before = null, after = null, focusBefore = null, focusAfter = null;
-        const focusMove = isFocusMoveKey(args);
+        // Deferred verification (guarded chunks in computer_use_plan): no before/after shots; the
+        // result is ok:false by construction and names the enclosing chunk post-condition as the
+        // only verification. Never applies to setfield (its read-back IS the act).
+        const deferred = args?.verify === 'deferred' && args.action !== 'setfield';
+        const focusMove = !deferred && isFocusMoveKey(args);
+        const actOnce = async signal => { try { return await act(args, signal); } catch (e) { if (e.modal) modalSeen = e.modal; throw e; } };
         const __t0 = Date.now(); const phases = {};
         const r = await authorize(ctx, { op: 'cu-act', scopeToken: 'cu-act:' + fingerprint,
           card: { tool: 'computer_use_act', run: `${args.action} on window "${String(args?.title || '').slice(0, 200)}"${args.action === 'type' ? ` (text ${String(args?.text || '').length} chars)` : ''}`,
@@ -680,8 +776,15 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
                 const region = { x: Math.max(0, Math.min((args.x - l) - Math.floor(rw / 2), ww - rw)),
                   y: Math.max(0, Math.min((args.y - t) - Math.floor(rh / 2), wh - rh)), w: rw, h: rh };
                 before = await observe({ target: 'window', title: args?.title, pid: args?.pid, region }, signal);
-                applied = await act(args, signal);
+                applied = await actOnce(signal);
                 after = await observe({ target: 'window', title: args?.title, pid: args?.pid, region }, signal);
+              } else if (deferred) {
+                const __d0 = Date.now();
+                applied = await actOnce(signal);
+                phases.dispatchMs = Date.now() - __d0;
+                const listing = await runHelper({ op: 'windows', limit: MAX_WINDOWS }, signal);
+                after = { windows: (listing.windows || []).map(w => ({ title: w.title, pid: w.pid, rect: w.rect })) };
+                lastAfterShot = null;
               } else {
                 // Verification shots feed only the grid diff (and the window
                 // check), so they skip PNG encoding entirely (verifyShot).
@@ -691,7 +794,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
                 phases.beforeMs = Date.now() - __b0;
                 phases.beforeReused = before.reused;
                 const __d0 = Date.now();
-                applied = await act(args, signal);
+                applied = await actOnce(signal);
                 phases.dispatchMs = Date.now() - __d0;
                 const __a0 = Date.now();
                 after = await settledShot(args, signal, before);
@@ -709,7 +812,8 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             ...(args.action === 'move' || args.action === 'click' || args.action === 'dblclick' || args.action === 'right' || args.action === 'drag' || args.action === 'path' || args.action === 'wheel' || args.action === 'setfield' || args.action === 'paste'
               ? [{ name: 'cursor at the requested point (±1px)', passed: !!applied?.cursor && Math.abs(applied.cursor[0] - (args.action === 'drag' ? args?.endX : args.action === 'path' ? args.points.at(-1)?.[0] : args?.x)) <= 1 && Math.abs(applied.cursor[1] - (args.action === 'drag' ? args?.endY : args.action === 'path' ? args.points.at(-1)?.[1] : args?.y)) <= 1 }]
               : []),
-            ...(focusMove && !uiaBlind(focusBefore, focusAfter)
+            ...(deferred ? [{ name: 'effect verified (deferred to the enclosing chunk post-condition)', passed: false }]
+              : focusMove && !uiaBlind(focusBefore, focusAfter)
               ? [{ name: 'focus/selection moved (UIA post-condition)', passed: focusAfter.inTarget && focusAfter.key !== focusBefore.key,
                 observed: { before: { name: focusBefore.name, type: focusBefore.type, value: focusBefore.value },
                   after: { name: focusAfter.name, type: focusAfter.type, value: focusAfter.value, inTarget: focusAfter.inTarget } } }]
@@ -719,10 +823,10 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         phases.verifyResidualMs = Math.max(0, (Date.now() - __t0) - (phases.gateMs || 0) - (phases.beforeMs || 0) - (phases.dispatchMs || 0) - (phases.afterMs || 0));
         if (r.ok === false) return out(r);
         // Core's bridge turns a driver throw into outcome FAILED + r.error instead of rethrowing.
-        if (r.reason === 'DRIVER_THREW' && r.error) { const failure = dispatchFailure(String(r.error), null, applied); if (failure) return failure; }
-        if (!applied) return notExecuted(r);
+        if (r.reason === 'DRIVER_THREW' && r.error) { const failure = dispatchFailure(String(r.error), null, applied, modalSeen ? { modal: modalSeen } : null); if (failure) return failure; }
+        if (!applied) return notExecuted(r, modalSeen ? { modal: modalSeen } : null);
         ctx.emit({ type: 'tool', badge: 'CU-ACT', target: `${args.action} ${String(args?.title || '').slice(0, 40)}` });
-        const result = { ...verdict(r), dispatched: true, phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
+        const result = { ...verdict(r), dispatched: true, ...(deferred ? { deferred: true } : {}), phases, target: applied.target, rect: applied.rect, cursor: applied.cursor,
           foreground: applied.foreground, region: checksOf(r).find(c => c.name.startsWith('screen region'))?.observed || null,
           verifiedBy: checksOf(r).map(c => c.name).find(n => n.startsWith('focus/selection') || n.startsWith('screen region')) || null,
           ...(focusMove ? { focusCheck: checksOf(r).find(c => c.name.startsWith('focus/selection'))?.observed || null } : {}),
@@ -740,7 +844,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         }
         return out(result);
       } catch (e) {
-        return dispatchFailure(String(e?.message || e), e?.foreground || null, applied) || fail(e);
+        return dispatchFailure(String(e?.message || e), e?.foreground || null, applied, e?.modal || modalSeen ? { modal: e?.modal || modalSeen } : null) || fail(e);
       } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'computer_use_uia', description: 'Structured UI Automation channel for one authorized window. Action "tree" returns the element tree as TEXT (control type, name, bounding rect, current value, actionable patterns) - for native apps (LibreOffice, VS Code, system dialogs) prefer this over a screenshot: it is exact and cheap. Action "get" reads ONE element - its current value, rect and patterns - without changing anything (use it to confirm a field value). get/invoke/setvalue select the element by name, optional control type, optional automationId, and optional "within" (the name of an ancestor to search under - e.g. the LibreOffice Calc Name Box: type "Edit" within "Formula Tool Bar", since its name is the current cell reference). Action "invoke" activates an element by name (and optional control type) via its Invoke/Toggle/SelectionItem pattern. Action "setvalue" writes a field through the Value pattern and verifies by reading the value back from the element. Canvas surfaces (games, image-editor canvases, Blender viewport) expose almost nothing here - keep using observe/act for those.',
@@ -754,7 +858,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
-        let applied = null;
+        let applied = null, modalSeen = null;
         const r = await authorize(ctx, { op: 'cu-uia', scopeToken: 'cu-uia:' + fingerprint,
           card: { tool: 'computer_use_uia', run: `${args.action} on window "${String(args?.title || '').slice(0, 200)}"`,
             change: 'read or operate this exact window via UI Automation', scope: 'exact window title+pid, re-verified at dispatch time',
@@ -767,8 +871,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
               if (windows.ok !== true) throw Error('DESKTOP_HELPER_FAILED_' + (windows.error || 'UNKNOWN'));
               const win = findWindow(windows.windows, { title: args?.title, pid: args?.pid });
               if (args.action !== 'tree' && args.action !== 'get') {
-                const focused = await runHelper({ op: 'focus', hwnd: win.hwnd }, signal);
-                if (focused.ok !== true || focused.foreground?.hwnd !== win.hwnd) throw Error('FOCUS_REFUSED');
+                try { await focusTarget(win, signal); } catch (e) { if (e.modal) modalSeen = e.modal; throw e; }
               }
               const op = args.action === 'tree' ? 'uia_tree' : args.action === 'get' ? 'uia_get' : args.action === 'invoke' ? 'uia_invoke' : 'uia_setvalue';
               applied = await runHelper({ op, expect_hwnd: win.hwnd, expect_title: win.title,
@@ -786,7 +889,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
             ...(args.action === 'setvalue' ? [{ name: 'element value read-back matches', passed: applied?.element?.value === String(args?.value || '') }] : []),
           ] }) });
         if (r.ok === false) return out(r);
-        if (!applied) return notExecuted(r);
+        if (!applied) return notExecuted(r, modalSeen ? { modal: modalSeen, dispatched: false } : null);
         const result = { ...verdict(r), channel: 'uia', target: applied.__win,
           ...(args.action === 'tree' ? { tree: applied.tree, truncated: !!applied.truncated }
             : { element: applied.element || null, matches: applied.matches ?? null }) };
@@ -924,6 +1027,74 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
   ];
+
+  // Deterministic CLI conversion (the ladder's CLI rung; also callable directly).
+  list.push(tool({ name: 'computer_use_convert', description: 'Deterministic command-line conversion (fixed vocabulary): the office suite that owns one authorized window converts a SAVED document file (input) into pdf/xlsx/ods/csv/docx/odt at the exact output path, in a separate headless instance. Verified by reading the output back in that format. Unsaved edits in the open window are NOT included - save first.',
+    parameters: { type: 'object', properties: { title: { type: 'string' }, pid: { type: 'integer' }, input: { type: 'string' }, output: { type: 'string' },
+      format: { type: 'string', enum: [...CONVERT_FORMATS] } }, required: ['title', 'input', 'output', 'format'] },
+    execute: async (args, execution) => { try {
+      const ctx = ctxOf(execution);
+      if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+      const format = String(args?.format || '').toLowerCase();
+      const input = String(args?.input || ''), output = String(args?.output || '');
+      if (!CONVERT_FORMATS.has(format)) return out({ ok: false, error: 'CONVERT_FORMAT_INVALID', dispatched: false });
+      if (!path.isAbsolute(input) || !path.isAbsolute(output) || path.extname(output).slice(1).toLowerCase() !== format) return out({ ok: false, error: 'CONVERT_PATH_INVALID', dispatched: false });
+      let st = null; try { st = fs.statSync(input); } catch {}
+      if (!st?.isFile()) return out({ ok: false, error: 'CONVERT_INPUT_MISSING', dispatched: false });
+      if (!fs.existsSync(path.dirname(output))) return out({ ok: false, error: 'CONVERT_OUTPUT_DIR_MISSING', dispatched: false });
+      const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
+      let done = null; const t0 = Date.now();
+      const r = await authorize(ctx, { op: 'cu-cli', scopeToken: 'cu-cli:' + fingerprint,
+        card: { tool: 'computer_use_convert', run: `convert "${input.slice(0, 160)}" to ${format} at "${output.slice(0, 160)}"`,
+          change: 'write one converted file with the office suite of this window', scope: 'exact input and output paths; fixed converter only',
+          risk: 'A file is written (overwritten if it exists) at the output path' },
+        parameters: { title: String(args?.title || '').slice(0, 120), pid: args?.pid ?? null, input, output, format },
+        driver: async () => { done = await enqueue(ctx.signal, 'convert', signal => officeConvert({ title: args.title, pid: args.pid, input, output, format }, signal)); return { converted: true }; },
+        verify: async () => procedures.checkSavedFile({ path: output, format, sinceMs: t0 }) });
+      if (r.ok === false) return out(r);
+      if (!done) return notExecuted(r, /CONVERTER_UNAVAILABLE/.test(String(r.error || '')) ? { error: 'CONVERTER_UNAVAILABLE', dispatched: false } : null);
+      ctx.emit({ type: 'tool', badge: 'CU-CLI', target: `convert to ${format}` });
+      return out({ ...verdict(r), channel: 'cli', output, converter: done.exe });
+    } catch (e) { return fail(e); } } },
+    { canonicalAuthority: true, sideEffects: true, readOnly: false }));
+
+  // Plan-once on the product path: the caller (the agent) sends the whole step program in ONE
+  // call; cu-plan.cjs runs it through the tools above (each act/uia/appmodel/convert passes the
+  // Authority Gate and its own verification). ok:true only when every step passed AND the plan
+  // post-conditions read true; otherwise the result names the step, rung attempts and checks.
+  const byName = () => new Map(list.map(t => [t.name, t]));
+  list.push(tool({ name: 'computer_use_plan', description: 'Run a whole desktop step program in ONE call (plan-once) against one authorized window, with a grounding ladder per step (app object model -> UI Automation with selectors resolved against the LIVE tree -> deterministic CLI conversion -> vision), generic modal-dialog handling through per-dialog contracts, guarded chunks, and bounded small-context repair of a failed step (' + REPAIR_LIMITS.perPlan + ' per plan, ' + REPAIR_LIMITS.perStep + ' per step) when a plan model is available. Every step passes only on verified tool outcomes plus its post-conditions read from real state; save/export steps pass only when the file reads back in the requested format (and the given cells match).\n' + STEP_VOCABULARY,
+    parameters: { type: 'object', properties: { title: { type: 'string' }, pid: { type: 'integer' }, goal: { type: 'string' },
+      steps: { type: 'array', maxItems: 160, items: { type: 'object' } }, post: { type: 'array', items: { type: 'object' } } }, required: ['title', 'steps'] },
+    execute: async (args, execution) => { try {
+      const ctx = ctxOf(execution);
+      if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+      const tools = byName();
+      const call = async (name, a) => { const t = tools.get(name); if (!t || name === 'computer_use_plan') return { ok: false, error: 'TOOL_UNKNOWN' }; return JSON.parse(await t.execute(a, execution)); };
+      const trace = [];
+      const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: () => Number(process.env.DAMAR_CU_APPMODEL_PORT || 0) > 0,
+        log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
+      const res = await runner.run({ title: String(args?.title || ''), pid: Number.isSafeInteger(args?.pid) ? args.pid : null,
+        steps: Array.isArray(args?.steps) ? args.steps : [], post: Array.isArray(args?.post) ? args.post : [], context: { goal: args?.goal || null } });
+      // The plan outcome is derived ONLY from verified sub-results and real post-condition reads.
+      const checks = [...res.steps.map(s => ({ name: `step ${s.i}${s.repaired ? ' (repair)' : ''} ${s.do}`, passed: s.verdict === 'PASS' })),
+        { name: 'plan ran to its end', passed: !res.stopped }, ...(res.post || []).map(c => ({ name: 'plan post: ' + c.name, passed: c.passed }))];
+      const outcome = res.ok && checks.every(c => c.passed) ? 'EXECUTED_VERIFIED' : 'UNVERIFIED';
+      ctx.emit({ type: 'tool', badge: 'CU-PLAN', target: `${res.steps.filter(s => s.verdict === 'PASS').length}/${res.steps.length} steps verified` });
+      const result = { ...verdict({ outcome, checks }), channel: 'plan', window: res.window, elapsedMs: res.elapsedMs, model: res.model, repairs: res.repairs,
+        stopped: res.stopped || null, post: res.post || [],
+        steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
+          rungs: s.attempts.map(a => `${a.rung}:${a.status}`), ...(s.verdict === 'PASS' ? {} : { failInfo: s.failInfo, failedChecks: s.failedChecks }),
+          ...(s.dialog ? { dialog: s.dialog } : {}), ...(s.chunk ? { chunk: { acts: s.chunk.acts.length, individuallyVerified: false, verifiedBy: s.chunk.verifiedBy } } : {}) })) };
+      const handed = [...res.steps].reverse().find(s => s.capture?.path);
+      if (handed && vision() && fs.existsSync(handed.capture.path)) {
+        const image = fs.readFileSync(handed.capture.path);
+        if (image.length <= 3 * 1024 * 1024 && image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') result.__damarComputerUseImage = 'data:image/png;base64,' + image.toString('base64');
+      }
+      return out(result);
+    } catch (e) { return fail(e); } } },
+    { canonicalAuthority: true, sideEffects: true, readOnly: false }));
+  return list;
 }
 
 module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper,
