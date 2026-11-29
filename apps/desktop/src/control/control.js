@@ -131,7 +131,7 @@
     'Checkpoints (undo / redo)': 'Checkpoint (undo / redo)', 'Launch': 'Jalankan', 'CLI Sessions': 'Sesi CLI', 'Lifecycle': 'Siklus hidup', 'Host': 'Host', 'Sandbox Boundary': 'Batas Sandbox',
     'Re-run checks': 'Jalankan ulang', 'Core route checks': 'Pemeriksaan rute Core', 'Safety': 'Keselamatan', 'Permissions': 'Izin', 'Core Settings': 'Pengaturan Core',
     'Load settings from Core': 'Muat pengaturan dari Core', 'Agent Permissions': 'Izin Agen', 'Autonomy profile': 'Profil otonomi', 'Skill routing': 'Routing skill', 'Save…': 'Simpan…',
-    'Workspace Access': 'Akses Ruang Kerja', 'Extra folders': 'Folder tambahan', 'Idle Presence & Notch': 'Idle Presence & Notch', 'Reduced motion': 'Kurangi animasi',
+    'Workspace Access': 'Akses Ruang Kerja', 'Extra folders': 'Folder tambahan', 'Allowed extra folders (one absolute path per line, max 8)': 'Folder tambahan yang diizinkan (satu path absolut per baris, maks 8)', 'Core validates each folder: absolute, existing, not protected, not a drive root.': 'Core memeriksa setiap folder: absolut, ada, tidak dilindungi, bukan akar drive.', 'Idle Presence & Notch': 'Idle Presence & Notch', 'Reduced motion': 'Kurangi animasi',
     'Notification privacy': 'Privasi notifikasi', 'Display': 'Layar', 'Position': 'Posisi', 'Microphone / voice (opt-in)': 'Mikrofon / suara (opsional)', 'Save presence…': 'Simpan presence…',
     'Theme': 'Tema', 'Banner': 'Banner', 'Interface language (CLI & Control)': 'Bahasa antarmuka (CLI & Control)', 'HUD dock': 'Posisi HUD', 'Save CLI settings…': 'Simpan pengaturan CLI…',
     'Last provider / model': 'Provider / model terakhir', 'Source': 'Sumber', 'Mobile': 'Mobile', 'Providers & Models': 'Provider & Model', 'Providers →': 'Provider →', 'Models →': 'Model →',
@@ -1183,6 +1183,8 @@
     html += panel('Agent Permissions', '<div style="display:flex;flex-direction:column;gap:12px;"><label for="settingsAutonomy" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Mode Authority Gate')) + '</label><select class="select-field" id="settingsAutonomy">' +
       profiles.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === curGateMode ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') + '</select>' +
       '<label for="settingsRouting" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Skill routing')) + '</label><select class="select-field" id="settingsRouting">' + ['auto', 'off'].map(function (p) { return '<option value="' + p + '"' + (p === d.skills.routing ? ' selected' : '') + '>' + escapeHtml(L(p)) + '</option>'; }).join('') + '</select>' +
+      field('settingsExtraDirs', 'Allowed extra folders (one absolute path per line, max 8)', '<textarea class="input-field" id="settingsExtraDirs" rows="3" style="width:100%;font-family:var(--font-mono);" autocomplete="off" spellcheck="false">' + escapeHtml(d.extraDirs.join('\n')) + '</textarea>') +
+      '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L('Core validates each folder: absolute, existing, not protected, not a drive root.')) + '</div>' +
       '<div style="display:flex;justify-content:flex-end;">' + btn('Save…', 'data-save-settings="1"', 'btn-primary') + '</div></div>', { span: 6 });
     html += panel('Workspace Access', kvList([kv('Extra folders', d.extraDirs.length ? d.extraDirs.join(' • ') : 'none'), kv('Updated', d.updatedAt ? when(d.updatedAt) : 'never'), kv('Control session', state.control.id ? state.control.id.slice(0, 12) + '…' : '-', true)]), { span: 6 });
     var tb = d.tokenBudget || { totalTokens: null, maxOutputTokens: null, completions: null };
@@ -1652,8 +1654,10 @@
       });
     },
     'data-save-settings': function () {
-      var values = { autonomy: val('settingsAutonomy'), skills: { routing: val('settingsRouting'), disabled: state.settings.data.skills.disabled } };
-      ownerAction('Save Core settings', '<p style="font-size:12.5px;">' + L('Set autonomy %s, skill routing %s?').replace('%s', '<strong>' + escapeHtml(values.autonomy) + '</strong>').replace('%s', '<strong>' + escapeHtml(values.skills.routing) + '</strong>') + '</p>', function () {
+      var extraDirs = val('settingsExtraDirs').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+      var values = { autonomy: val('settingsAutonomy'), skills: { routing: val('settingsRouting'), disabled: state.settings.data.skills.disabled }, extraDirs: extraDirs };
+      ownerAction('Save Core settings', '<p style="font-size:12.5px;">' + L('Set autonomy %s, skill routing %s?').replace('%s', '<strong>' + escapeHtml(values.autonomy) + '</strong>').replace('%s', '<strong>' + escapeHtml(values.skills.routing) + '</strong>') + '</p>' +
+        '<p style="font-size:12px;">' + escapeHtml(L('Extra folders')) + ': ' + (extraDirs.length ? extraDirs.map(function (x) { return '<code>' + escapeHtml(x) + '</code>'; }).join(' ') : escapeHtml(L('none'))) + '</p>', function () {
         return controlSession().then(function (id) { return core.post('/api/r9/settings', { action: 'update', cliSession: id, client: state.control.client, values: values }); }).then(function (r) { if (r.ok) loadSettings(); return r; });
       });
     },
