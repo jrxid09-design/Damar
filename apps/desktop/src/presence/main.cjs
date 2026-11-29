@@ -88,12 +88,35 @@ function fitToDisplay() {
   savedBounds = { x, y, width, height }; win.setBounds(savedBounds);
 }
 
+// Core binding with bounded retry (AUD-008): Presence may start before Core, and Core crash recovery moves to a
+// NEW session directory with rotated credentials. While unbound, or while the bound Core stays unreachable,
+// the session directory is re-resolved with backoff (2 s doubling to 60 s); a live, reachable binding is never
+// replaced. An explicit --session is honoured as given (resolveSessionDirectory returns it unchanged).
+let rebind = { timer: null, delayMs: 2000, unreachableSince: null }, raiseWatch = null;
+function scheduleRebind() {
+  if (rebind.timer) return;
+  rebind.timer = setTimeout(() => { rebind.timer = null; bindCore(); }, rebind.delayMs);
+  rebind.timer.unref?.();
+  rebind.delayMs = Math.min(60000, rebind.delayMs * 2);
+}
 function bindCore() {
   const directory = resolveSessionDirectory({ session: arg('--session'), profile: arg('--profile') });
-  if (!directory) return;
-  try { core = createCorePresence({ sessionDirectory: directory }); sessionDirectory = directory; } catch { return; }
+  if (!directory) { scheduleRebind(); return; }
+  if (core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return; }
+  let next;
+  try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return; }
+  // Replace the stale binding: stop its pollers and its raise-signal watch, reset per-session caches.
+  try { watcher?.stop(); } catch {}
+  try { raiseWatch?.close(); } catch {}
+  watcher = null; raiseWatch = null;
+  activityBaseline = null; histCache = { at: 0, rows: [] }; workersCache = { at: 0, rows: [] }; permDetail = { id: null, detail: null };
+  core = next; sessionDirectory = directory; rebind.unreachableSince = null;
   watcher = watchCore(core, {
     onState: s => {
+      // Unreachable for 10 s: look for a newer Core session (bounded backoff); reachable again: reset the backoff.
+      if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
+      else if (rebind.unreachableSince === null) rebind.unreachableSince = Date.now();
+      else if (Date.now() - rebind.unreachableSince > 10000) scheduleRebind();
       coreState = s; projection = project(s, config);
       if (activityBaseline === null && s.reachable) activityBaseline = (s.activity || []).reduce((m, a) => Math.max(m, a.seq + 1), 0);
       push();
@@ -114,15 +137,16 @@ function bindCore() {
     stateMs: 1000,
   });
   // UI language follows Core's shared cli.language (polled with the settings cadence; change-only push).
-  const syncLang = () => core.language().then(l => { if (l !== lang) { lang = l; push(); } }).catch(() => {});
-  syncLang(); setInterval(syncLang, 5000).unref?.();
+  // One interval for the process; it always reads the current binding.
+  const syncLang = () => core?.language().then(l => { if (l !== lang) { lang = l; push(); } }).catch(() => {});
+  syncLang(); if (!bindCore.langTimer) { bindCore.langTimer = setInterval(syncLang, 5000); bindCore.langTimer.unref?.(); }
   // Control's "show Idle Presence" signal (POST /api/r9/presence/raise writes presence-raise.json into the
   // session directory): consume it and bring this window forward. A stale signal from before this process
   // started is dropped, not acted on.
   const raiseFile = path.join(directory, 'presence-raise.json');
   try { fs.unlinkSync(raiseFile); } catch {}
   try {
-    fs.watch(directory, (eventType, name) => {
+    raiseWatch = fs.watch(directory, (eventType, name) => {
       if (name !== 'presence-raise.json') return;
       try { fs.unlinkSync(raiseFile); } catch { return; }
       bringWindowToFront();
