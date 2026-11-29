@@ -2,6 +2,8 @@
 # booted end to end. This replaces the old `npm test` job: the runtime-only
 # tree no longer ships the root tests/ folder, so `npm test` has nothing to
 # run. The gate mirrors the manual fresh-clone check (setup + boot smoke).
+# Unit suites are not published (runtime-only tree), so CI also runs the one check a clone
+# can run honestly: `node --check` on every tracked JavaScript file (scripts/check-syntax.js).
 
 name: Fresh-clone gate
 
@@ -23,6 +25,9 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: 24.x
+
+    - name: Syntax check (node --check on every tracked .js/.cjs/.mjs)
+      run: node scripts/check-syntax.js
 
     - name: Setup from a fresh clone
       shell: pwsh
