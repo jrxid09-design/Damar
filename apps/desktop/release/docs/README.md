@@ -43,7 +43,7 @@ DAMAR does not ship with a model. You connect any OpenAI-compatible provider (a 
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common problems |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 
-DAMAR is free and open source under the MIT License (`LICENSE.txt`). Third-party licenses are in `THIRD_PARTY_LICENSES.txt` in the install folder.
+DAMAR is free and open source under the MIT License (`LICENSE.txt`). Third-party licenses are in `THIRD_PARTY_LICENSES.txt` in the install folder (generated when the installer is built).
 
 ## Support
 - Questions and ideas: GitHub Discussions at https://github.com/jrxid09-design/Damar/discussions

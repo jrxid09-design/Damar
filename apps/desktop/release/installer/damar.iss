@@ -1,4 +1,6 @@
 ; DAMAR per-user installer (Inno Setup 6). Built by scripts/release/build-release.cjs, which passes:
+; NOT reproducible from the public repository: the build driver (apps/desktop/scripts/release/) and the stage inputs it
+; produces (release/damar.ico, LICENSE.txt, bundled runtimes) are kept out of the runtime-only public tree (.gitignore).
 ;   /DAppVersion=1.0.0 /DStageDir=<staged ship set> /DOutDir=<dist> /DOutName=<file name> [/DSignEnabled /Sdamarsign=...]
 #ifndef AppVersion
   #error AppVersion is required

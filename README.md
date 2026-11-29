@@ -226,9 +226,10 @@ The fresh-clone gate in CI runs exactly the source flow above on every push (Win
 ```bash
 npm start
 npm run damar
+npm run check
 ```
 
-Automated tests are not included in the public source tree.
+Automated tests are not included in the public source tree (runtime-only publishing). CI therefore runs what a clone can honestly run: `npm run check` (`node --check` on every tracked JavaScript file) and the fresh-clone gate above.
 
 > [!WARNING]
 > Never publish API keys, session files, or private data. Setup creates a local `DAMAR_TOKEN` in `.env` automatically; treat it like a password, especially before exposing the runtime on a network — see [`.env.example`](.env.example).
@@ -280,7 +281,7 @@ Automated tests are not included in the public source tree.
 ## Project Status and License
 
 * **Status:** Active development — check [GitHub Actions](https://github.com/jrxid09-design/Damar/actions) before relying on a build.
-* **License:** [MIT License](LICENSE). Third-party licenses ship in `THIRD_PARTY_LICENSES.txt`.
+* **License:** [MIT License](LICENSE). The installer ships `THIRD_PARTY_LICENSES.txt`, generated at release build time from the bundled packages. In the source tree, third-party notices are in [`apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md`](apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md), [`apps/desktop/src/presence/THIRD_PARTY_NOTICES.md`](apps/desktop/src/presence/THIRD_PARTY_NOTICES.md) and each vendored package's own license file.
 * **Support:** [Discussions](https://github.com/jrxid09-design/Damar/discussions) for questions, [Issues](https://github.com/jrxid09-design/Damar/issues) for bugs. Security issues: report privately per [SECURITY.md](apps/desktop/release/docs/SECURITY.md).
 
 <br />
