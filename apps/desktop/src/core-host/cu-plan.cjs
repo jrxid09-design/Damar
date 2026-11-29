@@ -486,7 +486,7 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
       || (st.do === 'save' && /^xlsx$/i.test(String(st.format || st.path?.split('.').pop())) ? { cmd: 'save_as', path: st.path } : null)
       || (st.do === 'export' && /^pdf$/i.test(String(st.format || 'pdf')) ? { cmd: 'export_pdf', path: st.path } : null)
       || (st.do === 'fill_down' ? { cmd: 'fill_down', from: st.from, to: st.to } : null);
-    const appmodel = appmodelCmd && appmodelConfigured() ? async () => fromTool(await tool('computer_use_appmodel', { command: appmodelCmd }), { command: appmodelCmd.cmd }) : null;
+    const appmodel = appmodelCmd && appmodelConfigured(S.title) ? async () => fromTool(await tool('computer_use_appmodel', { command: appmodelCmd }), { command: appmodelCmd.cmd }) : null;
     const vision = () => visionRung(S, st);
     const input = args => async () => fromTool(await tool('computer_use_act', { title: S.title, ...pidOf(S), ...args }), { via: 'keyboard input to the plan window' });
     switch (st.do) {

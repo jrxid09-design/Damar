@@ -11,11 +11,13 @@ Everything runs as **your Windows user**. Nothing is installed as a service and 
 | `electron.exe src\presence` | you | DAMAR Presence: reads Core state and can answer a pending permission request with your Owner credential |
 | Agent commands and the file writer | you, inside a **no-capability AppContainer** and a Job Object | Approved workspace commands and writes |
 | `python.exe desktop-broker.py` | you | Computer-use helper (only after you approve a target) |
+| `soffice.exe` with a Damar-owned LibreOffice profile running `cu_uno_server.py` | you | Computer-use object-model bridge for one LibreOffice Calc document (only after you approve that document) |
 
 Core sets its child processes' `USERPROFILE`, `TEMP` and similar variables to a private folder inside its session directory, so the canonical runtime cannot write into your real profile.
 
 ## Network exposure
 - Core binds only to `127.0.0.1`. Requests whose `Host` or `Origin` is not that exact loopback origin are refused, and so are cross-site browser requests (DNS-rebinding guard).
+- The computer-use LibreOffice bridge, when you approve one, listens on `127.0.0.1` on a port the system picks, answers only requests that carry its random per-session token, and accepts only a fixed list of spreadsheet commands (no arbitrary code). Damar checks every change it makes there by reading the document or the saved file back.
 - Every API route requires a bearer token. The tokens are random per Core session and stored in the session directory (see *Data locations*). The CLI and Control read them from there. The Control page receives its token in the URL fragment, which browsers never send to a server.
 - Presence reads state with the least-privileged token and a fixed list of routes. It uses the Owner credential only to answer the permission request currently shown in the Notch.
 - Agent commands and the file writer have **no network access**, loopback included.

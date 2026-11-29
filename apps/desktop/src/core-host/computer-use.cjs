@@ -39,13 +39,14 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 
 const procedures = require('./cu-procedures.cjs');
+const appmodelChannel = require('./cu-appmodel.cjs');
 const { createPlanRunner, STEP_VOCABULARY, REPAIR_LIMITS } = require('./cu-plan.cjs');
 
 const HELPER = path.join(__dirname, 'desktop-broker.py');
 const MAX_WINDOWS = 60, MAX_INK = 1296, HELPER_MS = 15000, BROWSER_WAIT_MS = 20000, ACTION_MS = 30000;
 const CAPTURES = 12, MAX_TEXT = 4000;
 
-const state = { python: null, scratch: null, browserExe: null, stopped: false, chain: Promise.resolve(), generation: 0, busy: null, activeAbort: null, log: [], browser: null, ws: null, wsId: 0, wsPending: new Map() };
+const state = { python: null, scratch: null, browserExe: null, appmodel: null, stopped: false, chain: Promise.resolve(), generation: 0, busy: null, activeAbort: null, log: [], browser: null, ws: null, wsId: 0, wsPending: new Map() };
 
 function configureComputerUse({ python, scratch, browserExe = null } = {}) {
   state.python = python && path.isAbsolute(python) ? python : null;
@@ -685,7 +686,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
     return result;
   }
 
-  const appmodelAvailable = () => Number(process.env.DAMAR_CU_APPMODEL_PORT || 0) > 0;
+  const appmodelAvailable = () => !!state.appmodel?.port;
   const lastInk = new Map(); // observe target key -> previous grid, bounded
   const vision = () => { try { return visionCapable ? visionCapable() === true : false; } catch { return false; } };
 
@@ -695,7 +696,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
        execute: async (args, execution) => { try {
          const ctx = ctxOf(execution);
          const pending = state.chain;
-         state.generation++; state.stopped = true; state.activeAbort?.abort(); closeBrowser(); killHelper();
+         state.generation++; state.stopped = true; state.activeAbort?.abort(); closeBrowser(); killHelper(); appmodelChannel.stopBridge(state.appmodel);
          await pending;
          ctx.emit({ type: 'tool', badge: 'STOP', target: 'computer-use emergency stop engaged' });
         return out({ ok: true, stopped: true, note: 'desktop control disabled until the Core host restarts' });
@@ -927,36 +928,59 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         return out(result);
       } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'computer_use_appmodel', description: 'App object-model channel (enabled only when DAMAR_CU_APPMODEL_PORT is set): sends ONE fixed-vocabulary command to the in-app bridge of the staged application. Bridges: Blender bpy (ping, get_objects, add_cube, add_uv_sphere, set_location, set_base_color, save, render) and LibreOffice UNO for Calc (ping, get_cell, get_range, set_cell, set_range, fill_down, set_bold, set_number_format, insert_chart, save_as, export_pdf). This reads/writes the app MODEL directly - exact state, no pixels. Every response includes read-back verification of the affected objects/cells. Vision stays available for visual review of renders/canvas.',
-      parameters: { type: 'object', properties: { command: { type: 'object' } }, required: ['command'] },
+    tool({ name: 'computer_use_appmodel', description: 'App object-model channel for LibreOffice Calc (shipped with Damar). First open the document with {"open":"<absolute path of a .ods/.xlsx/.xls/.csv file>"}: Damar starts LibreOffice on it with its own UNO bridge (a Damar-owned LibreOffice profile, a loopback port the system picks, a per-session token; the user\'s own LibreOffice is not touched; LibreOffice must be installed, or DAMAR_SOFFICE must point at soffice.exe). Then send ONE fixed-vocabulary command per call with {"command":{...}}: reads ping, get_cell {cell}, get_range {range}, get_format {cell}, get_charts; writes set_cell {cell,value}, set_range {start,rows}, fill_down {from,to}, set_bold {range,bold}, set_number_format {range,format}, insert_chart {range,name,firstRowLabel,firstColLabel}, save_as {path} (xlsx), export_pdf {path}; optional "sheet". This reads/writes the document MODEL directly - exact state, no pixels. A write is EXECUTED_VERIFIED only when a separate read of the document afterwards (cell value/formula, format, charts) or of the written file on disk matches what was asked; the bridge\'s own answer is never the proof.',
+      parameters: { type: 'object', properties: { open: { type: 'string' }, command: { type: 'object' } } },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
         if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
-        const port = Number(process.env.DAMAR_CU_APPMODEL_PORT || 0);
-        if (!port) return out({ ok: false, error: 'APPMODEL_NOT_CONFIGURED' });
+        if (typeof args?.open === 'string' && args.open) {
+          const doc = path.resolve(args.open);
+          if (!path.isAbsolute(args.open) || !appmodelChannel.DOC_EXT.test(doc)) return out({ ok: false, error: 'APPMODEL_DOC_INVALID' });
+          if (!state.scratch) return out({ ok: false, error: 'APPMODEL_NO_SCRATCH' });
+          const exe = appmodelChannel.findSoffice();
+          if (!exe) return out({ ok: false, error: 'APPMODEL_OFFICE_NOT_FOUND', note: 'install LibreOffice or set DAMAR_SOFFICE to soffice.exe' });
+          let session = null;
+          const r = await authorize(ctx, { op: 'cu-appmodel', scopeToken: 'cu-appmodel:' + doc.toLowerCase(),
+            card: { tool: 'computer_use_appmodel', run: 'open in LibreOffice with the object-model bridge: ' + doc.slice(0, 200),
+              change: 'start LibreOffice on this document and operate it through its object model', scope: 'this one document; the bridge listens on localhost only with a per-session token',
+              risk: 'Fixed-vocabulary model commands (no arbitrary code); effects equal the user editing the document in LibreOffice' },
+            parameters: { doc, exe: path.basename(exe) },
+            driver: async () => {
+              appmodelChannel.stopBridge(state.appmodel); state.appmodel = null;
+              session = await appmodelChannel.startCalcBridge({ doc, scratch: state.scratch, exe, signal: ctx.signal });
+              session.names = [path.basename(doc).toLowerCase()];
+              state.appmodel = session;
+              return { applied: true };
+            },
+            verify: async () => {
+              const pong = session ? await appmodelChannel.send(session, { cmd: 'ping' }, { signal: ctx.signal }).catch(() => null) : null;
+              return { checks: [{ name: 'bridge serves the opened document', passed: !!pong && String(pong.docUrl || '').toLowerCase() === session.docUrl.toLowerCase() }] };
+            } });
+          if (r.ok === false) return out(r);
+          return out({ ...verdict(r), channel: 'appmodel', document: doc });
+        }
         const cmd = args?.command && typeof args.command === 'object' ? args.command : null;
-        if (!cmd || typeof cmd.cmd !== 'string') return out({ ok: false, error: 'APPMODEL_CMD_INVALID' });
-        let resp = null;
-        const r = await authorize(ctx, { op: 'cu-appmodel', scopeToken: 'cu-appmodel:' + port,
-          card: { tool: 'computer_use_appmodel', run: 'appmodel ' + cmd.cmd,
-            change: 'operate the staged app through its object model', scope: 'the bench-staged app bridge on localhost only',
-            risk: 'Fixed-vocabulary model commands (no arbitrary code); effects equal the user doing it in the app' },
-          parameters: { port, cmd: cmd.cmd },
+        if (!cmd || typeof cmd.cmd !== 'string' || !(appmodelChannel.READS.has(cmd.cmd) || appmodelChannel.WRITES.has(cmd.cmd))) return out({ ok: false, error: 'APPMODEL_CMD_INVALID' });
+        const session = state.appmodel;
+        if (!session?.port) return out({ ok: false, error: 'APPMODEL_NOT_OPEN', note: 'open the document first with {"open":"<path>"}' });
+        let resp = null, startedAt = 0;
+        const r = await authorize(ctx, { op: 'cu-appmodel', scopeToken: 'cu-appmodel:' + session.doc.toLowerCase(),
+          card: { tool: 'computer_use_appmodel', run: 'appmodel ' + cmd.cmd + ' on ' + path.basename(session.doc),
+            change: 'operate this document through its object model', scope: 'this one document; the bridge listens on localhost only with a per-session token',
+            risk: 'Fixed-vocabulary model commands (no arbitrary code); effects equal the user editing the document in LibreOffice' },
+          parameters: { doc: session.doc, cmd: cmd.cmd },
           driver: async () => {
-            resp = await new Promise((resolve, reject) => {
-              const net = require('node:net');
-              const sock = net.connect(port, '127.0.0.1');
-              let buf = '';
-              const timer = setTimeout(() => { try { sock.destroy(); } catch {} reject(Error('APPMODEL_TIMEOUT')); }, 120000);
-              sock.on('connect', () => sock.write(JSON.stringify(cmd) + '\n'));
-              sock.on('data', d => { buf += d.toString('utf-8'); if (buf.includes('\n')) { clearTimeout(timer); try { resolve(JSON.parse(buf.trim())); } catch (e) { reject(e); } try { sock.end(); } catch {} } });
-              sock.on('error', e => { clearTimeout(timer); reject(e); });
-            });
+            startedAt = Date.now();
+            resp = await appmodelChannel.send(session, cmd, { signal: ctx.signal });
             if (!resp || resp.ok !== true) throw Error('APPMODEL_CMD_FAILED_' + (resp?.error || 'NORESP'));
             return { applied: true };
           },
-          verify: async () => ({ checks: [ { name: 'bridge answered ok', passed: !!resp && resp.ok === true } ] }) });
+          // The bridge's answer is not the proof: a separate read of the document (or of the file
+          // written on disk) must match what the command asked for.
+          verify: async () => ({ checks: await appmodelChannel.verifyCommand(session, cmd, resp, startedAt, { signal: ctx.signal }) }) });
         if (r.ok === false) return out(r);
+        // The plan's appmodel rung serves only the window of this session's document (by name).
+        if (cmd.cmd === 'save_as' && verdict(r).ok) session.names.push(path.basename(String(cmd.path)).toLowerCase());
         return out({ ...verdict(r), channel: 'appmodel', response: resp });
       } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
@@ -1107,7 +1131,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       const tools = byName();
       const call = async (name, a) => { const t = tools.get(name); if (!t || name === 'computer_use_plan') return { ok: false, error: 'TOOL_UNKNOWN' }; return JSON.parse(await t.execute(a, execution)); };
       const trace = [];
-      const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: () => appmodelAvailable(),
+      const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: winTitle => appmodelAvailable() && state.appmodel.names.some(n => String(winTitle || '').toLowerCase().includes(n)),
         stopped: () => state.stopped, log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
       let res = null;
       // The plan verdict goes through Core's authority bridge like every other result point: the
