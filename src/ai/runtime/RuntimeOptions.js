@@ -9,8 +9,9 @@ class RuntimeOptions {
         // Batas satu panggilan model (putaran tool) untuk semua provider.
         timeout = 120000,
 
-        // Putaran PERTAMA tiap permintaan pada model lokal in-process
-        // (GGUF luring, provider llamacpp) memakai anggaran kelas desktop:
+        // Putaran PERTAMA tiap permintaan pada model lokal (in-process
+        // llamacpp/GGUF luring, atau endpoint OpenAI-compatible di alamat
+        // loopback seperti Ollama/LM Studio) memakai anggaran kelas desktop:
         // di mesin CPU-only, muat model + prefill prompt pertama bisa jauh
         // melewati 120 detik. Putaran berikutnya dan provider cloud tetap
         // memakai `timeout`. Sama dengan batas penyedia Core desktop (600 dtk).
