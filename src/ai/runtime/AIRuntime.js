@@ -124,6 +124,9 @@ class AIRuntime extends BaseComponent {
                 callTimeout:
                     this.options.timeout,
 
+                localFirstCallTimeout:
+                    this.options.localFirstRoundTimeout,
+
                 events:
                     this.eventEmitter,
 
@@ -168,6 +171,22 @@ class AIRuntime extends BaseComponent {
     this.currentProviderId = null;
 
 }
+
+    /**
+     * Langit-langit seluruh permintaan: empat kali batas per panggilan, plus
+     * selisih anggaran putaran pertama bila provider aktif adalah model lokal
+     * (lihat RuntimeOptions.localFirstRoundTimeout). Provider cloud tidak berubah.
+     */
+    requestCeilingMs() {
+
+        const base = this.options.timeout * 4;
+        const first = this.executor.callTimeoutFor(1);
+
+        return first > this.options.timeout
+            ? base + (first - this.options.timeout)
+            : base;
+
+    }
 
     useMiddleware(middleware) {
 
@@ -301,7 +320,8 @@ if (request.tools === undefined) {
                 await this.timeoutExecutor.execute(
                     () => this.retryExecutor.execute(
                         () => this.executor.execute(request)
-                    )
+                    ),
+                    this.requestCeilingMs()
                 );
 
             const duration =

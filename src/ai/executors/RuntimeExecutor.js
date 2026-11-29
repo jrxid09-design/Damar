@@ -39,6 +39,10 @@ class RuntimeExecutor {
         this.callTimeout =
             options.callTimeout ?? 120000;
 
+        // Anggaran putaran pertama untuk model lokal in-process (llamacpp).
+        this.localFirstCallTimeout =
+            options.localFirstCallTimeout ?? 600000;
+
         this.events = options.events ?? null;
 
         this.logger = options.logger ?? null;
@@ -337,6 +341,23 @@ class RuntimeExecutor {
      * "Request timeout." tanpa konteks tidak memberi tahu apakah
      * modelnya lambat atau loopnya yang terlalu panjang.
      */
+    /**
+     * Batas satu panggilan model untuk putaran ke-`iteration`. Putaran
+     * pertama pada model lokal in-process (provider llamacpp, GGUF luring)
+     * mendapat anggaran kelas desktop; selain itu `callTimeout` apa adanya.
+     */
+    callTimeoutFor(iteration) {
+
+        if (!(this.callTimeout > 0)) return this.callTimeout;
+
+        const local = this.service?.getProvider?.()?.id === "llamacpp";
+
+        return iteration === 1 && local && this.localFirstCallTimeout > this.callTimeout
+            ? this.localFirstCallTimeout
+            : this.callTimeout;
+
+    }
+
     async callModel(request, iteration) {
 
         if (!(this.callTimeout > 0)) {
@@ -344,14 +365,15 @@ class RuntimeExecutor {
         }
 
         let timer = null;
+        const limit = this.callTimeoutFor(iteration);
 
         const batas = new Promise((_, reject) => {
             timer = setTimeout(
                 () => reject(new Error(
-                    `Model tidak menjawab dalam ${Math.round(this.callTimeout / 1000)} detik ` +
+                    `Model tidak menjawab dalam ${Math.round(limit / 1000)} detik ` +
                     `(putaran tool ke-${iteration}).`
                 )),
-                this.callTimeout
+                limit
             );
         });
 
@@ -1334,6 +1356,7 @@ class RuntimeExecutor {
         }
 
         const iterator = stream[Symbol.asyncIterator]();
+        const limit = this.callTimeoutFor(iteration);
 
         try {
 
@@ -1344,10 +1367,10 @@ class RuntimeExecutor {
                 const deadline = new Promise((_, reject) => {
                     timer = setTimeout(
                         () => reject(new Error(
-                            `Model tidak menjawab dalam ${Math.round(this.callTimeout / 1000)} detik ` +
+                            `Model tidak menjawab dalam ${Math.round(limit / 1000)} detik ` +
                             `(putaran tool ke-${iteration}).`
                         )),
-                        this.callTimeout
+                        limit
                     );
                 });
 

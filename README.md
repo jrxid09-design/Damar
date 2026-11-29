@@ -210,7 +210,7 @@ npm run model:pull
 
 With no provider configured, DAMAR uses the local model automatically — no key and no further settings needed. You can still connect a cloud provider later in Control.
 
-On a CPU-only machine, keep in mind that the first reply can be slow: each model round has a built-in 120-second limit, and a 7B model on a busy CPU can exceed it. If that happens, pull a smaller GGUF instead (the script accepts a model URL argument, for example a 3B build) or connect a cloud provider in Control.
+On a CPU-only machine, keep in mind that the first reply can be slow: the first model round of each request may take up to 10 minutes (loading the model and reading the prompt), and every later round has a 120-second limit, which a 7B model on a busy CPU can exceed. If that happens, pull a smaller GGUF instead (the script accepts a model URL argument, for example a 3B build) or connect a cloud provider in Control.
 
 <div align="center">
   <img src="docs/images/cli-damar-help.png" alt="The damar command" width="100%" />

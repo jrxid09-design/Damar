@@ -6,7 +6,7 @@ class TimeoutExecutor {
 
     }
 
-    async execute(callback) {
+    async execute(callback, timeout = this.timeout) {
 
         return new Promise((resolve, reject) => {
             let settled = false;
@@ -14,7 +14,7 @@ class TimeoutExecutor {
                 if (settled) return;
                 settled = true;
                 reject(new Error("Request timeout."));
-            }, this.timeout);
+            }, timeout);
 
             // The timeout is a guard, not an owned background task. Clear it
             // on both callback outcomes so completed requests do not retain
