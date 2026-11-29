@@ -463,7 +463,9 @@ async function child(directory, resume, recovered = false) {
       recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(), offeredTools: () => tools,
       authorize: (session, client) => r9.sessions.requireAttached(session, client), settings: coreSettings,
       holds: (session, client) => r9.sessions.holds(session, client),
-      historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
+      historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'),
+      // Approval record is profile-scoped (append-only) so it survives restarts and session pruning.
+      approvalFile: path.join(path.dirname(settingsFile), 'approvals.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
     // Project memory is profile-scoped (next to the Owner settings) so it survives crash recovery; the session file is imported once.
     const projectMemory = require('./project-memory.cjs').createProjectMemory({ file: path.join(path.dirname(settingsFile), 'project-memory.jsonl'), legacyFile: path.join(directory, 'project-memory.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
     // Host context joins Core's system prompt (never replaces it) + reply-language directive; Core's MemoryService reads project memory.

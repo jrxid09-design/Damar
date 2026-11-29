@@ -75,7 +75,7 @@ const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 // client disconnecting while a permission card waits, or by a Core restart is INTERRUPTED; on resume the CLI offers
 // /continue, which starts a NEW turn that states the original request and the steps already completed (approvals are
 // never replayed: every consequential step asks again).
-function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, projectMemory = null, deadlines = null, settings = null }) {
+function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, deadlines = null, settings = null }) {
   const journal = new Map();       // turnId -> { turnId, session, text, steps: [], status, resolved }
   const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); };
   function applyJournal(r) {
@@ -107,6 +107,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   // prompt text only for the owner role. Bounded ring with a monotonic sequence number.
   const activityLog = []; let activitySeq = 0;
   const base = p => (typeof p === 'string' && p ? path.basename(p.replace(/\s+\(.*\)$/, '')).slice(0, 120) : null);
+  // Durable approval journal (append-only, profile root): every card, every answer and every automatic decision
+  // (Mandat ordinary steps, Gate Nonaktif, Baca saja) survives restarts and session pruning, unlike the activity ring.
+  const recordApproval = (turn, row) => { try { if (approvalFile && appendDurable) appendDurable(approvalFile, { at: Date.now(), turnId: turn.id, cliSession: turn.cliSession, ...row, detail: typeof row.detail === 'string' ? row.detail.slice(0, 500) : null }); } catch {} };
   function noteActivity(turn, e) {
     let a = null;
     if (e.type === 'tool' && ['READ', 'GLOB', 'GREP'].includes(e.badge)) a = { kind: 'read', file: e.badge === 'READ' ? base(e.target) : null, detail: e.target };
@@ -117,6 +120,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     else if (e.type === 'permission_answer') a = { kind: 'permission_answer', permissionId: e.id, decision: e.decision, mode: e.mode || null, surface: e.surface || 'cli' };
     else if (e.type === 'final') a = { kind: 'final', status: e.status };
     if (!a) return;
+    if (a.kind === 'permission' || a.kind === 'permission_answer') recordApproval(turn, a);
     activityLog.push({ seq: activitySeq++, turnId: turn.id, file: null, added: null, removed: null, at: e.t, ...a, detail: typeof a.detail === 'string' ? a.detail.slice(0, 200) : null });
     if (activityLog.length > 1000) activityLog.shift();
   }
@@ -141,7 +145,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         requestPermission: card => new Promise(resolve => {
           if (turn.abort.signal.aborted) return resolve('deny');
           const mode = gateMode(settings?.autonomy() || 'ask');
-          if (mode === 'read-only') return resolve('deny');
+          if (mode === 'read-only') { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'deny', detail: card?.run }); return resolve('deny'); }
           if (mode === 'nonaktif') {
             // Gate Nonaktif (Owner 2026-11-28): the prompt card is disabled, the record is not.
             // The request and its automatic answer are both written to the approval history,
@@ -159,7 +163,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
           // card: a project memory note is neither category, so it now runs
           // under the mandate like any other ordinary step. In 'tanya' mode
           // every consequential call raises the card instead.
-          if (mode === 'mandat' && !gateExplicit(card)) return resolve('once');
+          if (mode === 'mandat' && !gateExplicit(card)) { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'once', detail: card?.run }); return resolve('once'); }
           const id = 'perm-' + crypto.randomUUID();
           turn.pending.set(id, resolve);
           turn.cardModes.set(id, mode);
