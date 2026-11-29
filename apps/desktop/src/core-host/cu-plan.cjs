@@ -210,7 +210,9 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
       const resp = verified(r) ? r.response : null;
       if (!resp) return [{ name: `appmodel ${p.appmodel.command?.cmd} answered`, passed: false, observed: r.error || r.outcome }];
       return Object.entries(p.appmodel.expect || {}).map(([k, v]) => {
-        const got = resp[k];
+        // A text cell reads value 0 and carries its text in "string": an expected text "value" is
+        // matched against both real read-backs (either one equal is a real match, never a guess).
+        const got = k === 'value' && typeof v === 'string' && typeof resp.string === 'string' && resp.string !== '' && String(resp[k] ?? '') !== v.replace(/^~/, '') ? resp.string : resp[k];
         const contains = typeof v === 'string' && v.startsWith('~');
         const pass = typeof v === 'number' ? Math.abs(Number(got) - v) < 1e-6 : contains ? String(got ?? '').toUpperCase().includes(v.slice(1).toUpperCase()) : String(got ?? '') === String(v);
         return { name: `appmodel ${p.appmodel.command?.cmd} ${k} ${contains ? 'contains ' + v.slice(1) : '= ' + JSON.stringify(v)}`, passed: pass, observed: got ?? null };
