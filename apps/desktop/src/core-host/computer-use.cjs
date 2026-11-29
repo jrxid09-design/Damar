@@ -1077,13 +1077,15 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       const res = await runner.run({ title: String(args?.title || ''), pid: Number.isSafeInteger(args?.pid) ? args.pid : null,
         steps: Array.isArray(args?.steps) ? args.steps : [], post: Array.isArray(args?.post) ? args.post : [], context: { goal: args?.goal || null } });
       // The plan outcome is derived ONLY from verified sub-results and real post-condition reads.
-      const checks = [...res.steps.map(s => ({ name: `step ${s.i}${s.repaired ? ' (repair)' : ''} ${s.do}`, passed: s.verdict === 'PASS' })),
+      // A step superseded by a repair is reported (verdict FAIL, replacedByRepair) but not counted:
+      // its replacement steps and the re-read of its post-conditions are.
+      const checks = [...res.steps.filter(s => !s.replacedByRepair).map(s => ({ name: `step ${s.i}${s.repaired ? ' (repair)' : ''} ${s.do}`, passed: s.verdict === 'PASS' })),
         { name: 'plan ran to its end', passed: !res.stopped }, ...(res.post || []).map(c => ({ name: 'plan post: ' + c.name, passed: c.passed }))];
       const outcome = res.ok && checks.every(c => c.passed) ? 'EXECUTED_VERIFIED' : 'UNVERIFIED';
       ctx.emit({ type: 'tool', badge: 'CU-PLAN', target: `${res.steps.filter(s => s.verdict === 'PASS').length}/${res.steps.length} steps verified` });
       const result = { ...verdict({ outcome, checks }), channel: 'plan', window: res.window, elapsedMs: res.elapsedMs, model: res.model, repairs: res.repairs,
         stopped: res.stopped || null, post: res.post || [],
-        steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
+        steps: res.steps.map(s => ({ i: s.i, do: s.do, verdict: s.verdict, repaired: s.repaired || undefined, replacedByRepair: s.replacedByRepair || undefined, grounding: s.grounding || null, ...(s.verifiedBy ? { verifiedBy: s.verifiedBy } : {}), ms: s.ms,
           rungs: s.attempts.map(a => `${a.rung}:${a.status}`), ...(s.verdict === 'PASS' ? {} : { failInfo: s.failInfo, failedChecks: s.failedChecks }),
           ...(s.dialog ? { dialog: s.dialog } : {}), ...(s.chunk ? { chunk: { acts: s.chunk.acts.length, individuallyVerified: false, verifiedBy: s.chunk.verifiedBy } } : {}) })) };
       const handed = [...res.steps].reverse().find(s => s.capture?.path);

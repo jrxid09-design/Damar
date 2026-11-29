@@ -61,8 +61,10 @@ function parseJsonObject(text) {
 }
 
 const sleepMs = ms => new Promise(r => setTimeout(r, ms));
-// A post-condition that reads real state (not "nothing blocks the window", which a no-op also satisfies).
-const strongPost = posts => Array.isArray(posts) && posts.some(p => p && (p.uia || p.namebox || p.file || p.appmodel || p.window));
+// A post-condition that reads real state AND could fail if the input did nothing: not "nothing
+// blocks the window" and not "the window is there" (a no-op satisfies both); a window that must
+// be GONE does count (bench l8-p2-1: an Escape chunk passed on "window present" alone).
+const strongPost = posts => Array.isArray(posts) && posts.some(p => p && (p.uia || p.namebox || p.file || p.appmodel || (p.window && p.window.absent === true)));
 
 const STEP_VOCABULARY = [
   'Step vocabulary (JSON objects; optional "pre"/"post" arrays of predicates):',
@@ -71,10 +73,12 @@ const STEP_VOCABULARY = [
   '{"do":"invoke","target":{"name":"OK","type":"Button"}} | {"do":"appmodel","command":{"cmd":"set_cell","cell":"A1","value":"x"}}',
   '{"do":"save","path":"C:\\\\dir\\\\file.xlsx","format":"xlsx","cells":{"F1":"amount"}} | {"do":"export","path":"C:\\\\dir\\\\file.pdf","format":"pdf"}',
   '{"do":"act","args":{"action":"click","x":100,"y":200}} | {"do":"wait","ms":500}',
-  '{"chunk":[<key/type/act/wait steps>],"post":[<at least one real-state predicate>]}',
+  '{"chunk":[<key/type/act/wait steps>],"post":[<at least one real-state predicate that a no-op would fail: uia/namebox/file/appmodel or {"window":{...,"absent":true}}>]}',
   'Predicates: {"namebox":"F2"} | {"uia":{"name":"..","type":"..","within":"..","equals":".."}} | {"file":{"path":"..","format":"xlsx","cells":{"A1":"x"}}}',
   '| {"appmodel":{"command":{"cmd":"get_cell","cell":"F2"},"expect":{"formula":"~D2*E2"}}} | {"window":{"titleContains":".."}} | {"noModal":true}',
   'A targeted set/invoke without target.window addresses the dialog that currently blocks the window (if any).',
+  'Saving/exporting: use exactly ONE {"do":"save"} or {"do":"export"} step per file. It opens and drives the file dialog itself, selects the file type, answers format/replace confirmations by contract and passes only when the file reads back. Never script Save As / Export dialogs with key/set/invoke steps (pressing Enter on a format question can silently pick the wrong format).',
+  'In "cells" read-backs list only what you know exactly: typed labels, and formulas as {"formula":"SUMIF"} (substring). Never guess computed numbers.',
 ].join('\n');
 
 // call(tool, args) -> parsed result object (a throw becomes { ok:false, error }).
@@ -104,7 +108,11 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
       if (rec.verdict === 'PASS') continue;
       const replacement = await repair(S, item, rec);
       if (!replacement) return out(false, { stopped: { step: item.origin, reason: rec.failInfo, failedChecks: rec.failedChecks, repair: rec.repair || null } });
-      queue.unshift(...replacement.map(st => ({ st, origin: item.origin, repaired: true })));
+      // The replacement must achieve what the failed step promised: after it, the ORIGINAL step's
+      // post-conditions are read again (a repair that drops the step's intent cannot pass).
+      rec.replacedByRepair = true;
+      const original = item.st?.__recheck ? item.st.of : item.st;
+      queue.unshift(...replacement.map(st => ({ st, origin: item.origin, repaired: true })), { st: { __recheck: true, of: original }, origin: item.origin, repaired: true });
     }
     const final = post.length ? await checkAll(S, post) : { ok: true, checks: [] };
     if (!final.ok) return out(false, { stopped: { reason: 'PLAN_POSTCONDITION_FAILED', failedChecks: final.checks.filter(c => !c.passed).map(c => c.name) }, post: final.checks });
@@ -222,6 +230,16 @@ function createPlanRunner({ call, model = null, visionCapable = () => false, app
         const pre = await checkAll(S, st.pre);
         rec.pre = pre.checks;
         if (!pre.ok) { rec.failInfo = 'pre-condition failed (nothing dispatched)'; rec.failedChecks = pre.checks.filter(c => !c.passed).map(c => c.name); return rec; }
+      }
+      if (st.__recheck) {
+        rec.do = 'recheck';
+        const posts = st.of && typeof st.of === 'object' ? [...(st.of.chunk ? [] : defaultPost(st.of)), ...(Array.isArray(st.of.post) ? st.of.post : [])] : [];
+        if (!posts.length) { rec.verdict = 'PASS'; rec.verifiedBy = 'replacement steps verified one by one (the failed step had no post-condition)'; return rec; }
+        const post = await checkAll(S, posts);
+        rec.post = post.checks;
+        if (!post.ok) { rec.failInfo = 'after the repair, the post-condition of the failed step still does not hold'; rec.failedChecks = post.checks.filter(c => !c.passed).map(c => c.name); return rec; }
+        rec.verdict = 'PASS'; rec.verifiedBy = 'original step post-condition re-read after the repair';
+        return rec;
       }
       if (st.chunk) return await runChunk(S, st, rec);
       if (st.do === 'wait') { await sleep(Math.min(Math.max(Number(st.ms) || 0, 0), 10000)); rec.verdict = 'PASS'; rec.grounding = 'none'; return rec; }
