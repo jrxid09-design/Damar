@@ -1,0 +1,724 @@
+/**
+ * Inti plugin archive: penjaga keamanan + pembaca/penulis ZIP dan TAR.
+ *
+ * ZIP memakai JSZip — dependensi yang SUDAH ada di produk (dipakai
+ * juga pembaca KMZ Mata Dewa). TAR dibaca/ditulis dengan parser ustar
+ * di berkas ini (API Node bawaan saja); .tar.gz lewat node:zlib.
+ * Format .7z/.rar TIDAK didukung: tidak ada pustaka aman untuk itu di
+ * produk dan tidak boleh menambah dependensi.
+ *
+ * Penjaga yang berlaku untuk semua jalur ekstrak:
+ *  - nama entri absolut, drive-letter, atau mengandung segmen ".."
+ *    ditolak (zip-slip), termasuk sebelum pustaka menormalisasi;
+ *  - hasil resolve tiap entri wajib tetap di dalam folder tujuan;
+ *  - batas jumlah entri, ukuran per berkas, dan ukuran total ekstrak;
+ *  - berkas tujuan yang sudah ada tidak ditimpa tanpa flag eksplisit.
+ */
+
+const fs = require("fs");
+const fsp = require("fs").promises;
+const path = require("path");
+const zlib = require("zlib");
+
+const LIMITS = {
+    maxArchiveBytes: 100 * 1024 * 1024,   // berkas arsip di disk
+    maxTarBytes: 256 * 1024 * 1024,       // buffer tar sesudah gunzip
+    maxEntries: 10000,
+    maxSingleBytes: 100 * 1024 * 1024,    // satu berkas hasil ekstrak
+    maxTotalBytes: 256 * 1024 * 1024      // total hasil ekstrak / isi arsip baru
+};
+
+function detectFormat(archivePath) {
+
+    const lower = String(archivePath).toLowerCase();
+
+    if (lower.endsWith(".zip")) return "zip";
+    if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "tar.gz";
+    if (lower.endsWith(".tar")) return "tar";
+
+    throw new Error(
+        "Format tidak didukung. Yang didukung: .zip, .tar, .tar.gz/.tgz."
+    );
+
+}
+
+/**
+ * Normalisasi + validasi nama entri arsip. Mengembalikan path relatif
+ * dengan pemisah "/", atau melempar Error bila tidak aman.
+ */
+function validateEntryName(rawName) {
+
+    const normalized = String(rawName).replace(/\\/g, "/");
+
+    if (normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)) {
+        throw new Error(`Path arsip absolut ditolak: ${rawName}`);
+    }
+
+    const segments = normalized
+        .split("/")
+        .filter(s => s !== "" && s !== ".");
+
+    if (segments.some(s => s === "..")) {
+        throw new Error(`Path traversal di arsip ditolak: ${rawName}`);
+    }
+
+    const key = segments.join("/");
+
+    if (!key) {
+        throw new Error(`Nama entri arsip kosong ditolak: ${rawName}`);
+    }
+
+    return key;
+
+}
+
+/** Resolve entri di dalam folder tujuan; lempar bila hasilnya keluar. */
+function resolveWithin(destDir, entryName) {
+
+    const dest = path.resolve(destDir);
+    const target = path.resolve(dest, entryName);
+
+    if (target !== dest && !target.startsWith(dest + path.sep)) {
+        throw new Error(`Entri keluar dari folder tujuan: ${entryName}`);
+    }
+
+    return target;
+
+}
+
+async function readArchiveBuffer(archivePath) {
+
+    const stat = await fsp.stat(archivePath);
+
+    if (!stat.isFile()) {
+        throw new Error("Target arsip bukan berkas.");
+    }
+
+    if (stat.size > LIMITS.maxArchiveBytes) {
+        throw new Error(
+            `Berkas arsip terlalu besar (${stat.size} byte; batas ${LIMITS.maxArchiveBytes}).`
+        );
+    }
+
+    return fsp.readFile(archivePath);
+
+}
+
+// ---------------------------------------------------------------- ZIP
+
+function loadJSZip() {
+
+    try {
+        return require("jszip");
+    } catch {
+        throw new Error(
+            "Pustaka 'jszip' tidak ditemukan. Ia adalah dependensi produk " +
+            "Damar; jalankan instalasi dependensi produk terlebih dulu."
+        );
+    }
+
+}
+
+/**
+ * Pindai nama entri MENTAH dari central directory ZIP (sebelum JSZip
+ * menormalisasi nama) dan validasi satu per satu — pola yang sama
+ * dengan pembaca KMZ Mata Dewa di produk. Tanpa ini, nama traversal
+ * bisa berubah bentuk lebih dulu dan lolos dari pesan penolakan yang
+ * sebenarnya, walau tetap tidak bisa keluar folder tujuan.
+ */
+function assertZipRawNamesSafe(buffer) {
+
+    const sig = Buffer.from([0x50, 0x4b, 0x01, 0x02]); // PK\x01\x02
+    const seen = new Set();
+    let offset = 0;
+    let found = 0;
+
+    while (offset + 46 <= buffer.length) {
+
+        const idx = buffer.indexOf(sig, offset);
+        if (idx === -1 || idx + 46 > buffer.length) break;
+
+        const nameLen = buffer.readUInt16LE(idx + 28);
+        const extraLen = buffer.readUInt16LE(idx + 30);
+        const commentLen = buffer.readUInt16LE(idx + 32);
+        const rawName = buffer
+            .subarray(idx + 46, idx + 46 + nameLen)
+            .toString("utf8");
+
+        found++;
+
+        if (!rawName.endsWith("/")) {
+            const key = validateEntryName(rawName);
+            if (seen.has(key)) {
+                throw new Error(`Path ZIP duplikat ditolak: ${key}`);
+            }
+            seen.add(key);
+        } else {
+            validateEntryName(rawName.slice(0, -1));
+        }
+
+        offset = idx + 46 + nameLen + extraLen + commentLen;
+
+    }
+
+    if (found === 0) {
+        throw new Error("Bukan arsip ZIP yang sah (central directory tidak ditemukan).");
+    }
+
+    if (found > LIMITS.maxEntries) {
+        throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
+    }
+
+}
+
+async function listZip(buffer) {
+
+    assertZipRawNamesSafe(buffer);
+
+    const JSZip = loadJSZip();
+    const zip = await JSZip.loadAsync(buffer);
+
+    const entries = [];
+
+    for (const file of Object.values(zip.files)) {
+
+        const name = validateEntryName(file.name);
+
+        entries.push({
+            name,
+            directory: file.dir === true,
+            size: file._data?.uncompressedSize ?? null
+        });
+
+        if (entries.length > LIMITS.maxEntries) {
+            throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
+        }
+
+    }
+
+    return entries;
+
+}
+
+async function extractZip(buffer, destDir, overwrite) {
+
+    assertZipRawNamesSafe(buffer);
+
+    const JSZip = loadJSZip();
+    const zip = await JSZip.loadAsync(buffer);
+
+    // Pra-validasi SEMUA entri sebelum satu berkas pun ditulis.
+    const plan = [];
+    let total = 0;
+
+    for (const file of Object.values(zip.files)) {
+
+        const name = validateEntryName(file.name);
+        const target = resolveWithin(destDir, name);
+
+        if (file.dir) {
+            plan.push({ directory: true, target });
+            continue;
+        }
+
+        const declared = file._data?.uncompressedSize ?? null;
+
+        if (declared !== null && declared > LIMITS.maxSingleBytes) {
+            throw new Error(`Entri terlalu besar: ${name} (${declared} byte).`);
+        }
+
+        total += declared ?? 0;
+
+        if (total > LIMITS.maxTotalBytes) {
+            throw new Error(`Total isi arsip melebihi batas ${LIMITS.maxTotalBytes} byte.`);
+        }
+
+        if (!overwrite && fs.existsSync(target)) {
+            throw new Error(
+                `Berkas tujuan sudah ada: ${target}. ` +
+                "Set overwrite=true untuk menimpa."
+            );
+        }
+
+        plan.push({ directory: false, target, name, file });
+    }
+
+    if (plan.filter(p => !p.directory).length > LIMITS.maxEntries) {
+        throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
+    }
+
+    const written = [];
+    let writtenBytes = 0;
+
+    for (const item of plan) {
+
+        if (item.directory) {
+            await fsp.mkdir(item.target, { recursive: true });
+            continue;
+        }
+
+        const data = await item.file.async("nodebuffer");
+
+        // Ukuran nyata dicek lagi — metadata arsip bisa berbohong.
+        if (data.length > LIMITS.maxSingleBytes) {
+            throw new Error(`Entri terlalu besar: ${item.name} (${data.length} byte).`);
+        }
+
+        writtenBytes += data.length;
+
+        if (writtenBytes > LIMITS.maxTotalBytes) {
+            throw new Error(`Total ekstrak melebihi batas ${LIMITS.maxTotalBytes} byte.`);
+        }
+
+        await fsp.mkdir(path.dirname(item.target), { recursive: true });
+        await fsp.writeFile(item.target, data);
+        written.push({ path: item.target, size: data.length });
+
+    }
+
+    return written;
+
+}
+
+async function createZip(files) {
+
+    const JSZip = loadJSZip();
+    const zip = new JSZip();
+
+    for (const file of files) {
+        zip.file(file.arcname, file.data);
+    }
+
+    return zip.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE"
+    });
+
+}
+
+// ---------------------------------------------------------------- TAR
+// Parser/penulis ustar minimal: header 512 byte, mendukung prefix
+// ustar, nama panjang GNU ('L'), dan header pax ('x'/'g', kunci path).
+
+function readTarString(buf, offset, length) {
+
+    const slice = buf.subarray(offset, offset + length);
+    const end = slice.indexOf(0);
+    return slice.subarray(0, end === -1 ? length : end).toString("utf8");
+
+}
+
+function parseTarOctal(buf, offset, length) {
+
+    const text = buf
+        .subarray(offset, offset + length)
+        .toString("ascii")
+        .replace(/\0/g, " ")
+        .trim();
+
+    if (text === "") return 0;
+
+    const value = Number.parseInt(text, 8);
+
+    if (!Number.isFinite(value) || value < 0) {
+        throw new Error("Header tar rusak: angka oktal tidak sah.");
+    }
+
+    return value;
+
+}
+
+function verifyTarChecksum(header) {
+
+    const stored = parseTarOctal(header, 148, 8);
+    let sum = 0;
+
+    for (let i = 0; i < 512; i++) {
+        sum += (i >= 148 && i < 156) ? 0x20 : header[i];
+    }
+
+    if (sum !== stored) {
+        throw new Error("Header tar rusak: checksum tidak cocok.");
+    }
+
+}
+
+/** Ekstrak nilai "path" dari data header pax (rekaman "LEN key=value\n"). */
+function parsePaxPath(data) {
+
+    const text = data.toString("utf8");
+    let pos = 0;
+
+    while (pos < text.length) {
+
+        const space = text.indexOf(" ", pos);
+        if (space === -1) break;
+
+        const len = Number.parseInt(text.slice(pos, space), 10);
+        if (!Number.isFinite(len) || len <= 0) break;
+
+        const record = text.slice(space + 1, pos + len - 1);
+        const eq = record.indexOf("=");
+
+        if (eq > 0 && record.slice(0, eq) === "path") {
+            return record.slice(eq + 1);
+        }
+
+        pos += len;
+
+    }
+
+    return null;
+
+}
+
+function parseTar(buffer) {
+
+    if (buffer.length > LIMITS.maxTarBytes) {
+        throw new Error(`Isi tar melebihi batas ${LIMITS.maxTarBytes} byte.`);
+    }
+
+    const entries = [];
+    let offset = 0;
+    let pendingName = null;
+
+    while (offset + 512 <= buffer.length) {
+
+        const header = buffer.subarray(offset, offset + 512);
+
+        if (header.every(b => b === 0)) break;
+
+        verifyTarChecksum(header);
+
+        const size = parseTarOctal(header, 124, 12);
+        const typeflag = String.fromCharCode(header[156] || 0x30);
+        const prefix = readTarString(header, 345, 155);
+        const baseName = readTarString(header, 0, 100);
+
+        let name = prefix ? `${prefix}/${baseName}` : baseName;
+
+        if (pendingName) {
+            name = pendingName;
+            pendingName = null;
+        }
+
+        const dataStart = offset + 512;
+        const dataEnd = dataStart + size;
+
+        if (dataEnd > buffer.length) {
+            throw new Error("Arsip tar terpotong di tengah entri.");
+        }
+
+        if (typeflag === "L") {
+            pendingName = buffer
+                .subarray(dataStart, dataEnd)
+                .toString("utf8")
+                .replace(/\0[\s\S]*$/, "");
+        } else if (typeflag === "x" || typeflag === "g") {
+            const paxPath = parsePaxPath(buffer.subarray(dataStart, dataEnd));
+            if (paxPath) pendingName = paxPath;
+        } else if (typeflag === "5") {
+            entries.push({ name, directory: true, size: 0, dataOffset: dataStart });
+        } else if (typeflag === "0" || typeflag === "\0" || typeflag === "") {
+            entries.push({ name, directory: false, size, dataOffset: dataStart });
+        } else {
+            throw new Error(
+                `Tipe entri tar tidak didukung: "${typeflag}" pada ${name}. ` +
+                "Hanya berkas dan folder biasa yang didukung (tautan ditolak)."
+            );
+        }
+
+        if (entries.length > LIMITS.maxEntries) {
+            throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
+        }
+
+        offset = dataStart + Math.ceil(size / 512) * 512;
+
+    }
+
+    return entries;
+
+}
+
+async function loadTarBuffer(archivePath, format) {
+
+    const raw = await readArchiveBuffer(archivePath);
+
+    if (format === "tar.gz") {
+
+        let buffer;
+
+        try {
+            buffer = zlib.gunzipSync(raw, { maxOutputLength: LIMITS.maxTarBytes });
+        } catch (err) {
+            throw new Error(`Gagal membuka gzip: ${err.message}`);
+        }
+
+        return buffer;
+
+    }
+
+    return raw;
+
+}
+
+async function listTar(archivePath, format) {
+
+    const buffer = await loadTarBuffer(archivePath, format);
+    const entries = parseTar(buffer);
+
+    return entries.map(e => ({
+        name: validateEntryName(e.name),
+        directory: e.directory,
+        size: e.directory ? 0 : e.size
+    }));
+
+}
+
+async function extractTar(archivePath, format, destDir, overwrite) {
+
+    const buffer = await loadTarBuffer(archivePath, format);
+    const entries = parseTar(buffer);
+
+    // Pra-validasi semua entri sebelum menulis.
+    const plan = [];
+    let total = 0;
+
+    for (const entry of entries) {
+
+        const name = validateEntryName(entry.name);
+        const target = resolveWithin(destDir, name);
+
+        if (entry.directory) {
+            plan.push({ directory: true, target });
+            continue;
+        }
+
+        if (entry.size > LIMITS.maxSingleBytes) {
+            throw new Error(`Entri terlalu besar: ${name} (${entry.size} byte).`);
+        }
+
+        total += entry.size;
+
+        if (total > LIMITS.maxTotalBytes) {
+            throw new Error(`Total isi arsip melebihi batas ${LIMITS.maxTotalBytes} byte.`);
+        }
+
+        if (!overwrite && fs.existsSync(target)) {
+            throw new Error(
+                `Berkas tujuan sudah ada: ${target}. ` +
+                "Set overwrite=true untuk menimpa."
+            );
+        }
+
+        plan.push({
+            directory: false,
+            target,
+            data: buffer.subarray(entry.dataOffset, entry.dataOffset + entry.size)
+        });
+
+    }
+
+    const written = [];
+
+    for (const item of plan) {
+
+        if (item.directory) {
+            await fsp.mkdir(item.target, { recursive: true });
+            continue;
+        }
+
+        await fsp.mkdir(path.dirname(item.target), { recursive: true });
+        await fsp.writeFile(item.target, item.data);
+        written.push({ path: item.target, size: item.data.length });
+
+    }
+
+    return written;
+
+}
+
+function writeTarOctal(header, value, offset, length) {
+
+    const text = value.toString(8).padStart(length - 1, "0") + "\0";
+    header.write(text, offset, length, "ascii");
+
+}
+
+function buildTarHeader(name, size, typeflag) {
+
+    let nameField = name;
+    let prefixField = "";
+
+    if (Buffer.byteLength(name) > 100) {
+
+        // Pecah di batas "/" terakhir yang muat: prefix <= 155, nama <= 100.
+        const parts = name.split("/");
+        let split = -1;
+
+        for (let i = parts.length - 1; i > 0; i--) {
+
+            const prefix = parts.slice(0, i).join("/");
+            const rest = parts.slice(i).join("/");
+
+            if (Buffer.byteLength(prefix) <= 155 && Buffer.byteLength(rest) <= 100) {
+                split = i;
+                prefixField = prefix;
+                nameField = rest;
+                break;
+            }
+
+        }
+
+        if (split === -1) {
+            throw new Error(`Nama entri tar terlalu panjang: ${name}`);
+        }
+
+    }
+
+    const header = Buffer.alloc(512, 0);
+
+    header.write(nameField, 0, 100, "utf8");
+    writeTarOctal(header, 0o644, 100, 8);
+    writeTarOctal(header, 0, 108, 8);
+    writeTarOctal(header, 0, 116, 8);
+    writeTarOctal(header, size, 124, 12);
+    writeTarOctal(header, Math.floor(Date.now() / 1000), 136, 12);
+    header.write(typeflag, 156, 1, "ascii");
+    header.write("ustar\0", 257, 6, "ascii");
+    header.write("00", 263, 2, "ascii");
+
+    if (prefixField) {
+        header.write(prefixField, 345, 155, "utf8");
+    }
+
+    // Checksum: jumlah semua byte dengan bidang checksum sebagai spasi.
+    header.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+
+    return header;
+
+}
+
+function buildTar(files) {
+
+    const chunks = [];
+
+    for (const file of files) {
+
+        chunks.push(buildTarHeader(file.arcname, file.data.length, "0"));
+
+        chunks.push(file.data);
+
+        const pad = (512 - (file.data.length % 512)) % 512;
+        if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
+
+    }
+
+    chunks.push(Buffer.alloc(1024, 0)); // dua blok nol penutup
+
+    return Buffer.concat(chunks);
+
+}
+
+// ------------------------------------------------------- berkas sumber
+
+/**
+ * Kumpulkan berkas dari daftar path masukan (berkas atau folder,
+ * rekursif). Tautan simbolik dilewati dan dicatat, tidak diikuti.
+ * @returns {Promise<{files:Array<{arcname:string, data:Buffer, source:string}>,
+ *   skipped:Array<{source:string, reason:string}>}>}
+ */
+async function collectInputFiles(inputs) {
+
+    const files = [];
+    const skipped = [];
+    let total = 0;
+
+    async function addFile(absPath, arcname) {
+
+        const data = await fsp.readFile(absPath);
+
+        if (data.length > LIMITS.maxSingleBytes) {
+            throw new Error(`Berkas terlalu besar: ${absPath} (${data.length} byte).`);
+        }
+
+        total += data.length;
+
+        if (total > LIMITS.maxTotalBytes) {
+            throw new Error(`Total isi arsip baru melebihi batas ${LIMITS.maxTotalBytes} byte.`);
+        }
+
+        files.push({ arcname, data, source: absPath });
+
+        if (files.length > LIMITS.maxEntries) {
+            throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
+        }
+
+    }
+
+    async function walk(absPath, arcname) {
+
+        const stat = await fsp.lstat(absPath);
+
+        if (stat.isSymbolicLink()) {
+            skipped.push({ source: absPath, reason: "tautan simbolik dilewati" });
+            return;
+        }
+
+        if (stat.isFile()) {
+            await addFile(absPath, arcname);
+            return;
+        }
+
+        if (stat.isDirectory()) {
+
+            const children = await fsp.readdir(absPath);
+            children.sort();
+
+            for (const child of children) {
+                await walk(
+                    path.join(absPath, child),
+                    `${arcname}/${child}`
+                );
+            }
+
+            return;
+        }
+
+        skipped.push({ source: absPath, reason: "bukan berkas/folder biasa" });
+
+    }
+
+    for (const input of inputs) {
+
+        const abs = path.resolve(String(input));
+
+        if (!fs.existsSync(abs)) {
+            throw new Error(`Path masukan tidak ditemukan: ${input}`);
+        }
+
+        await walk(abs, path.basename(abs));
+
+    }
+
+    return { files, skipped };
+
+}
+
+module.exports = {
+    LIMITS,
+    detectFormat,
+    validateEntryName,
+    resolveWithin,
+    readArchiveBuffer,
+    listZip,
+    extractZip,
+    createZip,
+    listTar,
+    extractTar,
+    buildTar,
+    collectInputFiles
+};

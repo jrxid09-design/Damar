@@ -1,0 +1,437 @@
+/**
+ * Pengelola sesi browser untuk plugin browser Damar.
+ *
+ * Prinsip:
+ * - Playwright dimuat LAZY (require di dalam fungsi, pola yang sama
+ *   dengan pemuatan JSZip di plugin archive): bila modul belum
+ *   terpasang, tool mengembalikan error berisi langkah setup, bukan
+ *   crash. Chromium TIDAK diunduh oleh plugin ini; provisioninya
+ *   urusan setup Damar.
+ * - Profil browser SELALU profil khusus Damar di bawah folder data
+ *   Damar — terpisah mutlak dari profil browser pribadi pengguna.
+ *   Path profil di luar folder data Damar (atau di dalam folder
+ *   profil browser pribadi yang dikenal) DITOLAK.
+ * - URL yang boleh dikunjungi hanya http/https.
+ * - Cookie/storage tidak pernah dibaca atau diekspor ke hasil tool.
+ */
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const DEFAULT_NAV_TIMEOUT_MS = 30000;
+const MAX_EXTRACT_CHARS = 50000;
+
+const SETUP_ERROR =
+    "Modul 'playwright-core' belum terpasang, jadi browser Damar belum " +
+    "bisa dijalankan. Setup Damar memasangnya: jalankan 'npm install' " +
+    "lalu 'npm run setup:browser' (Chromium resmi Chrome for Testing, " +
+    "diverifikasi SHA-256) di folder produk Damar, lalu mulai ulang " +
+    "Damar. Plugin tidak mengunduh apa pun sendiri.";
+
+/** name -> { context, profileDir, headless, activeIndex, createdAt } */
+const sessions = new Map();
+
+/**
+ * Muat Playwright secara lazy. Jalur produk memakai 'playwright-core'
+ * (dipasang npm install; Chromium dari setup-browser); paket 'playwright'
+ * penuh tetap diterima bila kebetulan terpasang.
+ */
+function loadPlaywright() {
+
+    try {
+
+        return require("playwright");
+
+    } catch (errPlaywright) {
+
+        try {
+
+            return require("playwright-core");
+
+        } catch (errCore) {
+
+            throw new Error(SETUP_ERROR);
+
+        }
+
+    }
+
+}
+
+/**
+ * Chromium yang dipasang setup Damar (scripts/setup-browser.js,
+ * diverifikasi SHA-256) di data/browser/chrome/chrome.exe folder
+ * produk. null bila belum dipasang (Playwright lalu memakai biner
+ * miliknya sendiri bila ada).
+ */
+function setupChromium() {
+
+    const exe = path.join(__dirname, "..", "..", "..", "..",
+        "data", "browser", "chrome", "chrome.exe");
+
+    return fs.existsSync(exe) ? exe : null;
+
+}
+
+/** Folder data Damar: env DAMAR_DATA_DIR > context > ~/.damar. */
+function resolveDataDir(context) {
+
+    const fromContext = context
+        ? (context.dataDir || context.damarDataDir)
+        : null;
+
+    const raw = process.env.DAMAR_DATA_DIR
+        || fromContext
+        || path.join(os.homedir(), ".damar");
+
+    return path.resolve(raw);
+
+}
+
+function isInsidePath(candidate, parent) {
+
+    const rel = path.relative(parent, candidate);
+
+    return rel === ""
+        || (!rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+
+}
+
+/** Folder profil browser pribadi yang dikenal — tidak boleh disentuh. */
+const PERSONAL_PROFILE_PARTS = [
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".mozilla",
+    "snap/chromium",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/Firefox",
+    "AppData/Local/Google/Chrome/User Data",
+    "AppData/Local/Chromium/User Data",
+    "AppData/Local/Microsoft/Edge/User Data",
+    "AppData/Roaming/Mozilla/Firefox"
+];
+
+function assertNotPersonalProfile(candidate) {
+
+    const home = os.homedir();
+
+    for (const rel of PERSONAL_PROFILE_PARTS) {
+
+        const personal = path.resolve(home, ...rel.split("/"));
+
+        if (isInsidePath(candidate, personal)) {
+
+            throw new Error(
+                "Path profil berada di dalam folder profil browser " +
+                `pribadi pengguna (${personal}). Plugin browser hanya ` +
+                "boleh memakai profil khusus Damar di bawah folder " +
+                "data Damar."
+            );
+
+        }
+
+    }
+
+}
+
+function sanitizeSessionName(name) {
+
+    const clean = String(name || "default")
+        .replace(/[^a-zA-Z0-9_-]/g, "-")
+        .slice(0, 64);
+
+    return clean || "default";
+
+}
+
+/**
+ * Tentukan folder profil persisten untuk satu sesi dan validasi
+ * penjaganya. DAMAR_BROWSER_PROFILE boleh mengarahkan profil, tetapi
+ * tetap harus berada di bawah folder data Damar.
+ */
+function resolveProfileDir(context, sessionName) {
+
+    const dataDir = resolveDataDir(context);
+
+    let candidate;
+
+    if (process.env.DAMAR_BROWSER_PROFILE) {
+
+        candidate = path.resolve(process.env.DAMAR_BROWSER_PROFILE);
+
+    } else {
+
+        candidate = path.join(
+            dataDir,
+            "browser-profiles",
+            sanitizeSessionName(sessionName)
+        );
+
+    }
+
+    if (!isInsidePath(candidate, dataDir)) {
+
+        throw new Error(
+            `Path profil browser (${candidate}) berada di luar folder ` +
+            `data Damar (${dataDir}). Profil browser Damar wajib ` +
+            "tinggal di bawah folder data Damar; atur lewat env " +
+            "DAMAR_DATA_DIR / DAMAR_BROWSER_PROFILE yang menunjuk ke " +
+            "dalam folder data Damar."
+        );
+
+    }
+
+    assertNotPersonalProfile(candidate);
+
+    return candidate;
+
+}
+
+/** Hanya http/https yang boleh dikunjungi. */
+function validateUrl(rawUrl) {
+
+    let parsed;
+
+    try {
+
+        parsed = new URL(String(rawUrl));
+
+    } catch (err) {
+
+        throw new Error(`URL tidak sah: "${rawUrl}".`);
+
+    }
+
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+
+        throw new Error(
+            `Skema URL "${parsed.protocol}" ditolak. Browser Damar ` +
+            "hanya membuka http:// dan https:// (file:, javascript:, " +
+            "data:, dan skema lain dilarang)."
+        );
+
+    }
+
+    return parsed.href;
+
+}
+
+function sessionNameOf(args) {
+
+    return sanitizeSessionName(args && args.session);
+
+}
+
+function getSession(name) {
+
+    const session = sessions.get(name);
+
+    if (!session) {
+
+        throw new Error(
+            `Sesi browser "${name}" belum dibuka. Panggil ` +
+            "browser_open terlebih dahulu."
+        );
+
+    }
+
+    return session;
+
+}
+
+/** Daftar tab hidup dibaca langsung dari konteks (tidak basi). */
+function livePages(session) {
+
+    return session.context.pages();
+
+}
+
+function activePage(session) {
+
+    const pages = livePages(session);
+
+    if (pages.length === 0) {
+
+        throw new Error("Sesi browser tidak memiliki tab terbuka.");
+
+    }
+
+    if (session.activeIndex >= pages.length) {
+
+        session.activeIndex = pages.length - 1;
+
+    }
+
+    if (session.activeIndex < 0) {
+
+        session.activeIndex = 0;
+
+    }
+
+    return pages[session.activeIndex];
+
+}
+
+function pageAt(session, index) {
+
+    const pages = livePages(session);
+
+    if (index === undefined || index === null) {
+
+        return activePage(session);
+
+    }
+
+    const idx = Number(index);
+
+    if (!Number.isInteger(idx) || idx < 0 || idx >= pages.length) {
+
+        throw new Error(
+            `Indeks tab ${index} di luar jangkauan (ada ${pages.length} tab).`
+        );
+
+    }
+
+    return pages[idx];
+
+}
+
+/**
+ * Buka sesi baru (konteks persisten). Bila sesi dengan nama yang
+ * sama sudah ada, kembalikan sesi itu apa adanya.
+ */
+async function openSession(context, name, options = {}) {
+
+    if (sessions.has(name)) {
+
+        return { session: sessions.get(name), reused: true };
+
+    }
+
+    const playwright = loadPlaywright();
+
+    const profileDir = resolveProfileDir(context, name);
+
+    fs.mkdirSync(profileDir, { recursive: true });
+
+    const headless = options.headless !== undefined
+        ? options.headless === true
+        : !(context && context.headless === false);
+
+    const executablePath = options.executablePath
+        || process.env.DAMAR_BROWSER_EXECUTABLE
+        || setupChromium()
+        || undefined;
+
+    const launchArgs = Array.isArray(options.launchArgs)
+        ? options.launchArgs.map(String)
+        : undefined;
+
+    const browserContext = await playwright.chromium
+        .launchPersistentContext(profileDir, {
+            headless,
+            executablePath,
+            args: launchArgs,
+            acceptDownloads: false
+        });
+
+    browserContext.setDefaultNavigationTimeout(DEFAULT_NAV_TIMEOUT_MS);
+    browserContext.setDefaultTimeout(DEFAULT_NAV_TIMEOUT_MS);
+
+    const session = {
+        context: browserContext,
+        profileDir,
+        headless,
+        activeIndex: 0,
+        createdAt: new Date().toISOString()
+    };
+
+    sessions.set(name, session);
+
+    browserContext.on("close", () => {
+
+        if (sessions.get(name) === session) {
+
+            sessions.delete(name);
+
+        }
+
+    });
+
+    return { session, reused: false };
+
+}
+
+async function closeSession(name) {
+
+    const session = sessions.get(name);
+
+    if (!session) {
+
+        return false;
+
+    }
+
+    sessions.delete(name);
+
+    await session.context.close();
+
+    return true;
+
+}
+
+async function closeAllSessions() {
+
+    const names = [...sessions.keys()];
+
+    for (const name of names) {
+
+        await closeSession(name);
+
+    }
+
+    return names.length;
+
+}
+
+/** Ringkasan tab untuk hasil tool (tanpa data sensitif apa pun). */
+async function describeTabs(session) {
+
+    const pages = livePages(session);
+    const tabs = [];
+
+    for (let i = 0; i < pages.length; i++) {
+
+        tabs.push({
+            index: i,
+            url: pages[i].url(),
+            title: await pages[i].title().catch(() => ""),
+            active: i === session.activeIndex
+        });
+
+    }
+
+    return tabs;
+
+}
+
+module.exports = {
+    DEFAULT_NAV_TIMEOUT_MS,
+    MAX_EXTRACT_CHARS,
+    loadPlaywright,
+    resolveDataDir,
+    resolveProfileDir,
+    validateUrl,
+    sessionNameOf,
+    getSession,
+    openSession,
+    closeSession,
+    closeAllSessions,
+    livePages,
+    activePage,
+    pageAt,
+    describeTabs
+};

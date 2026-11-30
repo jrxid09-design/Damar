@@ -216,8 +216,8 @@ function downloadRaw(url, dest) {
     });
 }
 
-async function ensureAsset(asset) {
-    const destAbs = path.join(BASE, asset.dest);
+async function ensureAsset(asset, base = BASE) {
+    const destAbs = path.join(base, asset.dest);
     if (fs.existsSync(destAbs)) {
         if ((await sha256File(destAbs)) === asset.sha256) { console.log(`lewati (hash cocok) ${asset.dest}`); return true; }
         console.log(`hash tidak cocok, unduh ulang: ${asset.dest}`);
@@ -270,11 +270,11 @@ function flattenTopFolder(archive, out) {
     return false;
 }
 
-function extractArchive(archive) {
-    const marker = path.join(BASE, archive.marker);
+function extractArchive(archive, base = BASE) {
+    const marker = path.join(base, archive.marker);
     if (fs.existsSync(marker)) { console.log(`lewati (sudah diekstrak) ${archive.extractTo}`); return true; }
     if (process.platform !== "win32") { console.error(`ekstraksi otomatis hanya di Windows: ${archive.dest}`); return false; }
-    const zip = path.join(BASE, archive.dest), out = path.join(BASE, archive.extractTo);
+    const zip = path.join(base, archive.dest), out = path.join(base, archive.extractTo);
     fs.mkdirSync(out, { recursive: true });
     if (flattenTopFolder(archive, out) && fs.existsSync(marker)) { console.log(`ok ekstrak (diratakan) ${archive.extractTo}`); return true; }
     const r = spawnSync("powershell.exe", ["-NoLogo", "-NoProfile", "-Command",
@@ -356,4 +356,7 @@ async function main() {
     console.log("setup-voice: selesai — semua model voice lokal siap.");
 }
 
-main().catch(e => { console.error(`setup-voice: ${e.message}`); process.exit(1); });
+// Dipakai ulang oleh setup-browser.js (unduh terverifikasi hash + ekstrak) tanpa menjalankan main().
+module.exports = { ensureAsset, extractArchive };
+
+if (require.main === module) main().catch(e => { console.error(`setup-voice: ${e.message}`); process.exit(1); });

@@ -76,6 +76,7 @@ const PORTABLE_NODE_EXE = path.join(PORTABLE_NODE_DIR, "node.exe");
 const PORTABLE_PY_DIR = path.join(DATA_DIR, "voice", "python");
 const NPMRC_ISOLATED = path.join(DATA_DIR, "setup-npmrc");
 const SKIP_VOICE = process.argv.includes("--skip-voice");
+const SKIP_BROWSER = process.argv.includes("--skip-browser");
 
 const NODE_PIN = {
     version: "24.19.0",
@@ -427,6 +428,14 @@ async function main() {
     audit("UiaHelper (computer-use UIA)", uia.status, uia.detail);
     if (uia.status === "OK" && uia.detail.startsWith("dibangun")) action("UiaHelper.exe dibangun dari sumber (apps/desktop/src/core-host/uia-helper)");
     else if (uia.status !== "OK" && uia.status !== "SKIPPED") warn(`UiaHelper belum terbangun (${uia.detail}). Computer-use tetap jalan tanpa kanal UIA; ulangi: npm run setup:uia`);
+
+    // Chromium untuk plugin browser bawaan (src/plugins/browser): Chrome for Testing resmi, SHA-256 dipin.
+    if (!SKIP_BROWSER) {
+        console.log("setup: fase 3 — Chromium plugin browser (npm run setup:browser)");
+        const b = spawnSync(node.exe, [path.join(__dirname, "setup-browser.js")], { cwd: ROOT, stdio: "inherit" });
+        if (b.status !== 0) warn("Chromium plugin browser belum terpasang — install Damar tetap selesai. Ulangi kapan pun: npm run setup:browser");
+        else action("Chromium plugin browser terpasang dan terverifikasi hash (data/browser)");
+    } else console.log("  Chromium plugin browser dilewati (--skip-browser); ulangi dengan: npm run setup:browser");
 
     if (!SKIP_VOICE) {
         if (freeGB !== null && freeGB < DISK_WARN_GB) {
