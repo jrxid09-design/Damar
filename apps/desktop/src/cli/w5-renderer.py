@@ -160,7 +160,10 @@ def main():
                 for hunk in ((card.get("diff") or {}).get("hunks") or [])[:6]:
                     for line in (hunk.get("lines") or [])[:40]:
                         diff_lines.append(f"{str(line.get('t', ' '))[:1]} {str(line.get('n', ''))[:6]:>4} {str(line.get('text', ''))[:160]}")
-                request = SimpleNamespace(denied_by_policy=False, action="Run", target=str(card.get("run", ""))[:160],
+                # AUDIT3-009: plugin cards carry every argument; each one is shown whole (wrapped), never cut.
+                card_args = [a for a in (card.get("args") or []) if isinstance(a, dict)][:64]
+                run_text = f"{len(card_args)} argument(s), each shown in full below" if card_args else str(card.get("run", ""))[:160]
+                request = SimpleNamespace(denied_by_policy=False, action="Run", target=run_text,
                                           summary=str(card.get("change", ""))[:160], scope=str(card.get("scope", ""))[:80],
                                           risk=str(card.get("risk", ""))[:80], reason="", tool=str(card.get("tool", ""))[:40],
                                           source="", details=diff_lines[:8])
@@ -178,6 +181,20 @@ def main():
                     head.append("─" * max(0, total - 1 - head.cell_len), style=module.T_PRIMARY)
                     head.append("╮", style=module.T_PRIMARY)
                     rows[0] = head
+                    if card_args:
+                        from rich.cells import chop_cells
+                        inner_w = max(8, total - 4)
+                        arg_rows = []
+                        for item in card_args:
+                            line = f"{item.get('name', '')}: {item.get('value', '')}"
+                            for chunk in (chop_cells(line, inner_w) or [""]):
+                                body = Text(chunk, style=module.T_TEXT)
+                                row = Text("│ ", style=module.T_PRIMARY)
+                                row.append_text(body)
+                                row.append(" " * max(0, inner_w - body.cell_len))
+                                row.append(" │", style=module.T_PRIMARY)
+                                arg_rows.append(row)
+                        rows[2:2] = arg_rows
                     options = [module.ALLOW_ONCE, module.ALLOW_SESSION, module.DENY]
                     selected = tui.approval["index"]
                     for position, row in enumerate(rows):

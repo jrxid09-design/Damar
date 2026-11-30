@@ -115,7 +115,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   const base = p => (typeof p === 'string' && p ? path.basename(p.replace(/\s+\(.*\)$/, '')).slice(0, 120) : null);
   // Durable approval journal (append-only, profile root): every card, every answer and every automatic decision
   // (Mandat ordinary steps, Gate Nonaktif, Baca saja) survives restarts and session pruning, unlike the activity ring.
-  const recordApproval = (turn, row) => { try { if (approvalFile && appendDurable) appendDurable(approvalFile, { at: Date.now(), turnId: turn.id, cliSession: turn.cliSession, ...row, detail: typeof row.detail === 'string' ? row.detail.slice(0, 500) : null }); } catch {} };
+  const recordApproval = (turn, row) => { try { if (approvalFile && appendDurable) appendDurable(approvalFile, { at: Date.now(), turnId: turn.id, cliSession: turn.cliSession, ...row, detail: typeof row.detail === 'string' ? row.detail.slice(0, 1200) : null }); } catch {} };
   function noteActivity(turn, e) {
     let a = null;
     if (e.type === 'tool' && ['READ', 'GLOB', 'GREP'].includes(e.badge)) a = { kind: 'read', file: e.badge === 'READ' ? base(e.target) : null, detail: e.target };
@@ -127,7 +127,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     else if (e.type === 'final') a = { kind: 'final', status: e.status };
     if (!a) return;
     if (a.kind === 'permission' || a.kind === 'permission_answer') recordApproval(turn, a);
-    activityLog.push({ seq: activitySeq++, turnId: turn.id, file: null, added: null, removed: null, at: e.t, ...a, detail: typeof a.detail === 'string' ? a.detail.slice(0, 200) : null });
+    activityLog.push({ seq: activitySeq++, turnId: turn.id, file: null, added: null, removed: null, at: e.t, ...a, detail: typeof a.detail === 'string' ? a.detail.slice(0, a.kind === 'permission' ? 1200 : 200) : null });
     if (activityLog.length > 1000) activityLog.shift();
   }
   function push(turn, event) {

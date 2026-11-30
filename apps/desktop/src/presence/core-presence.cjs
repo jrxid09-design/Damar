@@ -205,7 +205,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         rows.push({ permissionId: e.permissionId, turnId: e.turnId || null,
           mode: a && typeof a.mode === 'string' ? a.mode : (typeof e.mode === 'string' ? e.mode : null),
           tool: typeof e.tool === 'string' ? e.tool.slice(0, 40) : null,
-          detail: typeof e.detail === 'string' ? e.detail.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 140) : null,
+          detail: typeof e.detail === 'string' ? e.detail.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 1200) : null,
           file: typeof e.file === 'string' ? e.file.slice(0, 120) : null,
           decision: a ? a.decision : null, at: e.at ?? null, answeredAt: a ? (a.at ?? null) : null });
       }
@@ -215,7 +215,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const r = await ownerGet('/api/r9/activity');
       const events = r.body?.data?.events || [];
       const ev = events.find(e => e.kind === 'permission' && e.permissionId === permissionId);
-      return ev && typeof ev.detail === 'string' ? ev.detail.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 140) : null;
+      return ev && typeof ev.detail === 'string' ? ev.detail.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 1200) : null;
     },
     // DAMAR gateway admin view (owner read): settings + key metadata and
     // usage. The notch's worker rows project from this (agents connected
@@ -576,7 +576,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
             else if (ev.type === 'run') emitStep(ev.exitCode === 0 ? 'Selesai: ' + clipLine(ev.target, 100) : 'Gagal (kode ' + ev.exitCode + '): ' + clipLine(ev.target, 85));
             else if (ev.type === 'diff') emitStep('Ubah ' + clipLine(ev.path, 85) + ' (+' + (ev.diff?.added || 0) + '/-' + (ev.diff?.removed || 0) + ')');
             else if (ev.type === 'plan' && Array.isArray(ev.steps)) { const doneN = ev.steps.filter(s => s.state === 'done').length; const actS = ev.steps.find(s => s.state === 'active'); emitStep('Rencana ' + doneN + '/' + ev.steps.length + (actS ? ': ' + clipLine(actS.label, 75) : ''), 'plan'); }
-            else if (ev.type === 'permission') emitStep('Menunggu persetujuan: ' + clipLine(ev.card?.tool || 'tindakan', 35) + (ev.card?.run ? ' (' + clipLine(ev.card.run, 65) + ')' : ''));
+            else if (ev.type === 'permission') emitStep('Menunggu persetujuan: ' + clipLine(ev.card?.tool || 'tindakan', 35) + (ev.card?.run ? ' (' + clipLine(ev.card.run, 1200) + ')' : ''));
             else if (ev.type === 'permission_answer') emitStep(ev.decision === 'deny' ? 'Ditolak oleh pemilik' : ev.decision === 'session' ? 'Disetujui untuk sesi ini' : 'Disetujui sekali');
           }
           if (ev.type === 'final') {

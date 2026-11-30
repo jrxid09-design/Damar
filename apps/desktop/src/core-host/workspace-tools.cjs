@@ -11,6 +11,8 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 
 const MAX_READ = 64 * 1024, MAX_OUT = 64 * 1024, RUN_MS = 60000, MAX_LIST = 500, MAX_MATCHES = 100;
+// Longest plugin-call argument text a permission card shows whole (every surface keeps at least this much).
+const CARD_ARGS_MAX = 1000;
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', '.pytest_cache']);
 const lower = p => path.resolve(p).toLowerCase();
 
@@ -397,10 +399,22 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     execute: async (args, execution) => { try { const ctx = ctxOf(execution);
       const argsText = JSON.stringify(args ?? {});
       if (argsText.length > 16 * 1024) throw Error('PLUGIN_INPUT_TOO_LARGE');
+      // AUDIT3-009: the Owner sees every argument in full before approving. Keys the tool does not declare are refused
+      // (no padding to push a value off the card), and a call whose arguments cannot be shown whole is refused before
+      // any card is raised, so no surface ever has to cut an argument.
+      const declared = bridge.parameters?.properties || {};
+      const entries = Object.entries(args && typeof args === 'object' ? args : {});
+      const unknown = entries.map(([k]) => k).filter(k => !Object.prototype.hasOwnProperty.call(declared, k));
+      if (unknown.length) throw Error('PLUGIN_ARGUMENT_UNKNOWN: ' + unknown.join(', ').slice(0, 200));
+      // JSON text escapes control characters; invisible/bidi characters are escaped too so nothing renders hidden.
+      const visible = s => s.replace(/[­؜᠎​-‏‪-‮⁠-⁩﻿]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+      const cardArgs = entries.map(([name, value]) => ({ name: visible(name), value: visible(JSON.stringify(value ?? null)) }));
+      const run = cardArgs.map(a => `${a.name}: ${a.value}`).join(' · ') || '(no arguments)';
+      if (run.length > CARD_ARGS_MAX) throw Error(`PLUGIN_ARGUMENTS_TOO_LONG_FOR_CARD (${run.length} > ${CARD_ARGS_MAX} characters)`);
       const digest = crypto.createHash('sha256').update(id + '|' + argsText).digest('hex');
       let result = null;
       const r = await consequential(ctx, { op: 'plugin', scopeToken: 'core-plugin:' + digest.slice(0, 24),
-        card: { tool: bridge.name, category: 'plugin', run: argsText.slice(0, 160), change: `run plugin tool ${id} with exactly these arguments`,
+        card: { tool: bridge.name, category: 'plugin', run, args: cardArgs, change: `run plugin tool ${id} with exactly these arguments`,
           scope: 'This exact call only (tool + arguments)', risk: `Plugin effect ${effectClass}: acts outside the workspace with your user rights` },
         parameters: { tool: id, argsDigest: digest },
         driver: async () => { result = await invoke(args ?? {}, ctx.signal); return { success: result?.success === true }; },
