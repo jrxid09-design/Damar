@@ -1131,7 +1131,7 @@
   function gateModeOf(profile) { return profile === 'read-only' ? 'read-only' : profile === 'tanya' ? 'tanya' : profile === 'nonaktif' ? 'nonaktif' : 'mandat'; }
   function gateModeLabel(mode) { return mode === 'tanya' ? 'Tanya dulu' : mode === 'nonaktif' ? 'Nonaktif' : mode === 'read-only' ? 'Hanya baca' : 'Mandat'; }
   var GATE_MODE_INFO = {
-    mandat: 'Permintaan Anda adalah mandatnya. Kartu izin hanya muncul untuk tindakan yang menyentuh kredensial, penghapusan, dan setiap target computer use (jendela, layar, atau origin browser); langkah biasa berjalan tanpa kartu.',
+    mandat: 'Permintaan Anda adalah mandatnya. Kartu izin hanya muncul untuk tindakan yang menyentuh kredensial, penghapusan, setiap target computer use (jendela, layar, atau origin browser), dan setiap panggilan tool plugin yang mengubah sesuatu (git commit dan push, buat atau ekstrak arsip, browser); langkah biasa berjalan tanpa kartu.',
     tanya: 'Setiap tindakan berdampak meminta persetujuan Anda lebih dulu lewat kartu izin, termasuk langkah biasa.',
     nonaktif: 'Kartu izin dimatikan sepenuhnya, termasuk untuk tindakan yang menyentuh kredensial dan penghapusan. Semua tindakan berjalan langsung dan tetap tercatat dengan tanda mode Nonaktif di jurnal persetujuan profil (approvals.jsonl), yang bertahan melewati restart Core. Evaluasi Authority dan audit di dalam tool tetap berjalan.',
     'read-only': 'Semua tindakan berdampak ditolak tanpa bertanya.'
@@ -1167,7 +1167,7 @@
     var afHistHtml = afHist.length ? '<div style="margin-top:10px;font-size:11.5px;color:var(--text-secondary);"><div style="color:var(--text-ivory);font-weight:600;margin-bottom:4px;">Riwayat persetujuan (sesi Core ini; jurnal lengkap di approvals.jsonl profil)</div>' + afHist.map(function (h) { var a = afAnswers[h.permissionId]; var dec = a ? (a.decision === 'once' && a.mode === 'nonaktif' ? 'Disetujui otomatis (Gate Nonaktif)' : a.decision === 'once' ? 'Disetujui sekali' : a.decision === 'session' ? 'Disetujui untuk sesi' : 'Ditolak') : 'Tanpa jawaban'; return '<div style="padding:3px 0;border-top:1px solid rgba(255,255,255,.05);">' + escapeHtml(h.tool || 'Tindakan') + ' · ' + dec + (h.detail ? ' · ' + escapeHtml(String(h.detail).slice(0, 80)) : '') + (h.at ? ' · ' + escapeHtml(new Date(h.at).toLocaleTimeString('id-ID')) : '') + '</div>'; }).join('') + '</div>' : '';
     html += panel('Permissions', kvList([kv('Pending permission requests', lc ? String(lc.outstanding.pendingPermissions) : '-'), kv('Agent autonomy profile', st && st.ok ? gateModeLabel(gateModeOf(st.data.autonomy)) : 'load in Settings'),
       kv('Live model grant', gr ? (gr.effective ? 'effective' : 'none') : '-'), kv('Approvals', 'diputuskan di Presence (inline pada percakapan) atau CLI pemilik giliran')]) +
-      '<div style="font-size:11.5px;color:var(--text-muted);margin-top:10px;">Persetujuan eksplisit hanya untuk tindakan yang menyentuh kredensial dan penghapusan; langkah biasa berjalan dengan mandat permintaan pemilik.</div>' + afHistHtml, { span: 6 });
+      '<div style="font-size:11.5px;color:var(--text-muted);margin-top:10px;">Persetujuan eksplisit hanya untuk tindakan yang menyentuh kredensial, penghapusan, target computer use, dan tool plugin yang mengubah sesuatu (git, arsip, browser); langkah biasa berjalan dengan mandat permintaan pemilik.</div>' + afHistHtml, { span: 6 });
     return html + '</div>';
   }
 
