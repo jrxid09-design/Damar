@@ -6777,11 +6777,6 @@
    "license": "MIT"
   },
   {
-   "name": "docx-official",
-   "repo": "https://github.com/davila7/claude-code-templates",
-   "license": "MIT"
-  },
-  {
    "name": "domain",
    "repo": "https://github.com/davila7/claude-code-templates",
    "license": "MIT"
@@ -16332,22 +16327,12 @@
    "license": "MIT"
   },
   {
-   "name": "pdf-anthropic",
-   "repo": "https://github.com/davila7/claude-code-templates",
-   "license": "MIT"
-  },
-  {
    "name": "pdf-conversion-router",
    "repo": "https://github.com/sickn33/agentic-awesome-skills",
    "license": "MIT"
   },
   {
    "name": "pdf-fill-studio",
-   "repo": "https://github.com/davila7/claude-code-templates",
-   "license": "MIT"
-  },
-  {
-   "name": "pdf-official",
    "repo": "https://github.com/davila7/claude-code-templates",
    "license": "MIT"
   },
@@ -17055,11 +17040,6 @@
    "name": "pptx-html-fidelity-audit",
    "repo": "https://github.com/nexu-io/open-design",
    "license": "Apache-2.0"
-  },
-  {
-   "name": "pptx-official",
-   "repo": "https://github.com/davila7/claude-code-templates",
-   "license": "MIT"
   },
   {
    "name": "pptx-posters",
@@ -24024,11 +24004,6 @@
   {
    "name": "xiaohongshu-upload",
    "repo": "https://github.com/dreammis/social-auto-upload",
-   "license": "MIT"
-  },
-  {
-   "name": "xlsx-official",
-   "repo": "https://github.com/davila7/claude-code-templates",
    "license": "MIT"
   },
   {
