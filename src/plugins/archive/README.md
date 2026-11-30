@@ -13,7 +13,10 @@ nasihat teks:
   NYATA saat streaming (ukuran di header arsip tidak dipercaya).
   Ekstrak bersifat atomik: semua entri ditulis ke folder staging di
   samping tujuan dan baru dipindah bila seluruh ekstrak sukses; bila
-  gagal, staging dihapus dan tujuan tidak berubah.
+  gagal, staging dihapus dan tujuan tidak berubah. `overwrite=true`
+  hanya menimpa berkas dengan berkas: bila arsip memuat berkas
+  bernama sama dengan folder yang ada di tujuan (atau sebaliknya),
+  seluruh ekstrak ditolak sebelum apa pun dipindah.
 - `archive_create` — buat arsip dari berkas/folder; tautan simbolik
   dilewati, arsip tidak memuat dirinya sendiri.
 

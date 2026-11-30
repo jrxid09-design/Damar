@@ -391,7 +391,49 @@ async function stagedExtract(destDir, plan, writeItem) {
 
 }
 
+/**
+ * AUDIT4-003: overwrite hanya berkas menimpa berkas. Bila tujuan (atau
+ * leluhurnya di dalam dest) sudah ada dengan tipe berbeda dari item
+ * arsip (folder vs berkas), SELURUH ekstrak ditolak sebelum apa pun
+ * dipindah: folder Owner tidak pernah dipindah ke backup lalu terhapus.
+ */
+function assertMergeable(dest, items) {
+
+    const kind = p => {
+        try { return fs.statSync(p).isDirectory() ? "folder" : "berkas"; }
+        catch { return null; }
+    };
+
+    for (const item of items) {
+
+        const want = item.directory ? "folder" : "berkas";
+        const target = path.join(dest, item.rel);
+        const have = kind(target);
+
+        if (have && have !== want) {
+            throw new Error(
+                `Ekstrak ditolak: tujuan ${target} sudah ada sebagai ${have}, ` +
+                `arsip memuat ${want} bernama sama. overwrite hanya menimpa berkas dengan berkas; ` +
+                "tidak ada yang diubah."
+            );
+        }
+
+        for (let d = path.dirname(target); d.length > dest.length; d = path.dirname(d)) {
+            if (kind(d) === "berkas") {
+                throw new Error(
+                    `Ekstrak ditolak: ${d} di tujuan adalah berkas, arsip memuat isi di bawahnya; ` +
+                    "tidak ada yang diubah."
+                );
+            }
+        }
+
+    }
+
+}
+
 async function mergeInto(payload, dest, items, backupDir) {
+
+    assertMergeable(dest, items);
 
     const undo = [];
 
