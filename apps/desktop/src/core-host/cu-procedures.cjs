@@ -65,6 +65,27 @@ const find = (list, re) => list.find(x => re.test(normName(x))) || null;
 // confirmation) are never dismissed unasked: they are committed only when the running step
 // expects exactly that dialog, else reported.
 const ERROR_TEXT_RE = /error|fail|cannot|can't|could not|couldn't|unable|denied|invalid|not saved|lost|corrupt|disk full|no space|read-only|warning|galat|gagal|kesalahan|tidak dapat|tidak bisa|ditolak/i;
+// AUDIT3-001: the error-word check above can only judge English/Indonesian text. A message is
+// acknowledged as harmless only when its text is in a language that check can actually judge
+// (most of its words are common English/Indonesian words); any other language (German, French,
+// ...) or script is NEVER dismissed as success: the step fails and the text is reported.
+const JUDGEABLE_WORDS = new Set(('the a an and or of to in on at for with from by as is are was were be been being has have had ' +
+  'it its this that these those there here you your we our all any some each more most one two three new old ' +
+  'no not yes ok done complete completed finished success successfully ready now already will would can may ' +
+  'document documents file files sheet sheets cell cells row rows column columns page pages text data value values ' +
+  'item items record records entry entries name names format search searched key keys found match matches occurrence occurrences ' +
+  'replace replaced replacement save saved open opened close closed export exported import imported print printed copy copied ' +
+  'change changes changed update updated create created continue please click end reached beginning wrap wrapped ' +
+  'yang dan atau di ke dari ini itu untuk dengan pada akan sudah telah belum sedang berhasil selesai tuntas siap ' +
+  'dokumen berkas lembar sel baris kolom halaman teks nilai data nama format pencarian cari kata kunci ditemukan ' +
+  'kemunculan diganti ganti simpan disimpan buka dibuka tutup ditutup ekspor diekspor impor diimpor cetak dicetak ' +
+  'salin disalin ubah diubah perubahan baru semua beberapa satu dua tiga tidak ada silakan lanjutkan akhir awal').split(' '));
+function judgeableText(text) {
+  const words = String(text).toLowerCase().match(/\p{L}+/gu) || [];
+  if (!words.length) return true;   // numbers/punctuation only: nothing language-bound to misread
+  if (words.some(w => /[^a-z]/.test(w))) return false;   // letters outside a-z (umlaut, accents, other scripts)
+  return words.filter(w => JUDGEABLE_WORDS.has(w)).length / words.length >= 0.5;
+}
 const DIALOGS = [
   { id: 'replace-existing', describe: 'confirmation to replace an existing file',
     recognize: c => has(c.buttons, /^yes$/) && has(c.buttons, /^no$/) && c.texts.some(t => /already exists|replace/i.test(t)),
@@ -98,7 +119,9 @@ const DIALOGS = [
     refuse: c => {
       const bad = c.texts.find(t => ERROR_TEXT_RE.test(t));
       if (bad) return `the message reports a failure: ${JSON.stringify(String(bad).slice(0, 200))}; not dismissed as success`;
-      return c.texts.length ? null : 'the message text could not be read; not dismissed blind';
+      if (!c.texts.length) return 'the message text could not be read; not dismissed blind';
+      const foreign = c.texts.find(t => !judgeableText(t));
+      return foreign ? `the message is in a language the failure check cannot judge: ${JSON.stringify(String(foreign).slice(0, 200))}; not dismissed as success` : null;
     },
     commit: c => c.buttons[0], dismiss: c => c.buttons[0], safeDismiss: true, post: 'dialog gone' },
 ];
@@ -254,5 +277,5 @@ function fileTypeItem(format, names) {
   return null;
 }
 
-module.exports = { DIALOGS, ERROR_TEXT_RE, FILE_TYPE_ITEMS, fileTypeItem, controlsOf, recognizeDialog, decideDialog, normName, flattenTree, resolveSelector,
+module.exports = { DIALOGS, ERROR_TEXT_RE, judgeableText, FILE_TYPE_ITEMS, fileTypeItem, controlsOf, recognizeDialog, decideDialog, normName, flattenTree, resolveSelector,
   readZip, readXlsxCells, cellMatches, checkSavedFile, FORMATS };
