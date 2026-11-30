@@ -210,7 +210,7 @@
     '(incomplete)': '(belum lengkap)', 'sessions': 'sesi', 'Report a problem (GitHub Issues)': 'Laporkan masalah (GitHub Issues)',
     'Ask a question (GitHub Discussions)': 'Ajukan pertanyaan (GitHub Discussions)',
     'auto': 'otomatis', 'off': 'nonaktif', 'never': 'belum pernah',
-    'Voice pitch (semitones, -12 to +12)': 'Nada suara (semiton, -12 hingga +12)', 'Voice style': 'Gaya suara',
+    'Voice pitch (semitones, -12 to +12)': 'Nada suara (semiton, -12 hingga +12)', 'Voice style': 'Gaya suara', 'Supertonic voice preset': 'Preset suara Supertonic', 'supertonic-M1': 'M1', 'supertonic-M2': 'M2', 'supertonic-M3': 'M3', 'supertonic-M4': 'M4', 'supertonic-M5': 'M5',
     'Jarvis pitch offset (semitones, -6 to 0)': 'Perubahan nada Jarvis (semiton, -6 hingga 0)',
     'Jarvis ring modulator (Hz, 5-120)': 'Modulator cincin Jarvis (Hz, 5 hingga 120)',
     'Jarvis ring depth (0-0.9)': 'Kedalaman modulasi Jarvis (0 hingga 0,9)',
@@ -1246,6 +1246,7 @@
       '<input type="range" class="input-field" id="vcPitch" min="-12" max="12" step="0.5" style="width:100%;" value="' + escapeHtml(vx.pitchSemitones) + '" oninput="document.getElementById(\'vcPitchVal\').textContent=this.value" />' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:6px;">' +
        field('vcStyle', 'Voice style', sel('vcStyle', ['normal', 'jarvis'], vx.style)) +
+      field('vcPreset', 'Supertonic voice preset', sel('vcPreset', ['supertonic-M1', 'supertonic-M2', 'supertonic-M3', 'supertonic-M4', 'supertonic-M5'], vx.preset || 'supertonic-M2')) +
        vnum('vcJarvisPitch', L('Jarvis pitch offset (semitones, -6 to 0)'), -6, 0, 0.5, vx.jarvisPitchSemitones) +
        vnum('vcRingHz', L('Jarvis ring modulator (Hz, 5-120)'), 5, 120, 1, vx.jarvisRingModHz) +
        vnum('vcRingDepth', L('Jarvis ring depth (0-0.9)'), 0, 0.9, 0.05, vx.jarvisRingModDepth) +
@@ -1721,7 +1722,7 @@
       });
     },
     'data-save-voice': function () {
-      var voice = { pitchSemitones: Number(val('vcPitch')), style: val('vcStyle'), jarvisPitchSemitones: Number(val('vcJarvisPitch')), jarvisRingModHz: Number(val('vcRingHz')),
+      var voice = { pitchSemitones: Number(val('vcPitch')), style: val('vcStyle'), preset: val('vcPreset'), jarvisPitchSemitones: Number(val('vcJarvisPitch')), jarvisRingModHz: Number(val('vcRingHz')),
         jarvisRingModDepth: Number(val('vcRingDepth')), jarvisReverbWet: Number(val('vcReverbWet')), jarvisReverbDecayMs: Number(val('vcReverbDecay')),
         jarvisEqLowDb: Number(val('vcEqLow')), jarvisEqPresenceDb: Number(val('vcEqPresence')), jarvisEqHighDb: Number(val('vcEqHigh')) };
       ownerAction('Save voice settings', '<pre style="font-size:11px;white-space:pre-wrap;">' + escapeHtml(JSON.stringify(voice, null, 1)) + '</pre>', function () {

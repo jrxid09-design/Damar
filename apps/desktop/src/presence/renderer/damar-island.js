@@ -108,6 +108,11 @@
     /* Owner 2026-11-27: garis status ("Core READY ...") tidak tampil di Notch yang mengembang -
        konten (media, peringatan, persetujuan) langsung tampil tanpa header status. */
     #damarIsland[data-state="expanded"] .di-status { display:none; }
+    /* Default expanded view (Owner 2026-11-30, Coucou parity): compact home = character + one nav row. Session pills stay in compact state only; expanded they read as duplicate navigation. */
+    #damarIsland[data-state="expanded"][data-view="default"] { height:118px; grid-template-rows:0 1fr; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-head { height:0; overflow:hidden; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-stage { top:8px; bottom:8px; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-pills { display:none; }
     /* Coucou pill system (style.css): activity pills are 28 px tall,
        radius 999, card-flat #0e0f11 with a rgba(255,255,255,.14) border;
        buttons are pill-shaped (500 12.5px, padding 7px 13px, radius
