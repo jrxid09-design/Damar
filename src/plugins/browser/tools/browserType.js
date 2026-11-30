@@ -97,6 +97,11 @@ class BrowserTypeTool {
 
                 await page.press(selector, "Enter");
 
+                // Enter yang mengirim formulir: tunggu DOM halaman hasil siap.
+                await page.waitForLoadState("domcontentloaded", {
+                    timeout: DEFAULT_NAV_TIMEOUT_MS
+                }).catch(() => {});
+
             }
 
             return {

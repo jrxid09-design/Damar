@@ -69,6 +69,12 @@ class BrowserClickTool {
 
             }
 
+            // Klik yang memicu navigasi: tunggu DOM halaman baru siap agar
+            // browser_extract berikutnya tidak membaca dokumen kosong.
+            await page.waitForLoadState("domcontentloaded", {
+                timeout: DEFAULT_NAV_TIMEOUT_MS
+            }).catch(() => {});
+
             return {
                 success: true,
                 data: {
