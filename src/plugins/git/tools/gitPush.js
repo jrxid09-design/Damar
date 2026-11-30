@@ -31,7 +31,7 @@ class GitPushTool {
             },
             branch: {
                 type: "string",
-                description: "Nama branch yang didorong. Kosongkan untuk branch saat ini (perilaku bawaan git push)."
+                description: "Branch/refspec yang didorong. Kosongkan untuk branch saat ini (dikirim eksplisit sebagai HEAD:refs/heads/<branch saat ini>; HEAD terlepas ditolak)."
             },
             setUpstream: {
                 type: "boolean",
@@ -49,66 +49,115 @@ class GitPushTool {
 
     }
 
+    /**
+     * Sasaran push yang SEBENARNYA (remote, refspec eksplisit, URL push hasil
+     * resolusi config repo). Dipakai kartu persetujuan dan eksekusi, sehingga
+     * yang dilihat Owner = yang dijalankan.
+     */
+    async resolveTarget(args = {}) {
+
+        const repo = await ensureRepo(args.repo);
+
+        const remote = args.remote
+            ? assertSafeToken(args.remote, "remote")
+            : "origin";
+
+        // AUDIT3-006: hanya nama remote yang SUDAH terdaftar di repo;
+        // URL/jalur sebagai remote ditolak (bukan sasaran push bebas).
+        const known = (await runGit(repo, ["remote"])).stdout
+            .split(/\r?\n/).map(r => r.trim()).filter(Boolean);
+
+        if (!known.includes(remote)) {
+            throw new Error(
+                `Remote "${remote}" tidak terdaftar di repo ini. ` +
+                "Hanya nama remote terdaftar (git remote) yang boleh; URL/jalur ditolak."
+            );
+        }
+
+        // AUDIT4-001: config repo tidak boleh mengubah apa yang didorong.
+        // mirror dimatikan, push.default tetap, tag/submodule tidak ikut, dan
+        // refspec SELALU eksplisit src:dst sehingga remote.<x>.push
+        // (refmap/force) tidak pernah dipakai.
+        const overrides = [
+            `remote.${remote}.mirror=false`,
+            "push.default=simple",
+            "push.followTags=false",
+            "push.recurseSubmodules=no"
+        ];
+
+        const vcs = await runGit(repo, ["config", "--get", `remote.${remote}.vcs`])
+            .then(r => r.stdout.trim(), () => "");
+
+        if (vcs) {
+            throw new Error(`Remote "${remote}" memakai helper (remote.${remote}.vcs); ditolak.`);
+        }
+
+        let refspec;
+
+        if (args.branch) {
+
+            refspec = assertSafeToken(args.branch, "branch");
+
+            if (refspec.startsWith("+") && args.allowForce !== true) {
+                throw new Error(
+                    `Refspec force "${refspec}" ditolak. Nyatakan allowForce=true ` +
+                    "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
+                );
+            }
+
+            if (refspec.replace(/^\+/, "").startsWith(":") && args.allowDelete !== true) {
+                throw new Error(
+                    `Refspec penghapusan "${refspec}" ditolak. Nyatakan allowDelete=true ` +
+                    "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
+                );
+            }
+
+            if (!refspec.includes(":")) {
+                const force = refspec.startsWith("+") ? "+" : "";
+                const name = refspec.slice(force.length);
+                refspec = `${force}${name}:${name}`;
+            }
+
+        } else {
+
+            const current = await runGit(repo, ["symbolic-ref", "--short", "-q", "HEAD"])
+                .then(r => r.stdout.trim(), () => "");
+
+            if (!current) {
+                throw new Error("HEAD terlepas (detached): sebutkan branch secara eksplisit.");
+            }
+
+            refspec = `HEAD:refs/heads/${assertSafeToken(current, "branch saat ini")}`;
+
+        }
+
+        return { repo, remote, refspec, overrides };
+
+    }
+
     async execute(context, args = {}) {
 
         try {
 
-            const repo = await ensureRepo(args.repo);
+            const t = await this.resolveTarget(args);
 
-            const remote = args.remote
-                ? assertSafeToken(args.remote, "remote")
-                : "origin";
-
-            // AUDIT3-006: hanya nama remote yang SUDAH terdaftar di repo;
-            // URL/jalur sebagai remote ditolak (bukan sasaran push bebas).
-            const known = (await runGit(repo, ["remote"])).stdout
-                .split(/\r?\n/).map(r => r.trim()).filter(Boolean);
-
-            if (!known.includes(remote)) {
-                throw new Error(
-                    `Remote "${remote}" tidak terdaftar di repo ini. ` +
-                    "Hanya nama remote terdaftar (git remote) yang boleh; URL/jalur ditolak."
-                );
-            }
-
-            const gitArgs = ["push"];
+            const gitArgs = ["push", "--no-follow-tags", "--recurse-submodules=no"];
 
             if (args.setUpstream === true) {
                 gitArgs.push("-u");
             }
 
-            gitArgs.push(remote);
+            gitArgs.push(t.remote, t.refspec);
 
-            if (args.branch) {
-
-                const refspec = assertSafeToken(args.branch, "branch");
-
-                if (refspec.startsWith("+") && args.allowForce !== true) {
-                    throw new Error(
-                        `Refspec force "${refspec}" ditolak. Nyatakan allowForce=true ` +
-                        "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
-                    );
-                }
-
-                if (refspec.replace(/^\+/, "").startsWith(":") && args.allowDelete !== true) {
-                    throw new Error(
-                        `Refspec penghapusan "${refspec}" ditolak. Nyatakan allowDelete=true ` +
-                        "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
-                    );
-                }
-
-                gitArgs.push(refspec);
-
-            }
-
-            const result = await runGit(repo, gitArgs, PUSH_TIMEOUT_MS);
+            const result = await runGit(t.repo, gitArgs, PUSH_TIMEOUT_MS, t.overrides);
 
             return {
                 success: true,
                 data: {
-                    repo,
-                    remote,
+                    repo: t.repo,
+                    remote: t.remote,
                     branch: args.branch ?? null,
+                    refspec: t.refspec,
                     output: (result.stdout + result.stderr).trim()
                 }
             };
