@@ -498,7 +498,7 @@ ipcMain.on('set-standby-mode', (event, standby) => {
 });
 ipcMain.on('window-control', (event, action) => {
   if (!fromMain(event)) return;
-  if (action === 'minimize') { win.setIgnoreMouseEvents(false); savedBounds = win.getBounds(); win.minimize(); }
+  if (action === 'minimize') { win.setIgnoreMouseEvents(false); savedBounds = win.getBounds(); win.webContents.send('enter-standby'); } // Minimize Presence = lipat ke orb standby (perilaku Owner 2026-11-30), BUKAN minimize OS: jendela harus tetap di layar supaya alur orb -> notch -> hover-reveal hidup.
   else if (action === 'maximize') { win.setIgnoreMouseEvents(false); if (savedBounds) win.setBounds(savedBounds); }
   else if (action === 'close') { win.setIgnoreMouseEvents(false); win.webContents.send('play-outro-before-close'); }
   else if (action === 'force-close') { isClosingConfirmed = true; app.quit(); }

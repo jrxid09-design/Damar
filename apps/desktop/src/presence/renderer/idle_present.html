@@ -1744,6 +1744,10 @@
           if (uiSurfaceMode === 'DASHBOARD') enterStandbyMiniOrb();
           else wakeFromMiniOrb();
         });
+        window.damarDesktop.on('enter-standby', () => {
+          if (startupState !== 'DASHBOARD' || isShuttingDown) return;
+          if (uiSurfaceMode === 'DASHBOARD') enterStandbyMiniOrb();
+        });
     }
 
     function playAcoustic(type) {

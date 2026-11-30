@@ -2,7 +2,7 @@
 // Sandboxed preload (prototype preload.js shape). Only fixed channels; no Node, no Core URL, no credential.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const EVENTS = new Set(['play-outro-before-close', 'window-restored', 'toggle-standby-orb']);
+const EVENTS = new Set(['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'enter-standby']);
 contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   setIgnoreMouse: ignore => ipcRenderer.send('set-ignore-mouse', Boolean(ignore)),
   setStandbyMode: standby => ipcRenderer.send('set-standby-mode', Boolean(standby)),
