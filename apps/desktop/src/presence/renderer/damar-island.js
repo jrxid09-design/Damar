@@ -90,29 +90,43 @@
        10 px shell pad); card content pads left 108px past that zone and
        runs to the card's right edge - no dead black half, no content
        rendered directly on the island black anymore. */
-    #damarIsland[data-state="expanded"] { display:grid; box-sizing:border-box; padding:8px 10px 10px; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; }
-    #damarIsland[data-state="expanded"] .di-head { height:34px; }
-    #damarIsland[data-state="expanded"] .di-stage { display:block; position:absolute; z-index:2; left:10px; top:42px; bottom:10px; width:108px; }
+    /* Expanded layout (Coucou parity pass, Owner 2026-11-30): ALL expanded
+       views collapse the 34px head row so content fills the card from top=8px
+       to bottom=8px without a dead black bar at the top, and session pills
+       (.di-pills) live in compact state only (in expanded they read as
+       duplicate navigation). */
+    #damarIsland[data-state="expanded"] { display:grid; box-sizing:border-box; padding:8px 10px 10px; grid-template-rows:0 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; height:128px; }
+    #damarIsland[data-state="expanded"] .di-head { height:0; overflow:hidden; }
+    #damarIsland[data-state="expanded"] .di-stage { display:block; position:absolute; z-index:2; left:10px; top:8px; bottom:8px; width:108px; }
     #damarIsland .di-body { display:none; }
-    #damarIsland[data-state="expanded"] .di-body { position:relative; z-index:1; height:100%; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; gap:6px; background:#141518; border:1px solid rgba(255,255,255,.035); border-radius:20px; padding:6px 16px 6px 108px; overflow:hidden; }
-    #damarIsland[data-state="expanded"][data-view="permission"] { height:200px; }
-    /* Greeting view (640x150): the stage zone centers ON the card (their
-       greeting botX 320 / botY ~90 analog: the card spans y 42..140, so
-       the stage centers at island (320, 91)) and the card shows only its
-       status line, centered at the bottom, while the greeting holds. */
-    #damarIsland[data-state="expanded"][data-view="greeting"] .di-stage { left:50%; transform:translateX(-50%); width:220px; }
+    #damarIsland[data-state="expanded"] .di-body { position:relative; z-index:1; height:100%; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; gap:6px; background:#141518; border:1px solid rgba(255,255,255,.045); border-radius:20px; padding:8px 16px 8px 112px; overflow:hidden; }
+    #damarIsland[data-state="expanded"] .di-pills { display:none; }
+    #damarIsland[data-state="expanded"][data-view="permission"] { height:146px; }
+    #damarIsland[data-state="expanded"][data-view="greeting"] { height:124px; }
+    /* Greeting view: the stage zone centers ON the card and the card shows
+       its greeting status line centered at the bottom while the greeting holds. */
+    #damarIsland[data-state="expanded"][data-view="greeting"] .di-stage { left:50%; transform:translateX(-50%); width:220px; top:4px; bottom:18px; }
     #damarIsland[data-state="expanded"][data-view="greeting"] .di-body { justify-content:flex-end; align-items:center; padding-left:16px; }
     #damarIsland[data-state="expanded"][data-view="greeting"] .di-pills, #damarIsland[data-state="expanded"][data-view="greeting"] .di-media, #damarIsland[data-state="expanded"][data-view="greeting"] .di-controls, #damarIsland[data-state="expanded"][data-view="greeting"] .di-workers, #damarIsland[data-state="expanded"][data-view="greeting"] .di-dropped { display:none; }
-    #damarIsland .di-status { margin:0; color:#f5f6f8; font-size:13px; font-weight:500; line-height:22px; min-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #damarIsland[data-attention="permission"] .di-status { font-size:15px; font-weight:600; }
-    /* Owner 2026-11-27: garis status ("Core READY ...") tidak tampil di Notch yang mengembang -
-       konten (media, peringatan, persetujuan) langsung tampil tanpa header status. */
+    #damarIsland .di-status { margin:0; color:#f5f6f8; font-size:13px; font-weight:500; line-height:19px; min-height:19px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-home-header { display:none; flex-direction:column; gap:2px; min-width:0; }
+    #damarIsland .di-home-title { font-family:'Cinzel',serif; font-size:13.5px; font-weight:700; letter-spacing:.08em; color:#fbeecb; line-height:17px; }
+    #damarIsland .di-home-sub { font-size:12px; font-weight:400; color:#9398a1; line-height:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-home-header { display:flex; }
+    #damarIsland[data-attention="permission"] .di-status { font-size:13.5px; font-weight:600; color:#fbeecb; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:17px; max-height:34px; text-align:left; }
+    /* Owner 2026-11-27 & 2026-11-30 (OE-17 safety): generic status ("Core READY ...") is hidden in
+       expanded default/media/workers/drop views, but in permission view (.di-status holds the exact
+       permission question being approved/denied!) it MUST be prominently visible above the decision buttons. */
     #damarIsland[data-state="expanded"] .di-status { display:none; }
-    /* Default expanded view (Owner 2026-11-30, Coucou parity): compact home = character + one nav row. Session pills stay in compact state only; expanded they read as duplicate navigation. */
-    #damarIsland[data-state="expanded"][data-view="default"] { height:118px; grid-template-rows:0 1fr; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-head { height:0; overflow:hidden; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-stage { top:8px; bottom:8px; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-pills { display:none; }
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-status { display:-webkit-box; }
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-media,
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-workers,
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-dropped { display:none; }
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-controls { justify-content:flex-start; }
+    /* Default expanded view (Owner 2026-11-30, Coucou parity): compact home = character + clean header & one action row. */
+    #damarIsland[data-state="expanded"][data-view="default"] { height:120px; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-body { justify-content:space-between; padding:12px 18px 12px 116px; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-controls { justify-content:flex-start; }
     /* Coucou pill system (style.css): activity pills are 28 px tall,
        radius 999, card-flat #0e0f11 with a rgba(255,255,255,.14) border;
        buttons are pill-shaped (500 12.5px, padding 7px 13px, radius
@@ -174,7 +188,13 @@
     #damarIsland .di-media .di-ic-pause { display:none; }
     #damarIsland .di-media[data-playing="true"] .di-ic-pause { display:block; }
     #damarIsland .di-media[data-playing="true"] .di-ic-play { display:none; }
-    #damarIsland[data-state="expanded"][data-view="media"] { height:196px; }
+    #damarIsland[data-state="expanded"][data-view="media"] { height:156px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-media { padding:8px 11px; gap:6px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-media-cover { width:44px; height:44px; border-radius:10px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-media-title { font-size:13.5px; line-height:17px; max-height:34px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-media-sub { font-size:12px; line-height:15px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-controls { justify-content:flex-end; gap:6px; }
+    #damarIsland[data-state="expanded"][data-view="media"] .di-controls button { padding:4px 10px; font-size:11.5px; }
     #damarIsland .di-media-cover-letter { font-family:'Cinzel',serif; font-size:19px; font-weight:700; color:#fbeecb; text-shadow:0 0 10px rgba(251,146,60,.55); }
     #damarIsland .di-media-eq { position:absolute; right:5px; bottom:5px; display:none; align-items:flex-end; gap:2px; height:10px; }
     #damarIsland[data-media="playing"] .di-media-eq { display:flex; }
@@ -207,10 +227,12 @@
     #damarIsland .di-worker-state { color:#9398a1; font-size:11.5px; white-space:nowrap; }
     #damarIsland .di-worker-detail { color:#6f747e; font-size:11px; margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px; }
     @keyframes diDotPulse { 0%,100% { opacity:1; } 50% { opacity:.45; } }
-    #damarIsland[data-state="expanded"][data-view="workers"] { height:196px; }
+    #damarIsland[data-state="expanded"][data-view="workers"] { height:152px; }
+    #damarIsland[data-state="expanded"][data-view="workers"] .di-controls { justify-content:flex-end; gap:6px; }
+    #damarIsland[data-state="expanded"][data-view="workers"] .di-controls button { padding:4px 10px; font-size:11.5px; }
     #damarIsland[data-view="workers"] .di-pills, #damarIsland[data-view="workers"] .di-status { display:none; }
     #damarIsland[data-dense="media"] .di-workers { display:none; }
-    #damarIsland[data-state="expanded"][data-view="drop"] { height:176px; }
+    #damarIsland[data-state="expanded"][data-view="drop"] { height:136px; }
     #damarIsland .di-drop { display:none; border:1.5px dashed rgba(245,197,88,.55); border-radius:14px; padding:18px 12px; text-align:center; color:#fbeecb; font-size:13px; background:rgba(251,146,60,.07); }
     #damarIsland[data-view="drop"] .di-drop { display:block; }
     #damarIsland[data-view="drop"] .di-pills, #damarIsland[data-view="drop"] .di-media, #damarIsland[data-view="drop"] .di-controls, #damarIsland[data-view="drop"] .di-workers, #damarIsland[data-view="drop"] .di-status, #damarIsland[data-view="drop"] .di-dropped { display:none; }
@@ -222,7 +244,7 @@
     #damarIsland button:focus-visible { outline:2px solid #f5f6f8; outline-offset:2px; }
     #damarIslandWake { position:fixed; z-index:2147482999; top:0; left:50%; transform:translateX(-50%); width:240px; height:6px; pointer-events:none; }
     /* Owner directive: saat notch aktif (morph/compact/expanded), orb standby
-       di bawah ikut morph-out — tidak ada state final dengan keduanya tampil. */
+       di bawah ikut morph-out — tidak ada state final maupun frame transisi dengan keduanya tampil (OE-16). */
     body.siri-dock-active #siriOrbDock { transition: top .5s cubic-bezier(.16,1,.3,1), width .4s ease, height .4s ease, transform .5s cubic-bezier(.16,1,.3,1), opacity .4s ease; }
     body.siri-dock-active[data-island-notch="morph"] #siriOrbDock,
     body.siri-dock-active[data-island-notch="compact"] #siriOrbDock,
@@ -231,6 +253,7 @@
       top: 14px !important;
       transform: translate(-50%, -50%) scale(.34) !important;
       opacity: 0 !important;
+      transition: none !important;
       pointer-events: none !important;
       filter: none !important;
     }
@@ -239,7 +262,7 @@
   const wake = document.createElement('div'); wake.id = 'damarIslandWake'; wake.setAttribute('aria-hidden','true');
   const island = document.createElement('section');
   island.id = 'damarIsland'; island.dataset.state = 'hidden'; island.setAttribute('aria-label','Damar Notch');
-  island.innerHTML = `<div class="di-head" role="button" tabindex="0" aria-label="Damar Notch"><div class="di-slot" data-slot="mini" aria-hidden="true"></div><div class="di-minis" aria-hidden="true"></div></div><div class="di-stage"><div class="di-slot" data-slot="stage" aria-hidden="true"></div></div><div class="di-body"><p class="di-status" role="status" aria-live="polite">DAMAR Core not connected</p><div class="di-pills" hidden></div><div class="di-media" hidden><div class="di-media-main"><div class="di-media-cover" aria-hidden="true"><img class="di-media-art" alt="" hidden><span class="di-media-cover-letter"></span><span class="di-media-eq"><i></i><i></i><i></i></span></div><div class="di-media-info"><span class="di-media-title"></span><span class="di-media-sub"></span></div><div class="di-media-actions"><button type="button" data-media="previous" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button><button type="button" data-media="toggle" aria-label="Putar atau jeda"><svg class="di-ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="di-ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><button type="button" data-media="next" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button></div></div><div class="di-media-progress"><div class="di-media-bar"><div class="di-media-fill"></div></div><div class="di-media-times"><span class="di-media-pos">0:00</span><span class="di-media-dur">0:00</span></div></div></div><div class="di-workers" hidden></div><div class="di-drop"><span data-t="dropHint">Lepaskan berkas di sini</span></div><p class="di-dropped" hidden></p><div class="di-controls"><button type="button" data-action="presence" data-t="returnPresence">Return to Presence</button><button type="button" data-action="dashboard" data-t="dashboard">Control</button><button type="button" data-action="allow-once" data-t="allowOnce" hidden>Allow once</button><button type="button" data-action="allow-session" data-t="allowSession" hidden>Allow for session</button><button type="button" data-action="deny" data-t="deny" hidden>Deny</button></div></div>`;
+  island.innerHTML = `<div class="di-head" role="button" tabindex="0" aria-label="Damar Notch"><div class="di-slot" data-slot="mini" aria-hidden="true"></div><div class="di-minis" aria-hidden="true"></div></div><div class="di-stage"><div class="di-slot" data-slot="stage" aria-hidden="true"></div></div><div class="di-body"><div class="di-home-header"><span class="di-home-title">DAMAR NOTCH</span><span class="di-home-sub">Super AI Agent · Siaga</span></div><p class="di-status" role="status" aria-live="polite">DAMAR Core not connected</p><div class="di-pills" hidden></div><div class="di-media" hidden><div class="di-media-main"><div class="di-media-cover" aria-hidden="true"><img class="di-media-art" alt="" hidden><span class="di-media-cover-letter"></span><span class="di-media-eq"><i></i><i></i><i></i></span></div><div class="di-media-info"><span class="di-media-title"></span><span class="di-media-sub"></span></div><div class="di-media-actions"><button type="button" data-media="previous" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button><button type="button" data-media="toggle" aria-label="Putar atau jeda"><svg class="di-ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="di-ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><button type="button" data-media="next" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button></div></div><div class="di-media-progress"><div class="di-media-bar"><div class="di-media-fill"></div></div><div class="di-media-times"><span class="di-media-pos">0:00</span><span class="di-media-dur">0:00</span></div></div></div><div class="di-workers" hidden></div><div class="di-drop"><span data-t="dropHint">Lepaskan berkas di sini</span></div><p class="di-dropped" hidden></p><div class="di-controls"><button type="button" data-action="presence" data-t="returnPresence">Return to Presence</button><button type="button" data-action="dashboard" data-t="dashboard">Control</button><button type="button" data-action="allow-once" data-t="allowOnce" hidden>Allow once</button><button type="button" data-action="allow-session" data-t="allowSession" hidden>Allow for session</button><button type="button" data-action="deny" data-t="deny" hidden>Deny</button></div></div>`;
   document.body.append(wake, island);
   const head = island.querySelector('.di-head');
 
@@ -395,25 +418,31 @@
       // orb -> 10 detik (menuju morph). Notch TIDAK pakai timer.
       if (standbyInteractive && fsm.state === 'orb') fsm.orbActivity();
       // Hover wake: pointer ke strip bangun Coucou (240x6 di tepi atas) saat
-      // hidden (auto-hidden) -> compact lagi.
+      // hidden (auto-hidden) -> compact lagi. Beri masa tenggang singkat (OE-18)
+      // agar mouseenter otomatis saat elemen 288x32 muncul di bawah kursor y<=6
+      // tidak langsung melompat ke expanded, melainkan berhenti di compact peek dulu.
       if (island.dataset.state === 'hidden' && y <= 6 && Math.abs(x - innerWidth / 2) <= 120) {
+        wakeHoldUntil = Date.now() + 260;
         fsm.reveal();
         return; // jangan jalankan compact-check dengan rect/pointerInside lama pada event yang sama
       }
-      // (Dulu: compact + pointer jauh + mousemove -> pointerLeft -> hidden
-      // dalam ~90 ms. Itu membunuh notch beberapa detik setelah morph dari
-      // orb dan menabrak aturan Owner notchHideSec 1800 detik; dihapus.
-      // Notch compact kini hanya hilang lewat timer notchHideSec atau
-      // dismiss eksplisit.)
+      if (wakeHoldUntil && fsm.state === 'compact' && y > 6 && within(islandRect) && Date.now() >= wakeHoldUntil) {
+        wakeHoldUntil = 0;
+        fsm.pointerEntered();
+      }
     }
   }
-  let transitionSeq = 0;
+  let transitionSeq = 0, wakeHoldUntil = 0;
   fsm.onTransition = (from, to) => { transitionSeq++; render(from, to); };
   setClickThrough(false);
   document.addEventListener('mousemove', updateHitTest, { passive: true });
   // Mouse-only lifecycle: pointer masuk/keluar mengendalikan notch penuh.
-  island.addEventListener('mouseenter', () => fsm.pointerEntered());
-  island.addEventListener('mouseleave', () => fsm.pointerLeft());
+  island.addEventListener('mouseenter', e => {
+    if (Date.now() < wakeHoldUntil && (e?.clientY ?? 0) <= 6) return;
+    wakeHoldUntil = 0;
+    fsm.pointerEntered();
+  });
+  island.addEventListener('mouseleave', () => { wakeHoldUntil = 0; fsm.pointerLeft(); });
   // Klik di luar notch menutupnya (tanpa timer). Klik pada orb standby dikecualikan:
   // itu pemicu morph orb -> notch.
   document.addEventListener('click', event => {
@@ -617,6 +646,8 @@
   function renderLabels() { island.querySelectorAll('[data-t]').forEach(b => { b.textContent = T(b.dataset.t); }); }
   function renderStatus() {
     const el = island.querySelector('.di-status');
+    const homeSub = island.querySelector('.di-home-sub');
+    if (homeSub) homeSub.textContent = statusText || 'Super AI Agent · Siaga';
     if (!permission) { el.textContent = statusText; return; }
     const p = permission;
     el.textContent = (p.file && (p.tool === 'workspace_write' || p.tool === 'workspace_edit'))
