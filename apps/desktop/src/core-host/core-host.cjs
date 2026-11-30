@@ -462,7 +462,11 @@ async function child(directory, resume, recovered = false) {
     shutdownTurns = () => Promise.all([turns.shutdown(), team.shutdown()]);
     require('./agent-turns.cjs').installTurnFetch(u => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(u));
     const turns = require('./agent-turns.cjs').createAgentTurns({ aiRuntime, isProtectedRoot: p => isProtected(p, PROTECTED),
-      recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(), offeredTools: () => tools,
+      recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(),
+      // AUDIT3-011: a CLI turn offers the same governed surface the chat path composes: workspace tools, computer use,
+      // skill_search/skill_load, and the plugin bridge as gated by gatePluginBridge (consequential plugin tools are the
+      // Authority Gate wrappers; read-only ones keep the registry's effect gate). No tool here bypasses its own gate.
+      offeredTools: () => [...tools, ...cuTools, ...skillTools, ...aiRuntime.bridgePluginTools()],
       authorize: (session, client) => r9.sessions.requireAttached(session, client), settings: coreSettings,
       holds: (session, client) => r9.sessions.holds(session, client),
       historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'),
