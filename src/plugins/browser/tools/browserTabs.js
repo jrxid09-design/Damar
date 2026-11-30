@@ -3,6 +3,8 @@ const {
     sessionNameOf,
     getSession,
     validateUrl,
+    assertUrlAllowed,
+    assertPageAllowed,
     livePages,
     describeTabs
 } = require("./browserSession");
@@ -66,9 +68,11 @@ class BrowserTabsTool {
 
                 if (args.url) {
 
-                    await page.goto(validateUrl(args.url), {
+                    await page.goto(await assertUrlAllowed(args.url), {
                         timeout: DEFAULT_NAV_TIMEOUT_MS
                     });
+
+                    await assertPageAllowed(page);
 
                 }
 

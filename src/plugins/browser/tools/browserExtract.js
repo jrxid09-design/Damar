@@ -2,7 +2,8 @@ const {
     MAX_EXTRACT_CHARS,
     sessionNameOf,
     getSession,
-    pageAt
+    pageAt,
+    assertPageAllowed
 } = require("./browserSession");
 
 const MAX_LINKS = 200;
@@ -22,7 +23,12 @@ class BrowserExtractTool {
             "href absolut). Keluaran dibatasi (bawaan maks 50000 " +
             "karakter teks, flag truncated menyala bila terpotong; " +
             "tautan maks 200). Tool ini TIDAK membaca cookie, " +
-            "localStorage, atau kredensial apa pun dari halaman.";
+            "localStorage, atau kredensial apa pun dari halaman. Batas: " +
+            "hanya membaca sesi yang dibuka browser_open berkartu, dan " +
+            "halaman di host terlarang (loopback, jaringan privat, " +
+            "link-local/metadata, nama host lokal; termasuk hasil " +
+            "redirect) tidak pernah dibaca karena navigasi ke sana " +
+            "ditolak di open/navigate/tabs dan di setiap permintaan.";
 
         this.parameters = {
             session: {
@@ -47,6 +53,9 @@ class BrowserExtractTool {
 
             const session = getSession(sessionNameOf(args));
             const page = pageAt(session, args.tab);
+
+            // AUDIT3-008: isi halaman di host terlarang (mis. hasil redirect) tidak pernah dibaca.
+            await assertPageAllowed(page);
 
             let limit = Number(args.maxChars) || MAX_EXTRACT_CHARS;
 

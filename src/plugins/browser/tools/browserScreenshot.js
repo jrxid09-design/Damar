@@ -4,6 +4,7 @@ const {
     sessionNameOf,
     getSession,
     pageAt,
+    assertPageAllowed,
     resolveDataDir
 } = require("./browserSession");
 
@@ -57,6 +58,8 @@ class BrowserScreenshotTool {
 
             const session = getSession(sessionNameOf(args));
             const page = pageAt(session, args.tab);
+
+            await assertPageAllowed(page);
             const dataDir = resolveDataDir(context);
 
             let target;

@@ -31,7 +31,22 @@ formulir, ekstrak isi halaman, screenshot, dan pengelolaan tab.
 - Folder data Damar ditentukan oleh env `DAMAR_DATA_DIR` (bawaan
   `~/.damar`).
 - URL hanya `http://` dan `https://`; skema `file:`, `javascript:`,
-  `data:`, dsb. ditolak. Timeout navigasi bawaan 30 detik. Unduhan
+  `data:`, dsb. ditolak. Host juga dinilai: loopback (127.0.0.0/8,
+  `localhost`, `[::1]`), jaringan privat (RFC1918, ULA, CGNAT),
+  link-local termasuk metadata cloud `169.254.169.254`, dan nama host
+  lokal (`*.local`, `*.internal`, `*.localhost`) ditolak, termasuk
+  bentuk numerik/obfuscated (`2130706433`, `0x7f.1`) karena URL
+  dinormalisasi dulu. Penjagaan berlaku di `browser_open`,
+  `browser_navigate`, `browser_tabs new`, pada resolusi DNS (semua
+  alamat hasil resolve wajib publik), pada SETIAP permintaan halaman
+  (route konteks: klik, formulir, skrip, sumber daya), dan pada URL
+  akhir halaman sesudah redirect sebelum isi dibaca. Pengecualian
+  hanya lewat env `DAMAR_BROWSER_ALLOW_HOSTS` (`host` atau
+  `host:port` dipisah koma; bawaan kosong) yang diatur Owner.
+- `browser_extract` berjalan tanpa kartu, dengan batas tertulis:
+  hanya membaca sesi yang dibuka `browser_open` berkartu, dan tidak
+  dapat menjangkau host terlarang karena navigasi ke sana ditolak di
+  atas. Timeout navigasi bawaan 30 detik. Unduhan
   (download) tidak diaktifkan. Cookie/storage tidak pernah dibaca
   atau diekspor ke hasil tool.
 

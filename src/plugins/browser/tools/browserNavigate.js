@@ -3,6 +3,8 @@ const {
     sessionNameOf,
     getSession,
     validateUrl,
+    assertUrlAllowed,
+    assertPageAllowed,
     pageAt
 } = require("./browserSession");
 
@@ -45,13 +47,15 @@ class BrowserNavigateTool {
                 };
             }
 
-            const url = validateUrl(args.url);
+            const url = await assertUrlAllowed(args.url);
             const session = getSession(sessionNameOf(args));
             const page = pageAt(session, args.tab);
 
             await page.goto(url, {
                 timeout: DEFAULT_NAV_TIMEOUT_MS
             });
+
+            await assertPageAllowed(page);
 
             return {
                 success: true,

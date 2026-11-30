@@ -11,13 +11,19 @@
  *   Damar — terpisah mutlak dari profil browser pribadi pengguna.
  *   Path profil di luar folder data Damar (atau di dalam folder
  *   profil browser pribadi yang dikenal) DITOLAK.
- * - URL yang boleh dikunjungi hanya http/https.
+ * - URL yang boleh dikunjungi hanya http/https ke host publik: loopback,
+ *   jaringan privat, link-local/metadata, dan nama host lokal ditolak di
+ *   validateUrl, di resolusi DNS, di setiap permintaan halaman (route
+ *   konteks), dan pada URL akhir halaman (redirect) sebelum isi dibaca.
  * - Cookie/storage tidak pernah dibaca atau diekspor ke hasil tool.
  */
 
+const dns = require("dns");
 const fs = require("fs");
+const net = require("net");
 const os = require("os");
 const path = require("path");
+const ssrf = require("../../../core/safety/ssrfGuard.js");
 
 const DEFAULT_NAV_TIMEOUT_MS = 30000;
 const MAX_EXTRACT_CHARS = 50000;
@@ -215,7 +221,158 @@ function validateUrl(rawUrl) {
 
     }
 
+    // AUDIT3-008: parser URL sudah menormalisasi bentuk numerik/obfuscated
+    // (2130706433, 0x7f.1, 0177.0.0.1 -> 127.0.0.1), lalu kelas alamat
+    // dinilai dengan ssrfGuard produk.
+    const reason = allowListed(parsed) ? null : forbiddenHostReason(hostOf(parsed));
+
+    if (reason) {
+        throw new Error(refusal(hostOf(parsed), reason));
+    }
+
     return parsed.href;
+
+}
+
+function hostOf(parsed) {
+
+    return parsed.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
+
+}
+
+/**
+ * Pengecualian eksplisit Owner: env DAMAR_BROWSER_ALLOW_HOSTS (daftar
+ * "host" atau "host:port" dipisah koma; bawaan kosong = tidak ada).
+ * Konvensi env yang sama dengan DAMAR_BROWSER_PROFILE/_EXECUTABLE.
+ */
+function allowListed(parsed) {
+
+    const allowed = String(process.env.DAMAR_BROWSER_ALLOW_HOSTS || "")
+        .split(",").map(s => s.trim().toLowerCase().replace(/^\[|\]$/g, "")).filter(Boolean);
+
+    if (allowed.length === 0) return false;
+
+    const host = hostOf(parsed);
+    const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+
+    return allowed.includes(host) || allowed.includes(`${host}:${port}`);
+
+}
+
+/** null bila host boleh; selain itu alasan penolakan. */
+function forbiddenHostReason(host) {
+
+    if (net.isIP(host)) {
+        const klass = ssrf.addressClass(host);
+        return klass === "public" ? null : `alamat ${klass}`;
+    }
+
+    if (ssrf.forbiddenPublicHostname(host)) {
+        return "nama host lokal/metadata";
+    }
+
+    return null;
+
+}
+
+function refusal(host, reason) {
+
+    return `Host "${host}" ditolak (${reason}). Browser Damar tidak membuka ` +
+        "loopback, jaringan privat, link-local/metadata, atau nama host " +
+        "lokal. Pengecualian hanya lewat DAMAR_BROWSER_ALLOW_HOSTS yang " +
+        "diatur Owner.";
+
+}
+
+/** validateUrl + resolusi DNS: SEMUA alamat hasil resolve wajib publik. */
+async function assertUrlAllowed(rawUrl) {
+
+    const href = validateUrl(rawUrl);
+    const parsed = new URL(href);
+    const host = hostOf(parsed);
+
+    if (allowListed(parsed) || net.isIP(host)) return href;
+
+    let resolved;
+
+    try {
+        resolved = await dns.promises.lookup(host, { all: true, verbatim: true });
+    } catch {
+        return href;   // tidak ter-resolve: navigasi akan gagal sendiri
+    }
+
+    for (const entry of resolved) {
+        const klass = ssrf.addressClass(entry.address);
+        if (klass !== "public") {
+            throw new Error(refusal(host, `me-resolve ke ${entry.address}, kelas ${klass}`));
+        }
+    }
+
+    return href;
+
+}
+
+/**
+ * Halaman yang sudah terbuka (mis. hasil redirect atau navigasi dari
+ * isi halaman) tidak boleh berada di host terlarang. Bila ya: tab
+ * dikosongkan ke about:blank dan galat dilempar, sehingga isinya tidak
+ * pernah dibaca extract/screenshot.
+ */
+async function assertPageAllowed(page) {
+
+    const current = page.url();
+
+    if (!/^https?:/i.test(current)) return;
+
+    try {
+        await assertUrlAllowed(current);
+    } catch (err) {
+        await page.goto("about:blank").catch(() => {});
+        throw err;
+    }
+
+}
+
+/** Penjaga jaringan konteks: SETIAP permintaan http(s) halaman dinilai. */
+async function guardRequests(browserContext) {
+
+    await browserContext.route("**/*", async route => {
+
+        const url = route.request().url();
+
+        if (!/^https?:/i.test(url)) return route.continue();
+
+        try {
+            await assertUrlAllowed(url);
+        } catch {
+            return route.abort("blockedbyclient");
+        }
+
+        // Target redirect TIDAK melewati route lagi di Playwright, jadi
+        // respons diambil tanpa mengikuti redirect; Location dinilai dulu
+        // dan baru diserahkan ke browser (yang lalu meminta hop berikutnya
+        // lewat route ini juga).
+        let response;
+
+        try {
+            response = await route.fetch({ maxRedirects: 0 });
+        } catch {
+            return route.abort("failed").catch(() => {});
+        }
+
+        const location = response.headers()["location"];
+
+        if (response.status() >= 300 && response.status() < 400 && location) {
+            try {
+                await assertUrlAllowed(new URL(location, url).href);
+            } catch {
+                return route.abort("blockedbyclient");
+            }
+        }
+
+        return route.fulfill({ response });
+
+    });
 
 }
 
@@ -338,6 +495,8 @@ async function openSession(context, name, options = {}) {
             acceptDownloads: false
         });
 
+    await guardRequests(browserContext);
+
     browserContext.setDefaultNavigationTimeout(DEFAULT_NAV_TIMEOUT_MS);
     browserContext.setDefaultTimeout(DEFAULT_NAV_TIMEOUT_MS);
 
@@ -425,6 +584,8 @@ module.exports = {
     resolveDataDir,
     resolveProfileDir,
     validateUrl,
+    assertUrlAllowed,
+    assertPageAllowed,
     sessionNameOf,
     getSession,
     openSession,

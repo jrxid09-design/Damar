@@ -3,6 +3,8 @@ const {
     sessionNameOf,
     openSession,
     validateUrl,
+    assertUrlAllowed,
+    assertPageAllowed,
     activePage,
     describeTabs
 } = require("./browserSession");
@@ -58,7 +60,7 @@ class BrowserOpenTool {
                 };
             }
 
-            const url = validateUrl(args.url);
+            const url = await assertUrlAllowed(args.url);
             const name = sessionNameOf(args);
 
             const { session, reused } = await openSession(context, name, {
@@ -89,6 +91,8 @@ class BrowserOpenTool {
             await page.goto(url, {
                 timeout: DEFAULT_NAV_TIMEOUT_MS
             });
+
+            await assertPageAllowed(page);
 
             return {
                 success: true,

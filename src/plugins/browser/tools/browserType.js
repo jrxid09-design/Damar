@@ -2,7 +2,8 @@ const {
     DEFAULT_NAV_TIMEOUT_MS,
     sessionNameOf,
     getSession,
-    pageAt
+    pageAt,
+    assertPageAllowed
 } = require("./browserSession");
 
 class BrowserTypeTool {
@@ -101,6 +102,8 @@ class BrowserTypeTool {
                 await page.waitForLoadState("domcontentloaded", {
                     timeout: DEFAULT_NAV_TIMEOUT_MS
                 }).catch(() => {});
+
+                await assertPageAllowed(page);
 
             }
 
