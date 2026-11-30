@@ -11,7 +11,9 @@
  *  - nama entri absolut, drive-letter, atau mengandung segmen ".."
  *    ditolak (zip-slip), termasuk sebelum pustaka menormalisasi;
  *  - hasil resolve tiap entri wajib tetap di dalam folder tujuan;
- *  - batas jumlah entri, ukuran per berkas, dan ukuran total ekstrak;
+ *  - batas jumlah entri, ukuran per berkas, dan ukuran total ekstrak,
+ *    dihitung dari byte NYATA (ZIP di-stream, tidak dimuat utuh);
+ *  - ekstrak atomik lewat folder staging (gagal = tujuan tidak berubah);
  *  - berkas tujuan yang sudah ada tidak ditimpa tanpa flag eksplisit.
  */
 
@@ -247,36 +249,196 @@ async function extractZip(buffer, destDir, overwrite) {
         throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
     }
 
-    const written = [];
-    let writtenBytes = 0;
+    // AUDIT3-007: ukuran terdeklarasi hanya untuk penolakan dini; batas
+    // ditegakkan dari byte terdekompresi NYATA saat streaming ke staging.
+    const budget = { total: 0 };
 
-    for (const item of plan) {
+    return stagedExtract(destDir, plan, async (item, stagedTarget) =>
+        streamZipEntry(item.file, item.name, stagedTarget, budget));
 
-        if (item.directory) {
-            await fsp.mkdir(item.target, { recursive: true });
-            continue;
+}
+
+/** Alirkan satu entri ZIP ke berkas, menghitung byte nyata; batal saat lewat batas. */
+function streamZipEntry(file, name, target, budget) {
+
+    return new Promise((resolve, reject) => {
+
+        const out = fs.createWriteStream(target, { flags: "wx" });
+        const stream = file.internalStream("nodebuffer");
+        let size = 0;
+        let done = false;
+        let waiting = false;
+
+        const fail = err => {
+            if (done) return;
+            done = true;
+            try { stream.pause(); } catch {}
+            out.destroy();
+            out.once("close", () => reject(err));
+        };
+
+        stream.on("data", chunk => {
+            if (done) return;
+            size += chunk.length;
+            if (size > LIMITS.maxSingleBytes) {
+                return fail(new Error(`Entri terlalu besar: ${name} (ukuran nyata melebihi ${LIMITS.maxSingleBytes} byte).`));
+            }
+            if (budget.total + size > LIMITS.maxTotalBytes) {
+                return fail(new Error(`Total ekstrak melebihi batas ${LIMITS.maxTotalBytes} byte (ukuran nyata).`));
+            }
+            if (!out.write(chunk) && !waiting) {
+                // pause JSZip tidak seketika: potongan susulan tetap ditulis, satu listener drain saja.
+                waiting = true;
+                stream.pause();
+                out.once("drain", () => { waiting = false; if (!done) stream.resume(); });
+            }
+        });
+
+        stream.on("error", err => fail(new Error(`Entri ZIP rusak: ${name}: ${err.message}`)));
+
+        stream.on("end", () => {
+            if (done) return;
+            done = true;
+            out.end(() => {
+                budget.total += size;
+                resolve(size);
+            });
+        });
+
+        out.on("error", err => fail(err));
+
+        stream.resume();
+
+    });
+
+}
+
+/** Folder leluhur terdekat yang sudah ada (staging dibuat di volume yang sama). */
+function existingAncestor(dir) {
+
+    let current = path.resolve(dir);
+
+    while (!fs.existsSync(current)) {
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+    }
+
+    return current;
+
+}
+
+/**
+ * Ekstrak ATOMIK (AUDIT3-007): semua entri ditulis ke folder staging di
+ * leluhur tujuan; tujuan baru disentuh hanya bila SELURUH ekstrak sukses.
+ * Gagal/terganggu = staging dihapus, tujuan tidak berubah. Bila tujuan
+ * sudah ada, berkas dipindah satu per satu dan setiap langkah dibalik
+ * bila satu pemindahan gagal (berkas yang ditimpa dipulihkan).
+ *
+ * @param {string} destDir
+ * @param {Array} plan   item {directory, target, name, ...} hasil pra-validasi
+ * @param {(item, stagedTarget) => Promise<number>} writeItem  tulis isi, kembalikan ukuran
+ */
+async function stagedExtract(destDir, plan, writeItem) {
+
+    const dest = path.resolve(destDir);
+    const staging = await fsp.mkdtemp(path.join(existingAncestor(path.dirname(dest)), ".damar-extract-"));
+    const payload = path.join(staging, "payload");
+
+    try {
+
+        await fsp.mkdir(payload);
+
+        const items = [];
+
+        for (const item of plan) {
+
+            const rel = path.relative(dest, item.target);
+            const staged = resolveWithin(payload, rel);
+
+            if (item.directory) {
+                await fsp.mkdir(staged, { recursive: true });
+                items.push({ directory: true, rel });
+                continue;
+            }
+
+            await fsp.mkdir(path.dirname(staged), { recursive: true });
+            const size = await writeItem(item, staged);
+            items.push({ directory: false, rel, size });
+
         }
 
-        const data = await item.file.async("nodebuffer");
+        if (!fs.existsSync(dest)) {
 
-        // Ukuran nyata dicek lagi — metadata arsip bisa berbohong.
-        if (data.length > LIMITS.maxSingleBytes) {
-            throw new Error(`Entri terlalu besar: ${item.name} (${data.length} byte).`);
+            await fsp.mkdir(path.dirname(dest), { recursive: true });
+            await fsp.rename(payload, dest);
+
+        } else {
+
+            await mergeInto(payload, dest, items, path.join(staging, "backup"));
+
         }
 
-        writtenBytes += data.length;
+        return items
+            .filter(i => !i.directory)
+            .map(i => ({ path: path.join(dest, i.rel), size: i.size }));
 
-        if (writtenBytes > LIMITS.maxTotalBytes) {
-            throw new Error(`Total ekstrak melebihi batas ${LIMITS.maxTotalBytes} byte.`);
-        }
+    } finally {
 
-        await fsp.mkdir(path.dirname(item.target), { recursive: true });
-        await fsp.writeFile(item.target, data);
-        written.push({ path: item.target, size: data.length });
+        await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
 
     }
 
-    return written;
+}
+
+async function mergeInto(payload, dest, items, backupDir) {
+
+    const undo = [];
+
+    try {
+
+        await fsp.mkdir(backupDir);
+
+        const ensureDir = async dir => {
+            const missing = [];
+            for (let d = dir; !fs.existsSync(d); d = path.dirname(d)) missing.unshift(d);
+            for (const d of missing) {
+                await fsp.mkdir(d);
+                undo.push(async () => fsp.rmdir(d));
+            }
+        };
+
+        for (const [index, item] of items.entries()) {
+
+            const target = path.join(dest, item.rel);
+
+            if (item.directory) {
+                await ensureDir(target);
+                continue;
+            }
+
+            await ensureDir(path.dirname(target));
+
+            if (fs.existsSync(target)) {
+                const backup = path.join(backupDir, String(index));
+                await fsp.rename(target, backup);
+                undo.push(async () => fsp.rename(backup, target));
+            }
+
+            await fsp.rename(path.join(payload, item.rel), target);
+            undo.push(async () => fsp.rm(target, { force: true }));
+
+        }
+
+    } catch (err) {
+
+        for (const step of undo.reverse()) {
+            await step().catch(() => {});
+        }
+
+        throw err;
+
+    }
 
 }
 
@@ -519,22 +681,13 @@ async function extractTar(archivePath, format, destDir, overwrite) {
 
     }
 
-    const written = [];
-
-    for (const item of plan) {
-
-        if (item.directory) {
-            await fsp.mkdir(item.target, { recursive: true });
-            continue;
-        }
-
-        await fsp.mkdir(path.dirname(item.target), { recursive: true });
-        await fsp.writeFile(item.target, item.data);
-        written.push({ path: item.target, size: item.data.length });
-
-    }
-
-    return written;
+    // Ukuran entri tar = panjang data NYATA di buffer (parseTar menolak
+    // header yang melampaui isi), buffer sendiri dibatasi maxTarBytes.
+    // ponytail: tar dibaca utuh ke memori (maks maxTarBytes); streaming bila batas itu dinaikkan.
+    return stagedExtract(destDir, plan, async (item, stagedTarget) => {
+        await fsp.writeFile(stagedTarget, item.data, { flag: "wx" });
+        return item.data.length;
+    });
 
 }
 

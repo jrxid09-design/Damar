@@ -9,7 +9,11 @@ nasihat teks:
   pustaka menormalisasi, pola yang sama dengan pembaca KMZ produk),
   batas jumlah entri + ukuran per berkas + total, validasi penuh
   sebelum berkas pertama ditulis, dan tanpa timpa tanpa
-  `overwrite=true`.
+  `overwrite=true`. Batas ukuran ditegakkan dari byte terdekompresi
+  NYATA saat streaming (ukuran di header arsip tidak dipercaya).
+  Ekstrak bersifat atomik: semua entri ditulis ke folder staging di
+  samping tujuan dan baru dipindah bila seluruh ekstrak sukses; bila
+  gagal, staging dihapus dan tujuan tidak berubah.
 - `archive_create` — buat arsip dari berkas/folder; tautan simbolik
   dilewati, arsip tidak memuat dirinya sendiri.
 
