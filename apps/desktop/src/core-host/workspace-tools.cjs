@@ -393,7 +393,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
   // through this wrapper: one Authority Gate card per exact call (tool + arguments, explicit 'plugin' category, so it is
   // raised even under Mandat), then Core's authority bridge runs `invoke` (the plugin tool with Core's safety chain).
   // Without an approval nothing runs. ToolRegistry.execute and pluginManager.execute keep refusing it on their own.
-  list.corePluginTool = ({ bridge, id, effectClass, invoke }) => tool({ name: bridge.name,
+  list.corePluginTool = ({ bridge, id, effectClass, invoke, preview }) => tool({ name: bridge.name,
     description: String(bridge.description || '') + ' Goes through the Authority Gate: the Owner approves each exact call (tool + target) on a card.',
     parameters: bridge.parameters,
     execute: async (args, execution) => { try { const ctx = ctxOf(execution);
@@ -409,15 +409,21 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
       // JSON text escapes control characters; invisible/bidi characters are escaped too so nothing renders hidden.
       const visible = s => s.replace(/[­؜᠎​-‏‪-‮⁠-⁩﻿]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
       const cardArgs = entries.map(([name, value]) => ({ name: visible(name), value: visible(JSON.stringify(value ?? null)) }));
+      // AUDIT4-002: display-only values the tool resolves from the target itself (e.g. git_push's real push URL), so the
+      // Owner sees where the call actually goes; a refusal here raises no card. Bound into the scope digest and
+      // re-checked right before running.
+      const resolved = preview ? await preview(args ?? {}) : [];
+      const resolvedText = JSON.stringify(resolved);
+      for (const d of resolved) cardArgs.push({ name: visible(String(d.name)), value: visible(JSON.stringify(d.value ?? null)), display: true });
       const run = cardArgs.map(a => `${a.name}: ${a.value}`).join(' · ') || '(no arguments)';
       if (run.length > CARD_ARGS_MAX) throw Error(`PLUGIN_ARGUMENTS_TOO_LONG_FOR_CARD (${run.length} > ${CARD_ARGS_MAX} characters)`);
-      const digest = crypto.createHash('sha256').update(id + '|' + argsText).digest('hex');
+      const digest = crypto.createHash('sha256').update(id + '|' + argsText + (resolved.length ? '|' + resolvedText : '')).digest('hex');
       let result = null;
       const r = await consequential(ctx, { op: 'plugin', scopeToken: 'core-plugin:' + digest.slice(0, 24),
         card: { tool: bridge.name, category: 'plugin', run, args: cardArgs, change: `run plugin tool ${id} with exactly these arguments`,
           scope: 'This exact call only (tool + arguments)', risk: `Plugin effect ${effectClass}: acts outside the workspace with your user rights` },
         parameters: { tool: id, argsDigest: digest },
-        driver: async () => { result = await invoke(args ?? {}, ctx.signal); return { success: result?.success === true }; },
+        driver: async () => { if (preview && JSON.stringify(await preview(args ?? {})) !== resolvedText) throw Error('PLUGIN_TARGET_CHANGED_SINCE_CARD'); result = await invoke(args ?? {}, ctx.signal); return { success: result?.success === true }; },
         verify: async () => ({ checks: [{ name: 'plugin tool reported success', passed: result?.success === true }] }) });
       if (r.ok === false) return out(r);
       if (!result) return out({ ok: false, error: 'PLUGIN_NOT_EXECUTED_' + (r.reason || r.outcome) });
@@ -446,7 +452,8 @@ function gatePluginBridge({ aiRuntime, tools, coreSrc }) {
   };
   aiRuntime.bridgePluginTools = () => plainBridge().map(bridge => {
     const t = ToolRegistry.get(bridge.bridged), c = t ? classifyEffect(bridge.bridged, t) : null;
-    return c?.consequential ? tools.corePluginTool({ bridge, id: bridge.bridged, effectClass: c.effectClass, invoke: invoke(bridge.bridged) }) : bridge;
+    return c?.consequential ? tools.corePluginTool({ bridge, id: bridge.bridged, effectClass: c.effectClass, invoke: invoke(bridge.bridged),
+      preview: typeof t.cardPreview === 'function' ? args => t.cardPreview(args) : null }) : bridge;
   });
 }
 module.exports = { createWorkspaceTools, gatePluginBridge, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };

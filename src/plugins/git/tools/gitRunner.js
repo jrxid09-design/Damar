@@ -92,6 +92,9 @@ const STATIC_OVERRIDES = [
     "tag.gpgSign=false",
     "push.gpgSign=false",
     "protocol.ext.allow=never",
+    // AUDIT4-002: transport lokal (jalur/file://) menjalankan receive-pack
+    // dan hook repo tujuan tanpa override ini; tidak pernah dipakai.
+    "protocol.file.allow=never",
     "sequence.editor=true",
     "interactive.diffFilter="
 ];
@@ -116,6 +119,9 @@ function safeEnv() {
     env.GIT_PAGER = "cat";
     env.GIT_ASKPASS = "";
     env.GIT_EDITOR = "true";
+    // core.gitProxy bernilai-banyak (yang pertama menang), jadi -c tidak bisa
+    // menimpanya; env ini (walau kosong) membuat git mengabaikan config itu.
+    env.GIT_PROXY_COMMAND = "";
 
     return env;
 

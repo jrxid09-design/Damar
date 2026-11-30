@@ -5,6 +5,27 @@ const {
     runGit
 } = require("./gitRunner");
 
+// AUDIT4-002: hanya transport jaringan yang dikenal. Jalur lokal, file://,
+// sintaks helper `<transport>::<alamat>` dan skema lain ditolak: untuk
+// transport lokal git menjalankan receive-pack (dan hook-nya) di repo
+// tujuan tanpa override -c Damar.
+const NETWORK_URL = /^(https?|ssh|git|git\+ssh|ssh\+git):\/\/[^/\s]/i;
+// scp-like `user@host:path`; host minimal 2 karakter (bukan huruf drive "C:").
+const SCP_LIKE = /^(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9.-]{2,}:(?!\/\/)(?!:)/;
+
+function isNetworkUrl(url) {
+
+    return NETWORK_URL.test(url) || (!url.includes("::") && SCP_LIKE.test(url));
+
+}
+
+/** Tampilan URL tanpa rahasia userinfo (https://user:token@host). */
+function displayUrl(url) {
+
+    return url.replace(/^([a-z+]+:\/\/[^/@:]*):[^/@]*@/i, "$1:***@");
+
+}
+
 class GitPushTool {
 
     constructor() {
@@ -27,7 +48,7 @@ class GitPushTool {
             },
             remote: {
                 type: "string",
-                description: "Nama remote yang sudah terdaftar di repo (git remote). Bawaan \"origin\". URL atau jalur ditolak."
+                description: "Nama remote yang sudah terdaftar di repo (git remote). Bawaan \"origin\". URL atau jalur ditolak; URL push remote itu wajib transport jaringan (https/ssh/git), bukan jalur lokal."
             },
             branch: {
                 type: "string",
@@ -131,7 +152,38 @@ class GitPushTool {
 
         }
 
-        return { repo, remote, refspec, overrides };
+        // AUDIT4-002: URL push hasil resolusi (pushurl/url + insteadOf/
+        // pushInsteadOf, semua nilai) wajib transport jaringan.
+        const urls = (await runGit(repo, ["remote", "get-url", "--push", "--all", remote], undefined, overrides))
+            .stdout.split(/\r?\n/).map(u => u.trim()).filter(Boolean);
+
+        if (!urls.length) {
+            throw new Error(`Remote "${remote}" tidak punya URL push.`);
+        }
+
+        const local = urls.filter(u => !isNetworkUrl(u));
+
+        if (local.length) {
+            throw new Error(
+                `URL push remote "${remote}" bukan transport jaringan (https/ssh/git): ` +
+                `${local.map(displayUrl).join(", ")}. Push ke jalur lokal/file:// ditolak ` +
+                "(git menjalankan hook repo tujuan untuk transport lokal)."
+            );
+        }
+
+        return { repo, remote, refspec, urls, overrides };
+
+    }
+
+    /** Argumen tampilan kartu persetujuan: sasaran nyata push ini. */
+    async cardPreview(args = {}) {
+
+        const t = await this.resolveTarget(args);
+
+        return [
+            { name: "push URL (resolved)", value: t.urls.map(displayUrl).join(" , ") },
+            { name: "refspec (sent)", value: t.refspec }
+        ];
 
     }
 
@@ -158,6 +210,7 @@ class GitPushTool {
                     remote: t.remote,
                     branch: args.branch ?? null,
                     refspec: t.refspec,
+                    pushUrls: t.urls.map(displayUrl),
                     output: (result.stdout + result.stderr).trim()
                 }
             };
@@ -174,5 +227,8 @@ class GitPushTool {
     }
 
 }
+
+GitPushTool.isNetworkUrl = isNetworkUrl;
+GitPushTool.displayUrl = displayUrl;
 
 module.exports = GitPushTool;
