@@ -89,7 +89,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Katalog Skill
 
-DAMAR ships 4929 built-in skills in `apps/desktop/skills`. The agent finds them with `skill_search` and reads one with `skill_load` before following it; your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way and win over a built-in with the same name. Loading a skill never runs scripts. Every listed skill passed the acceptance gate (front matter parses, indexed by the product loader, loads through `skill_load`).
+DAMAR ships 4929 built-in skills in `apps/desktop/skills`. The agent finds them with `skill_search` and reads one with `skill_load` before following it; skills in the Owner's local skill library (see *Lokal* below) and your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way; your own skills win over a built-in or local skill with the same name. Loading a skill never runs scripts. Every listed skill passed the acceptance gate (front matter parses, indexed by the product loader, loads through `skill_load`).
 
 ### Damar (asli) — 79
 
@@ -231,7 +231,7 @@ Third-party skills from public repositories whose root license (MIT / Apache-2.0
 
 ### Lokal (teruji, tidak di git) — 2089
 
-2089 more skills passed the same gate but are **not distributed via git**: 1246 curated skills whose source license is unverifiable locally, AGPL-3.0 (CherryHQ/cherry-studio), not matched to the repository content, or caught by the repository's secret/name scan, plus 843 skills for which no license was found (ComposioHQ/awesome-claude-skills 841, anthropics/skills 1, erkamyaman/rust-anything 1; kept usable by Owner decision, not a license claim). They are meant for the Owner's own local skill library, outside this repository. Status: not installed yet — the product's Owner skill folders (workspace `.damar/skills`, profile `skills`) read at most 64 skills each, so a local library of this size needs a product change first.
+2089 more skills passed the same gate but are **not distributed via git**: 1246 curated skills whose source license is unverifiable locally, AGPL-3.0 (CherryHQ/cherry-studio), not matched to the repository content, or caught by the repository's secret/name scan, plus 843 skills for which no license was found (ComposioHQ/awesome-claude-skills 841, anthropics/skills 1, erkamyaman/rust-anything 1; kept usable by Owner decision, not a license claim). Status: **installed in the Owner's local skill library — 2089 skills (1246 curated + 843), all 2089 indexed**. The library is a folder outside this repository, in the Damar data folder: `%USERPROFILE%\.damar\skill-library` (or `DAMAR_DATA_DIR\skill-library`; `DAMAR_SKILLS_LIBRARY` overrides). Core indexes it once at start and caches it like the built-in catalog, with no per-folder cap; `skill_search` and `skill_load` label these skills `lokal: <source repo>`. A built-in skill keeps its name if the library holds the same one. A fresh clone does not contain the library; their license status above is unchanged by installing them locally.
 
 <br />
 

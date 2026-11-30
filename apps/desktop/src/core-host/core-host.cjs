@@ -88,6 +88,8 @@ function cleanEnvironment(directory) {
   if (process.env.DAMAR_OTOMASI_DAEMON_URL && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(process.env.DAMAR_OTOMASI_DAEMON_URL)) env.DAMAR_OTOMASI_DAEMON_URL = process.env.DAMAR_OTOMASI_DAEMON_URL;
   // The Owner-approved workspace_shell tool runs with the user's real PATH and profile, not the session home.
   for (const [k, v] of Object.entries({ PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME || process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: process.env.TEMP, TMP: process.env.TMP })) if (v) env['DAMAR_USER_' + k] = v;
+  // Local skill library (skills not distributed through git) lives in the Owner's Damar data folder, not the session home.
+  env.DAMAR_SKILLS_LIBRARY = require('./skill-catalog.cjs').localLibraryDir();
   // Model-grant rollback witness also lives in the real profile, outside every session directory.
   env.DAMAR_WITNESS_DIR = process.env.DAMAR_WITNESS_DIR && path.isAbsolute(process.env.DAMAR_WITNESS_DIR) ? process.env.DAMAR_WITNESS_DIR
     : path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR', 'authority');

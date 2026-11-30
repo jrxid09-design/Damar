@@ -1,14 +1,19 @@
 'use strict';
 // Built-in skill catalog: the skills shipped with Damar (apps/desktop/skills/<name>/SKILL.md) plus the
-// Owner's own skills (workspace .damar/skills and the profile skills folder, via core settings).
+// Owner's own skills (workspace .damar/skills and the profile skills folder, via core settings), plus the local
+// skill library: <Damar data folder>/skill-library/<name>/SKILL.md (DAMAR_SKILLS_LIBRARY, else DAMAR_DATA_DIR or
+// ~/.damar), outside the repo, for skills that are not distributed through git. Search/load label it "lokal".
 // The agent reaches them through two read-only tools: skill_search (a cheap index over name +
 // description + source; never full bodies) and skill_load (one full SKILL.md, read just before use).
-// Built-in folders are immutable at runtime, so their index is built once and cached; Owner skills are
+// Built-in folders and the local library are indexed once and cached (a skill added to the library is seen after
+// the next Core start); Owner skills are
 // re-read on every search so a freshly created skill is found at once. Companion files inside a skill
 // folder (scripts, assets) are never executed by these tools.
 const fs = require('node:fs'), path = require('node:path');
 
 const BUILTIN_DIR = path.join(__dirname, '..', '..', 'skills');
+const localLibraryDir = (env = process.env) => env.DAMAR_SKILLS_LIBRARY && path.isAbsolute(env.DAMAR_SKILLS_LIBRARY) ? env.DAMAR_SKILLS_LIBRARY
+  : path.join(env.DAMAR_DATA_DIR || path.join(require('node:os').homedir(), '.damar'), 'skill-library');
 const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const MAX_BODY = 20000, MAX_RESULTS = 25;
 
@@ -53,13 +58,13 @@ function indexDir(dir, source) {
   return { skills, errors };
 }
 
-function createSkillCatalog({ dirs = [BUILTIN_DIR], settings = null } = {}) {
-  let cached = null;
+function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir()], settings = null } = {}) {
+  let cached = null, localCached = null;
   // A built-in folder may carry catalog.json ({ skills: [{ name, repo }] }) naming each skill's source repo.
-  const labelFor = dir => {
+  const labelFor = (dir, fallback = 'Damar (asli)') => {
     let repos = new Map();
     try { repos = new Map((JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8')).skills || []).map(s => [s.name, s.repo])); } catch {}
-    return name => repos.get(name) || 'Damar (asli)';
+    return name => repos.get(name) || fallback;
   };
   function builtin() {
     if (cached) return cached;
@@ -72,11 +77,24 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], settings = null } = {}) {
     cached = { skills, errors };
     return cached;
   }
+  // Local library: same validation as the built-ins; a name already shipped built-in stays built-in.
+  function local() {
+    if (localCached) return localCached;
+    const skills = [], errors = [], seen = new Set(builtin().skills.map(s => s.name));
+    for (const dir of localDirs.filter(Boolean)) {
+      const r = indexDir(dir, labelFor(dir, 'tanpa label sumber'));
+      for (const s of r.skills) { if (seen.has(s.name)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name (built-in or earlier folder wins)' }); else { seen.add(s.name); skills.push(s); } }
+      errors.push(...r.errors);
+    }
+    localCached = { skills, errors };
+    return localCached;
+  }
+  const shipped = () => [...builtin().skills.map(s => ({ ...s, cls: 'builtin' })), ...local().skills.map(s => ({ ...s, cls: 'lokal' }))];
   // Owner skills first (they override a built-in of the same name), then built-ins.
   function all(root) {
     const own = settings ? settings.skills(root).map(s => ({ name: s.name, description: s.description, source: s.source, enabled: s.enabled })) : [];
     const names = new Set(own.map(s => s.name));
-    return [...own, ...builtin().skills.filter(s => !names.has(s.name)).map(({ file, ...s }) => ({ ...s, source: 'builtin: ' + s.source }))];
+    return [...own, ...shipped().filter(s => !names.has(s.name)).map(({ file, cls, ...s }) => ({ ...s, source: cls + ': ' + s.source }))];
   }
   function search(root, query, limit = 10) {
     const terms = String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 2);
@@ -93,13 +111,13 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], settings = null } = {}) {
   function load(root, name) {
     const own = settings ? settings.skills(root).find(s => s.name === name) : null;
     if (own) return { name, description: own.description, source: own.source, body: own.body };
-    const s = builtin().skills.find(x => x.name === name);
+    const s = shipped().find(x => x.name === name);
     if (!s) return null;
     const fm = parseFrontMatter(fs.readFileSync(s.file, 'utf8'));
     const body = fm.body.trim();
-    return { name, description: s.description, source: 'builtin: ' + s.source, body: body.slice(0, MAX_BODY), truncated: body.length > MAX_BODY };
+    return { name, description: s.description, source: s.cls + ': ' + s.source, body: body.slice(0, MAX_BODY), truncated: body.length > MAX_BODY };
   }
-  return { builtin, all, search, load };
+  return { builtin, local, all, search, load };
 }
 
 function createSkillTools({ AITool, catalog, broker }) {
@@ -107,7 +125,7 @@ function createSkillTools({ AITool, catalog, broker }) {
   const out = v => JSON.stringify(v);
   const rootOf = execution => { const id = execution?.ingress?.sessionId ?? execution?.exec?.sessionId ?? null; return (id && broker?.context(id)?.root) || null; };
   return [
-    tool({ name: 'skill_search', description: 'Search Damar\'s skill catalog (built-in skills shipped with Damar plus the Owner\'s own skills) by capability keywords. Returns name, short description and source only - cheap; then call skill_load for the ONE skill you will actually follow. Search before creating a new skill.',
+    tool({ name: 'skill_search', description: 'Search Damar\'s skill catalog (built-in skills shipped with Damar, the local skill library, and the Owner\'s own skills) by capability keywords. Returns name, short description and source only - cheap; then call skill_load for the ONE skill you will actually follow. Search before creating a new skill.',
       parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] },
       execute: async (args, execution) => { try {
         const hits = catalog.search(rootOf(execution), args?.query, args?.limit ?? 10).map(({ score, ...s }) => s);
@@ -122,4 +140,4 @@ function createSkillTools({ AITool, catalog, broker }) {
   ];
 }
 
-module.exports = { createSkillCatalog, createSkillTools, parseFrontMatter, indexDir, BUILTIN_DIR };
+module.exports = { createSkillCatalog, createSkillTools, parseFrontMatter, indexDir, localLibraryDir, BUILTIN_DIR };
