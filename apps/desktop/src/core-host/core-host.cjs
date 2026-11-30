@@ -489,6 +489,8 @@ async function child(directory, resume, recovered = false) {
     fs.writeFileSync(path.join(directory, 'sandbox-sweep.json'), JSON.stringify({ t: new Date().toISOString(), ...swept }));
     const tools = require('./workspace-tools.cjs').createWorkspaceTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')),
       authority, broker: turns.broker, protectedRoots: PROTECTED, exes: { python, node: process.execPath }, childEnv, checkpoints, projectMemory, settings: coreSettings, pandawa: { workers: require('./r9-routes.cjs').WORKERS, start: x => r9.pandawa.start(x), view: id => r9.pandawa.view(id), cancel: id => r9.pandawa.cancel(id) } });
+    // F-P1 (Owner 2026-11-30): consequential Core plugin tools reach the agent only through the Authority Gate wrapper.
+    require('./workspace-tools.cjs').gatePluginBridge({ aiRuntime, tools, coreSrc: path.join(copyRoot, 'src') });
     // Computer-Use: the shared Core-owned desktop broker (same authority bridge as the workspace tools).
     // Fail closed: without the sandbox python there is no desktop helper and no computer use.
     require('./computer-use.cjs').configureComputerUse({ python, scratch: path.join(directory, 'cu'), browserExe: null });

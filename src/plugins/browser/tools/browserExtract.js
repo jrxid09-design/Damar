@@ -13,6 +13,9 @@ class BrowserExtractTool {
 
         this.name = "browser_extract";
 
+        // Reads the page of an existing session only; a session exists only after a gated browser_open.
+        this.effectClass = "READ_EXTERNAL_STATE";
+
         this.description =
             "Baca isi halaman aktif sesi browser Damar: judul, teks " +
             "yang terbaca (innerText), dan daftar tautan (teks + " +

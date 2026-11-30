@@ -30,6 +30,8 @@ function gateExplicit(card) {
   // explicit category: the Owner approves each exact target (window title+pid, screen, URL origin)
   // even under Mandat, as SECURITY.md promises. A "session" answer covers that exact target only.
   if (/^computer_use_/.test(String(card?.tool || ''))) return true;
+  // Consequential Core plugin tools (F-P1, Owner 2026-11-30): same explicit category, one card per exact call.
+  if (card?.category === 'plugin') return true;
   return false;
 }
 // Authority Gate mode (Owner 2026-11-28): the single autonomy setting resolves to one broker mode.

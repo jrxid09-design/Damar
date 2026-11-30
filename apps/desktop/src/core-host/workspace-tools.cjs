@@ -235,7 +235,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     return result;
   }
 
-  return [
+  const list = [
     // The agent's live plan (shown in the CLI sidebar as Plan x/N). Read-only: it changes nothing but the display.
     tool({ name: 'plan_update', description: 'Show your current step-by-step plan to the Owner (labels with state done | active | pending | stopped).',
       parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, state: { type: 'string', enum: ['done', 'active', 'pending', 'stopped'] } }, required: ['label', 'state'] } } }, required: ['steps'] },
@@ -387,5 +387,52 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         return out(results.length === 1 ? { ok: results[0].state === 'COMPLETED', ...results[0] } : { ok: results.every(x => x.state === 'COMPLETED'), parallel: true, results }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false })] : []),
   ];
+  // F-P1: a consequential Core plugin tool (git_commit/push, archive_extract/create, browser_*) reaches the agent only
+  // through this wrapper: one Authority Gate card per exact call (tool + arguments, explicit 'plugin' category, so it is
+  // raised even under Mandat), then Core's authority bridge runs `invoke` (the plugin tool with Core's safety chain).
+  // Without an approval nothing runs. ToolRegistry.execute and pluginManager.execute keep refusing it on their own.
+  list.corePluginTool = ({ bridge, id, effectClass, invoke }) => tool({ name: bridge.name,
+    description: String(bridge.description || '') + ' Goes through the Authority Gate: the Owner approves each exact call (tool + target) on a card.',
+    parameters: bridge.parameters,
+    execute: async (args, execution) => { try { const ctx = ctxOf(execution);
+      const argsText = JSON.stringify(args ?? {});
+      if (argsText.length > 16 * 1024) throw Error('PLUGIN_INPUT_TOO_LARGE');
+      const digest = crypto.createHash('sha256').update(id + '|' + argsText).digest('hex');
+      let result = null;
+      const r = await consequential(ctx, { op: 'plugin', scopeToken: 'core-plugin:' + digest.slice(0, 24),
+        card: { tool: bridge.name, category: 'plugin', run: argsText.slice(0, 160), change: `run plugin tool ${id} with exactly these arguments`,
+          scope: 'This exact call only (tool + arguments)', risk: `Plugin effect ${effectClass}: acts outside the workspace with your user rights` },
+        parameters: { tool: id, argsDigest: digest },
+        driver: async () => { result = await invoke(args ?? {}, ctx.signal); return { success: result?.success === true }; },
+        verify: async () => ({ checks: [{ name: 'plugin tool reported success', passed: result?.success === true }] }) });
+      if (r.ok === false) return out(r);
+      if (!result) return out({ ok: false, error: 'PLUGIN_NOT_EXECUTED_' + (r.reason || r.outcome) });
+      return out({ ok: result.success === true && r.outcome === 'EXECUTED_VERIFIED', outcome: r.outcome, data: result.data ?? null, error: result.error ?? null }); } catch (e) { return fail(e); } } },
+    { canonicalAuthority: true, sideEffects: true, readOnly: false });
+  return list;
 }
-module.exports = { createWorkspaceTools, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };
+// F-P1 (Owner 2026-11-30): replace the runtime's plain bridge for every CONSEQUENTIAL Core plugin tool with the Authority
+// Gate wrapper (tools.corePluginTool: one card per exact call, then Core's authority bridge). Read-only plugin tools keep
+// the plain bridge. `invoke` runs the plugin tool with Core's safety chain (kill switch, loop guard, path policy,
+// verification); only the registry's blanket CANONICAL_AUTHORITY_REQUIRED refusal is replaced by the per-call grant.
+function gatePluginBridge({ aiRuntime, tools, coreSrc }) {
+  const { ToolRegistry } = require(path.join(coreSrc, 'core/tools'));
+  const { classifyEffect } = require(path.join(coreSrc, 'core/safety/effectClassification.js'));
+  const toolGuard = require(path.join(coreSrc, 'core/safety/toolGuard.js'));
+  const plainBridge = aiRuntime.bridgePluginTools.bind(aiRuntime);
+  const invoke = id => async (args, signal) => {
+    const t = ToolRegistry.get(id); if (!t) throw Error('PLUGIN_TOOL_NOT_FOUND');
+    const context = { source: 'ai', authority: 'gate-card', signal };
+    toolGuard.before(id, args, t);
+    let result;
+    try { result = typeof t.run === 'function' ? await t.run(args, context) : await t.execute(context, args); }
+    catch (e) { toolGuard.failed(id, e); throw e; }
+    await toolGuard.after(id, args, result, t);
+    return result;
+  };
+  aiRuntime.bridgePluginTools = () => plainBridge().map(bridge => {
+    const t = ToolRegistry.get(bridge.bridged), c = t ? classifyEffect(bridge.bridged, t) : null;
+    return c?.consequential ? tools.corePluginTool({ bridge, id: bridge.bridged, effectClass: c.effectClass, invoke: invoke(bridge.bridged) }) : bridge;
+  });
+}
+module.exports = { createWorkspaceTools, gatePluginBridge, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };
