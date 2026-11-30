@@ -53,7 +53,7 @@ function controlsOf(tree) {
   const els = flattenTree(tree);
   const pick = types => [...new Set(els.filter(e => types.includes(e.type) && e.name).map(e => e.name))];
   return { buttons: pick(['Button', 'SplitButton']), fields: pick(['Edit', 'ComboBox', 'Spinner']),
-    texts: pick(['Text']).slice(0, 20), checks: pick(['CheckBox', 'RadioButton']), tabs: pick(['TabItem']) };
+    texts: pick(['Text']).slice(0, 20), textCount: pick(['Text']).length, checks: pick(['CheckBox', 'RadioButton']), tabs: pick(['TabItem']) };
 }
 
 const has = (list, re) => list.some(x => re.test(normName(x)));
@@ -80,9 +80,12 @@ const JUDGEABLE_WORDS = new Set(('the a an and or of to in on at for with from b
   'dokumen berkas lembar sel baris kolom halaman teks nilai data nama format pencarian cari kata kunci ditemukan ' +
   'kemunculan diganti ganti simpan disimpan buka dibuka tutup ditutup ekspor diekspor impor diimpor cetak dicetak ' +
   'salin disalin ubah diubah perubahan baru semua beberapa satu dua tiga tidak ada silakan lanjutkan akhir awal').split(' '));
+// AUDIT4-010: compatibility forms and invisible characters are folded before any check, so a decomposed accent
+// or a zero-width space cannot split or disguise a word.
+const cleanText = text => String(text).normalize('NFKC').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '');
 function judgeableText(text) {
-  const words = String(text).toLowerCase().match(/\p{L}+/gu) || [];
-  if (!words.length) return true;   // numbers/punctuation only: nothing language-bound to misread
+  const words = cleanText(text).toLowerCase().match(/[\p{L}\p{M}]+/gu) || [];
+  if (!words.length) return false;   // AUDIT4-007: no words = nothing readable to judge
   if (words.some(w => /[^a-z]/.test(w))) return false;   // letters outside a-z (umlaut, accents, other scripts)
   return words.filter(w => JUDGEABLE_WORDS.has(w)).length / words.length >= 0.5;
 }
@@ -131,10 +134,15 @@ const DIALOGS = [
   { id: 'message', describe: 'informational message with a single acknowledge button',
     recognize: c => c.buttons.length === 1 && /^(ok|close)$/.test(normName(c.buttons[0])) && c.fields.length === 0,
     refuse: c => {
-      const bad = c.texts.find(t => ERROR_TEXT_RE.test(t));
+      // AUDIT4-011: only the first 20 texts are read; a longer message is never judged from a cut reading.
+      if ((c.textCount ?? c.texts.length) > 20) return `the message has ${c.textCount} texts, more than the 20 read; not dismissed as success`;
+      // AUDIT4-007: blank, digit-only or punctuation-only text cannot be read as success.
+      const unreadable = c.texts.find(t => !/\p{L}/u.test(cleanText(t)));
+      if (unreadable !== undefined) return `the message text could not be read (${JSON.stringify(String(unreadable).slice(0, 200))}); not dismissed blind`;
+      const bad = c.texts.find(t => ERROR_TEXT_RE.test(cleanText(t)));
       if (bad) return `the message reports a failure: ${JSON.stringify(String(bad).slice(0, 200))}; not dismissed as success`;
       if (!c.texts.length) return 'the message text could not be read; not dismissed blind';
-      for (const t of c.texts) for (const sentence of sentencesOf(t)) {
+      for (const t of c.texts) for (const sentence of sentencesOf(cleanText(t))) {
         const why = successSentence(sentence);
         if (why) return `the message is not a recognized success (${why}): ${JSON.stringify(String(sentence).slice(0, 200))}; not dismissed as success`;
       }
