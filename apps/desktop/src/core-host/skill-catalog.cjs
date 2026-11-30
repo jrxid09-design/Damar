@@ -78,12 +78,20 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
     return cached;
   }
   // Local library: same validation as the built-ins; a name already shipped built-in stays built-in.
+  // AUDIT3-010: names collide case-insensitively (a local "File-Search" never sits beside the built-in
+  // "file-search"), and a library's catalog.json may only name a source repository ("owner/repo" or its
+  // https://github.com/ URL); any other label (e.g. "Damar (asli)") falls back to the library folder name.
+  const REPO_LABEL = /^(https:\/\/github\.com\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+  const localLabel = dir => {
+    const raw = labelFor(dir, null), safe = 'folder ' + path.basename(path.resolve(dir)).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60);
+    return name => { const l = raw(name); return l === null ? 'tanpa label sumber' : REPO_LABEL.test(l) ? l : safe; };
+  };
   function local() {
     if (localCached) return localCached;
-    const skills = [], errors = [], seen = new Set(builtin().skills.map(s => s.name));
+    const skills = [], errors = [], seen = new Set(builtin().skills.map(s => s.name.toLowerCase()));
     for (const dir of localDirs.filter(Boolean)) {
-      const r = indexDir(dir, labelFor(dir, 'tanpa label sumber'));
-      for (const s of r.skills) { if (seen.has(s.name)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name (built-in or earlier folder wins)' }); else { seen.add(s.name); skills.push(s); } }
+      const r = indexDir(dir, localLabel(dir));
+      for (const s of r.skills) { const key = s.name.toLowerCase(); if (seen.has(key)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name, case-insensitive (built-in or earlier folder wins)' }); else { seen.add(key); skills.push(s); } }
       errors.push(...r.errors);
     }
     localCached = { skills, errors };
