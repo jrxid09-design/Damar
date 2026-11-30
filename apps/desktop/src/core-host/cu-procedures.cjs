@@ -86,6 +86,20 @@ function judgeableText(text) {
   if (words.some(w => /[^a-z]/.test(w))) return false;   // letters outside a-z (umlaut, accents, other scripts)
   return words.filter(w => JUDGEABLE_WORDS.has(w)).length / words.length >= 0.5;
 }
+// AUDIT4-004/008: a message is dismissed ONLY when it positively reads as success. Every sentence of every
+// text must match a known success pattern and carry no negation; anything else (an error phrased without an
+// error keyword, "has not been saved", "Save aborted", "Berkas tidak ditemukan", a foreign sentence hidden in a
+// mixed text, ...) is reported. Judged per sentence so one failing sentence cannot hide among successful ones.
+const SUCCESS_RE = /\b(saved|exported|imported|printed|copied|replaced|completed?|finished|done|successfully|search key not found|reached the end|continued from the beginning|berhasil|selesai|tuntas|disimpan|tersimpan|diekspor|diimpor|dicetak|disalin|diganti)\b/i;
+const NEGATION_RE = /\b(not|no|never|nothing|none|nobody|cannot|without|tidak|tak|belum|bukan|gagal|aborted|abort|cancel(l)?ed|dibatalkan|batal|unsupported|missing|hilang)\b/i;
+const ALLOWED_NEGATED = /\bsearch key not found\b/gi;   // LibreOffice find/replace: nothing to replace, harmless
+const sentencesOf = text => String(text).split(/[.!?;](?=\s|$)|[\r\n]+/).map(t => t.trim()).filter(Boolean);
+function successSentence(sentence) {
+  if (!judgeableText(sentence)) return 'in a language the failure check cannot judge';
+  if (NEGATION_RE.test(sentence.replace(ALLOWED_NEGATED, ' '))) return 'negated';
+  if (!SUCCESS_RE.test(sentence)) return 'not a recognized success message';
+  return null;
+}
 const DIALOGS = [
   { id: 'replace-existing', describe: 'confirmation to replace an existing file',
     recognize: c => has(c.buttons, /^yes$/) && has(c.buttons, /^no$/) && c.texts.some(t => /already exists|replace/i.test(t)),
@@ -120,8 +134,11 @@ const DIALOGS = [
       const bad = c.texts.find(t => ERROR_TEXT_RE.test(t));
       if (bad) return `the message reports a failure: ${JSON.stringify(String(bad).slice(0, 200))}; not dismissed as success`;
       if (!c.texts.length) return 'the message text could not be read; not dismissed blind';
-      const foreign = c.texts.find(t => !judgeableText(t));
-      return foreign ? `the message is in a language the failure check cannot judge: ${JSON.stringify(String(foreign).slice(0, 200))}; not dismissed as success` : null;
+      for (const t of c.texts) for (const sentence of sentencesOf(t)) {
+        const why = successSentence(sentence);
+        if (why) return `the message is not a recognized success (${why}): ${JSON.stringify(String(sentence).slice(0, 200))}; not dismissed as success`;
+      }
+      return null;
     },
     commit: c => c.buttons[0], dismiss: c => c.buttons[0], safeDismiss: true, post: 'dialog gone' },
 ];
