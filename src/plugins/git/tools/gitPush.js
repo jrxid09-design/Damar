@@ -27,7 +27,7 @@ class GitPushTool {
             },
             remote: {
                 type: "string",
-                description: "Nama remote. Bawaan \"origin\"."
+                description: "Nama remote yang sudah terdaftar di repo (git remote). Bawaan \"origin\". URL atau jalur ditolak."
             },
             branch: {
                 type: "string",
@@ -36,6 +36,14 @@ class GitPushTool {
             setUpstream: {
                 type: "boolean",
                 description: "True untuk menambahkan -u (tetapkan upstream). Bawaan false."
+            },
+            allowDelete: {
+                type: "boolean",
+                description: "Wajib true untuk refspec penghapusan branch remote (diawali ':'). Bawaan false: ditolak."
+            },
+            allowForce: {
+                type: "boolean",
+                description: "Wajib true untuk refspec force (diawali '+'). Bawaan false: ditolak."
             }
         };
 
@@ -51,6 +59,18 @@ class GitPushTool {
                 ? assertSafeToken(args.remote, "remote")
                 : "origin";
 
+            // AUDIT3-006: hanya nama remote yang SUDAH terdaftar di repo;
+            // URL/jalur sebagai remote ditolak (bukan sasaran push bebas).
+            const known = (await runGit(repo, ["remote"])).stdout
+                .split(/\r?\n/).map(r => r.trim()).filter(Boolean);
+
+            if (!known.includes(remote)) {
+                throw new Error(
+                    `Remote "${remote}" tidak terdaftar di repo ini. ` +
+                    "Hanya nama remote terdaftar (git remote) yang boleh; URL/jalur ditolak."
+                );
+            }
+
             const gitArgs = ["push"];
 
             if (args.setUpstream === true) {
@@ -60,7 +80,25 @@ class GitPushTool {
             gitArgs.push(remote);
 
             if (args.branch) {
-                gitArgs.push(assertSafeToken(args.branch, "branch"));
+
+                const refspec = assertSafeToken(args.branch, "branch");
+
+                if (refspec.startsWith("+") && args.allowForce !== true) {
+                    throw new Error(
+                        `Refspec force "${refspec}" ditolak. Nyatakan allowForce=true ` +
+                        "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
+                    );
+                }
+
+                if (refspec.replace(/^\+/, "").startsWith(":") && args.allowDelete !== true) {
+                    throw new Error(
+                        `Refspec penghapusan "${refspec}" ditolak. Nyatakan allowDelete=true ` +
+                        "secara eksplisit (tampil di kartu persetujuan) bila memang dimaksud."
+                    );
+                }
+
+                gitArgs.push(refspec);
+
             }
 
             const result = await runGit(repo, gitArgs, PUSH_TIMEOUT_MS);
