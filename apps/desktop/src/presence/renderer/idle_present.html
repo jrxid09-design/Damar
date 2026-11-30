@@ -1876,13 +1876,94 @@
 
     const silkPulses = Array.from({ length: 28 }, (_, i) => ({ cardIndex: i % 12, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.09 + Math.random() * 0.06 }));
 
+    // MEDAN PARTIKEL LATAR MENYELURUH & BUSUR PARTIKEL ORB (OE-15 / ADDENDUM-1:
+    // berjalan independen dari filamen conduitsOn; garis filamen tetap mati saat conduitsOn=false).
+    const ambientFieldParticles = Array.from({ length: 140 }, (_, i) => ({
+      u: Math.random(),
+      v: Math.random(),
+      vx: (Math.random() - 0.5) * 0.00022,
+      vy: -0.00012 - Math.random() * 0.00024,
+      size: 0.85 + (i % 5) * 0.44,
+      phase: Math.random() * Math.PI * 2,
+      bright: i % 3 === 0,
+      arcIdx: i < 64 ? (i % 4) : -1,
+      arcT: (i / 64) * Math.PI * 2
+    }));
+
+    function renderAmbientParticleField(cRect, isErr) {
+      const w = window.innerWidth, h = window.innerHeight;
+      if (!conduitsOn) {
+        if (synCanvas.width !== w || synCanvas.height !== h) {
+          synCanvas.width = w; synCanvas.height = h;
+          synCanvas.style.width = w + 'px'; synCanvas.style.height = h + 'px';
+        }
+        if (synCanvas._bx !== 0 || synCanvas._by !== 0) {
+          synCanvas._bx = 0; synCanvas._by = 0;
+          synCanvas.style.left = '0px'; synCanvas.style.top = '0px';
+        }
+      }
+      synTick += 0.016;
+      const cx = cRect ? (cRect.left + cRect.width * 0.44) : w * 0.46;
+      const cy = cRect ? (cRect.top + cRect.height * 0.44) : h * 0.46;
+      const baseRx = cRect ? cRect.width * 0.42 : 340;
+      const baseRy = cRect ? cRect.height * 0.42 : 250;
+
+      synCtx.save();
+      synCtx.globalCompositeOperation = 'lighter';
+
+      // Busur gelombang orb halus beserta titik-titik partikel keemasan di sepanjang busur (seperti referensi-partikel.jpg)
+      for (let a = 0; a < 4; a++) {
+        const rx = baseRx * (0.64 + a * 0.24);
+        const ry = baseRy * (0.62 + a * 0.22);
+        synCtx.beginPath();
+        synCtx.ellipse(cx, cy, rx, ry, -0.22 + Math.sin(synTick * 0.35 + a) * 0.04, 0, Math.PI * 2);
+        synCtx.strokeStyle = isErr
+          ? `rgba(239, 68, 68, ${0.11 - a * 0.018})`
+          : `rgba(249, 228, 152, ${0.12 - a * 0.020})`;
+        synCtx.lineWidth = 1.15;
+        synCtx.stroke();
+      }
+
+      ambientFieldParticles.forEach((p, idx) => {
+        let px, py;
+        if (p.arcIdx >= 0) {
+          p.arcT += 0.0026 * (p.arcIdx % 2 === 0 ? 1 : -1) * orbEnergy;
+          const rx = baseRx * (0.52 + p.arcIdx * 0.25);
+          const ry = baseRy * (0.50 + p.arcIdx * 0.23);
+          px = cx + Math.cos(p.arcT) * rx + Math.sin(synTick * 0.9 + idx) * 6;
+          py = cy + Math.sin(p.arcT) * ry + Math.cos(synTick * 0.8 + idx) * 6;
+        } else {
+          p.u = (p.u + p.vx * orbEnergy + 1) % 1;
+          p.v = (p.v + p.vy * orbEnergy + 1) % 1;
+          px = p.u * w;
+          py = p.v * h;
+        }
+        const twinkle = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(synTick * 2.4 + p.phase));
+        const r = p.size * (0.88 + twinkle * 0.36);
+        synCtx.beginPath();
+        synCtx.arc(px, py, r, 0, Math.PI * 2);
+        synCtx.fillStyle = isErr
+          ? (p.bright ? `rgba(254, 202, 202, ${twinkle * 0.90})` : `rgba(239, 68, 68, ${twinkle * 0.76})`)
+          : (p.bright ? `rgba(255, 246, 214, ${twinkle * 0.94})` : `rgba(212, 175, 55, ${twinkle * 0.82})`);
+        synCtx.shadowColor = isErr ? '#ef4444' : '#f9e498';
+        synCtx.shadowBlur = p.bright ? 8 : 4;
+        synCtx.fill();
+      });
+      synCtx.shadowBlur = 0;
+      synCtx.restore();
+    }
+
     function renderGossamerFilaments() {
       synCtx.setTransform(1, 0, 0, 1, 0, 0);
       synCtx.clearRect(0, 0, synCanvas.width, synCanvas.height);
-      if (!conduitsOn || document.body.classList.contains('orb-shell-collapsed')) return;
+      if (document.body.classList.contains('orb-shell-collapsed')) return;
       const centerWin = document.getElementById('centerMainWindow');
       if (!centerWin) return;
       const cRect = centerWin.getBoundingClientRect(), cards = Array.from(document.querySelectorAll('.interactive-card')), isErr = damarState === 'ERROR';
+      if (!conduitsOn) {
+        renderAmbientParticleField(cRect, isErr);
+        return;
+      }
 
       // Batasi bidang backing transparan hanya pada wilayah yang mungkin dipakai
       // filamen: koordinat dunia tetap sama, hanya dipetakan ke layer komposit
@@ -2923,17 +3004,53 @@
     }
 
     const brainCanvas = document.getElementById('brainCanvas'), bCtx = brainCanvas.getContext('2d');
-    const brainPts = [[0.18,0.54],[0.16,0.44],[0.19,0.34],[0.25,0.25],[0.34,0.19],[0.45,0.15],[0.56,0.15],[0.67,0.18],[0.76,0.24],[0.83,0.33],[0.86,0.44],[0.84,0.54],[0.78,0.62],[0.79,0.70],[0.73,0.77],[0.63,0.78],[0.56,0.72],[0.52,0.84],[0.47,0.82],[0.46,0.70],[0.38,0.68],[0.29,0.66],[0.22,0.61],[0.27,0.44],[0.33,0.33],[0.43,0.27],[0.54,0.26],[0.65,0.29],[0.73,0.38],[0.75,0.49],[0.67,0.55],[0.56,0.56]].map((pt, idx) => ({ bx: pt[0] * 86 + 5, by: pt[1] * 58 + 3, phase: idx * 0.45, size: idx < 20 ? 1.4 : 1.1 }));
+    // Motif cincin partikel hidup kartu Memory sesuai referensi-partikel.jpg (titik-titik emas/putih membentuk cincin elips hidup)
+    const brainRingPts = [
+      ...Array.from({ length: 24 }, (_, i) => {
+        const a = (i / 24) * Math.PI * 2;
+        return { angle: a, rx: 32, ry: 18.5, ring: 0, phase: i * 0.42, size: 1.7 + (i % 3) * 0.35, white: i < 11 };
+      }),
+      ...Array.from({ length: 14 }, (_, i) => {
+        const a = (i / 14) * Math.PI * 2 + 0.2;
+        return { angle: a, rx: 21, ry: 11.5, ring: 1, phase: i * 0.55, size: 1.25 + (i % 2) * 0.3, white: i < 5 };
+      })
+    ];
     function renderBrain() {
       bCtx.clearRect(0, 0, brainCanvas.width, brainCanvas.height);
-      const now = performance.now() * 0.0032; bCtx.lineWidth = 0.65;
-      for (let i = 0; i < brainPts.length; i++) {
-        for (let j = i + 1; j < brainPts.length; j++) {
-          const dist = Math.hypot(brainPts[i].bx - brainPts[j].bx, brainPts[i].by - brainPts[j].by);
-          if (dist < 15) { bCtx.strokeStyle = `rgba(212, 175, 55, ${(1 - dist / 15) * 0.55})`; bCtx.beginPath(); bCtx.moveTo(brainPts[i].bx, brainPts[i].by); bCtx.lineTo(brainPts[j].bx, brainPts[j].by); bCtx.stroke(); }
+      const now = performance.now() * 0.0026;
+      const cx = brainCanvas.width / 2, cy = brainCanvas.height / 2;
+      const pts = brainRingPts.map((n, idx) => {
+        const a = n.angle + now * (n.ring === 0 ? 0.35 : -0.45);
+        const wobble = Math.sin(now * 2.2 + n.phase) * 1.4;
+        return {
+          x: cx + Math.cos(a) * (n.rx + wobble),
+          y: cy + Math.sin(a) * (n.ry + wobble * 0.6),
+          p: 0.5 + 0.5 * Math.sin(now * 2.6 + n.phase),
+          size: n.size,
+          white: n.white,
+          ring: n.ring
+        };
+      });
+      bCtx.lineWidth = 0.6;
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const dist = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+          if (dist < 13.5) {
+            bCtx.strokeStyle = `rgba(212, 175, 55, ${(1 - dist / 13.5) * 0.42})`;
+            bCtx.beginPath(); bCtx.moveTo(pts[i].x, pts[i].y); bCtx.lineTo(pts[j].x, pts[j].y); bCtx.stroke();
+          }
         }
       }
-      brainPts.forEach(n => { const p = 0.5 + 0.5 * Math.sin(now + n.phase); bCtx.beginPath(); bCtx.arc(n.bx, n.by, n.size + p * 0.4, 0, Math.PI * 2); bCtx.fillStyle = p > 0.78 ? '#fffdf5' : '#d4af37'; bCtx.fill(); });
+      pts.forEach(pt => {
+        bCtx.beginPath();
+        bCtx.arc(pt.x, pt.y, pt.size + pt.p * 0.45, 0, Math.PI * 2);
+        const isIvory = pt.white || pt.p > 0.78;
+        bCtx.fillStyle = isIvory ? '#fffdf5' : (pt.p > 0.45 ? '#f9e498' : '#d4af37');
+        bCtx.shadowColor = isIvory ? '#fff6d6' : '#d4af37';
+        bCtx.shadowBlur = isIvory ? 5 : 3;
+        bCtx.fill();
+      });
+      bCtx.shadowBlur = 0;
     }
 
     const evoCanvas = document.getElementById('evoCanvas'), eCtx = evoCanvas.getContext('2d');
@@ -3039,7 +3156,7 @@
         if (visible) {
           if (!dashboard && siriGl && siriProg) wanted.add('siri');
           if (cuActive) wanted.add('computerUse');
-          if (dashboard && !collapsed && conduitsOn) wanted.add('gossamer');
+          if (dashboard && !collapsed) wanted.add('gossamer');
           if (dashboard && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('orb');
           if (dashboard && !collapsed && document.getElementById('presenceVoiceHud').classList.contains('visible') && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('voice');
           if (cardsVisible || performance.now() < cardGraceUntil) wanted.add('decorative');
