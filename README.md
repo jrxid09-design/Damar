@@ -80,7 +80,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 - **Presence & Notch** — greets you by name, shows activity, carries permission requests and now-playing media.
 - **Productivity (MCP)** — servers for Google Workspace, Microsoft 365, Notion, GitHub, Slack, Spotify, Todoist, Blender, filesystem and web are included. The Control page is **read-only for now**: connecting, disconnecting, service toggles, folder grants and the Blender target cannot yet be changed from Control (their write routes are disabled until a gated Core route exists). Generic MCP servers can still be added from Control's Capabilities Hub.
 - **Mata Dewa (opt-in)** — public world feeds in Control: earthquakes, weather, air quality, flights, satellites. Nothing loads until you consent. The default air-quality and flight feeds need no key; the alternative measured-air-quality and flight-track sources need your own API key or client credentials (Control tells you where to get them).
-- **Built-in skills** — 79 skills shipped with DAMAR (see *Katalog Skill* below), found with `skill_search` and read with `skill_load`; your own skills are searched the same way.
+- **Built-in skills** — 4929 skills shipped with DAMAR (79 Damar originals + 4850 curated, permissively licensed) (see *Katalog Skill* below), found with `skill_search` and read with `skill_load`; your own skills are searched the same way.
 - **English & Indonesian UI.**
 
 <br />
@@ -89,7 +89,11 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Katalog Skill
 
-Built-in skills shipped with DAMAR (79). The agent finds them with `skill_search` and reads one with `skill_load` before following it; your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way and win over a built-in with the same name. Loading a skill never runs scripts.
+DAMAR ships 4929 built-in skills in `apps/desktop/skills`. The agent finds them with `skill_search` and reads one with `skill_load` before following it; your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way and win over a built-in with the same name. Loading a skill never runs scripts. Every listed skill passed the acceptance gate (front matter parses, indexed by the product loader, loads through `skill_load`).
+
+### Damar (asli) — 79
+
+Written for DAMAR.
 
 | Skill | What it covers | Source |
 |---|---|---|
@@ -172,6 +176,62 @@ Built-in skills shipped with DAMAR (79). The agent finds them with `skill_search
 | `verification-quality-skills` | Use for proving work is actually correct — verifying results against evidence, validating outputs, testing, collecting proof, and catching hallucinations… | Damar (asli) |
 | `vision-perception-skills` | Use for understanding visual input — recognizing objects and text in images, reading documents from scans, comparing visuals, and interpreting scenes or… | Damar (asli) |
 | `voice-operations` | Operate Damar's voice subsystem — the "Damar" wake word, local voiceprint enrollment, voiceprint-bound approvals, per-chunk TTS so text and speech stay in… | Damar (asli) |
+
+### Kurasi bawaan git (lisensi permisif terverifikasi) — 4850
+
+Third-party skills from public repositories whose root license (MIT / Apache-2.0) the curator read from the repository, and whose content was matched to that repository. Shipped as `SKILL.md` plus plain-text references only (no scripts, code or media). Per-skill source and license: `apps/desktop/skills/catalog.json`; license status of every source: `apps/desktop/skills/LICENSES.md`.
+
+| Source repository | License | Skills |
+|---|---|---|
+| [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills) | MIT | 2930 |
+| [davila7/claude-code-templates](https://github.com/davila7/claude-code-templates) | MIT | 375 |
+| [affaan-m/ECC](https://github.com/affaan-m/ECC) | MIT | 326 |
+| [nexu-io/open-design](https://github.com/nexu-io/open-design) | Apache-2.0 | 282 |
+| [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) | MIT | 170 |
+| [nexu-io/openmotion](https://github.com/nexu-io/openmotion) | Apache-2.0 | 121 |
+| [googleworkspace/cli](https://github.com/googleworkspace/cli) | Apache-2.0 | 95 |
+| [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | Apache-2.0 | 79 |
+| [wshobson/agents](https://github.com/wshobson/agents) | MIT | 63 |
+| [phuryn/pm-skills](https://github.com/phuryn/pm-skills) | MIT | 61 |
+| [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) | MIT | 50 |
+| [yikart/AiToEarn](https://github.com/yikart/AiToEarn) | MIT | 44 |
+| [AgriciDaniel/claude-ads](https://github.com/AgriciDaniel/claude-ads) | MIT | 33 |
+| [kubesphere/kubesphere](https://github.com/kubesphere/kubesphere) | Apache-2.0 | 31 |
+| [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | MIT | 25 |
+| [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload) | MIT | 19 |
+| [aden-hive/hive](https://github.com/aden-hive/hive) | Apache-2.0 | 18 |
+| [emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT | 17 |
+| [alchaincyf/nuwa-skill](https://github.com/alchaincyf/nuwa-skill) | MIT | 16 |
+| [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) | MIT | 16 |
+| [Jakeschincariol/replica-skill](https://github.com/Jakeschincariol/replica-skill) | MIT | 11 |
+| [paperclipai/paperclip](https://github.com/paperclipai/paperclip) | MIT | 9 |
+| [google/elephant-goldfish-model](https://github.com/google/elephant-goldfish-model) | Apache-2.0 | 8 |
+| [krillinai/OpenCreator](https://github.com/krillinai/OpenCreator) | Apache-2.0 | 8 |
+| [KKKKhazix/khazix-skills](https://github.com/KKKKhazix/khazix-skills) | MIT | 6 |
+| [morluto/rea](https://github.com/morluto/rea) | MIT | 5 |
+| [OthmanAdi/planning-with-files](https://github.com/OthmanAdi/planning-with-files) | MIT | 5 |
+| [pascalorg/editor](https://github.com/pascalorg/editor) | MIT | 5 |
+| [alibaba/open-code-review](https://github.com/alibaba/open-code-review) | Apache-2.0 | 2 |
+| [citrolabs/ego-lite](https://github.com/citrolabs/ego-lite) | MIT | 2 |
+| [lemomo-ai/lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar) | MIT | 2 |
+| [reactive-resume/reactive-resume](https://github.com/reactive-resume/reactive-resume) | MIT | 2 |
+| [tt-a1i/archify](https://github.com/tt-a1i/archify) | Apache-2.0 | 2 |
+| [Agents365-ai/drawio-skill](https://github.com/Agents365-ai/drawio-skill) | MIT | 1 |
+| [alchaincyf/huashu-design](https://github.com/alchaincyf/huashu-design) | MIT | 1 |
+| [alchaincyf/zhangxuefeng-skill](https://github.com/alchaincyf/zhangxuefeng-skill) | MIT | 1 |
+| [career-ops-hq/career-ops](https://github.com/career-ops-hq/career-ops) | MIT | 1 |
+| [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design) | MIT | 1 |
+| [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) | Apache-2.0 | 1 |
+| [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill) | MIT | 1 |
+| [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) | Apache-2.0 | 1 |
+| [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Apache-2.0 | 1 |
+| [titanwings/distilly](https://github.com/titanwings/distilly) | MIT | 1 |
+| [tw93/Kami](https://github.com/tw93/Kami) | MIT | 1 |
+| [virgiliojr94/book-to-skill](https://github.com/virgiliojr94/book-to-skill) | MIT | 1 |
+
+### Lokal (teruji, tidak di git) — 2089
+
+2089 more skills passed the same gate but are **not distributed via git**: 1246 curated skills whose source license is unverifiable locally, AGPL-3.0 (CherryHQ/cherry-studio), not matched to the repository content, or caught by the repository's secret/name scan, plus 843 skills for which no license was found (ComposioHQ/awesome-claude-skills 841, anthropics/skills 1, erkamyaman/rust-anything 1; kept usable by Owner decision, not a license claim). They are meant for the Owner's own local skill library, outside this repository. Status: not installed yet — the product's Owner skill folders (workspace `.damar/skills`, profile `skills`) read at most 64 skills each, so a local library of this size needs a product change first.
 
 <br />
 
