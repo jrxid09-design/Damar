@@ -375,7 +375,7 @@
   }
   function updateHitTest(event) {
     const standbyMode = document.body.classList.contains('siri-dock-active');
-    if (!standbyMode) { setClickThrough(false); return; }
+    if (!standbyMode) { return; } // Di luar standby, click-through dashboard milik mesin transparan idle_present.html; memaksa false di sini menimpanya tiap mousemove.
     const x = event?.clientX, y = event?.clientY;
     if (Number.isFinite(x) && Number.isFinite(y)) {
       const islandRect = island.getBoundingClientRect();
