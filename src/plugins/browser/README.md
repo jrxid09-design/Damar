@@ -38,9 +38,17 @@ formulir, ekstrak isi halaman, screenshot, dan pengelolaan tab.
   bentuk numerik/obfuscated (`2130706433`, `0x7f.1`) karena URL
   dinormalisasi dulu. Penjagaan berlaku di `browser_open`,
   `browser_navigate`, `browser_tabs new`, pada resolusi DNS (semua
-  alamat hasil resolve wajib publik), pada SETIAP permintaan halaman
-  (route konteks: klik, formulir, skrip, sumber daya), dan pada URL
-  akhir halaman sesudah redirect sebelum isi dibaca. Pengecualian
+  alamat hasil resolve wajib publik), pada setiap permintaan http(s)
+  halaman (route konteks: klik, formulir, skrip, sumber daya), pada
+  setiap WebSocket (`routeWebSocket`; tujuan terlarang ditutup), dan
+  pada URL akhir halaman sesudah redirect sebelum isi dibaca. Kanal
+  non-HTTP lain dimatikan: WebRTC dihapus dari halaman dan UDP-nya
+  tanpa proxy dimatikan, preconnect/prediksi jaringan dan prefetch DNS
+  dimatikan (flag peluncuran + preferensi profil). `launchArgs` yang
+  menyentuh proxy, resolver, WebRTC, fitur, atau keamanan web ditolak.
+  Batas yang tersisa: penilaian memakai resolusi DNS Node, lalu
+  Chromium menyambung dengan resolusinya sendiri, jadi DNS rebinding
+  di antara keduanya tidak tertutup penuh (bukan proxy egress). Pengecualian
   hanya lewat env `DAMAR_BROWSER_ALLOW_HOSTS` (`host` atau
   `host:port` dipisah koma; bawaan kosong) yang diatur Owner.
 - `browser_extract` berjalan tanpa kartu, dengan batas tertulis:

@@ -28,7 +28,8 @@ class BrowserExtractTool {
             "halaman di host terlarang (loopback, jaringan privat, " +
             "link-local/metadata, nama host lokal; termasuk hasil " +
             "redirect) tidak pernah dibaca karena navigasi ke sana " +
-            "ditolak di open/navigate/tabs dan di setiap permintaan.";
+            "ditolak di open/navigate/tabs, di setiap permintaan http(s) " +
+            "dan WebSocket halaman (DNS rebinding tidak tertutup penuh).";
 
         this.parameters = {
             session: {

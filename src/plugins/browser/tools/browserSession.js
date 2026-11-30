@@ -13,8 +13,10 @@
  *   profil browser pribadi yang dikenal) DITOLAK.
  * - URL yang boleh dikunjungi hanya http/https ke host publik: loopback,
  *   jaringan privat, link-local/metadata, dan nama host lokal ditolak di
- *   validateUrl, di resolusi DNS, di setiap permintaan halaman (route
- *   konteks), dan pada URL akhir halaman (redirect) sebelum isi dibaca.
+ *   validateUrl, di resolusi DNS, di setiap permintaan http(s) halaman
+ *   (route konteks) dan WebSocket (routeWebSocket), dan pada URL akhir
+ *   halaman (redirect) sebelum isi dibaca. WebRTC dihapus dari halaman
+ *   dan UDP-nya dimatikan, preconnect/prefetch DNS dimatikan.
  * - Cookie/storage tidak pernah dibaca atau diekspor ke hasil tool.
  */
 
@@ -333,8 +335,82 @@ async function assertPageAllowed(page) {
 
 }
 
-/** Penjaga jaringan konteks: SETIAP permintaan http(s) halaman dinilai. */
+/**
+ * AUDIT4-005: kanal non-HTTP halaman tidak lewat route http(s). Flag
+ * peluncuran mematikan UDP WebRTC tanpa proxy, prediksi/preconnect
+ * jaringan, dan prefetch DNS; ditaruh SESUDAH argumen pemanggil supaya
+ * selalu menang. Argumen pemanggil yang menyentuh jaringan, resolver,
+ * WebRTC, fitur, atau keamanan web ditolak.
+ */
+const NETWORK_HARDENING_ARGS = [
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-features=NetworkPrediction,WebRtcHideLocalIpsWithMdns",
+    "--dns-prefetch-disable"
+];
+
+const FORBIDDEN_LAUNCH_ARG = /^--?(proxy|no-proxy|host-resolver|host-rules|webrtc|force-webrtc|enforce-webrtc|disable-features|enable-features|dns-prefetch|disable-web-security|remote-debugging|user-data-dir|ignore-certificate|allow-running-insecure|unsafely|load-extension|disable-extensions-except|enable-blink-features|disable-blink-features)/i;
+
+/**
+ * Preferensi profil Damar: prediksi jaringan "never" (2), sehingga
+ * <link rel=preconnect> halaman tidak membuka koneksi di luar route.
+ */
+function disableNetworkPrediction(profileDir) {
+
+    const file = path.join(profileDir, "Default", "Preferences");
+    let prefs = {};
+
+    try { prefs = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
+
+    prefs.net = { ...(prefs.net || {}), network_prediction_options: 2 };
+
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(prefs));
+
+}
+
+function launchArgsFor(callerArgs) {
+
+    const own = (callerArgs || []).map(String);
+    const bad = own.filter(a => FORBIDDEN_LAUNCH_ARG.test(a.trim()));
+
+    if (bad.length) {
+        throw new Error(
+            `launchArgs ditolak: ${bad.join(" ")}. Argumen jaringan/resolver/WebRTC/fitur/keamanan ` +
+            "browser dikunci oleh penjaga SSRF Damar."
+        );
+    }
+
+    return [...own, ...NETWORK_HARDENING_ARGS];
+
+}
+
+/**
+ * Penjaga jaringan konteks: setiap permintaan http(s) halaman dinilai
+ * lewat route; WebSocket (ws/wss) dinilai lewat routeWebSocket dan
+ * ditutup bila tujuannya terlarang; RTCPeerConnection dihapus dari
+ * halaman. Batas yang tersisa (ditulis jujur): penilaian memakai
+ * resolusi DNS Node lalu Chromium/Playwright menyambung dengan resolusi
+ * sendiri, jadi DNS rebinding di antara keduanya tidak tertutup penuh.
+ */
 async function guardRequests(browserContext) {
+
+    if (typeof browserContext.routeWebSocket === "function") {
+        await browserContext.routeWebSocket(/.*/, async ws => {
+            try {
+                await assertUrlAllowed(ws.url().replace(/^ws(s?):/i, "http$1:"));
+            } catch {
+                return ws.close({ code: 1008, reason: "blocked by Damar SSRF guard" });
+            }
+            ws.connectToServer();
+        });
+    }
+
+    await browserContext.addInitScript(() => {
+        for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate"]) {
+            try { Object.defineProperty(window, k, { value: undefined, configurable: false, writable: false }); } catch {}
+        }
+    });
 
     await browserContext.route("**/*", async route => {
 
@@ -474,6 +550,8 @@ async function openSession(context, name, options = {}) {
 
     fs.mkdirSync(profileDir, { recursive: true });
 
+    disableNetworkPrediction(profileDir);
+
     const headless = options.headless !== undefined
         ? options.headless === true
         : !(context && context.headless === false);
@@ -483,9 +561,9 @@ async function openSession(context, name, options = {}) {
         || setupChromium()
         || undefined;
 
-    const launchArgs = Array.isArray(options.launchArgs)
-        ? options.launchArgs.map(String)
-        : undefined;
+    const launchArgs = launchArgsFor(
+        Array.isArray(options.launchArgs) ? options.launchArgs : []
+    );
 
     const browserContext = await playwright.chromium
         .launchPersistentContext(profileDir, {
