@@ -14,6 +14,8 @@ const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
 const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
+const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
+const godsEye = createGodsEyeBridge();
 const { project, statusLine, pendingPermission, activityRows, projectWorkers } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
@@ -207,6 +209,16 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
   if (method === 'GET' && route === '/api/ui/presence/host') {
     try { const m = await hostMetrics(); return { ok: true, status: 200, data: { success: true, data: m } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Metrik host tidak terbaca.' } }; }
+  }
+  if (method === 'GET' && route === '/api/ui/presence/gods-eye') {
+    try {
+      const ge = await godsEye.status();
+      return { ok: true, status: 200, data: { success: true, data: { ...ge, watchpoints: projection.matadewa?.areas || [], alerts: projection.matadewa?.alerts?.items || [] } } };
+    } catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Status God\'s Eye tidak terbaca.' } }; }
+  }
+  if (method === 'POST' && route === '/api/ui/presence/gods-eye/start') {
+    try { const r = await godsEye.start(); return { ok: true, status: 200, data: { success: true, data: r } }; }
+    catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 500, message: 'Gagal menjalankan God\'s Eye.' } }; }
   }
   // Conversation is brokered to Core's agent turns (core-presence.chat): the page's one conversation lives on
   // Presence's own attached Core session. Everything else stays on the read-only projection policy.
@@ -542,4 +554,5 @@ ipcMain.on('window-control', (event, action) => {
 });
 app.on('web-contents-created', (_e, contents) => contents.on('will-navigate', e => e.preventDefault()));
 app.on('will-quit', () => globalShortcut.unregisterAll());
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { godsEye.stop(); });
+app.on('window-all-closed', () => { godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });

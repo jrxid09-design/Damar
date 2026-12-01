@@ -31,7 +31,7 @@ const FILES = Object.freeze({
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 // No network from the renderer: all Core data arrives over the allowlisted IPC bridge. The Owner page's own Google
 // Fonts <link> is blocked here on purpose (privacy/offline); the same families are served from /fonts.
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src http://127.0.0.1:*; object-src 'none'";
 const HEADERS = Object.freeze({ 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
 
 function ownerPage() { return fs.readFileSync(path.join(ROOT, 'idle_present.html'), 'utf8').replace(/<\/body\s*>/i, `${INJECT}</body>`); }

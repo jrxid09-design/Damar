@@ -2915,87 +2915,35 @@
       }
       if (key === 'matadewa') {
         const md = presenceTruth.matadewa;
-        const icons = {
-          sun: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><circle cx=\"12\" cy=\"12\" r=\"4.2\"/><path d=\"M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7\"/></svg>',
-          part: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><circle cx=\"8\" cy=\"8\" r=\"3\"/><path d=\"M8 2.8v1.6M2.8 8h1.6M4.3 4.3l1.1 1.1M11.7 4.3l-1.1 1.1\"/><path d=\"M10 20h8.2a3.4 3.4 0 0 0 .6-6.7 5 5 0 0 0-9.6 1A3.2 3.2 0 0 0 10 20z\"/></svg>',
-          cloud: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 18.5h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 18.5z\"/></svg>',
-          rain: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 15h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 15z\"/><path d=\"M8.5 18l-.8 2.2M12.5 18l-.8 2.2M16.5 18l-.8 2.2\"/></svg>',
-          snow: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 15h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 15z\"/><circle cx=\"9\" cy=\"19\" r=\".9\" fill=\"currentColor\"/><circle cx=\"13\" cy=\"20.4\" r=\".9\" fill=\"currentColor\"/><circle cx=\"16.5\" cy=\"19\" r=\".9\" fill=\"currentColor\"/></svg>',
-          fog: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 13.5h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 13.5z\"/><path d=\"M5 17.5h14M7 21h10\"/></svg>',
-          storm: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 14h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 14z\"/><path d=\"M12.4 14.5l-2 3h2.6l-1.8 3.4\" stroke-linejoin=\"round\"/></svg>'
+        const wpList = (md?.areas || []).map(a => `<span class="mdw-chip">${esc(a.name)}</span>`).join(' ');
+        const alertCount = (md?.alerts?.items || []).length;
+        const ge = presenceTruth.godsEye;
+        const renderGodsEyeStage = g => {
+          const bridgeBar = `<div class="mdw-widget" style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">` +
+            `<div><div class="mdw-wtitle" style="margin-bottom:4px;">Jembatan God's Eye View & Core</div><div class="mdw-note">Titik pantau Core: ${wpList || 'belum ada'} | Peringatan aktif: ${alertCount} | Pertanyaan & suara melalui chat utama Damar.</div></div>` +
+            `<div style="display:flex;gap:8px;align-items:center;"><span class="mdw-chip">${g?.running ? 'Layanan 3D Aktif' : 'Layanan Siaga'}</span>${g?.url ? `<button class="gold-btn" style="padding:6px 12px;font-size:12px;" onclick="renderWorkspaceContent('matadewa')">Muat Ulang Globe</button>` : `<button class="gold-btn" style="padding:6px 12px;font-size:12px;" onclick="window.__geStart()">Jalankan God's Eye View</button>`}</div></div>`;
+          if (g?.running && g?.url) {
+            return `${bridgeBar}<div style="grid-column:1/-1;"><iframe id="godsEyeFrame" src="${esc(g.url)}" title="God's Eye View 3D" style="width:100%;height:calc(100vh - 230px);min-height:460px;border:1px solid rgba(212,175,55,0.28);border-radius:14px;background:#050608;" allow="geolocation"></iframe></div>`;
+          }
+          const reasonMsg = g?.reason === 'REPO_NOT_FOUND' ? 'Repositori bilawalsidhu/gods-eye-view belum ditemukan di perangkat.'
+            : g?.reason === 'DEPENDENCIES_NOT_INSTALLED' ? `Repositori ditemukan (${esc(g.repoDir || '')}), tetapi dependensi npm belum dipasang (jalankan npm install di folder repo tanpa mengubah kode).`
+            : `Layanan lokal God's Eye View belum berjalan (${esc(g?.repoDir || '127.0.0.1:5173')}). Klik Jalankan God's Eye View untuk memuat globe 3D Cesium.`;
+          return `${bridgeBar}<div class="mdw-widget" style="grid-column:1/-1;"><div class="mdw-wtitle">God's Eye View (Integrasi Eksternal)</div><div class="mdw-note" style="margin-bottom:10px;">${reasonMsg}</div></div>`;
         };
-        const iconFor = sky => { const t = String(sky || '').toLowerCase(); if (t.includes('thunder') || t.includes('storm')) return icons.storm; if (t.includes('rain') || t.includes('drizzle') || t.includes('shower')) return icons.rain; if (t.includes('snow') || t.includes('sleet')) return icons.snow; if (t.includes('fog') || t.includes('mist')) return icons.fog; if (t.includes('partly') || t.includes('fair')) return icons.part; if (t.includes('clear')) return icons.sun; return icons.cloud; };
-        let widgets = '', attrs = [], layerBar = '';
-        window.__mdwToggle = k => { const s = window.__mdwHidden || (window.__mdwHidden = new Set()); s.has(k) ? s.delete(k) : s.add(k); renderWorkspaceContent('matadewa'); };
-        window.__mdwAsk = () => { const el = document.getElementById('mdwAskInput'); const q = (el?.value || '').trim(); if (!q) return; el.value = '';
-          const m2 = presenceTruth.matadewa || {}; const bits = [];
-          if (m2.imagery?.items?.[0]) bits.push('citra satelit terakhir ' + m2.imagery.items[0].name + ' dari lintasan ' + m2.imagery.items[0].day);
-          if (m2.weather?.items?.[0]) bits.push('cuaca ' + (m2.areas[0]?.name || 'titik pantau') + ' ' + (m2.weather.items[0].temperatureC ?? '-') + '°C ' + (m2.weather.items[0].sky || ''));
-          if (m2.earthquakes?.items?.[0]) bits.push('gempa terbaru M' + (m2.earthquakes.items[0].mag ?? '-') + ' ' + (m2.earthquakes.items[0].place || ''));
-          if (m2.alerts?.items?.length) bits.push(m2.alerts.items.length + ' peringatan terakhir, terbaru: ' + m2.alerts.items[0].message);
-          sendCanonicalConversation('Konteks Mata Dewa saat ini: ' + (bits.join('; ') || 'belum ada data') + '. Pertanyaan saya: ' + q, false); };
-        if (!md) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Data Mata Dewa belum terbaca dari Core.</div></div>`;
-        else if (!md.consent) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Umpan publik belum aktif. Aktifkan di Control, menu Mata Dewa.</div></div>`;
-        else {
-          const hidden = window.__mdwHidden || (window.__mdwHidden = new Set());
-          const LAYERS = [
-            ['quakes', 'Gempa', !!md.earthquakes?.items?.length], ['weather', 'Cuaca', !!md.weather?.items?.length],
-            ['points', 'Titik Pantau', !!((md.watchPoints || []).length || (md.areas || []).length)], ['imagery', 'Citra Satelit', !!md.imagery?.items?.length], ['disasters', 'Bencana', !!md.disasters?.items?.length],
-            ['cyclones', 'Siklon', !!md.cyclones?.items?.length], ['air', 'Udara', !!md.airQuality?.items?.length], ['flights', 'Pesawat', !!md.flights],
-            ['sats', 'Satelit', !!md.satellites], ['launches', 'Peluncuran', !!md.launches?.items?.length], ['alerts', 'Peringatan', !!md.alerts?.items?.length]
-          ];
-          layerBar = `<div class=\"mdw-layers\">${LAYERS.filter(l => l[2]).map(l => `<button class=\"mdw-lchip${hidden.has(l[0]) ? '' : ' on'}\" onclick=\"window.__mdwToggle('${l[0]}')\">${l[1]}</button>`).join('')}</div>`;
-          const show = k => !hidden.has(k);
-          if (md.imagery?.chip) window.__mdwChip = { url: md.imagery.chip, for: md.imagery.chipFor || '' };
-          if (show('quakes') && md.earthquakes?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Gempa terbaru</div>${md.earthquakes.items.map(q => `<div class=\"mdw-row\"><span class=\"mdw-chip\">M${q.mag ?? '-'}</span><div class=\"mdw-row-main\">${esc(q.place || '-')}</div><div class=\"mdw-row-sub\">${q.depthKm != null ? q.depthKm + ' km' : ''}${q.source ? ' · ' + q.source : ''}</div></div>`).join('')}</div>`;
-            if (md.earthquakes.attribution) attrs.push(md.earthquakes.attribution);
+        window.__geStart = async () => {
+          const r = await canonicalAdapter.request('/api/ui/presence/gods-eye/start', 'POST').catch(() => null);
+          if (r && r.ok && r.data?.data) { presenceTruth.godsEye = r.data.data; renderWorkspaceContent('matadewa'); }
+        };
+        stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>Mata Dewa (God's Eye View)</h2></div></div><div class="mod-content"><div class="mdw-grid graf">${renderGodsEyeStage(ge)}</div></div>`;
+        canonicalAdapter.request('/api/ui/presence/gods-eye').then(r => {
+          if (currentWorkspace !== 'matadewa' || !r?.ok || !r.data?.data) return;
+          const nextGe = r.data.data;
+          if (JSON.stringify(presenceTruth.godsEye) !== JSON.stringify(nextGe)) {
+            presenceTruth.godsEye = nextGe;
+            const grid = stage.querySelector('.mdw-grid');
+            if (grid) grid.innerHTML = renderGodsEyeStage(nextGe);
           }
-          const w = md.weather?.items?.[0];
-          if (show('weather') && w) {
-            const fc = (md.weather.items || []).slice(1, 4).map(x => `<div class=\"mdw-fc\"><span style=\"text-transform:capitalize;\">${esc(x.sky || 'Cuaca')}</span><b>${x.temperatureC != null ? x.temperatureC + '°C' : '-'}</b></div>`).join('');
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Cuaca titik pantau</div>${(md.weather.items || []).filter(x => x.temperatureC != null).length > 1 ? '<canvas class="spark" id="mdTempSpark"></canvas>' : ''}<div class=\"mdw-weather-main\"><div class=\"mdw-weather-icon\">${iconFor(w.sky)}</div><div><div class=\"mdw-temp\">${w.temperatureC != null ? w.temperatureC + '°' : '-'}</div><div class=\"mdw-loc\">${esc(md.areas[0]?.name || 'Titik pantau')}</div><div class=\"mdw-cond\">${esc(w.sky || '')}</div>${md.areas[0]?.seeded ? `<div class=\"mdw-cond\">Titik bawaan Damar. Atur atau ganti di Control, menu Mata Dewa.</div>` : ''}</div></div>${fc}</div>`;
-            if (md.weather.attribution) attrs.push(md.weather.attribution);
-          }
-          if (show('points') && ((md.watchPoints || []).length || (md.areas || []).length)) {
-            const rows = (md.areas || []).map(a => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(a.name)}</div><div class=\"mdw-row-sub\">Area</div></div>`).join('') +
-              (md.watchPoints || []).map(w2 => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(w2.name)}</div><div class=\"mdw-row-sub\">${w2.profile === 'asset' ? 'Aset' : 'Personal'}</div></div>`).join('');
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Titik pantau</div>${rows}<div class=\"mdw-note\">Kelola titik dan aturannya di Control, menu Mata Dewa.</div></div>`;
-          }
-          if (show('imagery') && md.imagery?.items?.length) {
-            const it0 = md.imagery.items[0], chip = window.__mdwChip;
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Citra satelit titik pantau</div>${chip && chip.for === it0.name ? `<img class=\"mdw-img\" src=\"${chip.url}\" alt=\"${esc(it0.name)}\" />` : ''}<div class=\"mdw-loc\">${esc(it0.name)}</div><div class=\"mdw-cond\">${esc(it0.product || '')} · Lintasan ${esc(it0.day || '')}${it0.cloudCoverPct != null ? ' · Awan ' + it0.cloudCoverPct + '%' : ''}</div><div class=\"mdw-note\">Citra bertanggal dari lintasan satelit terbaru, bukan pantauan langsung.</div>${md.imagery.items.slice(1).map(it => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(it.name)}</div><div class=\"mdw-row-sub\">${esc(it.day || '')}</div></div>`).join('')}</div>`;
-            if (md.imagery.attribution) attrs.push(md.imagery.attribution);
-          }
-          if (show('disasters') && md.disasters?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peringatan bencana</div>${md.disasters.items.map(d => `<div class=\"mdw-row mdw-row-stack\"><div class=\"mdw-row-main\">${esc(d.event || '-')}</div><div class=\"mdw-row-sub\">${esc([d.country, d.severity].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>`;
-            if (md.disasters.attribution) attrs.push(md.disasters.attribution);
-          }
-          if (show('cyclones') && md.cyclones?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Siklon tropis</div>${md.cyclones.items.map(c => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(c.name || '-')}</div><div class=\"mdw-row-sub\">${esc([c.classification, c.intensityKt != null ? c.intensityKt + ' kt' : ''].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>`;
-            if (md.cyclones.attribution) attrs.push(md.cyclones.attribution);
-          }
-          if (show('air') && md.airQuality?.items?.length) {
-            const a0 = md.airQuality.items[0];
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Kualitas udara</div><div class=\"mdw-temp\">${a0.europeanAqi != null ? a0.europeanAqi : '-'}</div><div class=\"mdw-cond\">Indeks Eropa${a0.pm25 != null ? ' · PM2.5 ' + a0.pm25 + ' µg/m³' : ''}</div></div>`;
-            if (md.airQuality.attribution) attrs.push(md.airQuality.attribution);
-          }
-          if (show('flights') && md.flights) widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Pesawat terpantau</div><div class=\"mdw-temp\">${md.flights.count ?? 0}</div><div class=\"mdw-cond\">Di sekitar titik pantau</div></div>`;
-          if (show('sats') && md.satellites) widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Satelit terpantau</div><div class=\"mdw-temp\">${md.satellites.count ?? 0}</div><div class=\"mdw-cond\">Grup satelit terpilih di Control</div></div>`;
-          if (show('launches') && md.launches?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peluncuran berikutnya</div>${md.launches.items.map(l => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(l.name || '-')}</div><div class=\"mdw-row-sub\">${esc(l.net ? new Date(l.net).toLocaleDateString() : '')}</div></div>`).join('')}</div>`;
-            if (md.launches.attribution) attrs.push(md.launches.attribution);
-          }
-          if (show('alerts') && md.alerts?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peringatan terakhir</div>${md.alerts.items.map(x => `<div class=\"mdw-row mdw-row-stack\"><div class=\"mdw-row-main\">${esc(x.message || '-')}</div><div class=\"mdw-row-sub\">${esc(x.at ? new Date(x.at).toLocaleString() : '')}</div></div>`).join('')}</div>`;
-          }
-          widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Tanya Damar</div><div class=\"mdw-ask\"><input id=\"mdwAskInput\" type=\"text\" placeholder=\"Tanya soal titik pantau Anda\" maxlength=\"300\" onkeydown=\"if(event.key==='Enter')window.__mdwAsk()\" /><button onclick=\"window.__mdwAsk()\">Tanya</button></div><div class=\"mdw-note\">Damar menjawab dari data Mata Dewa di atas. Bicara juga bisa, lewat suara Damar seperti biasa.</div></div>`;
-          if (!widgets) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Umpan umum belum memuat data terbaru saat ini.</div></div>`;
-        }
-        const shortAttr = a => { const t = String(a || ''); if (/usgs/i.test(t)) return 'USGS'; if (/gdacs/i.test(t)) return 'GDACS'; if (/nasa/i.test(t)) return 'NASA'; if (/bmkg/i.test(t)) return 'BMKG'; if (/met|yr\.no|norweg/i.test(t)) return 'MET Norway'; if (/open-meteo/i.test(t)) return 'Open-Meteo'; return t.split(/[·,]/)[0].trim().slice(0, 24); };
-        const attrLine = attrs.length ? `<div class=\"mdw-attr\">Sumber: ${esc([...new Set(attrs.map(shortAttr))].join(' · '))}</div>` : '';
-        stage.innerHTML = `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Mata Dewa</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid graf\">${layerBar}${widgets}${attrLine}</div></div>`;
-        if (md?.weather?.items?.length > 1) drawSpark('mdTempSpark', md.weather.items.map(x => x.temperatureC).filter(v => v != null));
+        }).catch(() => {});
         return;
       }
       const connectedNow = presenceTruth.presence != null || presenceTruth.providers != null;
