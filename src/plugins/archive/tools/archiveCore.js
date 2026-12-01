@@ -128,17 +128,28 @@ function loadJSZip() {
  * bisa berubah bentuk lebih dulu dan lolos dari pesan penolakan yang
  * sebenarnya, walau tetap tidak bisa keluar folder tujuan.
  */
+function findEocdOffset(buffer) {
+    const minOff = Math.max(0, buffer.length - 22 - 0xffff);
+    for (let i = buffer.length - 22; i >= minOff; i--) {
+        if (buffer.readUInt32LE(i) === 0x06054b50) return i;
+    }
+    return -1;
+}
+
 function assertZipRawNamesSafe(buffer) {
 
     const sig = Buffer.from([0x50, 0x4b, 0x01, 0x02]); // PK\x01\x02
     const seen = new Set();
-    let offset = 0;
+    const eocd = findEocdOffset(buffer);
+    let offset = eocd >= 0 ? buffer.readUInt32LE(eocd + 16) : 0;
+    const end = eocd >= 0 ? eocd : buffer.length;
+    if (offset < 0 || offset >= buffer.length) offset = 0;
     let found = 0;
 
-    while (offset + 46 <= buffer.length) {
+    while (offset + 46 <= end) {
 
         const idx = buffer.indexOf(sig, offset);
-        if (idx === -1 || idx + 46 > buffer.length) break;
+        if (idx === -1 || idx + 46 > end) break;
 
         const nameLen = buffer.readUInt16LE(idx + 28);
         const extraLen = buffer.readUInt16LE(idx + 30);
@@ -171,18 +182,25 @@ function assertZipRawNamesSafe(buffer) {
         throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
     }
 
+    return found;
+
 }
 
 async function listZip(buffer) {
 
-    assertZipRawNamesSafe(buffer);
+    const rawCount = assertZipRawNamesSafe(buffer);
 
     const JSZip = loadJSZip();
     const zip = await JSZip.loadAsync(buffer);
+    const zipFiles = Object.values(zip.files);
+
+    if (rawCount !== zipFiles.length) {
+        throw new Error(`Jumlah record central directory ZIP (${rawCount}) tidak cocok dengan entri JSZip (${zipFiles.length}).`);
+    }
 
     const entries = [];
 
-    for (const file of Object.values(zip.files)) {
+    for (const file of zipFiles) {
 
         const name = validateEntryName(file.name);
 
@@ -204,16 +222,21 @@ async function listZip(buffer) {
 
 async function extractZip(buffer, destDir, overwrite) {
 
-    assertZipRawNamesSafe(buffer);
+    const rawCount = assertZipRawNamesSafe(buffer);
 
     const JSZip = loadJSZip();
     const zip = await JSZip.loadAsync(buffer);
+    const zipFiles = Object.values(zip.files);
+
+    if (rawCount !== zipFiles.length) {
+        throw new Error(`Jumlah record central directory ZIP (${rawCount}) tidak cocok dengan entri JSZip (${zipFiles.length}).`);
+    }
 
     // Pra-validasi SEMUA entri sebelum satu berkas pun ditulis.
     const plan = [];
     let total = 0;
 
-    for (const file of Object.values(zip.files)) {
+    for (const file of zipFiles) {
 
         const name = validateEntryName(file.name);
         const target = resolveWithin(destDir, name);
@@ -245,7 +268,7 @@ async function extractZip(buffer, destDir, overwrite) {
         plan.push({ directory: false, target, name, file });
     }
 
-    if (plan.filter(p => !p.directory).length > LIMITS.maxEntries) {
+    if (plan.length > LIMITS.maxEntries) {
         throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
     }
 
