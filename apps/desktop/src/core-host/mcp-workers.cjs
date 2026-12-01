@@ -105,7 +105,39 @@ function createMcpWorkersBinding({ installRoot, fetchImpl } = {}) {
     return daemonPost('/api/ui/mcp/workers/notifications/ack', payload, 4000);
   }
 
-  return { daemonWorkers, daemonDelegate, daemonAckNotifications, resolveEndpoint };
+  function loadCatalogModule() {
+    const candidates = [
+      path.resolve(__dirname, '../../../../src/mcp/harnessCatalog.js'),
+      path.join(installRoot, 'src', 'mcp', 'harnessCatalog.js'),
+    ];
+    for (const p of candidates) {
+      try { return require(p); } catch {}
+    }
+    throw Error('HARNESS_CATALOG_MODULE_NOT_FOUND');
+  }
+
+  async function harnessCatalog() {
+    const workers = await daemonWorkers();
+    const { resolveHarnessCatalog } = loadCatalogModule();
+    const catalog = resolveHarnessCatalog({
+      endpoint: workers.endpoint,
+      sessions: workers.available === true && Array.isArray(workers.sessions) ? workers.sessions : [],
+    });
+    return {
+      daemonAvailable: workers.available === true,
+      daemonReason: workers.available === true ? null : (workers.reason || 'DAEMON_TIDAK_TERJANGKAU'),
+      endpoint: catalog.endpoint,
+      healthEndpoint: workers.healthEndpoint || null,
+      schemaVersion: catalog.schemaVersion,
+      totalEntries: catalog.totalEntries,
+      entries: catalog.entries,
+      sessions: Array.isArray(workers.sessions) ? workers.sessions : [],
+      notifications: Array.isArray(workers.notifications) ? workers.notifications : [],
+      delegations: Array.isArray(workers.delegations) ? workers.delegations : [],
+    };
+  }
+
+  return { daemonWorkers, daemonDelegate, daemonAckNotifications, harnessCatalog, resolveEndpoint };
 }
 
 module.exports = { createMcpWorkersBinding };

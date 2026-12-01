@@ -346,6 +346,16 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
           : { available: false, reason: 'BINDING_TIDAK_TERSEDIA', sessions: [], notifications: [], delegations: [], agentBindings: [] };
         return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
       }
+      if (p === '/api/r9/mcp/harnesses' && req.method === 'GET' && !url.search) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!mcpWorkers || typeof mcpWorkers.harnessCatalog !== 'function') return json(503, { success: false, error: 'MCP_HARNESS_CATALOG_UNAVAILABLE' });
+        try {
+          const data = await mcpWorkers.harnessCatalog();
+          return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
+        } catch (e) {
+          return json(500, { success: false, error: e && e.message ? e.message : 'HARNESS_CATALOG_ERROR' });
+        }
+      }
       if ((p === '/api/r9/mcp/workers/delegate' || p === '/api/r9/mcp/workers/notifications/ack') && req.method === 'POST' && !url.search) {
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
         if (!mcpWorkers) return json(503, { success: false, error: 'MCP_WORKERS_BINDING_UNAVAILABLE' });
