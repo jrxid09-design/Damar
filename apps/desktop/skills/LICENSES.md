@@ -10,10 +10,10 @@ Skills from the sources below that are **not distributed via git** (license unve
 |---|---|---|---|
 | https://github.com/sickn33/agentic-awesome-skills | MIT | 2930 | 70 |
 | https://github.com/aicodedecode/awesome-muse-skills | unverifiable-locally (clone deleted after import; not checked) | 0 | 791 |
-| https://github.com/davila7/claude-code-templates | MIT | 370 | 36 |
+| https://github.com/davila7/claude-code-templates | MIT | 369 | 36 |
 | https://github.com/affaan-m/ECC | MIT | 326 | 1 |
 | https://github.com/nexu-io/open-design | Apache-2.0 | 282 | 2 |
-| https://github.com/K-Dense-AI/scientific-agent-skills | MIT | 170 | 5 |
+| https://github.com/K-Dense-AI/scientific-agent-skills | MIT | 169 | 5 |
 | https://github.com/nexu-io/openmotion | Apache-2.0 | 121 | 0 |
 | https://github.com/social-media-skills/skills | unverifiable-locally (clone deleted after import; not checked) | 0 | 106 |
 | https://github.com/googleworkspace/cli | Apache-2.0 | 95 | 0 |
@@ -23,7 +23,7 @@ Skills from the sources below that are **not distributed via git** (license unve
 | https://github.com/phuryn/pm-skills | MIT | 61 | 0 |
 | https://github.com/coreyhaines31/marketingskills | MIT | 50 | 0 |
 | https://github.com/TScadden/muse-skills | unverifiable-locally (clone deleted after import; not checked) | 0 | 50 |
-| https://github.com/yikart/AiToEarn | MIT | 44 | 0 |
+| https://github.com/yikart/AiToEarn | MIT | 42 | 0 |
 | https://github.com/CherryHQ/cherry-studio | AGPL-3.0 | 0 | 35 |
 | https://github.com/AgriciDaniel/claude-ads | MIT | 33 | 0 |
 | https://github.com/kubesphere/kubesphere | Apache-2.0 | 31 | 1 |
@@ -88,17 +88,17 @@ Five skills (`docx-official`, `pdf-anthropic`, `pdf-official`, `pptx-official`, 
 | Source repository | Root license (as recorded) | Root license text | Skills in git | Skills with their own license file (shipped) | Kinds of shipped files |
 |---|---|---|---|---|---|
 | https://github.com/sickn33/agentic-awesome-skills | MIT | not available in the curated copy (clone deleted after import) | 2930 | 277 (277 files) | MIT 247, Apache-2.0 25, Creative Commons 4, BSD 1 |
-| https://github.com/davila7/claude-code-templates | MIT | not available in the curated copy (clone deleted after import) | 370 | 26 (27 files) | MIT 12, Apache-2.0 15 |
+| https://github.com/davila7/claude-code-templates | MIT | not available in the curated copy (clone deleted after import) | 369 | 26 (27 files) | MIT 12, Apache-2.0 15 |
 | https://github.com/affaan-m/ECC | MIT | not available in the curated copy (clone deleted after import) | 326 | 2 (2 files) | MIT 1, Creative Commons 1 |
 | https://github.com/nexu-io/open-design | Apache-2.0 | not available in the curated copy (clone deleted after import) | 282 | 79 (79 files) | MIT 78, Apache-2.0 1 |
-| https://github.com/K-Dense-AI/scientific-agent-skills | MIT | not available in the curated copy (clone deleted after import) | 170 | 1 (1 file) | MIT 1 |
+| https://github.com/K-Dense-AI/scientific-agent-skills | MIT | not available in the curated copy (clone deleted after import) | 169 | 1 (1 file) | MIT 1 |
 | https://github.com/nexu-io/openmotion | Apache-2.0 | not available in the curated copy (clone deleted after import) | 121 | 3 (4 files) | Apache-2.0 2, notice/other 1, MIT 1 |
 | https://github.com/googleworkspace/cli | Apache-2.0 | not available in the curated copy (clone deleted after import) | 95 | 0 (0 files) | - |
 | https://github.com/gamedev-skills/awesome-gamedev-agent-skills | Apache-2.0 | not available in the curated copy (clone deleted after import) | 79 | 0 (0 files) | - |
 | https://github.com/wshobson/agents | MIT | not available in the curated copy (clone deleted after import) | 63 | 0 (0 files) | - |
 | https://github.com/phuryn/pm-skills | MIT | not available in the curated copy (clone deleted after import) | 61 | 0 (0 files) | - |
 | https://github.com/coreyhaines31/marketingskills | MIT | not available in the curated copy (clone deleted after import) | 50 | 0 (0 files) | - |
-| https://github.com/yikart/AiToEarn | MIT | not available in the curated copy (clone deleted after import) | 44 | 0 (0 files) | - |
+| https://github.com/yikart/AiToEarn | MIT | not available in the curated copy (clone deleted after import) | 42 | 0 (0 files) | - |
 | https://github.com/AgriciDaniel/claude-ads | MIT | not available in the curated copy (clone deleted after import) | 33 | 0 (0 files) | - |
 | https://github.com/kubesphere/kubesphere | Apache-2.0 | not available in the curated copy (clone deleted after import) | 31 | 0 (0 files) | - |
 | https://github.com/addyosmani/agent-skills | MIT | not available in the curated copy (clone deleted after import) | 25 | 0 (0 files) | - |
@@ -133,4 +133,4 @@ Five skills (`docx-official`, `pdf-anthropic`, `pdf-official`, `pptx-official`, 
 | https://github.com/NVIDIA/SkillSpector | Apache-2.0 | not available in the curated copy (clone deleted after import) | 1 | 0 (0 files) | - |
 | https://github.com/alchaincyf/zhangxuefeng-skill | MIT | not available in the curated copy (clone deleted after import) | 1 | 1 (1 file) | MIT 1 |
 
-Totals: 45 repositories, 4845 skills in git, 404 license/notice files shipped for 400 skills across 16 repositories; root license text attached for 0 repositories (not available).
+Totals: 45 repositories, 4841 skills in git, 404 license/notice files shipped for 400 skills across 16 repositories; root license text attached for 0 repositories (not available).

@@ -38,7 +38,7 @@ function parseFrontMatter(text) {
 }
 
 // Validate and index one skills folder. source(name) gives the catalog label for a skill.
-function indexDir(dir, source) {
+function indexDir(dir, source, { enforceLicenseGate = false } = {}) {
   const skills = [], errors = [];
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()); } catch { return { skills, errors }; }
@@ -53,6 +53,9 @@ function indexDir(dir, source) {
     if (fm.meta.name !== e.name) { bad(`front matter name "${fm.meta.name || ''}" != folder`); continue; }
     if (!fm.meta.description) { bad('no description'); continue; }
     if (!fm.body.trim()) { bad('empty body'); continue; }
+    if (enforceLicenseGate && fm.meta.license && /\b(?:proprietary|all rights reserved)\b/i.test(fm.meta.license)) {
+      bad('proprietary or restricted license in front matter'); continue;
+    }
     skills.push({ name: e.name, description: fm.meta.description, source: source(e.name), file });
   }
   return { skills, errors };
@@ -70,7 +73,7 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
     if (cached) return cached;
     const skills = [], errors = [], seen = new Set();
     for (const dir of dirs) {
-      const r = indexDir(dir, labelFor(dir));
+      const r = indexDir(dir, labelFor(dir), { enforceLicenseGate: true });
       for (const s of r.skills) { if (seen.has(s.name)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name (first folder wins)' }); else { seen.add(s.name); skills.push(s); } }
       errors.push(...r.errors);
     }
