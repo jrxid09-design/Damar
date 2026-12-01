@@ -73,6 +73,8 @@ function cleanEnvironment(directory) {
   // Absolute interpreter for allowlisted workspace commands (the child PATH holds System32 only).
   const python = findPython();
   if (python) env.DAMAR_PYTHON = python;
+  // Prevent Python helpers (e.g. Supertonic TTS) from writing __pycache__/*.pyc inside immutable canonical/src.
+  env.PYTHONDONTWRITEBYTECODE = '1';
   // Local voice installation directory (Supertonic 3 / Whisper / Piper models live at repo root data/voice or DATA_ROOT/voice).
   const repoVoiceDir = path.resolve(CANDIDATE, '..', '..', 'data', 'voice');
   const dataVoiceDir = DATA_ROOT ? path.join(DATA_ROOT, 'voice') : null;
