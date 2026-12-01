@@ -2203,14 +2203,95 @@
       }
     }
 
-    let voiceHudTick = 0;
-    function toggleLiveVoicePresence() {
+    let voiceHudTick = 0, voiceRec = null, micAudioCtx = null;
+    async function toggleLiveVoicePresence() {
+      if (liveMicActive) { stopLiveVoicePresence(); return; }
       returnToOrb();
-      presentTruthUnavailable('Voice');
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        dismissDialogueCapsule(true);
+        const cap = document.getElementById('aiDialogueCapsule');
+        document.getElementById('aiStreamText').textContent = 'Pengenalan suara langsung tidak didukung di runtime ini. Silakan ketik perintah Anda di bawah.';
+        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+        return;
+      }
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC && micStream) {
+            micAudioCtx = new AC();
+            const src = micAudioCtx.createMediaStreamSource(micStream);
+            const an = micAudioCtx.createAnalyser(); an.fftSize = 64; src.connect(an);
+            const bins = new Uint8Array(an.frequencyBinCount);
+            const tickMic = () => {
+              if (!liveMicActive) return;
+              an.getByteFrequencyData(bins);
+              let sum = 0; for (let i = 0; i < bins.length; i++) sum += bins[i];
+              targetVoiceAmp = Math.min(1, (sum / (bins.length * 128)));
+              requestAnimationFrame(tickMic);
+            };
+            requestAnimationFrame(tickMic);
+          }
+        }
+      } catch {
+        stopLiveVoicePresence();
+        const cap = document.getElementById('aiDialogueCapsule');
+        document.getElementById('aiStreamText').textContent = 'Izin mikrofon belum aktif. Aktifkan di DAMAR Control lalu Pengaturan, atau ketik perintah Anda di bawah.';
+        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+        return;
+      }
+      liveMicActive = true;
+      document.getElementById('micBtn').classList.add('live-mic');
+      document.getElementById('presenceTranscript').textContent = 'Mendengarkan... silakan bicara.';
+      document.getElementById('presenceVoiceHud').classList.add('visible');
+      setDamarState('LISTENING', 'Mendengarkan'); syncGreetingVisibility();
+      try {
+        voiceRec = new SR();
+        voiceRec.lang = 'id-ID';
+        voiceRec.interimResults = true;
+        voiceRec.continuous = false;
+        let finalTranscript = '';
+        voiceRec.onresult = ev => {
+          let interim = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const t = ev.results[i][0]?.transcript || '';
+            if (ev.results[i].isFinal) finalTranscript += t; else interim += t;
+          }
+          const shown = (finalTranscript || interim).trim();
+          if (shown) document.getElementById('presenceTranscript').textContent = shown;
+        };
+        voiceRec.onerror = ev => {
+          const code = ev?.error || 'unknown';
+          stopLiveVoicePresence();
+          if (code === 'aborted') return;
+          const msg = code === 'not-allowed' ? 'Izin mikrofon ditolak. Aktifkan di DAMAR Control lalu Pengaturan.'
+            : code === 'no-speech' ? 'Tidak ada suara terdeteksi. Silakan coba lagi atau ketik perintah Anda.'
+            : 'Layanan pengenalan suara (' + code + ') tidak tersedia. Silakan ketik perintah Anda di bawah.';
+          const cap = document.getElementById('aiDialogueCapsule');
+          document.getElementById('aiStreamText').textContent = msg;
+          cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+          try { document.getElementById('promptInput')?.focus(); } catch {}
+        };
+        voiceRec.onend = () => {
+          const text = finalTranscript.trim();
+          const wasActive = liveMicActive;
+          stopLiveVoicePresence();
+          if (wasActive && text) processUserInstruction(text, true);
+        };
+        voiceRec.start();
+      } catch {
+        stopLiveVoicePresence();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+      }
     }
 
     function stopLiveVoicePresence() {
-      liveMicActive = false; damarIsSpeaking = false;
+      liveMicActive = false; damarIsSpeaking = false; targetVoiceAmp = 0;
+      if (voiceRec) { try { voiceRec.abort(); } catch {} voiceRec = null; }
+      if (micAudioCtx) { try { micAudioCtx.close(); } catch {} micAudioCtx = null; }
       if (micStream) micStream.getTracks().forEach(t => t.stop()); micStream = null;
       document.getElementById('presenceVoiceHud').classList.remove('visible');
       document.getElementById('micBtn').classList.remove('live-mic');
@@ -2361,6 +2442,9 @@
         clearTimeout(silenceTimer);
         window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep);
         window.__damarCancelTurn = null; turnInFlight = false;
+        if (kind === 'cancel') {
+          try { canonicalAdapter.request('/api/ui/conversations/cancel', 'POST').catch(() => {}); } catch {}
+        }
         if (kind === 'timeout') {
           streamEl.textContent = 'Belum ada respons setelah 3 menit. Permintaan mungkin masih diproses di latar dan jawaban akhirnya tercatat di riwayat percakapan. Kamu bisa mengirim pesan baru.';
           capsule0.classList.add('visible'); setDamarState('DONE', 'Selesai'); syncGreetingVisibility();

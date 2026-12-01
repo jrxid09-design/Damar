@@ -202,6 +202,11 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
   }
   // Conversation is brokered to Core's agent turns (core-presence.chat): the page's one conversation lives on
   // Presence's own attached Core session. Everything else stays on the read-only projection policy.
+  if (method === 'POST' && route === '/api/ui/conversations/cancel') {
+    if (!core) return { ok: false, status: 503, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    try { const cancelled = await core.cancelActiveTurn?.(); return { ok: true, status: 200, data: { success: true, cancelled: Boolean(cancelled) } }; }
+    catch { return { ok: false, status: 500, error: { kind: 'CANCEL_FAILED', status: 500, message: 'Gagal membatalkan giliran aktif.' } }; }
+  }
   if (method === 'POST' && route === '/api/ui/conversations/messages') {
     if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
     try {

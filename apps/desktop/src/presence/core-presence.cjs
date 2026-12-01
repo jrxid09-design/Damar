@@ -479,6 +479,26 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       chatState.sessionId = id; chatState.attachedAt = Date.now();
       return id;
     },
+    async cancelActiveTurn() {
+      let tid = chatState.activeTurnId;
+      if (!tid && activityLog.size) {
+        const done = new Set();
+        const rows = [...activityLog.values()].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+        for (const e of rows) {
+          if (e?.turnId && (e.type === 'final' || e.type === 'turn_end')) done.add(e.turnId);
+        }
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const e = rows[i];
+          if (e?.turnId && !done.has(e.turnId)) { tid = e.turnId; break; }
+        }
+      }
+      if (!tid) return false;
+      chatState.activeTurnId = null;
+      try {
+        const r = await ownerPost('/api/r9/turns/' + tid + '/cancel', {});
+        return Boolean(r.ok);
+      } catch { return false; }
+    },
     async chat(text, onDelta, onPhase, onStep) {
       if (typeof text !== 'string' || !text.trim() || text.length > 8000) return { ok: false, status: 400, error: 'TEXT_REQUIRED' };
       const cwd = require('node:os').homedir();
@@ -494,9 +514,17 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         cliSession = await this.ensureChatSession();
         started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000);
       }
+      if (!started.ok && started.status === 409 && started.body?.error === 'TURN_ALREADY_RUNNING') {
+        const cancelled = await this.cancelActiveTurn();
+        if (cancelled) {
+          await new Promise(r => setTimeout(r, 250));
+          started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000);
+        }
+      }
       if (started.ok) chatState.attachedAt = Date.now();
       if (!started.ok || typeof started.body?.data?.turnId !== 'string') return { ok: false, status: started.status, error: started.body?.error || 'TURN_START_FAILED' };
       const turnId = started.body.data.turnId;
+      chatState.activeTurnId = turnId;
       // Snippet tracker (Owner 2026-11-28): compact lines built ONLY from the
       // turn's real Core events, forwarded live via onStep so the response box
       // shows what Damar is doing; on failure the last step feeds the failure
@@ -526,29 +554,33 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       // surface renders the reply as it is produced (delta events), not only
       // when it completes. Any stream failure falls back to the status poll.
       try {
-        const streamed = await this._streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep);
-        if (streamed) {
-          if (streamed.ok) return streamed;
-          return failWith(streamed.error, streamed.status, streamed.errorKind);
-        }
-      } catch {}
-      let lastAttach = Date.now();
-      const pollDeadline = Date.now() + 300000;
-      while (Date.now() < pollDeadline) {
-        await new Promise(r => setTimeout(r, 800));
-        if (Date.now() - lastAttach > 10000) { lastAttach = Date.now(); try { await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT }); } catch {} }
-        const st = await ownerGet('/api/r9/turns/' + turnId);
-        const fin = st.body?.data?.final;
-        if (fin) {
-          if (fin.status === 'COMPLETED' && typeof fin.text === 'string') {
-            chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: fin.text });
-            if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
-            return { ok: true, answer: fin.text, turnId };
+        try {
+          const streamed = await this._streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep);
+          if (streamed) {
+            if (streamed.ok) return streamed;
+            return failWith(streamed.error, streamed.status, streamed.errorKind);
           }
-          return failWith(fin.error || ('TURN_' + (fin.status || 'FAILED')), 502, fin.errorKind);
+        } catch {}
+        let lastAttach = Date.now();
+        const pollDeadline = Date.now() + 300000;
+        while (Date.now() < pollDeadline) {
+          await new Promise(r => setTimeout(r, 800));
+          if (Date.now() - lastAttach > 10000) { lastAttach = Date.now(); try { await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT }); } catch {} }
+          const st = await ownerGet('/api/r9/turns/' + turnId);
+          const fin = st.body?.data?.final;
+          if (fin) {
+            if (fin.status === 'COMPLETED' && typeof fin.text === 'string') {
+              chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: fin.text });
+              if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
+              return { ok: true, answer: fin.text, turnId };
+            }
+            return failWith(fin.error || ('TURN_' + (fin.status || 'FAILED')), 502, fin.errorKind);
+          }
         }
+        return failWith('TURN_TIMEOUT', 504);
+      } finally {
+        if (chatState.activeTurnId === turnId) chatState.activeTurnId = null;
       }
-      return failWith('TURN_TIMEOUT', 504);
     },
     // Error containment (Owner 2026-11-28): a failed turn is answered INSIDE
     // the conversation with an honest Indonesian notice and recorded in the
