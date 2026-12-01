@@ -34,7 +34,7 @@
     ]).then(function (res) {
       dn.loading = false;
       if (res[0].ok && res[0].data && res[0].data.cli) dn.lang = res[0].data.cli.language === 'en' ? 'en' : 'id';
-      if (res[1].ok && res[1].data) dn.settings = res[1].data;
+      if (res[1].ok && res[1].data) dn.settings = res[1].data.presence || res[1].data;
       if (res[2].ok && res[2].data) dn.sessions = res[2].data;
       if (res[3].ok && res[3].data) dn.runs = res[3].data;
       if (res[4].ok && res[4].data) dn.gateway = res[4].data;
@@ -150,7 +150,7 @@
     html += fieldRow(isId() ? 'Sapaan greeting Notch' : 'Notch greeting salutation',
       '<input class="input-field" id="dnSalutation" maxlength="40" value="' + esc(s.salutation || '') + '" style="width:100%;" />');
     html += '</div>';
-    html += '<div style="margin-top:8px;">' + H.btn(isId() ? 'Simpan pengaturan Umum' : 'Save General settings', 'data-dn-action="save-general"', 'primary') + '</div>';
+    html += '<div style="margin-top:8px;">' + H.btn(isId() ? 'Simpan pengaturan Umum' : 'Save General settings', 'data-dn-action="save-general"', 'btn-primary') + '</div>';
     return H.panel(isId() ? 'Perilaku Umum Damar Notch' : 'Damar Notch General Behavior', html, { span: 12 });
   }
 
@@ -161,7 +161,7 @@
       '<option value="counts-only"' + (s.notificationPrivacy === 'counts-only' ? ' selected' : '') + '>' + esc(isId() ? 'Hanya jumlah (counts-only)' : 'Counts only') + '</option>' +
       '<option value="hidden"' + (s.notificationPrivacy === 'hidden' ? ' selected' : '') + '>' + esc(isId() ? 'Sembunyikan (hidden)' : 'Hidden') + '</option></select>',
       isId() ? 'Mengatur apakah pill sesi/worker di Notch menampilkan judul tersensor, hanya jumlah, atau disembunyikan.' : 'Controls whether Notch pills show redacted labels, counts only, or are hidden.');
-    html += '<div style="margin-top:8px;margin-bottom:14px;">' + H.btn(isId() ? 'Simpan Pill Aktif' : 'Save Active pills', 'data-dn-action="save-pills"', 'primary') + '</div>';
+    html += '<div style="margin-top:8px;margin-bottom:14px;">' + H.btn(isId() ? 'Simpan Pill Aktif' : 'Save Active pills', 'data-dn-action="save-pills"', 'btn-primary') + '</div>';
     var sessList = (dn.sessions && Array.isArray(dn.sessions.sessions)) ? dn.sessions.sessions : [];
     var rows = sessList.slice(0, 8).map(function (x) {
       return [esc(x.title || x.client || '-'), H.mono(String(x.sessionId || '').slice(0, 12)), H.statusBadgeHtml(x.closed ? 'STOPPED' : 'READY', x.closed ? 'closed' : 'active')];
@@ -209,7 +209,7 @@
       '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;"><input type="checkbox" id="dnMicEnabled"' + (s.voiceEnabled ? ' checked' : '') + ' /> ' + esc(isId() ? 'Izinkan akses mikrofon untuk perintah suara' : 'Allow microphone access for voice commands') + '</label>');
     html += '<p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">' +
       esc(isId() ? 'Preset suara Supertonic (M1-M5), pitch, dan gaya Jarvis tetap dikelola terpusat di Pengaturan -> Suara agar hanya ada satu jalur TTS Core.' : 'Supertonic voice preset (M1-M5), pitch, and Jarvis style remain centralized under Settings -> Voice.') + '</p>';
-    html += H.btn(isId() ? 'Simpan Suara Notch' : 'Save Notch Voice', 'data-dn-action="save-voice"', 'primary');
+    html += H.btn(isId() ? 'Simpan Suara Notch' : 'Save Notch Voice', 'data-dn-action="save-voice"', 'btn-primary');
     return H.panel(isId() ? 'Umpan Balik Suara Notch' : 'Notch Voice Feedback', html, { span: 12 });
   }
 
