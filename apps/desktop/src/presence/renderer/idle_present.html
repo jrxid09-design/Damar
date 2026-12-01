@@ -738,9 +738,7 @@
               <span id="statusText"></span>
             </div>
 
-            <button class="ctrl-btn" onclick="startComputerUseMode('Mengoperasikan Visual Studio Code & Browser QA untuk proyek ini')" title="Aktifkan Mode Computer Use (Micro Siri-Orb mengikuti jendela)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </button>
+            <!-- Tombol ikon Computer Use DIHAPUS atas perintah owner 2026-12-01 (stub mati, tidak berguna lagi). -->
             <button class="ctrl-btn" onclick="enterStandbyMiniOrb()" title="Masuk ke Mode Standby Siri-Orb di Tengah Bawah Layar">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
@@ -815,9 +813,7 @@
             </div>
             <canvas id="presenceVoiceCanvas" width="600" height="40"></canvas>
             <div class="presence-transcript" id="presenceTranscript">Silakan bicara. Damar siap membantu melalui Computer Use.</div>
-            <div class="presence-quick-prompts">
-              <button class="gold-btn" onclick="startComputerUseMode('Membuka Visual Studio Code, memeriksa repository Damar, dan menjalankan pengujian')">Operasikan komputer dan kerjakan proyek</button>
-            </div>
+            <!-- Tombol emas Computer Use DIHAPUS atas perintah owner 2026-12-01 (pemicu stub yang sama). -->
           </div>
 
           <div class="ai-dialogue-capsule" id="aiDialogueCapsule">
@@ -1874,7 +1870,8 @@
       return { x, y };
     }
 
-    const silkPulses = Array.from({ length: 28 }, (_, i) => ({ cardIndex: i % Math.max(1, document.querySelectorAll('.interactive-card').length), strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.09 + Math.random() * 0.06 }));
+    const PULSE_PER_CARD = 30, PULSE_PER_CARD_ACTIVE = 50;
+    const silkPulses = Array.from({ length: Math.max(1, document.querySelectorAll('.interactive-card').length) * PULSE_PER_CARD_ACTIVE }, (_, i) => ({ cardIndex: Math.floor(i / PULSE_PER_CARD_ACTIVE), rank: i % PULSE_PER_CARD_ACTIVE, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.15 + Math.random() * 0.09 }));
 
     // MEDAN PARTIKEL LATAR MENYELURUH & BUSUR PARTIKEL ORB (OE-15 / ADDENDUM-1:
     // berjalan independen dari filamen conduitsOn; garis filamen tetap mati saat conduitsOn=false).
@@ -2022,11 +2019,12 @@
         const card = cards[sp.cardIndex];
         if (!card || !card._filament) return;
         const { p0, p1, p2, p3, isLeft, isActive } = card._filament;
+        if (sp.rank >= (isActive ? PULSE_PER_CARD_ACTIVE : PULSE_PER_CARD)) return; // owner 2026-12-01: 30 comet per kartu, kartu dipilih naik 50
         sp.t += sp.speed * (isActive ? 2.2 : 0.85); if (sp.t > 1.1) sp.t = -0.1;
         for (let k = 0; k < 8; k++) {
           const t0 = sp.t - (k / 8) * sp.len, t1 = sp.t - ((k + 1) / 8) * sp.len;
           if (t0 < 0 || t0 > 1 || t1 < 0 || t1 > 1) continue;
-          const prog0 = isLeft ? t0 : 1 - t0, prog1 = isLeft ? t1 : 1 - t1;
+          const prog0 = t0, prog1 = t1; // arah aliran: kartu ke panel utama di kedua sisi (owner 2026-12-01: sisi kanan sebelumnya terbalik)
           const pt0 = getFilamentPoint(p0, p1, p2, p3, prog0, sp.strand, synTick), pt1 = getFilamentPoint(p0, p1, p2, p3, prog1, sp.strand, synTick);
           const fade = (1 - k / 8) * Math.sin(prog0 * Math.PI);
           synCtx.beginPath(); synCtx.moveTo(pt0.x, pt0.y); synCtx.lineTo(pt1.x, pt1.y);
