@@ -189,11 +189,16 @@ function windowFingerprint(win) {
   return crypto.createHash('sha256').update(`${win.title}\u0000${win.pid}`).digest('hex').slice(0, 24);
 }
 
+function isDamarWindowTitle(title) {
+  return /^(?:DAMAR\s*\|\s*(?:Pusat\s*Kontrol|Control)|DAMAR\s*Presence|Idle\s*Presence)/i.test(String(title || '').trim());
+}
+
 function findWindow(windows, { title, pid } = {}) {
   // An empty title is a valid target only together with the pid (an untitled dialog of that process).
   if (typeof title !== 'string' || (!title && !Number.isSafeInteger(pid))) throw Error('WINDOW_TARGET_INVALID');
   const matches = windows.filter(w => w.title === title && (pid === undefined || pid === null || w.pid === pid));
   if (!matches.length) throw Error('WINDOW_NOT_FOUND');
+  if (isDamarWindowTitle(matches[0].title)) throw Error('DAMAR_SELF_WINDOW_FORBIDDEN');
   const [l, t, r, b] = matches[0].rect;
   if (r - l < 8 || b - t < 8) throw Error('WINDOW_TOO_SMALL');
   return matches[0];

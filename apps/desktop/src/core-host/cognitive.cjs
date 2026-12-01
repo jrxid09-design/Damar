@@ -92,6 +92,9 @@ function languageDirective(settings) {
 
 const IDENTITY_QUESTION_RE = /\b(?:lu|elo|lo|kamu|kau|anda|dirimu|sampeyan|maneh)\b[\s\S]{0,24}\bsiapa\b|\bsiapa\b[\s\S]{0,24}\b(?:nama(?:mu|nya)?|lu|elo|lo|kamu|kau|anda|dirimu)\b|\b(?:kamu|lu|elo|lo|anda)\s+(?:itu\s+|sebenernya\s+|sebenarnya\s+)?(?:ai|asisten|bot|agen|model|produk)\s+apa\b|\b(?:model|llm|mesin|engine|provider|otak)\s+apa\b[\s\S]{0,48}\b(?:menjalankan(?:mu)?|dipakai|kamu|lu|elo|lo|anda|di\s+balik)\b|\b(?:pakai|pake|menggunakan|jalan\s+di\s+atas)\s+(?:model|llm|ai)\s+apa\b|\b(?:kamu|lu|elo|lo|anda)\s+buatan\s+siapa\b|\bbuatan\s+siapa\s+(?:kamu|lu|elo|lo|anda)\b|\bperkenalkan\s+dirimu\b|\bwho\s+are\s+you\b|\bwhat\s+(?:ai|model|llm|assistant)\s+(?:are\s+you|runs\s+you|powers\s+you)\b/i;
 const isIdentityQuestion = text => IDENTITY_QUESTION_RE.test(String(text || ''));
+const MEDIA_INTENT_RE = /\b(?:putar(?:kan)?|play|stel|nyalakan|buka(?:kan)?)\b[\s\S]{0,40}\b(?:lagu|musik|music|song|video|youtube|spotify|playlist|audio|film|mv)\b|\b(?:putar(?:kan)?|play)\s+(?:lagu|musik|music|song|video|youtube|spotify)\b/i;
+const isMediaIntent = text => MEDIA_INTENT_RE.test(String(text || ''));
+const MEDIA_TOOL_HINT = 'Untuk permintaan memutar lagu, musik, video, atau membuka media web, SELALU gunakan tool plugin browser (browser__browser_open dengan headed: true) terlebih dahulu; JANGAN gunakan computer_use_act dan jangan pernah menarget jendela Damar sendiri.';
 
 function identityDirective() {
   if (runScope.getStore()) return null;
@@ -129,6 +132,12 @@ function installAssemble({ aiRuntime, settings }) {
         messages = messages.map((m, k) => (k === lastUserIdx ? {
           ...m,
           content: `<damar_identity_authority>\n${idRule}\n</damar_identity_authority>\n\n${m.content}`,
+        } : m));
+      }
+      if (lastUserIdx >= 0 && isMediaIntent(messages[lastUserIdx].content)) {
+        messages = messages.map((m, k) => (k === lastUserIdx ? {
+          ...m,
+          content: `<damar_tool_routing>\n${MEDIA_TOOL_HINT}\n</damar_tool_routing>\n\n${m.content}`,
         } : m));
       }
     }
