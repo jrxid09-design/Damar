@@ -130,13 +130,18 @@
     /* TickerView / SessionLines (IslandViewContent.swift:3981-4240) */
     #damarIsland .di-ticker { display:flex; flex-direction:column; gap:3px; height:44px; justify-content:center; overflow:hidden; }
     #damarIsland .di-ticker-row { display:flex; align-items:center; gap:6px; height:20px; min-width:0; }
-    #damarIsland .di-ticker-ic { width:12px; font-size:9px; color:#8e939c; text-align:center; flex:none; }
+    #damarIsland .di-ticker-ic { width:12px; height:12px; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+    #damarIsland .di-ticker-ic svg { width:9px; height:9px; display:block; }
     #damarIsland .di-ticker-row.is-done { transform:scale(.885); transform-origin:left center; }
     #damarIsland .di-ticker-row.is-done .di-ticker-ic { color:#454850; }
     #damarIsland .di-ticker-txt { font-size:13px; font-weight:500; color:#c9cdd4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #damarIsland .di-ticker-row.is-done .di-ticker-txt { color:#6b7079; }
     #damarIsland .di-ticker-row.is-working .di-ticker-txt { background:linear-gradient(90deg,#7c818a 0%,#f2f3f5 45%,#7c818a 80%); background-size:200% 100%; -webkit-background-clip:text; -webkit-text-fill-color:transparent; animation:diShimmer 2.2s linear infinite; }
     @keyframes diShimmer { from { background-position:120% 0; } to { background-position:-80% 0; } }
+
+    /* CountdownBar (Coucou IslandRootView.swift:566-622) */
+    #damarIsland .di-countdown { position:absolute; left:50%; bottom:2px; transform:translateX(-50%); width:0; height:2px; border-radius:2px; background:rgba(255,255,255,.35); pointer-events:none; z-index:4; transition:width .1s linear,opacity .2s ease; opacity:0; }
+    #damarIsland[data-state="expanded"] .di-countdown[data-active="true"] { opacity:1; }
 
     /* MusicCardView inside Overview left card (IslandViewContent.swift:4562-4650) */
     #damarIsland .di-media { display:flex; flex-direction:column; gap:4px; min-width:0; }
@@ -159,8 +164,11 @@
     #damarIsland button.di-pill:hover, #damarIsland button.di-pill[data-focused="true"] { transform:scale(1.03); background:var(--pill-bg, rgba(96,165,250,.18)); border-color:var(--pill-bd, rgba(96,165,250,.55)); color:var(--pill-fg, #bfdbfe); box-shadow:0 2px 10px var(--pill-sh, rgba(96,165,250,.25)); }
     #damarIsland .di-pill-dot { position:absolute; left:9px; top:50%; transform:translateY(-50%); width:9px; height:9px; border-radius:50%; background:var(--pill-c, #60a5fa); }
     #damarIsland .di-pill-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    #damarIsland .di-pill-badge { position:absolute; right:-2px; top:-3px; width:13px; height:13px; border-radius:50%; background:#f5a524; border:1.5px solid #0b0c0e; color:#000; font-size:7px; font-weight:800; display:flex; align-items:center; justify-content:center; }
+    #damarIsland .di-pill-badge { position:absolute; right:-3px; top:-3px; width:14px; height:14px; border-radius:50%; background:#0b0c0e; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+    #damarIsland .di-pill-badge-in { width:12px; height:12px; border-radius:50%; background:var(--badge-c, #f5a524); color:#000; display:flex; align-items:center; justify-content:center; box-shadow:0 0 4px var(--badge-sh, rgba(245,165,36,.6)); }
+    #damarIsland .di-pill-badge-in svg { width:7px; height:7px; display:block; }
     #damarIsland button.di-pill-wait { padding:0 10px; background:#0e0f11; border:1px solid rgba(245,158,11,.32); color:#c9a35a; gap:4px; }
+    #damarIsland button.di-pill-wait svg { width:9px; height:9px; display:block; flex:none; }
     #damarIsland button.di-pill-wait:hover { background:rgba(245,158,11,.18); border-color:rgba(245,158,11,.55); color:#fcd34d; }
 
     /* EmptyStateView (IslandViewContent.swift:382-405) */
@@ -180,8 +188,14 @@
     #damarIsland .di-controls button { padding:5px 12px; font-size:12px; }
 
     /* UploadView & ChooseView (IslandViewContent.swift:1032-1205) */
-    #damarIsland .di-view-drop .di-drop-upload { position:relative; width:100%; height:100%; border-radius:20px; background:#0e0f11; border:1.5px dashed rgba(255,255,255,.16); box-sizing:border-box; padding:0 18px 0 196px; display:flex; flex-direction:column; justify-content:center; gap:8px; transition:border-color .2s ease,background .2s ease; }
-    #damarIsland[data-dragover="true"] .di-view-drop .di-drop-upload { border-color:rgba(34,197,94,.65); background:radial-gradient(200px circle at 50% 100%, rgba(34,197,94,.14), transparent 75%), #0e0f11; }
+    #damarIsland .di-view-drop .di-drop-upload { position:relative; width:100%; height:100%; border-radius:20px; background:#0e0f11; box-sizing:border-box; padding:0 18px 0 196px; display:flex; flex-direction:column; justify-content:center; gap:8px; transition:background .2s ease; }
+    #damarIsland .di-drop-border { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+    #damarIsland .di-drop-border rect { fill:none; stroke:rgba(255,255,255,.15); stroke-width:1.5; stroke-dasharray:6 5; stroke-dashoffset:0; }
+    #damarIsland[data-state="expanded"][data-view="drop"] .di-drop-border rect { animation:diDashMarch .55s linear infinite, diDashBreathe 7s ease-in-out infinite; }
+    #damarIsland[data-dragover="true"] .di-drop-border rect { stroke:rgba(34,197,94,.65); animation:diDashMarch .55s linear infinite; }
+    @keyframes diDashMarch { from { stroke-dashoffset:0; } to { stroke-dashoffset:-11; } }
+    @keyframes diDashBreathe { 0%,100% { stroke-opacity:.74; } 50% { stroke-opacity:1; } }
+    #damarIsland[data-dragover="true"] .di-view-drop .di-drop-upload { background:radial-gradient(200px circle at 50% 100%, rgba(34,197,94,.14), transparent 75%), #0e0f11; }
     #damarIsland .di-drop-title { font-size:13px; font-weight:500; color:#d5d7db; }
     #damarIsland[data-dragover="true"] .di-drop-title { color:#34d399; }
     #damarIsland .di-drop-chips { display:flex; gap:6px; flex-wrap:wrap; }
@@ -285,7 +299,8 @@
         </div>
         <div class="di-hicons">
           <button type="button" class="di-hicon" data-tab="settings" aria-label="Pengaturan">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg class="di-ic-gear-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg class="di-ic-gear-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path fill-rule="evenodd" clip-rule="evenodd" d="M10.1 2.4a1.9 1.9 0 0 1 3.8 0v.3c0 .8.6 1.5 1.4 1.6.5.1 1 .3 1.4.6.7.4 1.6.3 2.2-.3l.2-.2a1.9 1.9 0 1 1 2.7 2.7l-.2.2c-.6.6-.7 1.5-.3 2.2.3.4.5.9.6 1.4.1.8.8 1.4 1.6 1.4h.3a1.9 1.9 0 1 1 0 3.8h-.3c-.8 0-1.5.6-1.6 1.4-.1.5-.3 1-.6 1.4-.4.7-.3 1.6.3 2.2l.2.2a1.9 1.9 0 1 1-2.7 2.7l-.2-.2c-.6-.6-1.5-.7-2.2-.3-.4.3-.9.5-1.4.6-.8.1-1.4.8-1.4 1.6v.3a1.9 1.9 0 1 1-3.8 0v-.3c0-.8-.6-1.5-1.4-1.6-.5-.1-1-.3-1.4-.6-.7-.4-1.6-.3-2.2.3l-.2.2a1.9 1.9 0 1 1-2.7-2.7l.2-.2c.6-.6.7-1.5.3-2.2-.3-.4-.5-.9-.6-1.4-.1-.8-.8-1.4-1.6-1.4H2.4a1.9 1.9 0 1 1 0-3.8h.3c.8 0 1.5-.6 1.6-1.4.1-.5.3-1 .6-1.4.4-.7.3-1.6-.3-2.2l-.2-.2a1.9 1.9 0 1 1 2.7-2.7l.2.2c.6.6 1.5.7 2.2.3.4-.3.9-.5 1.4-.6.8-.1 1.4-.8 1.4-1.6v-.3zM12 8.7a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6z"/></svg>
           </button>
           <button type="button" class="di-hicon" data-action="toggle-sound" aria-label="Suara karakter">
             <svg class="di-ic-snd-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.8 5.8a9 9 0 0 1 0 12.4"/></svg>
@@ -360,6 +375,7 @@
       <!-- UploadView & ChooseView -->
       <div class="di-view di-view-drop">
         <div class="di-drop-upload">
+          <svg class="di-drop-border" viewBox="0 0 620 124" preserveAspectRatio="none" aria-hidden="true"><rect x="1" y="1" width="618" height="122" rx="19" ry="19"/></svg>
           <span class="di-drop-title" data-t="dropHint">Lepaskan berkas di sini</span>
           <div class="di-drop-chips">
             <span class="di-drop-chip">PDF</span>
@@ -443,6 +459,7 @@
 
       <div class="di-workers" hidden></div>
     </div>
+    <div class="di-countdown" aria-hidden="true"></div>
   `;
   document.body.append(wake, island);
   const head = island.querySelector('.di-head');
@@ -580,8 +597,7 @@
         fg: '#dbeafe', sh: 'rgba(59,158,255,.24)',
         miniState: st,
         working: st === 'running',
-        badge: st === 'failed' ? '!' : st === 'done' ? '✓' : '',
-        badgeColor: st === 'failed' ? '#F4505E' : '#22C55E',
+        badgeKind: st === 'waiting' ? 'approval' : st === 'failed' ? 'error' : st === 'done' ? 'finished' : '',
         steps: [w.detail || T({ running: 'wRunning', waiting: 'wWaiting', done: 'wDone', failed: 'wFailed', connected: 'wConnected' }[st] || 'wConnected')].filter(Boolean),
         target: 'dashboard',
       });
@@ -648,7 +664,13 @@
       b.dataset.active = String(on);
     });
     const gear = island.querySelector('.di-hicon[data-tab="settings"]');
-    if (gear) gear.dataset.active = String(v === 'settings');
+    if (gear) {
+      const on = v === 'settings';
+      gear.dataset.active = String(on);
+      const gOff = gear.querySelector('.di-ic-gear-off'), gOn = gear.querySelector('.di-ic-gear-on');
+      if (gOff) gOff.hidden = on;
+      if (gOn) gOn.hidden = !on;
+    }
     const closeBtn = island.querySelector('.di-hicon[data-action="collapse"]');
     if (closeBtn) closeBtn.hidden = !!permission;
   }
@@ -727,8 +749,10 @@
         if (stepCntEl) stepCntEl.textContent = steps.length > 1 ? `${steps.length}/${steps.length}` : '';
         const prev = steps.length > 1 ? steps[steps.length - 2] : '';
         const curr = steps[steps.length - 1];
-        tickerEl.innerHTML = (prev ? `<div class="di-ticker-row is-done"><span class="di-ticker-ic">&#10003;</span><span class="di-ticker-txt">${escHtml(prev)}</span></div>` : '')
-          + `<div class="di-ticker-row ${focused.working ? 'is-working' : ''}"><span class="di-ticker-ic">${focused.working ? '&#8250;' : '&#10003;'}</span><span class="di-ticker-txt">${escHtml(curr)}</span></div>`;
+        const svgCheck = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.2 4.8 8.8 9.8 3.4"/></svg>';
+        const svgChev = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.4 7.8 6 4.2 9.6"/></svg>';
+        tickerEl.innerHTML = (prev ? `<div class="di-ticker-row is-done"><span class="di-ticker-ic">${svgCheck}</span><span class="di-ticker-txt">${escHtml(prev)}</span></div>` : '')
+          + `<div class="di-ticker-row ${focused.working ? 'is-working' : ''}"><span class="di-ticker-ic">${focused.working ? svgChev : svgCheck}</span><span class="di-ticker-txt">${escHtml(curr)}</span></div>`;
       }
     }
 
@@ -736,13 +760,20 @@
     if (pillsEl) {
       pillsEl.hidden = false;
       const slots = items.length <= 4 ? items : items.slice(0, 3);
+      const badgeSvg = kind => {
+        if (kind === 'approval') return { c: '#f5a524', sh: 'rgba(245,165,36,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 2.2v3.3M5 7.7h.01"/></svg>' };
+        if (kind === 'error') return { c: '#f4505e', sh: 'rgba(244,80,94,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.8 2.8l4.4 4.4M7.2 2.8 2.8 7.2"/></svg>' };
+        return { c: '#22c55e', sh: 'rgba(34,197,94,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 5.2 4.2 7.2 7.8 3.2"/></svg>' };
+      };
+      const hourglassSvg = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.8h6M3 10.2h6M3.6 1.8v1.8c0 1.2 2.4 1.8 2.4 2.4s-2.4 1.2-2.4 2.4v1.8M8.4 1.8v1.8c0 1.2-2.4 1.8-2.4 2.4s2.4 1.2 2.4 2.4v1.8"/></svg>';
       let html = slots.map(it => {
         const isFoc = it.id === focused.id;
-        return `<button type="button" class="di-pill" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span>${it.badge ? `<span class="di-pill-badge" style="background:${it.badgeColor}">${escHtml(it.badge)}</span>` : ''}</button>`;
+        const b = it.badgeKind ? badgeSvg(it.badgeKind) : null;
+        return `<button type="button" class="di-pill" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span>${b ? `<span class="di-pill-badge"><span class="di-pill-badge-in" style="--badge-c:${b.c};--badge-sh:${b.sh}">${b.ic}</span></span>` : ''}</button>`;
       }).join('');
       if (items.length > 4) {
         const nextOverflow = items.slice(3).find(it => it.id !== focused.id) || items[3];
-        html += `<button type="button" class="di-pill di-pill-wait" data-pill-id="${escHtml(nextOverflow.id)}"><span>+${items.length - 3}</span></button>`;
+        html += `<button type="button" class="di-pill di-pill-wait" data-pill-id="${escHtml(nextOverflow.id)}">${hourglassSvg}<span>+${items.length - 3}</span></button>`;
       }
       pillsEl.innerHTML = html;
     }
@@ -756,21 +787,43 @@
     syncPromptHeight();
   }
 
+  const countdownEl = island.querySelector('.di-countdown');
+  let countdownTimer = 0, expandedAt = 0;
+  function stopCountdown() {
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
+    if (countdownEl) { countdownEl.style.width = '0px'; countdownEl.dataset.active = 'false'; }
+  }
+  function updateCountdown() {
+    if (!countdownEl || fsm.state !== 'expanded' || fsm.pinned || pointerInside || activeTab === 'prompt') {
+      if (countdownEl) { countdownEl.style.width = '0px'; countdownEl.dataset.active = 'false'; }
+      return;
+    }
+    const autoClose = Math.max(5, Math.min(30, cfgHideSec || 15));
+    const win = Math.min(10, autoClose * 0.6);
+    const rem = autoClose - (Date.now() - expandedAt) / 1000;
+    const w = rem < win ? Math.max(0, (rem / win) * 160) : 0;
+    countdownEl.style.width = w.toFixed(1) + 'px';
+    countdownEl.dataset.active = String(w > 0.5);
+  }
+
   function render(from, to) {
     island.dataset.shrinking = String((STATE_RANK[to] ?? 0) < (STATE_RANK[from] ?? 0));
     island.dataset.state = to;
     island.setAttribute('aria-expanded', String(to === 'expanded'));
     syncOrbMorph(to);
     assertNoCoexistence(to);
-    if (to !== 'expanded') { clearTimeout(viewTimer); viewTimer = 0; greetingViewUntil = 0; }
+    if (to !== 'expanded') { clearTimeout(viewTimer); viewTimer = 0; greetingViewUntil = 0; stopCountdown(); }
     if (to === 'morph') orbArrivalPending = true;
     if (to === 'hidden') { orbArrivalPending = false; orbIntro = false; activeTab = 'overview'; dropActive = false; island.dataset.dropPhase = 'upload'; }
+    if (to === 'compact' && from === 'expanded' && !chatStreaming) { activeTab = 'overview'; dropActive = false; }
     if (to === 'compact' && orbArrivalPending) {
       orbArrivalPending = false; orbIntro = true;
       setTimeout(() => { if (fsm.state === 'compact' && orbIntro) fsm.transition('expanded'); }, 40);
     }
     if (to === 'expanded') {
       setClickThrough(false);
+      expandedAt = Date.now();
+      if (!countdownTimer) countdownTimer = setInterval(updateCountdown, 100);
       if (orbIntro) {
         orbIntro = false;
         greetingViewUntil = Date.now() + 2100;
