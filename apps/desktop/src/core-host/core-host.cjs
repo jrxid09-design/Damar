@@ -185,7 +185,7 @@ function parent(directory, resume, recoverFrom) {
     stopTimer.unref?.();
   }
   function startChild() {
-    const args = [__filename, directory, ...(currentResume ? ['--resume'] : []), ...(recoverFrom ? ['--recovered'] : [])];
+    const args = [__filename, directory, ...(currentResume ? ['--resume'] : recoverFrom ? ['--recovered'] : [])];
     mark(currentResume ? 'RESUMING' : 'STARTING');
     const child = spawn(process.execPath, args, { env: childEnv, cwd: CANDIDATE, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
     activeChild = child; restartRequested = false; reserved = null; stopTimedOut = false;
