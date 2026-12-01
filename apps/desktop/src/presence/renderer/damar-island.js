@@ -61,7 +61,7 @@
     #damarIsland .di-hicons { display:flex; align-items:center; gap:14px; padding-right:2px; }
     #damarIsland button.di-hicon { width:20px; height:20px; padding:0; border:0; border-radius:999px; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:color .15s ease; }
     #damarIsland button.di-hicon:hover, #damarIsland button.di-hicon[data-active="true"] { color:#f5f6f8; }
-    #damarIsland button.di-hicon[hidden] { display:none; }
+    #damarIsland button.di-hicon[hidden], #damarIsland svg[hidden] { display:none !important; }
     #damarIsland button.di-hicon svg { width:14px; height:14px; display:block; }
 
     /* Character stage overlay (BotPlacement in IslandRootView.swift:395-547) */
