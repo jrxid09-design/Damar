@@ -2373,11 +2373,12 @@
       responseDismissTimer = setTimeout(() => dismissDialogueCapsule(true), 60000);
     }
 
-    function presentTruthUnavailable(subject) {
+    function presentTruthUnavailable(subject, detail) {
       returnToOrb();
       dismissDialogueCapsule(true);
       const capsule = document.getElementById('aiDialogueCapsule');
-      document.getElementById('aiStreamText').textContent = `${subject} tidak tersedia. ${presenceTruth.reason}`;
+      const codeSuffix = detail ?  () : '';
+      document.getElementById('aiStreamText').textContent = ${subject} tidak tersedia. ;
       capsule.classList.add('visible');
       start60sCountdown();
       syncGreetingVisibility();
@@ -2461,7 +2462,18 @@
       try { result = await canonicalAdapter.request('/api/ui/conversations/messages', 'POST', { text, channel: 'console' }); }
       finally { window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep); clearTimeout(silenceTimer); window.__damarCancelTurn = null; turnInFlight = false; }
       if (turnClosed) return; // watchdog/cancel closed the UI turn; a late answer stays in Core history
-      if (!result.ok) { setDamarState('ERROR', 'Tidak tersedia'); presentTruthUnavailable('Percakapan'); resetIdleTimer(); return; }
+      if (!result.ok) {
+        const err = result.error || {};
+        if (err.kind === 'CONNECTING' || err.code === 'CORE_CONNECTING') {
+          setDamarState('PLANNING', 'Menghubungkan');
+          streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
+          capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer(); return;
+        }
+        const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
+        setDamarState('ERROR', err.code || 'Tidak tersedia');
+        presentTruthUnavailable('Percakapan', detail);
+        resetIdleTimer(); return;
+      }
       const runtime = result.data?.data;
       const id = runtime?.sessionId || runtime?.session_id || runtime?.canonicalSessionId || null;
       if (typeof id === 'string' && id.startsWith('dsc_')) presenceTruth.conversationId = id;

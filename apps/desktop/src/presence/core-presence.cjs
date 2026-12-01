@@ -507,8 +507,13 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       // surface's own history keeps the Owner's raw text (below).
       let turnText = text;
       try { const note = this._consumeDropNote(); if (note) turnText = note + '\n\n' + text; } catch {}
-      let cliSession = await this.ensureChatSession();
-      let started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000);
+      let cliSession;
+      try { cliSession = await this.ensureChatSession(); }
+      catch (err) { return { ok: false, status: 503, error: err?.message || 'CORE_CONNECTING', rebindNeeded: true }; }
+      let started;
+      try { started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000); }
+      catch (err) { return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_CONNECTING', rebindNeeded: true }; }
+      if (started.status === 401 || started.status === 403) return { ok: false, status: started.status, error: 'CORE_AUTH_STALE', rebindNeeded: true };
       if (!started.ok && ['SESSION_NOT_ATTACHED', 'SESSION_NOT_FOUND', 'SESSION_CLOSED'].includes(started.body?.error)) {
         chatState.sessionId = null; chatState.attachedAt = 0;
         cliSession = await this.ensureChatSession();

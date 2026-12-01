@@ -13,7 +13,7 @@ const { coreEndpoint } = require('../cli/core-endpoint.cjs');
 const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
-const { createCorePresence, watchCore, resolveSessionDirectory, DEFAULTS } = require('./core-presence.cjs');
+const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
 const { project, statusLine, pendingPermission, activityRows, projectWorkers } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
@@ -99,12 +99,19 @@ function scheduleRebind() {
   rebind.timer.unref?.();
   rebind.delayMs = Math.min(60000, rebind.delayMs * 2);
 }
-function bindCore() {
+function logBridgeFailure(entry) {
+  try {
+    const file = path.join(dataRoot(), 'presence-bridge.log');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', 'utf8');
+  } catch {}
+}
+function bindCore(force = false) {
   const directory = resolveSessionDirectory({ session: arg('--session'), profile: arg('--profile') });
-  if (!directory) { scheduleRebind(); return; }
-  if (core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return; }
+  if (!directory) { scheduleRebind(); return false; }
+  if (!force && core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return true; }
   let next;
-  try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return; }
+  try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return false; }
   // Replace the stale binding: stop its pollers and its raise-signal watch, reset per-session caches.
   try { watcher?.stop(); } catch {}
   try { raiseWatch?.close(); } catch {}
@@ -152,6 +159,7 @@ function bindCore() {
       bringWindowToFront();
     });
   } catch {}
+  return true;
 }
 
 // Host + Damar health for the Diagnostics portal (Owner 2026-11-28): real
@@ -208,34 +216,53 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     catch { return { ok: false, status: 500, error: { kind: 'CANCEL_FAILED', status: 500, message: 'Gagal membatalkan giliran aktif.' } }; }
   }
   if (method === 'POST' && route === '/api/ui/conversations/messages') {
-    if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    if (!core || !coreState?.reachable) bindCore(true);
+    if (!core) {
+      logBridgeFailure({ route, method, status: 503, code: 'CORE_CONNECTING', message: 'DAMAR Core belum terhubung.' });
+      return { ok: false, error: { kind: 'CONNECTING', status: 503, code: 'CORE_CONNECTING', message: 'Menghubungkan ke DAMAR Core.' } };
+    }
+    const runTurn = () => core.chat(String(request?.body?.text ?? ''), delta => {
+      // Progressive reply: partial text is pushed on the presence channel;
+      // the final answer still returns with this request (identical text).
+      try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta }); } catch {}
+    }, phase => {
+      // Single turn-status statement: Core accepted the turn (Berpikir).
+      try { event.sender.send('damar-presence', { kind: 'chat-phase', phase }); } catch {}
+    }, (step, key) => {
+      // Snippet lines: the turn's real actions/reasoning, streamed live.
+      try { event.sender.send('damar-presence', { kind: 'chat-step', step, key }); } catch {}
+    });
     try {
-      const r = await core.chat(String(request?.body?.text ?? ''), delta => {
-        // Progressive reply: partial text is pushed on the presence channel;
-        // the final answer still returns with this request (identical text).
-        try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta }); } catch {}
-      }, phase => {
-        // Single turn-status statement: Core accepted the turn (Berpikir).
-        try { event.sender.send('damar-presence', { kind: 'chat-phase', phase }); } catch {}
-      }, (step, key) => {
-        // Snippet lines: the turn's real actions/reasoning, streamed live.
-        try { event.sender.send('damar-presence', { kind: 'chat-step', step, key }); } catch {}
-      });
+      let r = await runTurn();
+      if (!r.ok && r.rebindNeeded) {
+        logBridgeFailure({ route, method, status: r.status || 503, code: r.error || 'CORE_CONNECTING', message: 'Rebinding Core session before retry.' });
+        if (bindCore(true) && core) r = await runTurn();
+      }
       if (!r.ok) {
         // Error containment: a failed turn answers inside the conversation
         // (Indonesian notice from core-presence) and never flips the surface
         // to UNAVAILABLE; only transport-level failures stay errors.
         if (typeof r.notice === 'string' && r.notice) return { ok: true, status: 200, data: { success: true, data: { answer: r.notice, sessionId: 'dsc_presence', turnFailed: true, failLines: Array.isArray(r.failLines) ? r.failLines : [] } } };
-        return { ok: false, error: { kind: 'TURN_FAILED', status: r.status || 502, message: r.error || 'Conversation failed.' } };
+        const errCode = r.error || 'TURN_FAILED';
+        const errStatus = r.status || 502;
+        const errKind = r.rebindNeeded ? 'CONNECTING' : 'TURN_FAILED';
+        logBridgeFailure({ route, method, status: errStatus, code: errCode, message: errKind });
+        return { ok: false, error: { kind: errKind, status: errStatus, code: errCode, message: errCode } };
       }
       return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, sessionId: 'dsc_presence' } } };
-    } catch (e) { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } }; }
+    } catch (e) {
+      const msg = String(e?.code || e?.message || 'CORE_UNREACHABLE');
+      logBridgeFailure({ route, method, status: 503, code: 'CORE_UNREACHABLE', message: msg });
+      return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, code: 'CORE_UNREACHABLE', message: msg } };
+    }
   }
   if (method === 'GET' && /^\/api\/ui\/conversations\/[A-Za-z0-9_-]+$/.test(route)) {
     if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
     return { ok: true, status: 200, data: { success: true, data: { turns: core.conversationHistory() } } };
   }
-  return uiResponse(request, projection);
+  const resp = uiResponse(request, projection);
+  if (!resp.ok && resp.error?.status >= 500) logBridgeFailure({ route, method, status: resp.error.status, code: resp.error.kind, message: resp.error.message });
+  return resp;
 });
 ipcMain.handle('damar-presence-get', event => (fromMain(event) ? message() : null));
 ipcMain.handle('damar-notch-model', event => {
