@@ -788,7 +788,7 @@
             <button class="toggle-pill active" id="presBalanced" onclick="setPresentationMode('BALANCED')">Balanced</button>
             <button class="toggle-pill" id="presDetailed" onclick="setPresentationMode('DETAILED')">Detailed</button>
           </div>
-          <div class="settings-row"><span>Serabut Sutra Optik</span><button class="toggle-pill" onclick="toggleConduits(this)">OFF</button></div>
+          <div class="settings-row"><span>Serabut Sutra Optik</span><button class="toggle-pill active" onclick="toggleConduits(this)">ON</button></div>
           <div class="settings-row"><span>Efek Suara Sinematik</span><button class="toggle-pill active" onclick="toggleSoundFx(this)">ON</button></div>
 
           <div class="settings-title" style="margin-top:8px;">Runtime State</div>
@@ -926,7 +926,7 @@
       document.head.appendChild(link);
     })();
 
-    let soundFxOn = true, conduitsOn = false, parallaxOn = true, audioCtx = null;
+    let soundFxOn = true, conduitsOn = true, parallaxOn = true, audioCtx = null;
     let presentationMode = 'BALANCED', damarState = 'IDLE', currentWorkspace = null, hoveredCardEl = null, isShuttingDown = false;
     let uiSurfaceMode = 'DASHBOARD'; // 'DASHBOARD' | 'STANDBY_ORB' | 'COMPUTER_USE'
     // UI-only launch choreography; never canonical Presence/runtime state.
@@ -1874,7 +1874,7 @@
       return { x, y };
     }
 
-    const silkPulses = Array.from({ length: 28 }, (_, i) => ({ cardIndex: i % 12, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.09 + Math.random() * 0.06 }));
+    const silkPulses = Array.from({ length: 28 }, (_, i) => ({ cardIndex: i % Math.max(1, document.querySelectorAll('.interactive-card').length), strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.09 + Math.random() * 0.06 }));
 
     // MEDAN PARTIKEL LATAR MENYELURUH & BUSUR PARTIKEL ORB (OE-15 / ADDENDUM-1:
     // berjalan independen dari filamen conduitsOn; garis filamen tetap mati saat conduitsOn=false).
@@ -1953,6 +1953,14 @@
       synCtx.restore();
     }
 
+    function filamentRowT(idx, rects, cRect) {
+      const midX = cRect.left + cRect.width / 2;
+      const mine = (rects[idx].left + rects[idx].width / 2) < midX;
+      let row = 0, count = 0;
+      rects.forEach((rr, i) => { const left = (rr.left + rr.width / 2) < midX; if (left === mine) { if (i === idx) row = count; count++; } });
+      return count > 1 ? (0.18 + (row * 0.64) / (count - 1)) : 0.5;
+    }
+
     function renderGossamerFilaments() {
       synCtx.setTransform(1, 0, 0, 1, 0, 0);
       synCtx.clearRect(0, 0, synCanvas.width, synCanvas.height);
@@ -1961,7 +1969,6 @@
       if (!centerWin) return;
       const cRect = centerWin.getBoundingClientRect(), cards = Array.from(document.querySelectorAll('.interactive-card')), isErr = damarState === 'ERROR';
       if (!conduitsOn) {
-        renderAmbientParticleField(cRect, isErr);
         return;
       }
 
@@ -1989,9 +1996,9 @@
       synCtx.save(); synCtx.globalCompositeOperation = 'lighter';
 
       cards.forEach((card, idx) => {
-        const r = rects[idx], isLeft = idx < 6, isActive = card.classList.contains('active-card') || card === hoveredCardEl;
+        const r = rects[idx], isLeft = (r.left + r.width / 2) < (cRect.left + cRect.width / 2), isActive = card.classList.contains('active-card') || card === hoveredCardEl;
         const p0 = { x: isLeft ? r.right - 2 : r.left + 2, y: r.top + r.height / 2 };
-        const p3 = { x: isLeft ? cRect.left + 2 : cRect.right - 2, y: cRect.top + (cRect.height * (0.18 + (idx % 6) * 0.128)) };
+        const p3 = { x: isLeft ? cRect.left + 2 : cRect.right - 2, y: cRect.top + (cRect.height * filamentRowT(idx, rects, cRect)) };
         const span = Math.abs(p3.x - p0.x) * 0.52;
         const p1 = { x: p0.x + (isLeft ? span : -span), y: p0.y }, p2 = { x: p3.x + (isLeft ? -span : span), y: p3.y };
         card._filament = { p0, p1, p2, p3, isLeft, isActive };
