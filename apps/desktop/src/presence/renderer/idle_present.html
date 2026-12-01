@@ -2379,8 +2379,8 @@
       returnToOrb();
       dismissDialogueCapsule(true);
       const capsule = document.getElementById('aiDialogueCapsule');
-      const codeSuffix = detail ?  () : '';
-      document.getElementById('aiStreamText').textContent = ${subject} tidak tersedia. ;
+      const codeSuffix = detail ? ' (' + detail + ')' : '';
+      document.getElementById('aiStreamText').textContent = subject + ' tidak tersedia' + codeSuffix + '. ' + presenceTruth.reason;
       capsule.classList.add('visible');
       start60sCountdown();
       syncGreetingVisibility();
