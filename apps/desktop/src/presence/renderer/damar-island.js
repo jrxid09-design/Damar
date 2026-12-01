@@ -981,7 +981,10 @@
     if (event.altKey && event.key.toLowerCase() === 'd') fsm.toggle();
   });
   desktop()?.on?.('toggle-standby-orb', activate);
-  desktop()?.on?.('window-restored', () => { setClickThrough(false); updateHitTest(); });
+  desktop()?.on?.('window-restored', () => {
+    if (fsm.state === 'hidden' && document.body.classList.contains('siri-dock-active')) fsm.reveal();
+    setClickThrough(false); updateHitTest();
+  });
   window.addEventListener('blur', () => { if (fsm.state === 'expanded' && !pointerInside) fsm.pointerLeft(); });
   window.addEventListener('beforeunload', () => { fsm.cancelTimers(); setClickThrough(false); });
 

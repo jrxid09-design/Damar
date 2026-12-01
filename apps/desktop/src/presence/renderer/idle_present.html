@@ -1732,6 +1732,8 @@
         window.damarDesktop.on('play-outro-before-close', () => playOrbCollapseOutro());
         window.damarDesktop.on('window-restored', () => {
           lastIgnoreState = false;
+          if (uiSurfaceMode === 'STANDBY' && window.__DAMAR_ISLAND__?.state?.() === 'hidden') wakeFromMiniOrb();
+          resetIdleTimer();
           pulseWave = 1.1;
           showToast('Damar window restored.');
         });
