@@ -216,18 +216,33 @@
     #damarIsland .di-drop-sub { font-size:12.5px; color:#9398a1; }
 
     /* PromptView (IslandViewContent.swift:1462-1600): live Core chat inside Notch */
-    #damarIsland .di-view-prompt .di-card { width:100%; height:100%; padding:10px 16px 10px 98px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; }
+    #damarIsland .di-view-prompt .di-card { width:100%; height:100%; padding:10px 16px 10px 84px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; }
+    #damarIsland .di-ctx-chip { display:none; align-items:center; gap:5px; align-self:flex-start; max-width:100%; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.08); color:#c5c8cd; font-size:11px; }
+    #damarIsland .di-ctx-chip[data-show="true"] { display:inline-flex; }
+    #damarIsland .di-ctx-chip svg { width:10px; height:10px; flex:none; color:#8e939c; }
+    #damarIsland .di-ctx-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:260px; }
+    #damarIsland button.di-ctx-x { width:14px; height:14px; padding:0; border:0; border-radius:50%; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+    #damarIsland button.di-ctx-x:hover { color:#f5f6f8; background:rgba(255,255,255,.12); }
     #damarIsland .di-chat-log { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; scrollbar-width:none; }
     #damarIsland .di-chat-log::-webkit-scrollbar { display:none; }
     #damarIsland .di-chat-msg { max-width:88%; font-size:12.5px; line-height:1.38; padding:6px 10px; word-break:break-word; user-select:text; }
     #damarIsland .di-chat-msg[data-role="user"] { align-self:flex-end; background:rgba(255,255,255,.13); color:#f1f2f4; border-radius:12px; }
     #damarIsland .di-chat-msg[data-role="assistant"] { align-self:flex-start; background:rgba(255,255,255,.05); color:#b0b5be; border-radius:8px; }
+    #damarIsland .di-typing { display:inline-flex; align-items:center; gap:4px; padding:4px 2px; }
+    #damarIsland .di-typing i { width:5px; height:5px; border-radius:50%; background:#8e939c; display:block; animation:diTypeDot 1.1s ease-in-out infinite; }
+    #damarIsland .di-typing i:nth-child(2) { animation-delay:.18s; }
+    #damarIsland .di-typing i:nth-child(3) { animation-delay:.36s; }
+    @keyframes diTypeDot { 0%,80%,100% { opacity:.3; transform:scale(.85); } 40% { opacity:1; transform:scale(1.1); } }
     #damarIsland .di-chat-meta { display:flex; justify-content:flex-end; padding:0 4px; }
     #damarIsland .di-chat-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,.06); color:#7b8089; font-size:10.5px; font-weight:500; }
     #damarIsland .di-chat-chip i { width:6px; height:6px; border-radius:50%; background:#e07950; display:block; }
     #damarIsland .di-chat-bar { display:flex; align-items:center; gap:8px; padding:5px 8px 5px 10px; background:rgba(255,255,255,.07); border-radius:12px; }
     #damarIsland .di-chat-input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:#f5f6f8; font:400 13px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
     #damarIsland .di-chat-input::placeholder { color:#6b7079; }
+    #damarIsland button.di-chat-mic { width:20px; height:20px; padding:0; border:0; border-radius:50%; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; transition:color .15s ease; }
+    #damarIsland button.di-chat-mic:hover { color:#f5f6f8; }
+    #damarIsland button.di-chat-mic[data-recording="true"] { color:#f4505e; }
+    #damarIsland button.di-chat-mic svg { width:12px; height:12px; display:block; }
     #damarIsland button.di-chat-send { width:26px; height:26px; padding:0; border:0; border-radius:50%; background:#f5f6f8; color:#0b0c0e; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
     #damarIsland button.di-chat-send:disabled { opacity:.35; cursor:default; }
     #damarIsland button.di-chat-send svg { width:11px; height:11px; }
@@ -406,10 +421,19 @@
       <!-- PromptView: live Core chat -->
       <div class="di-view di-view-prompt">
         <div class="di-card" data-wash="indigo">
+          <div class="di-ctx-chip" data-show="false">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 1.5H4a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 1.5z"/><path d="M9.5 1.5v4h4M5.5 8.5h5M5.5 11h3.5"/></svg>
+            <span class="di-ctx-name"></span>
+            <button type="button" class="di-ctx-x" data-action="clear-ctx" aria-label="Hapus konteks"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" width="8" height="8" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5"/></svg></button>
+          </div>
           <div class="di-chat-log"></div>
           <div class="di-chat-meta"><span class="di-chat-chip"><i></i><span class="di-chat-chip-lbl">Damar Core</span><svg viewBox="0 0 12 12" fill="none" stroke="#5c6370" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="9" height="9" aria-hidden="true"><path d="M3.5 4.5 6 2l2.5 2.5M3.5 7.5 6 10l2.5-2.5"/></svg></span></div>
           <div class="di-chat-bar">
             <input type="text" class="di-chat-input" placeholder="Tanyakan apa saja..." autocomplete="off" spellcheck="false">
+            <button type="button" class="di-chat-mic" data-recording="false" aria-label="Dikte suara">
+              <svg class="di-ic-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
+              <svg class="di-ic-mic-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
             <button type="button" class="di-chat-send" aria-label="Kirim" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
             </button>
@@ -569,7 +593,7 @@
   let activeTab = 'overview'; // 'overview' | 'prompt' | 'upload' | 'launch' | 'settings'
   let focusedItemId = null;
   let greetingViewUntil = 0, viewTimer = 0, orbArrivalPending = false, orbIntro = false;
-  let dropActive = false, dropChosenFile = '', dragDepth = 0, dropNoteTimer = 0;
+  let dropActive = false, dropChosenFile = '', dropChosenFileName = '', promptContextFile = '', dragDepth = 0, dropNoteTimer = 0;
   let permission = null, lastPending = 0, statusText = '';
   let mediaData = null, mediaPresent = false, providerInfo = null;
   let sessions = [], workers = [], tickerHistory = [];
@@ -979,12 +1003,20 @@
       slot.invoke('setSfxEnabled', soundEnabled);
       syncSoundUi();
     } else if (action === 'open-prompt') {
+      if (dropChosenFile) {
+        promptContextFile = dropChosenFileName || dropChosenFile;
+        syncContextChip();
+      }
       dropActive = false;
       activeTab = 'prompt';
       syncIslandView();
       setTimeout(() => island.querySelector('.di-chat-input')?.focus(), 40);
+    } else if (action === 'clear-ctx') {
+      promptContextFile = '';
+      syncContextChip();
     } else if (action === 'drop-done') {
       dropChosenFile = '';
+      dropChosenFileName = '';
       dropActive = false;
       island.dataset.dropPhase = 'upload';
       activeTab = 'overview';
@@ -1026,24 +1058,84 @@
     });
   }
 
-  // PromptView live chat wired to Core's canonical conversation
+  // PromptView live chat wired to Core's canonical conversation + dictation + ContextChip
   const chatInput = island.querySelector('.di-chat-input');
   const chatSend = island.querySelector('.di-chat-send');
+  const chatMic = island.querySelector('.di-chat-mic');
   const chatLog = island.querySelector('.di-chat-log');
+  const ctxChip = island.querySelector('.di-ctx-chip');
+  const ctxName = island.querySelector('.di-ctx-name');
+  function syncContextChip() {
+    if (!ctxChip) return;
+    ctxChip.dataset.show = String(Boolean(promptContextFile));
+    if (ctxName) ctxName.textContent = promptContextFile || '';
+  }
+  let notchRecog = null, notchRecording = false;
+  function setNotchRecording(on) {
+    notchRecording = !!on;
+    if (!chatMic) return;
+    chatMic.dataset.recording = String(notchRecording);
+    const offIc = chatMic.querySelector('.di-ic-mic-off'), onIc = chatMic.querySelector('.di-ic-mic-on');
+    if (offIc) offIc.hidden = notchRecording;
+    if (onIc) onIc.hidden = !notchRecording;
+  }
+  function toggleNotchDictation() {
+    if (notchRecording) {
+      try { notchRecog?.stop(); } catch {}
+      setNotchRecording(false);
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      if (chatInput) { chatInput.placeholder = 'Dikte suara tidak tersedia di perangkat ini'; chatInput.focus(); }
+      return;
+    }
+    try {
+      const r = new SR();
+      r.lang = window.DAMAR_I18N?.lang() === 'en' ? 'en-US' : 'id-ID';
+      r.interimResults = true;
+      r.continuous = false;
+      const base = chatInput ? chatInput.value.trim() : '';
+      r.onresult = ev => {
+        let tr = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) tr += ev.results[i][0]?.transcript || '';
+        if (chatInput) {
+          chatInput.value = base ? `${base} ${tr.trim()}` : tr.trim();
+          if (chatSend) chatSend.disabled = !chatInput.value.trim() || chatStreaming;
+        }
+      };
+      r.onerror = () => setNotchRecording(false);
+      r.onend = () => setNotchRecording(false);
+      notchRecog = r;
+      setNotchRecording(true);
+      r.start();
+    } catch {
+      setNotchRecording(false);
+    }
+  }
+  if (chatMic) chatMic.addEventListener('click', toggleNotchDictation);
+
   function renderChatLog() {
     if (!chatLog) return;
-    chatLog.innerHTML = chatMessages.map(m => `<div class="di-chat-msg" data-role="${escHtml(m.role)}">${escHtml(m.content)}</div>`).join('');
+    chatLog.innerHTML = chatMessages.map(m => {
+      if (m.role === 'assistant' && m.content === '...' && chatStreaming) {
+        return '<div class="di-chat-msg" data-role="assistant"><span class="di-typing" aria-label="Mengetik"><i></i><i></i><i></i></span></div>';
+      }
+      return `<div class="di-chat-msg" data-role="${escHtml(m.role)}">${escHtml(m.content)}</div>`;
+    }).join('');
     chatLog.scrollTop = chatLog.scrollHeight;
     if (chatInput) chatInput.placeholder = chatMessages.length ? T('continuePlaceholder') : T('askPlaceholder');
     syncPromptHeight();
   }
   async function sendNotchChat() {
     if (!chatInput || chatStreaming) return;
-    const text = chatInput.value.trim();
-    if (!text) return;
+    if (notchRecording) { try { notchRecog?.stop(); } catch {} setNotchRecording(false); }
+    const rawText = chatInput.value.trim();
+    if (!rawText) return;
+    const text = promptContextFile ? `[Berkas: ${promptContextFile}] ${rawText}` : rawText;
     chatInput.value = '';
     if (chatSend) chatSend.disabled = true;
-    chatMessages.push({ role: 'user', content: text });
+    chatMessages.push({ role: 'user', content: rawText });
     chatMessages.push({ role: 'assistant', content: '...' });
     chatStreaming = true;
     renderChatLog();
@@ -1349,6 +1441,7 @@
     if (!pending || typeof pending.then !== 'function') { setDropActive(false); return; }
     pending.then(res => {
       const saved = res?.saved || [];
+      dropChosenFileName = saved.length > 1 ? `${saved.length} berkas` : (saved[0]?.name || 'Berkas');
       dropChosenFile = res?.ok ? (saved.length > 1 ? T('dropReceivedMany', saved.length) : T('dropReceived', saved[0]?.name || 'Berkas')) : T('dropFailed');
       if (droppedEl) droppedEl.textContent = dropChosenFile;
       island.dataset.dropPhase = 'choose';
