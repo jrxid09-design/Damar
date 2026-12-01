@@ -407,7 +407,10 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
       const unknown = entries.map(([k]) => k).filter(k => !Object.prototype.hasOwnProperty.call(declared, k));
       if (unknown.length) throw Error('PLUGIN_ARGUMENT_UNKNOWN: ' + unknown.join(', ').slice(0, 200));
       // JSON text escapes control characters; invisible/bidi characters are escaped too so nothing renders hidden.
-      const visible = s => s.replace(/[­؜᠎​-‏‪-‮⁠-⁩﻿]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+      const visible = s => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u3164\ufe00-\ufe0f\uffa0\ufff9-\ufffb]|[\u{E0000}-\u{E007F}]/gu, c => {
+        const cp = c.codePointAt(0);
+        return cp <= 0xffff ? '\\u' + cp.toString(16).padStart(4, '0') : '\\u{' + cp.toString(16) + '}';
+      });
       const cardArgs = entries.map(([name, value]) => ({ name: visible(name), value: visible(JSON.stringify(value ?? null)) }));
       // AUDIT4-002: display-only values the tool resolves from the target itself (e.g. git_push's real push URL), so the
       // Owner sees where the call actually goes; a refusal here raises no card. Bound into the scope digest and
