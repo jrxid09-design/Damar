@@ -368,11 +368,13 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
         const input = await body(req, 1024);
         if (Object.keys(input).length) return json(400, { success: false, error: 'INVALID_RESTART_REQUEST' });
         if (!lifecycle?.reserve || !lifecycle?.commit) return json(503, { success: false, error: 'CORE_LIFECYCLE_UNAVAILABLE' });
+        if (typeof lifecycle.canRestart === 'function' && !lifecycle.canRestart()) return json(409, { success: false, error: 'CORE_RESTART_SUPERVISOR_UNAVAILABLE' });
         const outstanding = lifecycleCounts();
         if (!outstanding.jobStateAvailable || outstanding.activeTurns || outstanding.pendingPermissions || outstanding.activePandawaRuns || outstanding.queuedPandawaRuns || outstanding.activeDiscussions || outstanding.activeJobs)
           return json(409, { success: false, error: 'CORE_RESTART_BLOCKED_OUTSTANDING_WORK', data: outstanding });
         const requestId = await lifecycle.reserve();
         if (!requestId) return json(429, { success: false, error: 'CORE_RESTART_RATE_LIMIT_OR_SUPERVISOR_UNAVAILABLE' });
+        res.setHeader('connection', 'close');
         res.once('finish', () => lifecycle.commit(requestId));
         return json(202, { success: true, data: { state: 'RESTART_ACCEPTED' } });
       }

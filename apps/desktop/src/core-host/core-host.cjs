@@ -257,7 +257,7 @@ async function child(directory, resume, recovered = false) {
   });
   // Materialize the (empty, valid) durable job state so inherited crash recovery always has a source to copy.
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
-  let shutdownTurns = async () => {}, sandboxLifecycle = null;
+  let shutdownTurns = async () => {}, shutdownGateway = async () => {}, sandboxLifecycle = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
   if (process.env.NODE_ENV !== 'test' && fixturesEnabled) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   const providers = {};
@@ -342,6 +342,7 @@ async function child(directory, resume, recovered = false) {
     providerRouter.useBudget(liveBudget);
     // DAMAR /v1 gateway: its own listener (off until the Owner enables it in Control), settings + keys beside the profile.
     const gateway = require('./gateway.cjs').createGateway({ file: path.join(grantsDir, 'gateway.json'), registry, router: providerRouter, budget: liveBudget });
+    shutdownGateway = () => gateway.stop();
     try { await gateway.start(); } catch (error) { console.error('GATEWAY_START_FAILED ' + error.code); }
     const oauthLogin = require('./oauth-login.cjs').createOAuthLogin({ keyStore, registrySync: {
       connect: async (key) => {
@@ -656,7 +657,13 @@ async function child(directory, resume, recovered = false) {
   process.on('exit', () => require('./computer-use.cjs').closeBrowser());
   process.on('exit', stopVoice);
   let stopping;
-  const stop = () => stopping ||= shutdownTurns().catch(() => {}).then(() => { stopVoice(); releaseGrants(); }).then(() => runtime.stop()).then(() => Promise.all(Object.values(providers).map(p => p.close()))).then(() => { if (process.connected) process.disconnect(); setTimeout(() => process.exit(0), 200).unref(); });
+  const closeServerSockets = () => { try { runtime.server?.closeIdleConnections?.(); runtime.server?.closeAllConnections?.(); } catch {} };
+  const stop = () => stopping ||= shutdownTurns().catch(() => {})
+    .then(() => shutdownGateway().catch(() => {}))
+    .then(() => { stopVoice(); releaseGrants(); closeServerSockets(); })
+    .then(() => runtime.stop())
+    .then(() => Promise.all(Object.values(providers).map(p => p.close())))
+    .then(() => { if (process.connected) process.disconnect(); setTimeout(() => process.exit(0), 120); });
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
   process.on('message', m => { if (m?.type === 'R7R3_STOP') stop(); });
   process.once('disconnect', stop); // launcher died: never leave an orphaned authority.

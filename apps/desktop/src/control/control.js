@@ -406,7 +406,9 @@
     CLI_SETTINGS_INVALID: ['A CLI setting is not valid.', 'Choose one of the listed options.', 'Pengaturan CLI tidak valid.', 'Pilih salah satu opsi.'],
     QUEUE_FULL: ['Core is busy with queued work.', 'Wait for runs to finish, then try again.', 'Core sedang sibuk.', 'Tunggu run selesai lalu coba lagi.'],
     RUN_NOT_FOUND: ['That run no longer exists.', 'Refresh the run list.', 'Run itu tidak ada lagi.', 'Muat ulang daftar run.'],
-    ALREADY_TERMINAL: ['That run has already finished.', 'Nothing to cancel.', 'Run itu sudah selesai.', 'Tidak ada yang dibatalkan.']
+    ALREADY_TERMINAL: ['That run has already finished.', 'Nothing to cancel.', 'Run itu sudah selesai.', 'Tidak ada yang dibatalkan.'],
+    CORE_RESTART_SUPERVISOR_UNAVAILABLE: ['This Core instance is running without a respawn supervisor.', 'Restart Core manually from the launcher instead.', 'Proses Core ini berjalan tanpa supervisor mulai ulang.', 'Mulai ulang Core lewat perintah damar core stop lalu damar core start; Core tidak dihentikan agar sesi tetap hidup.'],
+    CORE_RESTART_BLOCKED_OUTSTANDING_WORK: ['Core has work in progress.', 'Wait for active turns, permissions, runs or jobs to finish before restarting.', 'Masih ada pekerjaan berjalan di Core.', 'Tunggu giliran, izin, run, atau tugas aktif selesai sebelum memulai ulang.']
   };
   var STATUS_TEXT = { 0: ['DAMAR Core is not reachable.', 'Start DAMAR Core, then reload.'], 400: ['Core rejected the request as invalid.', 'Check the fields and try again.'],
     401: ['Control is not signed in to DAMAR Core.', 'Open Control again from the DAMAR launcher.'], 403: ['Only the Owner can do this.', 'Use the Owner launcher.'],

@@ -34,6 +34,7 @@ function createChildBridge({ processRef = process, file, ackTimeoutMs = ACK_TIME
   });
   return {
     status: () => readStatus(file),
+    canRestart: () => Boolean(processRef.connected),
     reserve() {
       if (!processRef.connected) return Promise.resolve(false);
       const requestId = crypto.randomUUID();
