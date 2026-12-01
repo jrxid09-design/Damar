@@ -47,7 +47,9 @@
     if (!H || dn.saving) return;
     dn.saving = true; dn.notice = null; H.refresh();
     H.controlSession().then(function (cliSession) {
-      return H.post('/api/r9/settings', { action: 'update', cliSession: cliSession, client: 'control', values: { presence: patch } });
+      var st = H.state ? H.state() : null;
+      var clientId = (st && st.control && st.control.client) ? st.control.client : 'control';
+      return H.post('/api/r9/settings', { action: 'update', cliSession: cliSession, client: clientId, values: { presence: patch } });
     }).then(function (r) {
       dn.saving = false;
       if (r && r.ok) {
