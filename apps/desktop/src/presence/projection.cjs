@@ -149,20 +149,18 @@ function projectSessionPills(sessions = [], privacy = 'redacted') {
   return [...byLabel.values()].slice(0, 8).map(({ closed, ...pill }) => pill);
 }
 
-// Worker rows for the notch (Coucou agent-parity pass, Owner 2026-11-28):
+// Worker rows for the notch (Coucou agent-parity pass + ADDENDUM-14 / OE-22):
 // the agents Damar is connected to, projected from Core's own registries -
-// NEVER from surface-local state. Two real sources exist in the desktop
-// Core today: (1) Pandawa runs (Core's worker registry: ACCEPTED waits,
-// RUNNING runs, terminal states land as done/failed and age out after
-// 15 minutes so a finished worker is seen landing, not kept forever);
-// (2) DAMAR gateway keys (external agents and harnesses connected to
-// Damar's OpenAI-compatible gateway; a live key is a connection, not a
-// task, so its state is 'connected' with its real usage count). External
-// MCP worker sessions (agentfed Lane 2) are composed in the daemon, not
-// in this Core, so they cannot appear here - no row is ever invented.
+// NEVER from surface-local state. Three real sources:
+// (1) Pandawa runs (Core's worker registry);
+// (2) DAMAR gateway keys (external agents connected to OpenAI-compatible gateway);
+// (3) Live MCP worker sessions bridged from the canonical daemon (/api/r9/mcp/workers).
+// Disconnected MCP sessions stay visible briefly as 'disconnected' or drop out
+// once aged out by the hub; no row is ever invented.
 const WORKER_STATE = { ACCEPTED: 'waiting', RUNNING: 'running', COMPLETED: 'done', FAILED: 'failed', CANCELLED: 'done', OUTCOME_UNKNOWN: 'failed' };
-const WORKER_RANK = { running: 0, waiting: 1, failed: 2, done: 3, connected: 4 };
-function projectWorkers(runs = [], gateway = null, privacy = 'redacted', now = Date.now()) {
+const MCP_WORKER_STATE = { running: 'running', waiting: 'waiting', failed: 'failed', done: 'done', connected: 'connected', disconnected: 'disconnected' };
+const WORKER_RANK = { running: 0, waiting: 1, failed: 2, done: 3, connected: 4, disconnected: 5 };
+function projectWorkers(runs = [], gateway = null, privacy = 'redacted', now = Date.now(), mcpWorkers = null) {
   const rows = [];
   for (const r of Array.isArray(runs) ? runs : []) {
     if (!r || typeof r !== 'object') continue;
@@ -174,6 +172,26 @@ function projectWorkers(runs = [], gateway = null, privacy = 'redacted', now = D
     rows.push({ kind: 'pandawa', name: privacy === 'redacted' ? (w ? 'Pandawa ' + w.charAt(0).toUpperCase() + w.slice(1) : 'Pandawa') : 'Pekerja Damar',
       state, detail: privacy === 'redacted' ? text(r.model, 60) : null, at: updatedAt });
   }
+  if (mcpWorkers && mcpWorkers.available === true && Array.isArray(mcpWorkers.sessions)) {
+    for (const s of mcpWorkers.sessions) {
+      if (!s || typeof s !== 'object') continue;
+      const state = MCP_WORKER_STATE[s.state];
+      if (!state) continue;
+      const lastSeenAt = Number.isSafeInteger(s.lastSeenAt) ? s.lastSeenAt : null;
+      if (state === 'disconnected' && (lastSeenAt === null || now - lastSeenAt > 300000)) continue;
+      rows.push({
+        kind: 'mcp',
+        sessionId: text(s.sessionId, 80),
+        harness: text(s.harness, 32) || 'generic',
+        name: privacy === 'redacted' ? (text(s.clientName, 60) || 'Worker MCP') : 'Worker MCP',
+        state,
+        detail: privacy === 'redacted' ? text(s.detail, 80) : null,
+        unreadNotifications: Number.isSafeInteger(s.unreadNotifications) ? s.unreadNotifications : 0,
+        pendingDelegations: Number.isSafeInteger(s.pendingDelegations) ? s.pendingDelegations : 0,
+        at: lastSeenAt,
+      });
+    }
+  }
   if (gateway && gateway.settings?.enabled === true && Array.isArray(gateway.keys)) {
     for (const k of gateway.keys) {
       if (!k || k.revokedAt) continue;
@@ -184,7 +202,23 @@ function projectWorkers(runs = [], gateway = null, privacy = 'redacted', now = D
     }
   }
   rows.sort((a, b) => (WORKER_RANK[a.state] - WORKER_RANK[b.state]) || ((b.at || 0) - (a.at || 0)));
-  return rows.slice(0, 6);
+  return rows.slice(0, 8);
+}
+
+function projectWorkerNotifications(mcpWorkers = null, privacy = 'redacted') {
+  if (!mcpWorkers || mcpWorkers.available !== true || !Array.isArray(mcpWorkers.notifications)) return [];
+  return mcpWorkers.notifications.slice(0, 12).map(n => ({
+    id: text(n.id, 64),
+    sessionId: text(n.sessionId, 80),
+    harness: text(n.harness, 32) || 'generic',
+    clientName: privacy === 'redacted' ? (text(n.clientName, 60) || 'Worker MCP') : 'Worker MCP',
+    kind: text(n.kind, 24) || 'info',
+    title: privacy === 'redacted' ? text(n.title, 100) : 'Notifikasi worker',
+    message: privacy === 'redacted' ? text(n.message, 200) : null,
+    tier: 'T5',
+    at: Number.isSafeInteger(n.at) ? n.at : null,
+    read: n.read === true,
+  }));
 }
 
 // Damar Cyber for the Presence portal (F9): Werkudara's patrol record from
@@ -364,4 +398,4 @@ function activityRows(activity = [], privacy = 'redacted') {
     .map(a => (a.kind === 'alert' && privacy === 'counts-only' ? { ...a, label: null } : a));
 }
 
-module.exports = { project, statusLine, pendingPermission, activityRow, activityRows, projectSessionPills, projectMedia, projectWorkers, projectCyber, projectOtomasi, projectMissions, PRIVACY };
+module.exports = { project, statusLine, pendingPermission, activityRow, activityRows, projectSessionPills, projectMedia, projectWorkers, projectWorkerNotifications, projectCyber, projectOtomasi, projectMissions, PRIVACY };
