@@ -277,7 +277,7 @@ async function extractZip(buffer, destDir, overwrite) {
     const budget = { total: 0 };
 
     return stagedExtract(destDir, plan, async (item, stagedTarget) =>
-        streamZipEntry(item.file, item.name, stagedTarget, budget));
+        streamZipEntry(item.file, item.name, stagedTarget, budget), overwrite);
 
 }
 
@@ -362,10 +362,44 @@ function existingAncestor(dir) {
  * @param {Array} plan   item {directory, target, name, ...} hasil pra-validasi
  * @param {(item, stagedTarget) => Promise<number>} writeItem  tulis isi, kembalikan ukuran
  */
-async function stagedExtract(destDir, plan, writeItem) {
+function recoverOrphanStaging(parentDir) {
+    let entries;
+    try { entries = fs.readdirSync(parentDir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+        if (!ent.isDirectory() || !ent.name.startsWith(".damar-extract-")) continue;
+        const dir = path.join(parentDir, ent.name);
+        const journalFile = path.join(dir, "journal.json");
+        try {
+            if (fs.existsSync(journalFile)) {
+                const j = JSON.parse(fs.readFileSync(journalFile, "utf8"));
+                const items = Array.isArray(j.items) ? j.items : [];
+                for (let i = items.length - 1; i >= 0; i--) {
+                    const it = items[i];
+                    if (!it || it.directory) continue;
+                    const target = path.join(j.dest, it.rel);
+                    const backup = path.join(j.backupDir, String(it.index));
+                    const stagedFile = path.join(j.payload, it.rel);
+                    if (it.hadOriginal) {
+                        if (fs.existsSync(backup)) {
+                            try { fs.rmSync(target, { force: true }); } catch {}
+                            try { fs.renameSync(backup, target); } catch {}
+                        }
+                    } else if (!fs.existsSync(stagedFile) && fs.existsSync(target)) {
+                        try { fs.rmSync(target, { force: true }); } catch {}
+                    }
+                }
+            }
+        } catch {}
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+}
+
+async function stagedExtract(destDir, plan, writeItem, overwrite = false) {
 
     const dest = path.resolve(destDir);
-    const staging = await fsp.mkdtemp(path.join(existingAncestor(path.dirname(dest)), ".damar-extract-"));
+    const parentDir = existingAncestor(path.dirname(dest));
+    recoverOrphanStaging(parentDir);
+    const staging = await fsp.mkdtemp(path.join(parentDir, ".damar-extract-"));
     const payload = path.join(staging, "payload");
 
     try {
@@ -398,7 +432,7 @@ async function stagedExtract(destDir, plan, writeItem) {
 
         } else {
 
-            await mergeInto(payload, dest, items, path.join(staging, "backup"));
+            await mergeInto(payload, dest, items, path.join(staging, "backup"), overwrite, staging);
 
         }
 
@@ -454,9 +488,25 @@ function assertMergeable(dest, items) {
 
 }
 
-async function mergeInto(payload, dest, items, backupDir) {
+async function mergeInto(payload, dest, items, backupDir, overwrite = false, staging = null) {
 
     assertMergeable(dest, items);
+
+    if (staging) {
+        const journal = {
+            dest,
+            backupDir,
+            payload,
+            items: items.map((it, index) => ({
+                index,
+                rel: it.rel,
+                directory: it.directory,
+                hadOriginal: !it.directory && fs.existsSync(path.join(dest, it.rel)),
+            })),
+        };
+        const fd = fs.openSync(path.join(staging, "journal.json"), "w");
+        try { fs.writeFileSync(fd, JSON.stringify(journal)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    }
 
     const undo = [];
 
@@ -484,13 +534,32 @@ async function mergeInto(payload, dest, items, backupDir) {
 
             await ensureDir(path.dirname(target));
 
+            const stagedFile = path.join(payload, item.rel);
+            if (!overwrite) {
+                if (fs.existsSync(target)) {
+                    throw new Error(`Berkas tujuan sudah ada: ${target}. Set overwrite=true untuk menimpa.`);
+                }
+                try {
+                    await fsp.link(stagedFile, target);
+                } catch (linkErr) {
+                    if (linkErr?.code === "EXDEV" || linkErr?.code === "EPERM") {
+                        await fsp.copyFile(stagedFile, target, fs.constants.COPYFILE_EXCL);
+                    } else {
+                        throw linkErr;
+                    }
+                }
+                await fsp.unlink(stagedFile);
+                undo.push(async () => fsp.rm(target, { force: true }));
+                continue;
+            }
+
             if (fs.existsSync(target)) {
                 const backup = path.join(backupDir, String(index));
                 await fsp.rename(target, backup);
                 undo.push(async () => fsp.rename(backup, target));
             }
 
-            await fsp.rename(path.join(payload, item.rel), target);
+            await fsp.rename(stagedFile, target);
             undo.push(async () => fsp.rm(target, { force: true }));
 
         }
@@ -752,7 +821,7 @@ async function extractTar(archivePath, format, destDir, overwrite) {
     return stagedExtract(destDir, plan, async (item, stagedTarget) => {
         await fsp.writeFile(stagedTarget, item.data, { flag: "wx" });
         return item.data.length;
-    });
+    }, overwrite);
 
 }
 
