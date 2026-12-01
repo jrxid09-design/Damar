@@ -164,6 +164,15 @@
     #damarIsland button.di-pill:hover, #damarIsland button.di-pill[data-focused="true"] { transform:scale(1.03); background:var(--pill-bg, rgba(96,165,250,.18)); border-color:var(--pill-bd, rgba(96,165,250,.55)); color:var(--pill-fg, #bfdbfe); box-shadow:0 2px 10px var(--pill-sh, rgba(96,165,250,.25)); }
     #damarIsland .di-pill-dot { position:absolute; left:9px; top:50%; transform:translateY(-50%); width:9px; height:9px; border-radius:50%; background:var(--pill-c, #60a5fa); }
     #damarIsland .di-pill-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #damarIsland .di-pill-media { position:relative; }
+    #damarIsland .di-pill-media:hover { padding-right:48px; }
+    #damarIsland .di-pill-mctrls { position:absolute; right:4px; top:50%; transform:translateY(-50%) scale(.85); display:flex; align-items:center; gap:2px; opacity:0; pointer-events:none; transition:opacity .16s ease,transform .16s cubic-bezier(.22,1.12,.36,1); }
+    #damarIsland .di-pill-media:hover .di-pill-mctrls { opacity:1; pointer-events:auto; transform:translateY(-50%) scale(1); }
+    #damarIsland .di-pill-mbtn { width:20px; height:20px; padding:0; border-radius:50%; background:#0e0f11; border:1px solid rgba(250,45,72,.35); color:#fda4af; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:background .15s ease,transform .12s ease; }
+    #damarIsland .di-pill-mbtn:hover { background:rgba(250,45,72,.28); border-color:rgba(250,45,72,.65); color:#fff; transform:scale(1.08); }
+    #damarIsland .di-pill-mbtn svg { width:8px; height:8px; display:block; }
+    #damarIsland .di-int-status { display:flex; align-items:center; gap:5px; font-size:11px; color:#6b7079; padding-top:2px; }
+    #damarIsland .di-int-status i { width:5px; height:5px; border-radius:50%; background:#22c55e; display:block; flex:none; }
     #damarIsland .di-pill-badge { position:absolute; right:-3px; top:-3px; width:14px; height:14px; border-radius:50%; background:#0b0c0e; display:flex; align-items:center; justify-content:center; pointer-events:none; }
     #damarIsland .di-pill-badge-in { width:12px; height:12px; border-radius:50%; background:var(--badge-c, #f5a524); color:#000; display:flex; align-items:center; justify-content:center; box-shadow:0 0 4px var(--badge-sh, rgba(245,165,36,.6)); }
     #damarIsland .di-pill-badge-in svg { width:7px; height:7px; display:block; }
@@ -398,7 +407,7 @@
       <div class="di-view di-view-prompt">
         <div class="di-card" data-wash="indigo">
           <div class="di-chat-log"></div>
-          <div class="di-chat-meta"><span class="di-chat-chip"><i></i><span>Damar Core</span></span></div>
+          <div class="di-chat-meta"><span class="di-chat-chip"><i></i><span class="di-chat-chip-lbl">Damar Core</span><svg viewBox="0 0 12 12" fill="none" stroke="#5c6370" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="9" height="9" aria-hidden="true"><path d="M3.5 4.5 6 2l2.5 2.5M3.5 7.5 6 10l2.5-2.5"/></svg></span></div>
           <div class="di-chat-bar">
             <input type="text" class="di-chat-input" placeholder="Tanyakan apa saja..." autocomplete="off" spellcheck="false">
             <button type="button" class="di-chat-send" aria-label="Kirim" disabled>
@@ -562,10 +571,29 @@
   let greetingViewUntil = 0, viewTimer = 0, orbArrivalPending = false, orbIntro = false;
   let dropActive = false, dropChosenFile = '', dragDepth = 0, dropNoteTimer = 0;
   let permission = null, lastPending = 0, statusText = '';
-  let mediaData = null, mediaPresent = false;
+  let mediaData = null, mediaPresent = false, providerInfo = null;
   let sessions = [], workers = [], tickerHistory = [];
   let chatMessages = [], chatStreaming = false;
   let noticeView = null, noticeTimer = 0;
+
+  const HARNESS_PALETTE = [
+    { re: /claude/i, color: '#E07950', bg: 'rgba(224,121,80,.18)', bd: 'rgba(224,121,80,.55)', fg: '#fed7aa', sh: 'rgba(224,121,80,.28)', src: 'Claude Code' },
+    { re: /codex/i, color: '#10A37F', bg: 'rgba(16,163,127,.18)', bd: 'rgba(16,163,127,.55)', fg: '#a7f3d0', sh: 'rgba(16,163,127,.28)', src: 'Codex' },
+    { re: /antigravity|agy/i, color: '#4285F4', bg: 'rgba(66,133,244,.18)', bd: 'rgba(66,133,244,.55)', fg: '#bfdbfe', sh: 'rgba(66,133,244,.28)', src: 'Antigravity' },
+    { re: /cursor/i, color: '#A1A1AA', bg: 'rgba(161,161,170,.18)', bd: 'rgba(161,161,170,.55)', fg: '#e4e4e7', sh: 'rgba(161,161,170,.24)', src: 'Cursor' },
+    { re: /opencode/i, color: '#F59E0B', bg: 'rgba(245,158,11,.18)', bd: 'rgba(245,158,11,.55)', fg: '#fde68a', sh: 'rgba(245,158,11,.26)', src: 'OpenCode' },
+    { re: /hermes/i, color: '#A78BFA', bg: 'rgba(167,139,250,.18)', bd: 'rgba(167,139,250,.55)', fg: '#ddd6fe', sh: 'rgba(167,139,250,.26)', src: 'Hermes' },
+    { re: /deepseek/i, color: '#5B8FF9', bg: 'rgba(91,143,249,.18)', bd: 'rgba(91,143,249,.55)', fg: '#bfdbfe', sh: 'rgba(91,143,249,.26)', src: 'DeepSeek' },
+    { re: /kimi/i, color: '#7C5CFC', bg: 'rgba(124,92,252,.18)', bd: 'rgba(124,92,252,.55)', fg: '#ddd6fe', sh: 'rgba(124,92,252,.26)', src: 'Kimi Code' },
+    { re: /zcode/i, color: '#2EC4A0', bg: 'rgba(46,196,160,.18)', bd: 'rgba(46,196,160,.55)', fg: '#a7f3d0', sh: 'rgba(46,196,160,.26)', src: 'ZCode' },
+    { re: /\bdot\b/i, color: '#EC4899', bg: 'rgba(236,72,153,.18)', bd: 'rgba(236,72,153,.55)', fg: '#fbcfe8', sh: 'rgba(236,72,153,.26)', src: 'Dot' },
+    { re: /\bmuse\b/i, color: '#38BDF8', bg: 'rgba(56,189,248,.18)', bd: 'rgba(56,189,248,.55)', fg: '#bae6fd', sh: 'rgba(56,189,248,.26)', src: 'Muse' },
+  ];
+  function harnessStyleFor(w) {
+    const hay = `${w.harness || ''} ${w.name || ''} ${w.source || ''} ${w.id || ''}`;
+    for (const h of HARNESS_PALETTE) if (h.re.test(hay)) return h;
+    return null;
+  }
 
   function buildOverviewItems() {
     const items = [];
@@ -585,20 +613,28 @@
     for (let i = 0; i < workers.length; i++) {
       const w = workers[i];
       const st = String(w.state || 'connected');
-      const color = st === 'running' ? '#3B9EFF' : st === 'waiting' ? '#F5A524' : st === 'done' ? '#22C55E' : st === 'failed' ? '#F4505E' : '#60A5FA';
+      const hs = harnessStyleFor(w);
+      const stateColor = st === 'running' ? '#3B9EFF' : st === 'waiting' ? '#F5A524' : st === 'done' ? '#22C55E' : st === 'failed' ? '#F4505E' : '#60A5FA';
+      const color = hs ? hs.color : stateColor;
+      const defaultSrc = w.kind === 'mcp' ? 'MCP' : w.kind === 'gateway' ? 'Gateway' : w.kind === 'pandawa' ? 'Pandawa' : (hs ? hs.src : 'Worker');
+      const isIdleConn = st === 'connected' && (!Array.isArray(w.steps) || !w.steps.length);
       items.push({
         id: 'worker:' + (w.id || w.name || i),
         kind: 'worker',
+        workerKind: w.kind || 'worker',
         name: w.name || 'Worker',
-        source: w.source || 'Pandawa',
+        source: w.source || defaultSrc,
         color,
-        bg: st === 'running' ? 'rgba(59,158,255,.18)' : 'rgba(96,165,250,.16)',
-        bd: st === 'running' ? 'rgba(59,158,255,.55)' : 'rgba(96,165,250,.48)',
-        fg: '#dbeafe', sh: 'rgba(59,158,255,.24)',
+        bg: hs ? hs.bg : (st === 'running' ? 'rgba(59,158,255,.18)' : 'rgba(96,165,250,.16)'),
+        bd: hs ? hs.bd : (st === 'running' ? 'rgba(59,158,255,.55)' : 'rgba(96,165,250,.48)'),
+        fg: hs ? hs.fg : '#dbeafe',
+        sh: hs ? hs.sh : 'rgba(59,158,255,.24)',
         miniState: st,
         working: st === 'running',
+        idleConnected: isIdleConn,
+        detail: w.detail || '',
         badgeKind: st === 'waiting' ? 'approval' : st === 'failed' ? 'error' : st === 'done' ? 'finished' : '',
-        steps: [w.detail || T({ running: 'wRunning', waiting: 'wWaiting', done: 'wDone', failed: 'wFailed', connected: 'wConnected' }[st] || 'wConnected')].filter(Boolean),
+        steps: Array.isArray(w.steps) && w.steps.length ? w.steps : [w.detail || T({ running: 'wRunning', waiting: 'wWaiting', done: 'wDone', failed: 'wFailed', connected: 'wConnected' }[st] || 'wConnected')].filter(Boolean),
         target: 'dashboard',
       });
     }
@@ -693,7 +729,7 @@
     const list = items.length ? items : [];
     if (!list.length) { minisEl.innerHTML = ''; return; }
     const show = list.length <= 4 ? list : list.slice(0, 3);
-    let html = show.map(it => `<span class="di-mini" data-state="${escHtml(it.miniState)}" title="${escHtml(it.name)}"></span>`).join('');
+    let html = show.map(it => `<span class="di-mini" data-state="${escHtml(it.miniState)}" style="background:${escHtml(it.color || '#60a5fa')}" title="${escHtml(it.name)}"></span>`).join('');
     if (list.length > 4) html += `<span class="di-mini-more">+${list.length - 3}</span>`;
     minisEl.innerHTML = html;
   }
@@ -745,18 +781,24 @@
       if (mediaEl) mediaEl.hidden = true;
       if (tickerEl) {
         tickerEl.style.display = 'flex';
-        const steps = Array.isArray(focused.steps) && focused.steps.length ? focused.steps : ['Siaga'];
-        if (stepCntEl) stepCntEl.textContent = steps.length > 1 ? `${steps.length}/${steps.length}` : '';
-        const prev = steps.length > 1 ? steps[steps.length - 2] : '';
-        const curr = steps[steps.length - 1];
-        const svgCheck = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.2 4.8 8.8 9.8 3.4"/></svg>';
-        const svgChev = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.4 7.8 6 4.2 9.6"/></svg>';
-        tickerEl.innerHTML = (prev ? `<div class="di-ticker-row is-done"><span class="di-ticker-ic">${svgCheck}</span><span class="di-ticker-txt">${escHtml(prev)}</span></div>` : '')
-          + `<div class="di-ticker-row ${focused.working ? 'is-working' : ''}"><span class="di-ticker-ic">${focused.working ? svgChev : svgCheck}</span><span class="di-ticker-txt">${escHtml(curr)}</span></div>`;
+        if (focused.idleConnected) {
+          if (stepCntEl) stepCntEl.textContent = '';
+          const connLabel = focused.detail ? `${T('wConnected')} · ${focused.detail}` : T('wConnected');
+          tickerEl.innerHTML = `<div class="di-int-status"><i></i><span>${escHtml(connLabel)}</span></div>`;
+        } else {
+          const steps = Array.isArray(focused.steps) && focused.steps.length ? focused.steps : ['Siaga'];
+          if (stepCntEl) stepCntEl.textContent = steps.length > 1 ? `${steps.length}/${steps.length}` : '';
+          const prev = steps.length > 1 ? steps[steps.length - 2] : '';
+          const curr = steps[steps.length - 1];
+          const svgCheck = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.2 4.8 8.8 9.8 3.4"/></svg>';
+          const svgChev = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.4 7.8 6 4.2 9.6"/></svg>';
+          tickerEl.innerHTML = (prev ? `<div class="di-ticker-row is-done"><span class="di-ticker-ic">${svgCheck}</span><span class="di-ticker-txt">${escHtml(prev)}</span></div>` : '')
+            + `<div class="di-ticker-row ${focused.working ? 'is-working' : ''}"><span class="di-ticker-ic">${focused.working ? svgChev : svgCheck}</span><span class="di-ticker-txt">${escHtml(curr)}</span></div>`;
+        }
       }
     }
 
-    // Right Card: AgentPillsView (2-column grid, max 4 slots with +N overflow stack)
+    // Right Card: AgentPillsView (2-column grid, max 4 slots with +N overflow stack + MusicPill hover controls)
     if (pillsEl) {
       pillsEl.hidden = false;
       const slots = items.length <= 4 ? items : items.slice(0, 3);
@@ -766,9 +808,16 @@
         return { c: '#22c55e', sh: 'rgba(34,197,94,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 5.2 4.2 7.2 7.8 3.2"/></svg>' };
       };
       const hourglassSvg = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.8h6M3 10.2h6M3.6 1.8v1.8c0 1.2 2.4 1.8 2.4 2.4s-2.4 1.2-2.4 2.4v1.8M8.4 1.8v1.8c0 1.2-2.4 1.8-2.4 2.4s2.4 1.2 2.4 2.4v1.8"/></svg>';
+      const mPlaySvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      const mPauseSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+      const mNextSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>';
       let html = slots.map(it => {
         const isFoc = it.id === focused.id;
         const b = it.badgeKind ? badgeSvg(it.badgeKind) : null;
+        if (it.kind === 'media') {
+          const toggleAct = it.playing ? 'pause' : 'play';
+          return `<div class="di-pill-wrap" style="position:relative;min-width:0"><button type="button" class="di-pill di-pill-media" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span><span class="di-pill-mctrls"><span role="button" tabindex="0" class="di-pill-mbtn" data-pill-media="${toggleAct}" aria-label="Putar atau jeda">${it.playing ? mPauseSvg : mPlaySvg}</span><span role="button" tabindex="0" class="di-pill-mbtn" data-pill-media="next" aria-label="Berikutnya">${mNextSvg}</span></span></button></div>`;
+        }
         return `<button type="button" class="di-pill" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span>${b ? `<span class="di-pill-badge"><span class="di-pill-badge-in" style="--badge-c:${b.c};--badge-sh:${b.sh}">${b.ic}</span></span>` : ''}</button>`;
       }).join('');
       if (items.length > 4) {
@@ -903,6 +952,13 @@
       if (t === 'upload') { dropActive = false; island.dataset.dropPhase = dropChosenFile ? 'choose' : 'upload'; }
       syncIslandView();
       if (activeTab === 'prompt') setTimeout(() => island.querySelector('.di-chat-input')?.focus(), 40);
+      return;
+    }
+    const pillMediaBtn = event.target.closest('[data-pill-media]');
+    if (pillMediaBtn) {
+      event.stopPropagation();
+      const act = pillMediaBtn.dataset.pillMedia;
+      if (act) window.damarDesktop?.mediaControl?.(act);
       return;
     }
     const pillBtn = event.target.closest('[data-pill-id]');
@@ -1151,10 +1207,18 @@
     island.querySelectorAll('[data-t]').forEach(b => { b.textContent = T(b.dataset.t); });
     if (chatInput) chatInput.placeholder = chatMessages.length ? T('continuePlaceholder') : T('askPlaceholder');
   }
+  function renderProviderStatus() {
+    const coreOk = !/tidak terhubung|not connected/i.test(statusText || '');
+    const apiBadge = island.querySelector('[data-badge="cli"]');
+    if (apiBadge) apiBadge.dataset.ok = String(Boolean(coreOk && providerInfo?.connected));
+    const chipLbl = island.querySelector('.di-chat-chip-lbl');
+    if (chipLbl) chipLbl.textContent = (providerInfo && (providerInfo.model || providerInfo.label)) ? String(providerInfo.model || providerInfo.label).slice(0, 28) : 'Damar Core';
+  }
   function renderStatus() {
     const el = island.querySelector('.di-status');
     const coreBadge = island.querySelector('[data-badge="core"]');
     if (coreBadge) coreBadge.dataset.ok = String(!/tidak terhubung|not connected/i.test(statusText || ''));
+    renderProviderStatus();
     if (!permission) {
       if (el) el.textContent = statusText;
       renderOverview();
@@ -1377,6 +1441,7 @@
   }, 90);
 
   window.addEventListener('damar-presence-behavior', e => { sig.pc = e.detail?.pcActivity || null; });
+  window.addEventListener('damar-presence-provider', e => { providerInfo = e.detail || null; renderProviderStatus(); });
   window.addEventListener('damar-presence-mic', e => { island.setAttribute('data-mic', e.detail ? 'on' : 'off'); });
   window.addEventListener('damar-presence-lang', () => { renderLabels(); renderStatus(); renderWorkers(); });
   window.addEventListener('damar-presence-status', e => { if (typeof e.detail === 'string') { statusText = e.detail; renderStatus(); } });
