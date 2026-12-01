@@ -73,6 +73,12 @@ function cleanEnvironment(directory) {
   // Absolute interpreter for allowlisted workspace commands (the child PATH holds System32 only).
   const python = findPython();
   if (python) env.DAMAR_PYTHON = python;
+  // Local voice installation directory (Supertonic 3 / Whisper / Piper models live at repo root data/voice or DATA_ROOT/voice).
+  const repoVoiceDir = path.resolve(CANDIDATE, '..', '..', 'data', 'voice');
+  const dataVoiceDir = DATA_ROOT ? path.join(DATA_ROOT, 'voice') : null;
+  if (process.env.DAMAR_VOICE_LOCAL_DIR && path.isAbsolute(process.env.DAMAR_VOICE_LOCAL_DIR)) env.DAMAR_VOICE_LOCAL_DIR = process.env.DAMAR_VOICE_LOCAL_DIR;
+  else if (fs.existsSync(repoVoiceDir)) env.DAMAR_VOICE_LOCAL_DIR = repoVoiceDir;
+  else if (dataVoiceDir && fs.existsSync(dataVoiceDir)) env.DAMAR_VOICE_LOCAL_DIR = dataVoiceDir;
   // Remembered provider keys (DPAPI, current user) live in the real user profile, not the session's private home.
   env.DAMAR_KEY_STORE = process.env.DAMAR_KEY_STORE && path.isAbsolute(process.env.DAMAR_KEY_STORE) ? process.env.DAMAR_KEY_STORE
     : path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR', 'provider-keys');
@@ -530,8 +536,46 @@ async function child(directory, resume, recovered = false) {
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.
     const onboardingChat = require('./onboarding-chat.cjs').createOnboardingChat({ registry, router: providerRouter });
+    const voiceEngines = require(path.join(copyRoot, 'src/voice/local/engines.js'));
+    const { computeEnvelope } = require(path.join(copyRoot, 'src/voice/providers/speechEnvelope.js'));
+    const voiceTts = {
+      async synthesize(text, opts = {}) {
+        const cfg = coreSettings.voice().voice || {};
+        const voice = typeof opts?.voice === 'string' && /^supertonic-[MF][1-5]$/i.test(opts.voice) ? opts.voice : (cfg.preset || 'supertonic-M2');
+        const pitch = typeof opts?.pitchSemitones === 'number' && Number.isFinite(opts.pitchSemitones) ? opts.pitchSemitones : (Number(cfg.pitchSemitones) || 0);
+        const style = opts?.style === 'jarvis' || opts?.style === 'normal' ? opts.style : (cfg.style === 'jarvis' ? 'jarvis' : 'normal');
+        const steps = Number.isInteger(opts?.steps) && opts.steps >= 3 && opts.steps <= 8 ? opts.steps : 5;
+        const fx = (pitch === 0 && style === 'normal') ? null : {
+          pitch_semitones: pitch,
+          style,
+          fx: {
+            pitch_semitones: cfg.jarvisPitchSemitones ?? -2,
+            ring_hz: cfg.jarvisRingModHz ?? 32,
+            ring_depth: cfg.jarvisRingModDepth ?? 0.4,
+            reverb_wet: cfg.jarvisReverbWet ?? 0.15,
+            reverb_decay_ms: cfg.jarvisReverbDecayMs ?? 110,
+            eq_low_db: cfg.jarvisEqLowDb ?? 2,
+            eq_presence_db: cfg.jarvisEqPresenceDb ?? 3,
+            eq_high_db: cfg.jarvisEqHighDb ?? 2,
+          },
+        };
+        const out = await voiceEngines.synthesize(text, { voice, steps, fx });
+        let env = null;
+        try { env = computeEnvelope(out.audio, { frameMs: 40 }); } catch {}
+        return {
+          wavBase64: out.audio.toString('base64'),
+          voice: out.voice,
+          pitchSemitones: pitch,
+          style,
+          synthMs: out.ms,
+          fxMs: out.fxMs || 0,
+          durationMs: env ? Math.round(env.durationMs) : null,
+          envelope: env ? { frameMs: env.frameMs, frames: env.frames } : null,
+        };
+      },
+    };
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
@@ -599,14 +643,20 @@ async function child(directory, resume, recovered = false) {
     fs.writeFileSync(path.join(directory, 'core-host.json'), JSON.stringify(info));
     console.log(JSON.stringify({ status: 'READY', ...info, directory, readRoutes: READ_ROUTES.length, supervisor: 'OFF', liveInference: false }));
     lifecycleBridge.ready();
+    // Pre-warm local Supertonic TTS service in background after READY so port 8128 is live and first speech has 0 cold-load delay.
+    if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
+      setImmediate(() => { try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {} });
+    }
     process.on('exit', () => { try { fs.writeFileSync(path.join(directory, 'egress-denied.json'), JSON.stringify({ count: egressDenied.length, denied: egressDenied.slice(0, 64) })); } catch {} });
   } catch (error) { await runtime.stop(); for (const p of Object.values(providers)) await p.close().catch(() => {}); throw error; }
   // Running agent turns end INTERRUPTED (CORE_STOPPED, resumable with /continue) before the providers close.
   const releaseGrants = () => { try { const r = sandboxLifecycle?.release(); if (r) fs.writeFileSync(path.join(directory, 'sandbox-release.json'), JSON.stringify({ t: new Date().toISOString(), ...r })); } catch {} sandboxLifecycle = null; };
+  const stopVoice = () => { try { require(path.join(directory, 'canonical/src/voice/local/engines.js')).stopSupertonicServers?.(); } catch {} };
   process.on('exit', releaseGrants);
   process.on('exit', () => require('./computer-use.cjs').closeBrowser());
+  process.on('exit', stopVoice);
   let stopping;
-  const stop = () => stopping ||= shutdownTurns().catch(() => {}).then(releaseGrants).then(() => runtime.stop()).then(() => Promise.all(Object.values(providers).map(p => p.close()))).then(() => { if (process.connected) process.disconnect(); setTimeout(() => process.exit(0), 200).unref(); });
+  const stop = () => stopping ||= shutdownTurns().catch(() => {}).then(() => { stopVoice(); releaseGrants(); }).then(() => runtime.stop()).then(() => Promise.all(Object.values(providers).map(p => p.close()))).then(() => { if (process.connected) process.disconnect(); setTimeout(() => process.exit(0), 200).unref(); });
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
   process.on('message', m => { if (m?.type === 'R7R3_STOP') stop(); });
   process.once('disconnect', stop); // launcher died: never leave an orphaned authority.

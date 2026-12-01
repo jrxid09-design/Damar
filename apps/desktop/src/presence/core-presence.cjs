@@ -88,7 +88,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   // Presence conversation state: its own attached CLI session (client 'damar-presence') + the turns brokered
   // through it. Core owns the turns; this cache only lets the page re-read what it already sent and received.
   const CHAT_CLIENT = 'damar-presence';
-  const chatState = { sessionId: null, history: [] };
+  const chatState = { sessionId: null, attachedAt: 0, history: [] };
   async function get(route) {
     if (!readAllowed(route)) throw Error('PRESENCE_ROUTE_DENIED');
     const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
@@ -315,6 +315,28 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         body: JSON.stringify({ action }) });
       return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
     },
+    // Local Supertonic TTS synthesis via Core (Owner credential, main process only).
+    // Uses a 16 MiB response cap (44.1 kHz PCM16 WAV base64 is ~118 KB/s, exceeding boundedResponse's 1 MiB JSON cap on >8.5 s clips).
+    async synthesizeVoice(payload = {}) {
+      const text = typeof payload?.text === 'string' ? payload.text.trim().slice(0, 2000) : '';
+      if (!text) return { ok: false, status: 400, error: 'VOICE_TEXT_INVALID' };
+      const body = { text };
+      if (typeof payload.voice === 'string') body.voice = payload.voice;
+      if (typeof payload.pitchSemitones === 'number' && Number.isFinite(payload.pitchSemitones)) body.pitchSemitones = payload.pitchSemitones;
+      if (payload.style === 'jarvis' || payload.style === 'normal') body.style = payload.style;
+      if (Number.isInteger(payload.steps) && payload.steps >= 3 && payload.steps <= 8) body.steps = payload.steps;
+      const response = await transport(endpoint + '/api/r9/voice/synthesize', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+        headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+        body: JSON.stringify(body),
+      });
+      const raw = await response.text();
+      if (Buffer.byteLength(raw) > 16 * 1024 * 1024) return { ok: false, status: 502, error: 'VOICE_RESPONSE_TOO_LARGE' };
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {}
+      if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_SYNTHESIS_FAILED' };
+      return { ok: true, status: 200, data: parsed.data };
+    },
     // First-run onboarding: save the confirmed answers. The client shapes the body to the route's allowlist;
     // Core composes the settings update and sets presence.onboardingCompleted itself (the flag is never sent).
     async saveOnboarding(values = {}) {
@@ -433,9 +455,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     async ensureChatSession() {
       const cwd = require('node:os').homedir();
       if (chatState.sessionId) {
+        if (Date.now() - (chatState.attachedAt || 0) < 8000) return chatState.sessionId;
         const attached = await ownerPost('/api/r9/sessions/' + chatState.sessionId + '/attach', { client: CHAT_CLIENT });
-        if (attached.ok) return chatState.sessionId;
-        chatState.sessionId = null;
+        if (attached.ok) { chatState.attachedAt = Date.now(); return chatState.sessionId; }
+        chatState.sessionId = null; chatState.attachedAt = 0;
       }
       // Reuse an existing session for this client when Core still knows one
       // (e.g. after a Presence relaunch): creating a fresh session on every
@@ -447,13 +470,13 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         const priorId = prior && (prior.sessionId || prior.id);
         if (priorId) {
           const re = await ownerPost('/api/r9/sessions/' + priorId + '/attach', { client: CHAT_CLIENT });
-          if (re.ok) { chatState.sessionId = priorId; return priorId; }
+          if (re.ok) { chatState.sessionId = priorId; chatState.attachedAt = Date.now(); return priorId; }
         }
       } catch {}
       const created = await ownerPost('/api/r9/sessions', { client: CHAT_CLIENT, cwd, title: 'Damar Presence' });
       const id = created.body?.data?.sessionId;
       if (!created.ok || typeof id !== 'string') throw Error('PRESENCE_SESSION_CREATE_FAILED');
-      chatState.sessionId = id;
+      chatState.sessionId = id; chatState.attachedAt = Date.now();
       return id;
     },
     async chat(text, onDelta, onPhase, onStep) {
@@ -467,10 +490,11 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       let cliSession = await this.ensureChatSession();
       let started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000);
       if (!started.ok && ['SESSION_NOT_ATTACHED', 'SESSION_NOT_FOUND', 'SESSION_CLOSED'].includes(started.body?.error)) {
-        chatState.sessionId = null;
+        chatState.sessionId = null; chatState.attachedAt = 0;
         cliSession = await this.ensureChatSession();
         started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000);
       }
+      if (started.ok) chatState.attachedAt = Date.now();
       if (!started.ok || typeof started.body?.data?.turnId !== 'string') return { ok: false, status: started.status, error: started.body?.error || 'TURN_START_FAILED' };
       const turnId = started.body.data.turnId;
       // Snippet tracker (Owner 2026-11-28): compact lines built ONLY from the
@@ -549,7 +573,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const keepAlive = async () => {
         if (Date.now() - lastAttach <= 10000) return;
         lastAttach = Date.now();
-        try { await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT }); } catch {}
+        try {
+          const r = await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT });
+          if (r.ok) chatState.attachedAt = Date.now();
+        } catch {}
       };
       while (Date.now() < deadline) {
         const chunk = await Promise.race([reader.read(), new Promise(r => setTimeout(() => r(null), 5000))]);

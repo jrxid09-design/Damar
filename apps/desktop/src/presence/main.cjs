@@ -278,6 +278,11 @@ ipcMain.handle('damar-media-control', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false };
   try { await core.mediaControl(String(request?.action || '')); return { ok: true }; } catch { return { ok: false }; }
 });
+ipcMain.handle('damar-voice-synthesize', async (event, request) => {
+  if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
+  try { return await core.synthesizeVoice(request || {}); }
+  catch (e) { return { ok: false, error: e?.message || 'VOICE_SYNTHESIS_FAILED' }; }
+});
 // First-run onboarding (presence-onboarding.js). Save: Core composes the config update + completion flag;
 // a 409 (already completed) is success-shaped here - the watcher push then closes the flow with fresh config.
 ipcMain.handle('damar-onboarding-save', async (event, values) => {

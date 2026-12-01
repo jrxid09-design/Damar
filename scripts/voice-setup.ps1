@@ -47,14 +47,29 @@ foreach ($m in $Models) {
 Get-Asset 'https://huggingface.co/rhasspy/piper-voices/resolve/main/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx' "$base\voices\id_ID-news_tts-medium.onnx"
 Get-Asset 'https://huggingface.co/rhasspy/piper-voices/resolve/main/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx.json' "$base\voices\id_ID-news_tts-medium.onnx.json"
 
-# --- Supertonic 3 (TTS pria default Damar) ---
+# --- Supertonic 3 (TTS pria default Damar, pin revisi resmi + verifikasi SHA-256) ---
 $st3 = "$base\supertonic3"
 foreach ($d in @("$st3\onnx", "$st3\voice_styles")) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-$st3base = 'https://huggingface.co/Supertone/supertonic-3/resolve/main'
+$st3rev = '724fb5abbf5502583fb520898d45929e62f02c0b'
+$st3base = "https://huggingface.co/Supertone/supertonic-3/resolve/$st3rev"
+$st3Hashes = @{
+    "onnx\duration_predictor.onnx" = 'c3eb91414d5ff8a73cfbf222fbefecf8f49d56be45e0ba29ca7ebfa9d5fc8c20'
+    "onnx\text_encoder.onnx"       = 'c7befd5ea8c31197d1ca4dc69214bc3ebbb6eb14fb65d86039be12bd76810d50'
+    "onnx\vector_estimator.onnx"   = '883ac868ea0275ef3106f0f0e0ee36ab5b08bf40768bfbe04bd2cf0be287bd21'
+    "onnx\vocoder.onnx"            = '085de76dd8e8d5837c9ba2bd30ee1dc477d13a91c1fa2eb8ed2bf99708be5ef8'
+}
 Get-Asset "$st3base/onnx/duration_predictor.onnx" "$st3\onnx\duration_predictor.onnx"
 Get-Asset "$st3base/onnx/text_encoder.onnx" "$st3\onnx\text_encoder.onnx"
 Get-Asset "$st3base/onnx/vector_estimator.onnx" "$st3\onnx\vector_estimator.onnx"
 Get-Asset "$st3base/onnx/vocoder.onnx" "$st3\onnx\vocoder.onnx"
+foreach ($rel in $st3Hashes.Keys) {
+    $fp = Join-Path $st3 $rel
+    $actual = (Get-FileHash -Path $fp -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $st3Hashes[$rel]) {
+        Remove-Item -Force $fp -ErrorAction SilentlyContinue
+        throw "Verifikasi SHA-256 gagal untuk $rel (dapat: $actual, harus: $($st3Hashes[$rel]))"
+    }
+}
 Get-Asset "$st3base/onnx/tts.json" "$st3\onnx\tts.json"
 Get-Asset "$st3base/onnx/unicode_indexer.json" "$st3\onnx\unicode_indexer.json"
 Get-Asset "$st3base/config.json" "$st3\config.json"

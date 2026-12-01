@@ -26,6 +26,14 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   decidePermission: request => ipcRenderer.invoke('permission-decision', { permissionId: String(request?.permissionId || ''), decision: String(request?.decision || '') }),
   // Now-playing controls from the notch media pill; main validates the action against the SMTC allowlist.
   mediaControl: action => ipcRenderer.invoke('damar-media-control', { action: String(action || '') }),
+  // Local Supertonic TTS synthesis through Core (Owner-authenticated in main).
+  synthesizeVoice: request => ipcRenderer.invoke('damar-voice-synthesize', {
+    text: typeof request === 'string' ? request.slice(0, 2000) : String(request?.text || '').slice(0, 2000),
+    voice: typeof request?.voice === 'string' ? request.voice.slice(0, 32) : undefined,
+    pitchSemitones: typeof request?.pitchSemitones === 'number' ? request.pitchSemitones : undefined,
+    style: typeof request?.style === 'string' ? request.style.slice(0, 16) : undefined,
+    steps: Number.isInteger(request?.steps) && request.steps >= 3 && request.steps <= 8 ? request.steps : undefined,
+  }),
   // Notch file drop: resolves the page's File objects to real paths here
   // (the documented Electron pattern); main validates and reads them.
   dropFiles: files => {
