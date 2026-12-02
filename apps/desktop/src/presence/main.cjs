@@ -41,9 +41,15 @@ const fromMain = event => win && !win.isDestroyed() && event.sender === win.webC
 const pending = () => (projection.presence?.activity.pendingPermissions ? pendingPermission(coreState?.activity || []) : null);
 const message = () => {
   const p = pending(), rows = activityRows((coreState?.activity || []).filter(a => activityBaseline !== null && a.seq >= activityBaseline), config.notificationPrivacy);
+  const prov = projection.providers;
+  const providerSummary = prov ? {
+    connected: Boolean(prov.active?.executable || (prov.providers || []).some(x => x.executable)),
+    label: prov.active?.label || null,
+    model: prov.active?.model || null,
+  } : null;
   return { config, view: { statusLine: statusLine(projection), status: projection.status, lifecycle: projection.presence?.lifecycle || null, lang,
     activity: { ...(projection.presence?.activity || {}), events: rows },
-    sessionPills: projection.presence?.sessionPills || [], workers: workersCache.rows, media: projection.presence?.media || null, pcActivity: pcActivitySnapshot(),
+    sessionPills: projection.presence?.sessionPills || [], workers: workersCache.rows, media: projection.presence?.media || null, provider: providerSummary, pcActivity: pcActivitySnapshot(),
     // permissionId only; turnId stays in main (the renderer cannot target another turn).
     permission: p ? { permissionId: p.permissionId, tool: p.tool, file: p.file, detail: p.detail || (permDetail.id === p.permissionId ? permDetail.detail : null), added: p.added, removed: p.removed, allowable: p.allowable } : null,
     approvalHistory: histCache.rows } };
