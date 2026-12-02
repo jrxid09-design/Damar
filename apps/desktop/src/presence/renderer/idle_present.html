@@ -1903,7 +1903,7 @@
       return { x, y };
     }
 
-    const PULSE_PER_CARD = 30, PULSE_PER_CARD_ACTIVE = 50;
+    const PULSE_PER_CARD = 17, PULSE_PER_CARD_ACTIVE = 30;
     const silkPulses = Array.from({ length: Math.max(1, document.querySelectorAll('.interactive-card').length) * PULSE_PER_CARD_ACTIVE }, (_, i) => ({ cardIndex: Math.floor(i / PULSE_PER_CARD_ACTIVE), rank: i % PULSE_PER_CARD_ACTIVE, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.15 + Math.random() * 0.09 }));
 
     // MEDAN PARTIKEL LATAR MENYELURUH & BUSUR PARTIKEL ORB (OE-15 / ADDENDUM-1:
@@ -2052,7 +2052,7 @@
         const card = cards[sp.cardIndex];
         if (!card || !card._filament) return;
         const { p0, p1, p2, p3, isLeft, isActive } = card._filament;
-        if (sp.rank >= (isActive ? PULSE_PER_CARD_ACTIVE : PULSE_PER_CARD)) return; // owner 2026-12-01: 30 comet per kartu, kartu dipilih naik 50
+        if (sp.rank >= (isActive ? PULSE_PER_CARD_ACTIVE : PULSE_PER_CARD)) return; // owner 2026-12-02: 17 comet per kartu, kartu dipilih naik 30
         sp.t += sp.speed * (isActive ? 2.2 : 0.85); if (sp.t > 1.1) sp.t = -0.1;
         for (let k = 0; k < 8; k++) {
           const t0 = sp.t - (k / 8) * sp.len, t1 = sp.t - ((k + 1) / 8) * sp.len;
