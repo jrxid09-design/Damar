@@ -872,6 +872,7 @@
     syncHeaderTabs(v);
     syncBotGlow(v);
     syncPromptHeight();
+    syncDropArm();
     // Owner 2026-12-02: the notch chat must accept typing. In standby the
     // window is non-focusable (it must not steal focus), so while the
     // prompt view is open the island borrows focusability, then returns it.
@@ -1200,13 +1201,13 @@
       if (document.body.classList.contains('siri-dock-active')) desktop()?.setFocusable?.(false);
     }
   }
-  async function sendNotchChat() {
+  async function sendNotchChat(autoText) {
     if (!chatInput || chatStreaming) return;
     if (notchRecording) { try { notchCapture?.cancel(); } catch {} notchCapture = null; setNotchRecording(false); }
-    const rawText = chatInput.value.trim();
+    const rawText = typeof autoText === 'string' && autoText ? autoText : chatInput.value.trim();
     if (!rawText) return;
     const text = promptContextFile ? `[Berkas: ${promptContextFile}] ${rawText}` : rawText;
-    chatInput.value = '';
+    if (typeof autoText !== 'string') chatInput.value = '';
     if (chatSend) chatSend.disabled = true;
     chatMessages.push({ role: 'user', content: rawText });
     chatMessages.push({ role: 'assistant', content: '...' });
@@ -1274,6 +1275,7 @@
     else if (!standby && (fsm.state === 'compact' || fsm.state === 'expanded')) fsm.hide();
     if (!standby && fsm.state === 'hidden') { orbPhaseDone = false; delete document.body.dataset.islandNotch; }
     assertNoCoexistence(fsm.state);
+    syncDropArm();
   });
   standbyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   setStandbyMode(document.body.classList.contains('siri-dock-active'));
@@ -1504,15 +1506,45 @@
   const dragLog = (m) => { try { (window.__DRAG_LOG__ = window.__DRAG_LOG__ || []).push(new Date().toISOString() + ' ' + m); if (window.__DRAG_LOG__.length > 60) window.__DRAG_LOG__.shift(); } catch (err) {} };
   document.addEventListener('dragenter', e => {
     dragLog('enter files=' + dragHasFiles(e) + ' state=' + fsm.state + ' dock=' + document.body.classList.contains('siri-dock-active'));
-    if (!dragHasFiles(e) || !(document.body.classList.contains('siri-dock-active') || NOTCH_STATES.has(fsm.state))) { dragLog('enter gated'); return; }
+    if (!dragHasFiles(e) || !(document.body.classList.contains('siri-dock-active') || NOTCH_STATES.has(fsm.state) || fsm.state === 'hidden')) { dragLog('enter gated'); return; }
     e.preventDefault(); dragDepth++;
-    if (fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
+    if (fsm.state === 'hidden') fsm.transition('expanded');
     if (fsm.state === 'orb') fsm.wakeFromOrb();
     if (fsm.state === 'compact') fsm.transition('expanded');
     setDropActive(true);
   });
   document.addEventListener('dragover', e => { if (dragHasFiles(e)) e.preventDefault(); });
   document.addEventListener('dragleave', () => { if (dragDepth > 0) dragDepth--; if (dragDepth === 0) setDropActive(false); });
+  function handleDropResult(res) {
+    const saved = res?.saved || [];
+    dropChosenFileName = saved.length > 1 ? `${saved.length} berkas` : (saved[0]?.name || 'Berkas');
+    dropChosenFile = res?.ok ? (saved.length > 1 ? T('dropReceivedMany', saved.length) : T('dropReceived', saved[0]?.name || 'Berkas')) : T('dropFailed');
+    if (droppedEl) droppedEl.textContent = dropChosenFile;
+    if (res?.ok) {
+      // Owner 2026-12-03: a finished drop must be read and answered at
+      // once, not parked behind a manual question. Switch to the prompt
+      // view with the file as context and ask on the Owner's behalf; the
+      // Core attaches the stored file to this very turn.
+      slot.invoke('setEmote', 'senang'); behaviorPrev = { emote: 'senang', costume: behaviorPrev?.costume ?? null, since: Date.now() }; slot.invoke('celebrate');
+      promptContextFile = dropChosenFileName;
+      activeTab = 'prompt';
+      dropActive = false;
+      island.dataset.dropPhase = 'upload';
+      syncIslandView();
+      setTimeout(() => { sendNotchChat('Baca berkas ini dan tanggapi isinya.'); }, 400);
+      return;
+    }
+    island.dataset.dropPhase = 'choose';
+    activeTab = 'upload';
+    dropActive = false;
+    clearTimeout(dropNoteTimer);
+    dropNoteTimer = setTimeout(() => {
+      if (fsm.state === 'expanded' && !pointerInside && activeTab === 'upload') {
+        activeTab = 'overview'; dropChosenFile = ''; island.dataset.dropPhase = 'upload'; fsm.transition('compact');
+      }
+    }, 6000);
+    syncIslandView();
+  }
   document.addEventListener('drop', e => {
     dragLog('drop files=' + (e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files.length : -1) + ' state=' + fsm.state);
     if (!dragHasFiles(e)) return;
@@ -1521,27 +1553,27 @@
     if (!files || !files.length) { setDropActive(false); return; }
     const pending = desktop()?.dropFiles?.(files);
     if (!pending || typeof pending.then !== 'function') { setDropActive(false); return; }
-    pending.then(res => {
-      const saved = res?.saved || [];
-      dropChosenFileName = saved.length > 1 ? `${saved.length} berkas` : (saved[0]?.name || 'Berkas');
-      dropChosenFile = res?.ok ? (saved.length > 1 ? T('dropReceivedMany', saved.length) : T('dropReceived', saved[0]?.name || 'Berkas')) : T('dropFailed');
-      if (droppedEl) droppedEl.textContent = dropChosenFile;
-      island.dataset.dropPhase = 'choose';
-      activeTab = 'upload';
-      dropActive = false;
-      if (res?.ok) { slot.invoke('setEmote', 'senang'); behaviorPrev = { emote: 'senang', costume: behaviorPrev?.costume ?? null, since: Date.now() }; slot.invoke('celebrate'); }
-      clearTimeout(dropNoteTimer);
-      dropNoteTimer = setTimeout(() => {
-        if (fsm.state === 'expanded' && !pointerInside && activeTab === 'upload') {
-          activeTab = 'overview'; dropChosenFile = ''; island.dataset.dropPhase = 'upload'; fsm.transition('compact');
-        }
-      }, 6000);
-      syncIslandView();
-    }).catch(() => {
+    pending.then(handleDropResult).catch(() => {
       if (droppedEl) droppedEl.textContent = T('dropFailed');
       setDropActive(false);
     });
   });
+  // Drops received by the dedicated drop window (standby / orb states):
+  // main forwards its hover so the island opens the drop view, and the
+  // processed result when the files land.
+  desktop()?.onDropHover?.(on => {
+    if (on) {
+      if (fsm.state === 'hidden') fsm.transition('expanded');
+      if (fsm.state === 'orb') fsm.wakeFromOrb();
+      if (fsm.state === 'compact') fsm.transition('expanded');
+      setDropActive(true);
+    } else if (dropActive) setDropActive(false);
+  });
+  desktop()?.onDropResult?.(res => { handleDropResult(res); });
+  function syncDropArm() {
+    const armed = document.body.classList.contains('siri-dock-active') || fsm.state === 'orb';
+    desktop()?.setDropArm?.(armed);
+  }
 
   // Media SMTC updates (MusicCardView inside Overview)
   setInterval(() => {

@@ -49,6 +49,21 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     }
     return ipcRenderer.invoke('damar-drop-files', out);
   },
+  // Dedicated drop window (standby / orb): the island arms it, then main
+  // forwards its hover state and the processed drop result back here.
+  setDropArm: armed => ipcRenderer.send('set-drop-arm', Boolean(armed)),
+  onDropHover: listener => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, on) => listener(Boolean(on));
+    ipcRenderer.on('damar-drop-hover', wrapped);
+    return () => ipcRenderer.removeListener('damar-drop-hover', wrapped);
+  },
+  onDropResult: listener => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, res) => listener(res);
+    ipcRenderer.on('damar-drop-result', wrapped);
+    return () => ipcRenderer.removeListener('damar-drop-result', wrapped);
+  },
   // First-run onboarding: only the allowlisted answer fields cross the bridge (the completion flag never does).
   saveOnboarding: values => {
     const out = {};

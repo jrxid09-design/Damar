@@ -317,8 +317,8 @@ function dropRefusal(p) {
   if ([require('./core-presence.cjs').dataRoot(), sessionDirectory && path.dirname(sessionDirectory)].filter(Boolean).some(inside)) return 'LOKASI_DATA_DAMAR';
   return null;
 }
-ipcMain.handle('damar-drop-files', async (event, entries) => {
-  if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
+async function processDropEntries(entries) {
+  if (!core) return { ok: false, error: 'NOT_ALLOWED' };
   try {
     const list = [];
     for (const e of Array.isArray(entries) ? entries.slice(0, 5) : []) {
@@ -333,6 +333,10 @@ ipcMain.handle('damar-drop-files', async (event, entries) => {
     if (!list.length) return { ok: false, error: 'NO_VALID_FILES' };
     return core.dropFiles(list);
   } catch { return { ok: false, error: 'DROP_FAILED' }; }
+}
+ipcMain.handle('damar-drop-files', async (event, entries) => {
+  if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED' };
+  return processDropEntries(entries);
 });
 ipcMain.handle('damar-media-control', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false };
@@ -571,8 +575,8 @@ function inDropZone(p) {
   if (!win || win.isDestroyed()) return false;
   const b = win.getBounds();
   const cx = b.x + b.width / 2;
-  // The notch and the orb both live in the top-center strip of the window.
-  return p.x >= cx - 350 && p.x <= cx + 350 && p.y >= b.y && p.y <= b.y + 340;
+  // Matches the dedicated drop window's footprint at the top-center strip.
+  return p.x >= cx - 240 && p.x <= cx + 240 && p.y >= b.y && p.y <= b.y + 170;
 }
 setInterval(() => {
   if (!win || win.isDestroyed() || win.isMinimized()) return;
@@ -583,14 +587,64 @@ setInterval(() => {
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!fromMain(event) || win.isMinimized()) return;
   rendererIgnore = Boolean(ignore);
-  if (!rendererIgnore) watchOverride = false;
-  applyIgnore(rendererIgnore);
+  if (!rendererIgnore) { watchOverride = false; applyIgnore(false); }
+  else if (!watchOverride) applyIgnore(true);
+  // While the drop-zone watcher holds the window interactive, a renderer
+  // request to re-ignore is recorded but NOT applied until the cursor
+  // leaves the zone: re-ignoring mid-drag removes the OLE drop target
+  // under an active drag and wedges the session (proven 2026-12-03).
+});
+// Dedicated drag-and-drop target window (owner, 2026-12-03). Toggling the
+// main window's mouse-ignore state while an OLE drag is in flight wedges
+// the drag session and the renderer with it, so file drags in standby are
+// received by this small window instead: it is NEVER mouse-ignored, sits
+// over the orb strip, and forwards hover, clicks and dropped file paths.
+// The island arms it only while the notch is hidden or in orb state; in
+// every interactive state the main window takes drops natively.
+let dropWin = null;
+function ensureDropWin() {
+  if (dropWin && !dropWin.isDestroyed()) return dropWin;
+  if (!win || win.isDestroyed()) return null;
+  const b = win.getBounds();
+  dropWin = new BrowserWindow({
+    width: 480, height: 170,
+    x: Math.round(b.x + b.width / 2 - 240), y: b.y,
+    frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    focusable: false, resizable: false, movable: false, hasShadow: false, show: false,
+    webPreferences: { preload: path.join(__dirname, 'drop-target-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  dropWin.setAlwaysOnTop(true, 'screen-saver');
+  dropWin.loadFile(path.join(__dirname, 'renderer', 'drop-target.html'));
+  dropWin.on('closed', () => { dropWin = null; });
+  return dropWin;
+}
+function armDropWin(armed) {
+  const w = ensureDropWin();
+  if (!w) return;
+  if (armed) { if (!w.isVisible()) w.showInactive(); }
+  else if (w.isVisible()) w.hide();
+}
+ipcMain.on('set-drop-arm', (event, armed) => { if (!fromMain(event)) return; armDropWin(Boolean(armed)); });
+ipcMain.on('dropwin-hover', (event, on) => {
+  if (!dropWin || event.sender !== dropWin.webContents) return;
+  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-hover', Boolean(on));
+});
+ipcMain.on('dropwin-click', (event) => {
+  if (!dropWin || event.sender !== dropWin.webContents) return;
+  if (win && !win.isDestroyed()) win.webContents.send('toggle-standby-orb');
+});
+ipcMain.on('dropwin-files', async (event, entries) => {
+  if (!dropWin || event.sender !== dropWin.webContents) return;
+  const res = await processDropEntries(entries);
+  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-result', res);
+  armDropWin(false);
 });
 ipcMain.on('set-standby-mode', (event, standby) => {
   if (!fromMain(event)) return;
   // Non-activating standby overlay: must not steal focus from the Owner's desktop (prototype main.js:209-215).
   try { win.setFocusable(!standby); } catch {}
   if (!standby) win.setIgnoreMouseEvents(false);
+  armDropWin(Boolean(standby));
 });
 ipcMain.on('set-focusable', (event, focusable) => {
   if (!fromMain(event) || !win || win.isDestroyed()) return;

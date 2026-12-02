@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Damar drop target</title>
+<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}</style>
+</head><body>
+<script>
+(function () {
+  var depth = 0;
+  function hasFiles(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0); }
+  document.addEventListener('dragenter', function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth++;
+    if (depth === 1 && window.dropTarget) window.dropTarget.hover(true);
+  });
+  document.addEventListener('dragover', function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch (err) {}
+  });
+  document.addEventListener('dragleave', function () {
+    if (depth > 0) depth--;
+    if (depth === 0 && window.dropTarget) window.dropTarget.hover(false);
+  });
+  document.addEventListener('drop', function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    if (window.dropTarget) { window.dropTarget.hover(false); window.dropTarget.files(e.dataTransfer.files); }
+  });
+  document.addEventListener('click', function () { if (window.dropTarget) window.dropTarget.click(); });
+})();
+</script>
+</body></html>
