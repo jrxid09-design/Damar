@@ -47,6 +47,7 @@ const FILES = Object.freeze({
   '/notch-char/expr-09.mp3': 'notch-char/expr-09.mp3', '/notch-char/expr-10.mp3': 'notch-char/expr-10.mp3',
   '/notch-char/costume-chef.mp3': 'notch-char/costume-chef.mp3', '/notch-char/costume-hacker.mp3': 'notch-char/costume-hacker.mp3',
   '/notch-char/costume-matadewa.mp3': 'notch-char/costume-matadewa.mp3', '/notch-char/costume-detective.mp3': 'notch-char/costume-detective.mp3',
+  '/notch-char-audio.js': 'notch-char-audio.js',
   '/notch-3d/damar-notch-base-3d.glb': 'argon-assets/visuals/notch-3d/damar-notch-base-3d.glb',
   // Damar Notch v3 sprite stage (approved glossy art, WebP).
   '/notch-v3/expr-happy.webp': 'argon-assets/visuals/notch-v3/expr-happy.webp', '/notch-v3/expr-alert.webp': 'argon-assets/visuals/notch-v3/expr-alert.webp', '/notch-v3/expr-thinking.webp': 'argon-assets/visuals/notch-v3/expr-thinking.webp', '/notch-v3/expr-recovering.webp': 'argon-assets/visuals/notch-v3/expr-recovering.webp', '/notch-v3/expr-surprised.webp': 'argon-assets/visuals/notch-v3/expr-surprised.webp',

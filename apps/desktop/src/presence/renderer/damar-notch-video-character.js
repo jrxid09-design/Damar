@@ -84,23 +84,77 @@
     var voiceArmed = false;
     window.addEventListener('pointerdown', function () { voiceArmed = true; }, true);
     window.addEventListener('keydown', function () { voiceArmed = true; }, true);
+    // Leaving the orb is also an owner summon (click or wake word), so
+    // the wake intro is voiced even when no pointer event reached the
+    // page first. Cold boot never leaves the orb on its own before the
+    // greet, so the boot stays silent.
+    window.addEventListener('damar-island-state', function (e) {
+      if (e && e.detail && e.detail.from === 'orb') voiceArmed = true;
+    }, true);
 
     // Character voice: play the original audio of the clip's source
     // video. One-shots always voice; a loop voices once when its state
-    // is entered, not on every loop repeat. Never over Damar's TTS.
-    function playClipAudio(stem, force) {
+    // is entered, not on every loop repeat. Never over Damar's TTS:
+    // while Damar is speaking (for example the wake greeting overlaps
+    // the intro), the character line waits and plays right after.
+    var voiceRetry = null;
+    // The custom scheme cannot answer media range requests, so <audio>
+    // rejects the longer clips (intro, costumes) when loaded by file
+    // URL; the same MP3s ride along as base64 in /notch-char-audio.js
+    // and play from in-memory blob URLs instead.
+    var audioUrls = null;
+    var audioDataRequested = false;
+    function buildAudioUrls() {
+      var b64 = window.__DNVC_AUDIO_B64__;
+      if (!b64) return false;
+      audioUrls = {};
+      for (var k in b64) {
+        try {
+          var bin = atob(b64[k]);
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          audioUrls[k] = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+        } catch (e) {}
+      }
+      return true;
+    }
+    function ensureAudioData() {
+      if (audioUrls || buildAudioUrls()) return;
+      if (audioDataRequested) return;
+      audioDataRequested = true;
+      try {
+        var s = document.createElement('script');
+        s.src = '/notch-char-audio.js';
+        s.onload = function () { buildAudioUrls(); };
+        document.head.appendChild(s);
+      } catch (e) {}
+    }
+
+    function playClipAudio(stem, force, deadline) {
       if (!sfxOn || !CLIP_AUDIO[stem]) return;
       if (!voiceArmed) return;
       if (!force && stem === lastVoiceStem) return;
-      try { if (window.damarIsSpeaking) return; } catch (e) {}
+      try {
+        if (window.damarIsSpeaking) {
+          var dl = deadline || (Date.now() + 5000);
+          if (Date.now() < dl) {
+            clearTimeout(voiceRetry);
+            voiceRetry = setTimeout(function () { playClipAudio(stem, force, dl); }, 350);
+          }
+          return;
+        }
+      } catch (e) {}
       lastVoiceStem = stem;
       try {
+        ensureAudioData();
         if (!audioEl) audioEl = new Audio();
-        audioEl.src = BASE + stem + '.mp3';
+        var src = (audioUrls && audioUrls[stem]) || (BASE + stem + '.mp3');
+        audioEl.src = src;
         audioEl.volume = sfxVol;
+        audioEl.onplaying = function () { window.__DNVC_AUDIO_PLAYING__ = { stem: stem, at: Date.now() }; };
         var p = audioEl.play();
         if (p && typeof p.catch === 'function') p.catch(function () {});
-        window.__DNVC_AUDIO_LAST__ = { stem: stem, at: Date.now() };
+        window.__DNVC_AUDIO_LAST__ = { stem: stem, at: Date.now(), src: src.indexOf('blob:') === 0 ? 'blob' : 'file' };
       } catch (e) {}
     }
     function stopClipAudio() {
@@ -184,6 +238,7 @@
         view.img.src = view.url;
       },
       start: function () {
+        ensureAudioData();
         if (ctx.reducedMotion()) { setAll(BASE + 'poster.png'); return; }
         playLoop();
         // Preload the intro so playIntro does not pop in late.

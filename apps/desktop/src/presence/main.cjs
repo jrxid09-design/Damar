@@ -557,15 +557,43 @@ app.whenReady().then(() => {
   });
 });
 
+// File drags cannot reach a mouse-ignored window, so while standby keeps
+// the window click-through, a watcher follows the global cursor and
+// un-ignores inside the notch / orb zones: a drag (or hover) over them can
+// then land on the page. It only acts while the renderer itself asked for
+// ignore, and hands control back when the cursor leaves the zones.
+let rendererIgnore = false, standbyWatch = null, watchOverride = false;
+function applyIgnore(ignore) {
+  try { if (ignore) win.setIgnoreMouseEvents(true, { forward: true }); else win.setIgnoreMouseEvents(false); } catch {}
+}
+function inStandbyZone(p) {
+  if (!win || win.isDestroyed()) return false;
+  const b = win.getBounds();
+  const cx = b.x + b.width / 2;
+  return (p.x >= cx - 350 && p.x <= cx + 350 && p.y >= b.y && p.y <= b.y + 280)
+    || (p.x >= cx - 170 && p.x <= cx + 170 && p.y >= b.y + b.height - 170 && p.y <= b.y + b.height);
+}
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!fromMain(event) || win.isMinimized()) return;
-  try { if (ignore) win.setIgnoreMouseEvents(true, { forward: true }); else win.setIgnoreMouseEvents(false); } catch {}
+  rendererIgnore = Boolean(ignore);
+  if (!rendererIgnore) watchOverride = false;
+  applyIgnore(rendererIgnore);
 });
 ipcMain.on('set-standby-mode', (event, standby) => {
   if (!fromMain(event)) return;
   // Non-activating standby overlay: must not steal focus from the Owner's desktop (prototype main.js:209-215).
   try { win.setFocusable(!standby); } catch {}
   if (!standby) win.setIgnoreMouseEvents(false);
+  if (standby && !standbyWatch) {
+    standbyWatch = setInterval(() => {
+      if (!win || win.isDestroyed() || win.isMinimized()) return;
+      const inside = inStandbyZone(screen.getCursorScreenPoint());
+      if (inside && rendererIgnore && !watchOverride) { watchOverride = true; applyIgnore(false); }
+      else if (!inside && watchOverride) { watchOverride = false; if (rendererIgnore) applyIgnore(true); }
+    }, 60);
+  } else if (!standby && standbyWatch) {
+    clearInterval(standbyWatch); standbyWatch = null; watchOverride = false;
+  }
 });
 ipcMain.on('set-focusable', (event, focusable) => {
   if (!fromMain(event) || !win || win.isDestroyed()) return;

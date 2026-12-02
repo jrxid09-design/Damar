@@ -287,6 +287,8 @@
     #damarIsland[data-state="expanded"][data-view="settings"] .di-stage { top:auto; bottom:60px; height:104px; width:76px; overflow:hidden; }
     #damarIsland .di-chat-log:empty::after { content:'Tanyakan apa saja ke Damar'; margin:auto; align-self:center; color:#5f6570; font-size:12.5px; font-weight:500; }
     #damarIsland .di-chat-bar { border:1px solid rgba(255,255,255,.09); }
+    #damarIsland[data-state="expanded"][data-view="prompt"] .di-bot-glow,
+    #damarIsland[data-state="expanded"][data-view="settings"] .di-bot-glow { display:none; }
 
     /* Standby orb exclusivity (OE-16): zero coexistence even on frame 0 */
     body.siri-dock-active #siriOrbDock { transition: top .5s cubic-bezier(.16,1,.3,1), width .4s ease, height .4s ease, transform .5s cubic-bezier(.16,1,.3,1), opacity .4s ease; }
