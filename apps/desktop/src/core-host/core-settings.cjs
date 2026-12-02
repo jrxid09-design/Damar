@@ -92,7 +92,7 @@ const MATA_DEWA = require('../mata-dewa/feeds.cjs');
 const COGNITIVE = require('./cognitive.cjs');
 // pandawa: per-member models + discussion bounds (allowlist + validation in pandawa-team.cjs).
 const TEAM = require('./pandawa-team.cjs');
-const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'ask', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), updatedAt: null });
+const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'mandat', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), updatedAt: null });
 const fail = (status, error) => Object.assign(Error(error), { status });
 const lower = p => path.resolve(p).toLowerCase();
 const within = (p, root) => lower(p) === lower(root) || lower(p).startsWith(lower(root) + path.sep);

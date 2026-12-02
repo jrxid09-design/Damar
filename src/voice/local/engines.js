@@ -105,6 +105,7 @@ function supertonicPython(root = voiceLocalRoot()) {
     const cands = process.platform === "win32"
         ? [path.join(root, "pyenv", "Scripts", "python.exe")]
         : [path.join(root, "pyenv", "bin", "python")];
+    if (process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON)) cands.push(process.env.DAMAR_PYTHON);
     for (const c of cands) if (fs.existsSync(c)) return c;
     return null;
 }
@@ -235,14 +236,14 @@ async function transcribeWav(wavBuffer, {
  */
 async function synthesize(text, {
     voice = "id_ID-news_tts-medium", lengthScale = 1.0, sentenceSilence = 0.1,
-    root = voiceLocalRoot(), timeoutMs = 120000, fx
+    steps = 5, root = voiceLocalRoot(), timeoutMs = 120000, fx
 } = {}) {
     // Suara Supertonic ("supertonic-M1".."supertonic-F5") -> service Python
     // resident; Piper tetap jalur suara "id_ID-*". Default parameter di sini
     // sengaja tetap Piper: default PRODUKSI diatur di configs/voice.json +
     // server.js; pemanggil pustaka tanpa suara tidak berubah perilaku.
     // fx (Voice FX pitch/Jarvis) hanya berlaku di jalur Supertonic.
-    if (isSupertonicVoice(voice)) return synthesizeSupertonic(text, { voice, root, timeoutMs, fx });
+    if (isSupertonicVoice(voice)) return synthesizeSupertonic(text, { voice, steps, root, timeoutMs, fx });
     const bin = piperBin(root);
     if (!bin) throw new Error("piper tidak ditemukan — jalankan scripts/voice-setup.ps1 dulu");
     const v = resolvePiperVoice(voice, root);
@@ -603,9 +604,9 @@ async function ensureSupertonicServer(root = voiceLocalRoot()) {
     return server;
 }
 
-async function synthesizeSupertonic(text, { voice, root = voiceLocalRoot(), timeoutMs = 120000, fx } = {}) {
+async function synthesizeSupertonic(text, { voice, steps = 5, root = voiceLocalRoot(), timeoutMs = 120000, fx } = {}) {
     const server = await ensureSupertonicServer(root);
-    return server.synthesize(text, { voice, timeoutMs, fx });
+    return server.synthesize(text, { voice, steps, timeoutMs, fx });
 }
 
 /** Matikan semua service Supertonic resident (dipakai server.js close()). */
@@ -646,7 +647,7 @@ module.exports = {
     resolvePiperVoice, listPiperVoices,
     probe, transcribeWav, synthesize,
     WarmWhisperServer, WarmSupertonicServer, silenceWav, currentVoiceFx,
-    isSupertonicVoice, supertonicPreset, listSupertonicVoices, supertonicModelDir, stopSupertonicServers, supertonicStatus,
+    isSupertonicVoice, supertonicPreset, listSupertonicVoices, supertonicModelDir, ensureSupertonicServer, stopSupertonicServers, supertonicStatus,
     SUPERTONIC_VOICES, SUPERTONIC_MODEL, SUPERTONIC_PORT_DEFAULT,
     WHISPER_MODEL_FILES
 };

@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, kapabilitas = null, restoreNotice = null, parallelRuns = 3 }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, kapabilitas = null, voiceTts = null, restoreNotice = null, parallelRuns = 3 }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -368,11 +368,13 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
         const input = await body(req, 1024);
         if (Object.keys(input).length) return json(400, { success: false, error: 'INVALID_RESTART_REQUEST' });
         if (!lifecycle?.reserve || !lifecycle?.commit) return json(503, { success: false, error: 'CORE_LIFECYCLE_UNAVAILABLE' });
+        if (typeof lifecycle.canRestart === 'function' && !lifecycle.canRestart()) return json(409, { success: false, error: 'CORE_RESTART_SUPERVISOR_UNAVAILABLE' });
         const outstanding = lifecycleCounts();
         if (!outstanding.jobStateAvailable || outstanding.activeTurns || outstanding.pendingPermissions || outstanding.activePandawaRuns || outstanding.queuedPandawaRuns || outstanding.activeDiscussions || outstanding.activeJobs)
           return json(409, { success: false, error: 'CORE_RESTART_BLOCKED_OUTSTANDING_WORK', data: outstanding });
         const requestId = await lifecycle.reserve();
         if (!requestId) return json(429, { success: false, error: 'CORE_RESTART_RATE_LIMIT_OR_SUPERVISOR_UNAVAILABLE' });
+        res.setHeader('connection', 'close');
         res.once('finish', () => lifecycle.commit(requestId));
         return json(202, { success: true, data: { state: 'RESTART_ACCEPTED' } });
       }
@@ -401,6 +403,21 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
       if (p === '/api/r9/presence/settings' && settings?.presence) {
         if (req.method !== 'GET' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
         return json(200, { success: true, data: settings.presence() });
+      }
+      // Local Supertonic TTS synthesis for Presence and Control (Owner only).
+      if (p === '/api/r9/voice/synthesize') {
+        if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!voiceTts) return json(503, { success: false, error: 'VOICE_TTS_UNAVAILABLE' });
+        const input = await body(req, 16384);
+        const textToSpeak = typeof input?.text === 'string' ? input.text.trim() : '';
+        if (!textToSpeak || textToSpeak.length > 2000) return json(400, { success: false, error: 'VOICE_TEXT_INVALID' });
+        try {
+          const out = await voiceTts.synthesize(textToSpeak, input);
+          return json(200, { success: true, data: out });
+        } catch (e) {
+          return json(502, { success: false, error: e.message || 'VOICE_SYNTHESIS_FAILED' });
+        }
       }
       // Show/focus Idle Presence (Control's surface button): drop a raise signal into the session directory -
       // the Presence main process watches it and brings its window forward - and, when no Presence is running,

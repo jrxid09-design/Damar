@@ -121,11 +121,499 @@
   if (typeof window.startComputerUseMode === 'function') {
     window.startComputerUseMode = () => { try { presentTruthUnavailable(T('cuNotice')); } catch {} };
   }
-  // Spoken replies follow the UI language.
-  if (typeof window.speakWithOrbReactivity === 'function') {
-    const speak = window.speakWithOrbReactivity;
-    window.speakWithOrbReactivity = (text, ...rest) => speak(I18N?.lang() === 'en' ? (I18N.PAGE_EN[text] || text) : text, ...rest);
+
+  // Local Supertonic TTS playback via Core + WebAudio AnalyserNode orb reactivity + per-chunk streaming (OE-14, OE-20).
+  // Honest fallback: OS speechSynthesis is used ONLY when Core synthesis is unreachable or fails.
+  const fallbackSpeak = typeof window.speakWithOrbReactivity === 'function' ? window.speakWithOrbReactivity.bind(window) : null;
+  let voiceRunSeq = 0, activeSession = null, activeSource = null, voiceAnalyser = null, voiceFreq = null, voiceTime = null, voiceRaf = 0;
+
+  function translateSpeech(raw) {
+    const s = String(raw ?? '');
+    return I18N?.lang() === 'en' ? (I18N.PAGE_EN[s] || s) : s;
   }
+  function normalizeSpeechText(raw, alreadyDisplay) {
+    let s = translateSpeech(raw);
+    if (!alreadyDisplay) {
+      if (typeof window.capsuleDisplayText === 'function') s = window.capsuleDisplayText(s);
+      s = s.replace(/\[.*?\]/g, ' ');
+    }
+    return s.replace(/[\u2022\u2260]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function fnv1aHex(bytes) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  }
+  function base64ToWavBytes(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function getAudioGraph() {
+    const ctx = typeof ensureAudioCtx === 'function' ? ensureAudioCtx() : new (window.AudioContext || window.webkitAudioContext)();
+    if (!voiceAnalyser || voiceAnalyser.context !== ctx) {
+      voiceAnalyser = ctx.createAnalyser();
+      voiceAnalyser.fftSize = 256;
+      voiceAnalyser.smoothingTimeConstant = 0.62;
+      voiceAnalyser.connect(ctx.destination);
+      voiceFreq = new Uint8Array(voiceAnalyser.frequencyBinCount);
+      voiceTime = new Uint8Array(voiceAnalyser.fftSize);
+    }
+    return { ctx, analyser: voiceAnalyser };
+  }
+  function stopVoiceLoop() {
+    if (voiceRaf) { nativeCancel(voiceRaf); voiceRaf = 0; }
+  }
+  function startVoiceLoop(session) {
+    stopVoiceLoop();
+    const step = () => {
+      if (!activeSession || activeSession.runId !== session.runId || !activeSource || !voiceAnalyser) { voiceRaf = 0; return; }
+      try {
+        voiceAnalyser.getByteTimeDomainData(voiceTime);
+        voiceAnalyser.getByteFrequencyData(voiceFreq);
+        let sq = 0;
+        for (let i = 0; i < voiceTime.length; i++) { const d = (voiceTime[i] - 128) / 128; sq += d * d; }
+        const rms = Math.sqrt(sq / voiceTime.length);
+        const amp = Math.min(1.0, rms * 4.2);
+        session.peakAmp = Math.max(session.peakAmp, amp);
+        if (amp > 0.004) session.nonZeroFrames++;
+        if (typeof voiceAmp !== 'undefined') voiceAmp = Math.max(voiceAmp * 0.6, amp);
+        if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = amp;
+        if (amp > 0.26 && typeof pulseWave !== 'undefined' && pulseWave < 0.45) pulseWave = 0.85;
+        if (typeof sBands !== 'undefined' && Array.isArray(sBands)) {
+          sBands[0] = (voiceFreq[2] || 0) / 255;
+          sBands[1] = (voiceFreq[6] || 0) / 255;
+          sBands[2] = (voiceFreq[12] || 0) / 255;
+          sBands[3] = (voiceFreq[20] || 0) / 255;
+        }
+        if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = Math.min(0.9, 0.2 + amp * 0.8);
+      } catch {}
+      voiceRaf = nativeRAF(step);
+    };
+    voiceRaf = nativeRAF(step);
+  }
+  function stopCoreSpeech() {
+    voiceRunSeq++;
+    stopVoiceLoop();
+    if (activeSource) {
+      const s = activeSource; activeSource = null;
+      try { s.onended = null; s.stop(0); } catch {}
+      try { s.disconnect(); } catch {}
+    }
+    if (activeSession) {
+      const prev = activeSession; activeSession = null;
+      prev.cancelled = true;
+      prev.resolve?.(prev.telemetry());
+    }
+    if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
+    if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
+    if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = 0.0;
+    if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = 0.0;
+  }
+
+  function splitFinalChunks(text, unchunked) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    if (unchunked || clean.length <= 62) return [clean];
+    const parts = clean.match(/[^.!?;:\n]+[.!?;:]*(?:\s+|$)/g) || [clean];
+    const out = [];
+    let cur = '';
+    for (const rawPart of parts) {
+      const p = rawPart.trim();
+      if (!p) continue;
+      const maxLen = out.length === 0 ? 65 : 120;
+      const minJoin = out.length === 0 ? 26 : 42;
+      if (!cur) {
+        if (p.length <= maxLen + 20) { cur = p; continue; }
+        // Split long clause at comma first if available, else word boundary
+        const clauses = p.match(/[^,]+,?(?:\s+|$)/g) || [p];
+        for (const clRaw of clauses) {
+          const cl = clRaw.trim();
+          if (!cl) continue;
+          const cap = out.length === 0 ? 65 : 120;
+          if (!cur) {
+            if (cl.length <= cap + 20) { cur = cl; continue; }
+            for (const w of cl.split(/\s+/)) {
+              const wCap = out.length === 0 ? 60 : 120;
+              if (cur && cur.length + 1 + w.length > wCap) { out.push(cur); cur = w; }
+              else cur = cur ? cur + ' ' + w : w;
+            }
+          } else if (cur.length + 1 + cl.length <= cap) {
+            cur += ' ' + cl;
+          } else {
+            out.push(cur);
+            cur = cl;
+          }
+        }
+      } else if (cur.length < minJoin || cur.length + 1 + p.length <= maxLen) {
+        cur += ' ' + p;
+      } else {
+        out.push(cur);
+        cur = p;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // Incremental sentence slicer on normalized streaming deltas: extracts completed sentences/clauses
+  // followed by whitespace + next token, keeping Chunk 0 short (~24-65 chars) for fast first-audio start.
+  function takeReadyStreamingSlices(fullNormalized, consumedChars, hasFirstChunk) {
+    const rem = fullNormalized.slice(consumedChars);
+    const minNeeded = hasFirstChunk ? 36 : 24;
+    if (rem.length < minNeeded + 4) return { slices: [], nextConsumed: consumedChars };
+    const slices = [];
+    let offset = 0, firstDone = hasFirstChunk;
+    while (offset < rem.length) {
+      const sub = rem.slice(offset);
+      const minCut = firstDone ? 32 : 20;
+      if (sub.length < minCut + 4) break;
+      let cut = -1;
+      const re = firstDone ? /[.!?;:]\s+(?=[A-Z0-9"'(])/g : /[.!?;:,]\s+(?=\S)/g;
+      let m;
+      while ((m = re.exec(sub)) !== null) {
+        const endIdx = m.index + 1;
+        if (endIdx >= minCut) { cut = endIdx; break; }
+      }
+      const forceAt = firstDone ? 125 : 68;
+      if (cut < 0 && sub.length >= forceAt) {
+        const sp = sub.lastIndexOf(' ', forceAt - 6);
+        if (sp >= minCut) cut = sp;
+      }
+      if (cut < 0) break;
+      const chunkText = sub.slice(0, cut).trim();
+      let wsAfter = cut;
+      while (wsAfter < sub.length && /\s/.test(sub[wsAfter])) wsAfter++;
+      if (!chunkText) break;
+      slices.push(chunkText);
+      firstDone = true;
+      offset += wsAfter;
+    }
+    return { slices, nextConsumed: consumedChars + offset };
+  }
+
+  function createSpeechSession(opts = {}) {
+    const runId = ++voiceRunSeq;
+    let resolveDone;
+    const donePromise = new Promise(res => { resolveDone = res; });
+    const session = {
+      runId,
+      opts,
+      t0: typeof opts.t0 === 'number' ? opts.t0 : performance.now(),
+      t1: typeof opts.t1 === 'number' ? opts.t1 : null,
+      t2: typeof opts.t2 === 'number' ? opts.t2 : null,
+      t3: null,
+      endedAt: null,
+      engine: 'pending',
+      voice: null,
+      pitchSemitones: null,
+      style: null,
+      error: null,
+      peakAmp: 0,
+      nonZeroFrames: 0,
+      consumedChars: 0,
+      spokenNormPrefix: '',
+      queue: [],
+      inFlightSynth: 0,
+      playCursor: 0,
+      playingNow: false,
+      finalized: false,
+      cancelled: false,
+      fallbackUsed: false,
+      resolve: resolveDone,
+      donePromise,
+      telemetry() {
+        return {
+          runId: session.runId,
+          engine: session.engine,
+          voice: session.voice,
+          pitchSemitones: session.pitchSemitones,
+          style: session.style,
+          error: session.error,
+          chunkCount: session.queue.length,
+          totalWavBytes: session.queue.reduce((n, c) => n + (c.wavBytes || 0), 0),
+          firstWavHash: session.queue[0]?.wavHash || null,
+          firstSynthMs: session.queue[0]?.synthMs ?? null,
+          firstIpcMs: session.queue[0]?.ipcMs ?? null,
+          peakAmp: Math.round(session.peakAmp * 1000) / 1000,
+          nonZeroFrames: session.nonZeroFrames,
+          t0: session.t0,
+          t1: session.t1,
+          t2: session.t2,
+          t3: session.t3,
+          t1_firstDeltaMs: session.t1 != null ? Math.round(session.t1 - session.t0) : null,
+          t2_textDoneMs: session.t2 != null ? Math.round(session.t2 - session.t0) : null,
+          t3_voiceStartMs: session.t3 != null ? Math.round(session.t3 - session.t0) : null,
+          voiceAfterTextDoneMs: session.t3 != null && session.t2 != null ? Math.round(session.t3 - session.t2) : null,
+          chunks: session.queue.map(c => ({ idx: c.idx, chars: c.text.length, steps: c.steps, synthMs: c.synthMs, fxMs: c.fxMs, ipcMs: c.ipcMs, durationMs: c.durationMs, wavBytes: c.wavBytes, wavHash: c.wavHash })),
+        };
+      },
+    };
+    activeSession = session;
+    window.__DAMAR_VOICE_LAST__ = session.telemetry();
+    return session;
+  }
+
+  function finishSessionIfComplete(session) {
+    if (session.cancelled || activeSession?.runId !== session.runId) return;
+    if (!session.finalized || session.playingNow || session.playCursor < session.queue.length) return;
+    stopVoiceLoop();
+    session.endedAt = performance.now();
+    if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
+    if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = 0.0;
+    if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = 0.0;
+    if (typeof damarState !== 'undefined' && damarState === 'EXECUTING' && typeof setDamarState === 'function') setDamarState('IDLE');
+    if (typeof resetIdleTimer === 'function') resetIdleTimer();
+    const snap = session.telemetry();
+    window.__DAMAR_VOICE_LAST__ = snap;
+    activeSession = null;
+    session.resolve?.(snap);
+  }
+
+  function runFallbackSpeech(session, fullText, errCode) {
+    if (session.cancelled || activeSession?.runId !== session.runId) return;
+    session.fallbackUsed = true;
+    session.engine = 'speechSynthesis-fallback';
+    session.error = errCode || 'CORE_TTS_UNAVAILABLE';
+    session.t3 = performance.now();
+    window.__DAMAR_VOICE_LAST__ = session.telemetry();
+    activeSession = null;
+    if (fallbackSpeak && fullText) fallbackSpeak(fullText, true);
+    session.resolve?.(session.telemetry());
+  }
+
+  function pumpSynthesis(session) {
+    if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
+    if (typeof desktop.synthesizeVoice !== 'function') {
+      const joined = session.queue.map(c => c.text).join(' ');
+      runFallbackSpeech(session, joined, 'BRIDGE_SYNTHESIZE_MISSING');
+      return;
+    }
+    while (session.inFlightSynth < 1) {
+      const next = session.queue.find(c => c.state === 'queued');
+      if (!next) break;
+      next.state = 'synthesizing';
+      session.inFlightSynth++;
+      const reqStart = performance.now();
+      desktop.synthesizeVoice({
+        text: next.text,
+        voice: session.opts.voice,
+        pitchSemitones: session.opts.pitchSemitones,
+        style: session.opts.style,
+        steps: next.steps,
+      }).then(async res => {
+        session.inFlightSynth = Math.max(0, session.inFlightSynth - 1);
+        if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
+        if (!res?.ok || !res?.data?.wavBase64) {
+          if (session.playCursor === 0 && next.idx === 0) {
+            const joined = session.queue.map(c => c.text).join(' ');
+            runFallbackSpeech(session, joined, res?.error || 'CORE_TTS_FAILED');
+            return;
+          }
+          next.state = 'failed';
+          pumpPlayback(session);
+          return;
+        }
+        try {
+          const wavBytes = base64ToWavBytes(res.data.wavBase64);
+          next.ipcMs = Math.round(performance.now() - reqStart);
+          next.wavBytes = wavBytes.byteLength;
+          next.wavHash = fnv1aHex(wavBytes);
+          next.synthMs = res.data.synthMs ?? null;
+          next.fxMs = res.data.fxMs ?? 0;
+          next.durationMs = res.data.durationMs ?? null;
+          session.engine = 'supertonic';
+          session.voice = res.data.voice || session.voice;
+          session.pitchSemitones = res.data.pitchSemitones ?? session.pitchSemitones;
+          session.style = res.data.style || session.style;
+          const { ctx } = getAudioGraph();
+          const copyBuf = wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength);
+          next.audioBuffer = await ctx.decodeAudioData(copyBuf);
+          next.state = 'ready';
+          window.__DAMAR_VOICE_LAST__ = session.telemetry();
+        } catch (decErr) {
+          if (session.playCursor === 0 && next.idx === 0) {
+            const joined = session.queue.map(c => c.text).join(' ');
+            runFallbackSpeech(session, joined, decErr?.message || 'WAV_DECODE_FAILED');
+            return;
+          }
+          next.state = 'failed';
+        }
+        pumpSynthesis(session);
+        pumpPlayback(session);
+      }).catch(err => {
+        session.inFlightSynth = Math.max(0, session.inFlightSynth - 1);
+        if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
+        if (session.playCursor === 0 && next.idx === 0) {
+          const joined = session.queue.map(c => c.text).join(' ');
+          runFallbackSpeech(session, joined, err?.message || 'IPC_SYNTH_FAILED');
+          return;
+        }
+        next.state = 'failed';
+        pumpSynthesis(session);
+        pumpPlayback(session);
+      });
+    }
+  }
+
+  async function pumpPlayback(session) {
+    if (session.cancelled || session.fallbackUsed || session.playingNow || activeSession?.runId !== session.runId) return;
+    while (session.playCursor < session.queue.length && session.queue[session.playCursor].state === 'failed') {
+      session.playCursor++;
+    }
+    if (session.playCursor >= session.queue.length) {
+      finishSessionIfComplete(session);
+      return;
+    }
+    const item = session.queue[session.playCursor];
+    if (item.state !== 'ready' || !item.audioBuffer) return;
+    session.playingNow = true;
+    try {
+      const { ctx, analyser } = getAudioGraph();
+      if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+      if (session.cancelled || activeSession?.runId !== session.runId) { session.playingNow = false; return; }
+      const src = ctx.createBufferSource();
+      src.buffer = item.audioBuffer;
+      src.connect(analyser);
+      activeSource = src;
+      if (session.t3 == null) {
+        session.t3 = performance.now();
+        if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = true;
+        if (typeof damarState !== 'undefined' && damarState === 'IDLE' && typeof setDamarState === 'function') setDamarState('EXECUTING', 'Menjawab');
+        if (typeof pulseWave !== 'undefined') pulseWave = Math.max(pulseWave, 0.9);
+        pulse(320);
+      }
+      window.__DAMAR_VOICE_LAST__ = session.telemetry();
+      startVoiceLoop(session);
+      src.onended = () => {
+        if (activeSource === src) activeSource = null;
+        try { src.disconnect(); } catch {}
+        item.state = 'done';
+        session.playingNow = false;
+        session.playCursor++;
+        window.__DAMAR_VOICE_LAST__ = session.telemetry();
+        pumpPlayback(session);
+      };
+      src.start(0);
+    } catch {
+      item.state = 'failed';
+      session.playingNow = false;
+      session.playCursor++;
+      pumpPlayback(session);
+    }
+  }
+
+  function enqueueSpeechChunk(session, text, stepsOverride) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed || session.cancelled || session.fallbackUsed) return;
+    const idx = session.queue.length;
+    const steps = Number.isInteger(stepsOverride) ? stepsOverride : (Number.isInteger(session.opts.steps) ? session.opts.steps : (idx === 0 ? 3 : 5));
+    session.queue.push({ idx, text: trimmed, steps, state: 'queued', audioBuffer: null, wavBytes: 0, wavHash: null, synthMs: null, fxMs: 0, ipcMs: null, durationMs: null });
+    pumpSynthesis(session);
+  }
+
+  let suppressDismissStop = false;
+  if (typeof window.dismissDialogueCapsule === 'function') {
+    const baseDismiss = window.dismissDialogueCapsule.bind(window);
+    window.dismissDialogueCapsule = (...args) => { if (!suppressDismissStop) stopCoreSpeech(); return baseDismiss(...args); };
+  }
+  if (typeof window.stopLiveVoicePresence === 'function') {
+    const baseStopLive = window.stopLiveVoicePresence.bind(window);
+    window.stopLiveVoicePresence = (...args) => { if (!suppressDismissStop) stopCoreSpeech(); return baseStopLive(...args); };
+  }
+
+  // Progressive streaming TTS hook on Presence voice-enabled turns (OE-20):
+  // Slices completed sentences as damar-chat-delta arrives so Chunk 0 synthesizes & plays before the full turn finishes.
+  let turnVoiceSession = null;
+  window.addEventListener('damar-chat-delta', e => {
+    if (!turnVoiceSession || turnVoiceSession.cancelled || turnVoiceSession.finalized) return;
+    const rawDelta = typeof e.detail === 'string' ? e.detail : '';
+    if (!rawDelta) return;
+    if (turnVoiceSession.t1 == null) turnVoiceSession.t1 = performance.now();
+    const norm = normalizeSpeechText(rawDelta, false);
+    if (!norm) return;
+    if (turnVoiceSession.spokenNormPrefix && !norm.startsWith(turnVoiceSession.spokenNormPrefix)) return;
+    const { slices, nextConsumed } = takeReadyStreamingSlices(norm, turnVoiceSession.consumedChars, turnVoiceSession.queue.length > 0);
+    if (slices.length) {
+      turnVoiceSession.consumedChars = nextConsumed;
+      turnVoiceSession.spokenNormPrefix = norm.slice(0, nextConsumed);
+      for (const s of slices) enqueueSpeechChunk(turnVoiceSession, s);
+    }
+  });
+
+  if (typeof window.sendCanonicalConversation === 'function') {
+    const baseSendConv = window.sendCanonicalConversation.bind(window);
+    window.sendCanonicalConversation = async function (text, viaVoice) {
+      stopCoreSpeech();
+      const t0 = performance.now();
+      turnVoiceSession = viaVoice ? createSpeechSession({ t0, streamingTurn: true }) : null;
+      const mySession = turnVoiceSession;
+      let pending;
+      suppressDismissStop = true;
+      try {
+        pending = baseSendConv(text, viaVoice);
+      } finally {
+        suppressDismissStop = false;
+      }
+      try {
+        return await pending;
+      } finally {
+        if (turnVoiceSession === mySession) turnVoiceSession = null;
+        if (mySession && !mySession.finalized && !mySession.cancelled) {
+          if (mySession.queue.length === 0) stopCoreSpeech();
+          else { mySession.finalized = true; finishSessionIfComplete(mySession); }
+        }
+      }
+    };
+  }
+
+  window.speakWithOrbReactivity = (text, verbatim, opts = {}) => {
+    const clean = normalizeSpeechText(text, verbatim === true);
+    if (!clean) return Promise.resolve(null);
+    if (turnVoiceSession && !turnVoiceSession.cancelled && !turnVoiceSession.finalized && !opts?.voice && !opts?.unchunked) {
+      const s = turnVoiceSession;
+      turnVoiceSession = null;
+      s.t2 = performance.now();
+      if (s.spokenNormPrefix && clean.startsWith(s.spokenNormPrefix)) {
+        const tail = clean.slice(s.consumedChars).trim();
+        const tailChunks = splitFinalChunks(tail, false);
+        for (const c of tailChunks) enqueueSpeechChunk(s, c);
+        s.finalized = true;
+        window.__DAMAR_VOICE_LAST__ = s.telemetry();
+        finishSessionIfComplete(s);
+        return s.donePromise;
+      }
+      if (s.queue.length > 0) {
+        const prevT0 = s.t0, prevT1 = s.t1, prevT2 = s.t2;
+        stopCoreSpeech();
+        const fresh = createSpeechSession({ ...opts, t0: prevT0, t1: prevT1, t2: prevT2 });
+        const chunks = splitFinalChunks(clean, false);
+        for (const c of chunks) enqueueSpeechChunk(fresh, c);
+        fresh.finalized = true;
+        finishSessionIfComplete(fresh);
+        return fresh.donePromise;
+      }
+      const chunks = splitFinalChunks(clean, false);
+      for (let i = 0; i < chunks.length; i++) enqueueSpeechChunk(s, chunks[i], chunks.length > 1 && i === 0 ? 3 : 5);
+      s.finalized = true;
+      window.__DAMAR_VOICE_LAST__ = s.telemetry();
+      finishSessionIfComplete(s);
+      return s.donePromise;
+    }
+    stopCoreSpeech();
+    const now = performance.now();
+    const session = createSpeechSession({ ...opts, t0: now, t2: now });
+    const chunks = splitFinalChunks(clean, opts?.unchunked === true);
+    for (let i = 0; i < chunks.length; i++) {
+      const steps = Number.isInteger(opts?.steps) ? opts.steps : (chunks.length > 1 && i === 0 ? 3 : 5);
+      enqueueSpeechChunk(session, chunks[i], steps);
+    }
+    session.finalized = true;
+    finishSessionIfComplete(session);
+    return session.donePromise;
+  };
+  window.__DAMAR_STOP_VOICE__ = stopCoreSpeech;
   // Voice conversation yields the notch to the orb; it ends when DAMAR stops speaking.
   if (typeof window.triggerWakeWordResponse === 'function') {
     const base = window.triggerWakeWordResponse;

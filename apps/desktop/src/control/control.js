@@ -140,7 +140,7 @@
     'Owner action': 'Aksi Owner', 'Sent to DAMAR Core': 'Dikirim ke DAMAR Core', 'Skip to main content': 'Lewati ke konten utama', 'New Run': 'Run Baru',
     'Search capabilities, models, tools, or jump to view...': 'Cari kapabilitas, model, tool, atau buka tampilan...', 'Idle Presence Surface': 'Permukaan Idle Presence',
     'Core Host': 'Host Core', 'Owner credential required': 'Kredensial Owner diperlukan', 'Nothing reported by Core.': 'Tidak ada data dari Core.',
-    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', '+ New discussion': '+ Diskusi baru', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.': 'Debat tim berjalan sebagai rantai berurutan: tiap anggota menjawab pembicara sebelumnya, singkat dan tajam, sampai mereka konvergen atau DAMAR memutuskan buntu dan menutup dengan keputusan. Delegasi berjalan paralel.', 'No provider calls yet.': 'Belum ada panggilan provider.', 'Interjection': 'Selaan', '(active)': '(aktif)', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
+    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', '+ New discussion': '+ Diskusi baru', 'New discussion': 'Diskusi baru', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.': 'Debat tim berjalan sebagai rantai berurutan: tiap anggota menjawab pembicara sebelumnya, singkat dan tajam, sampai mereka konvergen atau DAMAR memutuskan buntu dan menutup dengan keputusan. Delegasi berjalan paralel.', 'No provider calls yet.': 'Belum ada panggilan provider.', 'Interjection': 'Selaan', '(active)': '(aktif)', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
     'Team': 'Tim', 'Member': 'Anggota', 'Calls': 'Panggilan', 'In': 'Masuk', 'Out': 'Keluar', 'Send': 'Kirim', 'Stop': 'Hentikan', 'Per-member usage': 'Pemakaian per anggota', 'Transcript': 'Transkrip',
     'You (interjection)': 'Anda (sela)', 'did not reply': 'tidak menjawab', 'synthesis (Decision / Rationale / Dissent)': 'sintesis (Keputusan / Alasan / Perbedaan pendapat)',
     'Open a discussion to follow it live.': 'Buka diskusi untuk mengikutinya secara langsung.', 'Add your view to the discussion…': 'Tambahkan pendapat Anda…',
@@ -406,7 +406,9 @@
     CLI_SETTINGS_INVALID: ['A CLI setting is not valid.', 'Choose one of the listed options.', 'Pengaturan CLI tidak valid.', 'Pilih salah satu opsi.'],
     QUEUE_FULL: ['Core is busy with queued work.', 'Wait for runs to finish, then try again.', 'Core sedang sibuk.', 'Tunggu run selesai lalu coba lagi.'],
     RUN_NOT_FOUND: ['That run no longer exists.', 'Refresh the run list.', 'Run itu tidak ada lagi.', 'Muat ulang daftar run.'],
-    ALREADY_TERMINAL: ['That run has already finished.', 'Nothing to cancel.', 'Run itu sudah selesai.', 'Tidak ada yang dibatalkan.']
+    ALREADY_TERMINAL: ['That run has already finished.', 'Nothing to cancel.', 'Run itu sudah selesai.', 'Tidak ada yang dibatalkan.'],
+    CORE_RESTART_SUPERVISOR_UNAVAILABLE: ['This Core instance is running without a respawn supervisor.', 'Restart Core manually from the launcher instead.', 'Proses Core ini berjalan tanpa supervisor mulai ulang.', 'Mulai ulang Core lewat perintah damar core stop lalu damar core start; Core tidak dihentikan agar sesi tetap hidup.'],
+    CORE_RESTART_BLOCKED_OUTSTANDING_WORK: ['Core has work in progress.', 'Wait for active turns, permissions, runs or jobs to finish before restarting.', 'Masih ada pekerjaan berjalan di Core.', 'Tunggu giliran, izin, run, atau tugas aktif selesai sebelum memulai ulang.']
   };
   var STATUS_TEXT = { 0: ['DAMAR Core is not reachable.', 'Start DAMAR Core, then reload.'], 400: ['Core rejected the request as invalid.', 'Check the fields and try again.'],
     401: ['Control is not signed in to DAMAR Core.', 'Open Control again from the DAMAR launcher.'], 403: ['Only the Owner can do this.', 'Use the Owner launcher.'],
@@ -637,7 +639,7 @@
       return ['<span style="color:var(--text-ivory);">' + escapeHtml(s.title) + '</span>', mono(s.sessionId.slice(0, 12) + '…'),
         u ? (u.ok ? '<span class="td-num">' + num(u.data.inputTokens) + ' / ' + num(u.data.outputTokens) + '</span>' : statusBadgeHtml('ERROR', u.error)) : '<span class="td-num">' + num(s.tokens.input) + ' / ' + num(s.tokens.output) + '</span>',
         u && u.ok ? escapeHtml(u.data.confirmedReceipts + ' confirmed, ' + u.data.unknownUsageReceipts + ' unknown') : '-',
-        u && u.ok ? escapeHtml(typeof u.data.cost === 'number' ? num(u.data.cost) : L('Unavailable')) : 'UNAVAILABLE', u && u.ok ? statusBadgeHtml(u.data.complete ? 'CONFIRMED' : 'PENDING', u.data.complete ? 'complete' : 'incomplete') : btn('Load receipts', 'data-load-usage="' + escapeHtml(s.sessionId) + '"')];
+        u && u.ok ? escapeHtml(typeof u.data.cost === 'number' ? num(u.data.cost) : L('Unavailable')) : statusBadgeHtml('UNAVAILABLE', 'Unavailable'), u && u.ok ? statusBadgeHtml(u.data.complete ? 'CONFIRMED' : 'PENDING', u.data.complete ? 'complete' : 'incomplete') : btn('Load receipts', 'data-load-usage="' + escapeHtml(s.sessionId) + '"')];
     }) : [];
     html += panel('Per-session usage', ss ? table(['Session', 'Id', 'In / Out tokens', 'Receipts', 'Cost', 'Status'], rows, 'No sessions recorded.') : readState('sessions', 'sessions'), { span: 8, flush: true });
     // Confirmed tokens per Pandawa member (Core usage receipts, byMember) for the sessions whose receipts are loaded.

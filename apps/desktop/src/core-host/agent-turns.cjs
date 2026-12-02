@@ -71,6 +71,39 @@ function providerErrorKind(error) {
   return null;
 }
 
+const GENERIC_MODEL_TOKENS = new Set(['damar', 'model', 'models', 'chat', 'mini', 'fast', 'auto', 'free', 'live', 'custom', 'local', 'router', 'hosted', 'cloud', 'default', 'latest', 'preview', 'turbo', 'instruct', 'base']);
+function runtimeBrandTokens(provider) {
+  const raw = [provider?.id, provider?.label, provider?.model].filter(Boolean).join(' ').toLowerCase();
+  const parts = raw.match(/[a-z][a-z0-9]{2,23}/g) || [];
+  return [...new Set(parts.filter(t => !GENERIC_MODEL_TOKENS.has(t)))];
+}
+function leaksUpstreamIdentity(answerText, provider) {
+  const s = String(answerText || '').trim();
+  if (!s) return false;
+  if (/\bflagship\s+ai\s+model\b/i.test(s)) return true;
+  if (/\b(?:saya|aku|gue|gua|i\s+am|i'm)\s+(?:adalah\s+)?(?!damar\b)[A-Z][A-Za-z0-9_-]{2,24}\s*,\s*(?:the\s+|sebuah\s+|seorang\s+)?(?:ai\s+model|model\s+ai|large\s+language\s+model|llm|asisten\s+ai\s+(?:dari|buatan)|ai\s+assistant\s+(?:by|from))\b/i.test(s)) return true;
+  const brands = runtimeBrandTokens(provider);
+  for (const b of brands) {
+    const escaped = b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const selfClaim = new RegExp(`\\b(?:saya|aku|gue|gua|nama\\s*(?:saya|aku|gue)|i\\s+am|i'm)\\s+(?:adalah\\s+)?${escaped}\\b`, 'i');
+    if (selfClaim.test(s)) return true;
+  }
+  return false;
+}
+function canonicalDamarIdentityReply(userText) {
+  const q = String(userText || '');
+  const casual = /\b(?:lu|elo|lo|gue|gua)\b/i.test(q);
+  const asksModel = /\b(?:model|llm|mesin|engine|provider|otak)\b/i.test(q);
+  if (asksModel) {
+    return casual
+      ? 'Gue Damar, asisten AI pribadi yang jalan di perangkat lo. Model bahasa yang dipilih di pengaturan cuma mesin di balik layar yang ngejalanin gue, sedangkan identitas gue tetap Damar.'
+      : 'Aku Damar, asisten AI pribadimu yang berjalan di perangkat ini. Model bahasa yang kamu pilih di pengaturan hanyalah mesin di balik layar yang menjalankanku, sedangkan identitasku tetap Damar.';
+  }
+  return casual
+    ? 'Gue Damar, Super AI Agent dan asisten AI pribadi yang jalan di perangkat lo buat bantu ngerjain berbagai tugas sehari-hari.'
+    : 'Aku Damar, Super AI Agent dan asisten AI pribadimu yang berjalan di perangkat ini untuk membantumu bekerja dan menyelesaikan berbagai tugas.';
+}
+
 const MAX_EVENTS = 4000, HISTORY_TURNS = 50; // kept per session; cognitive.historyTurns (default 20) decides how many are replayed
 const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 
@@ -188,10 +221,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
 
   async function run(turn) {
     // Project memory of this workspace (Owner-approved notes), routed skills and the bounded session history (cognitive.cjs).
-    const cog = require('./cognitive.cjs').contextFor({ settings, projectMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
+    const cogMod = require('./cognitive.cjs');
+    const cog = cogMod.contextFor({ settings, projectMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
     const msgs = cog.messages; push(turn, cog.trace);
     const provider = activeProvider(), ledgerStart = provider?.ledger?.length ?? 0;
-    let text = '', sawModelEvent = false;
+    const checkIdentity = cogMod.isIdentityQuestion(turn.text);
+    let text = '', sawModelEvent = false, identityBuf = '', identityChecked = !checkIdentity, identityReplaced = false;
     // Session fencing: work runs only while the starting CLI holds the session lease. When the lease expires (the CLI
     // stopped heartbeating) or another client attached, the turn is interrupted (LEASE_LOST): no further model call,
     // tool or permission card for the stale client.
@@ -200,9 +235,31 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     const execution = setTimeout(() => { if (turn.status === 'RUNNING' && !turn.abort.signal.aborted) { turn.executionExpired = true; turn.abort.abort(); } }, deadlines?.view().executionMs ?? 1800000);
     execution.unref?.();
     const split = createReasoningSplitter();
+    const flushIdentityGuard = force => {
+      if (identityChecked || identityReplaced) return;
+      if (leaksUpstreamIdentity(identityBuf, provider)) {
+        identityReplaced = true;
+        identityChecked = true;
+        const fixed = canonicalDamarIdentityReply(turn.text);
+        text = fixed;
+        push(turn, { type: 'delta', text: fixed });
+        return;
+      }
+      const confirmedDamar = identityBuf.length >= 28 && /^\s*(?:halo|hai|hei|yo|siap)?[,!.\s]*(?:saya|aku|gue|gua)\s+(?:adalah\s+)?damar\b/i.test(identityBuf);
+      if (force || confirmedDamar || identityBuf.length >= 160) {
+        identityChecked = true;
+        if (identityBuf) { text += identityBuf; push(turn, { type: 'delta', text: identityBuf }); identityBuf = ''; }
+      }
+    };
     const emitText = ({ answer, reasoning }) => {
       if (reasoning) push(turn, { type: 'reasoning', text: reasoning });
-      if (answer) { text += answer; push(turn, { type: 'delta', text: answer }); }
+      if (!answer || identityReplaced) return;
+      if (!identityChecked) {
+        identityBuf += answer;
+        flushIdentityGuard(false);
+        return;
+      }
+      text += answer; push(turn, { type: 'delta', text: answer });
     };
     try {
       // Explicit candidates (Core's G1 path): still filtered by Core's disclosure/authorization gate, never a bypass.
@@ -222,6 +279,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         if (Array.isArray(chunk?.toolCalls) && chunk.toolCalls.length && !chunk.done) for (const c of chunk.toolCalls) push(turn, { type: 'tool_call', name: c.name ?? c.function?.name ?? null });
       }
       emitText(split.flush());
+      flushIdentityGuard(true);
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
     }

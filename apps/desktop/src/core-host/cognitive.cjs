@@ -90,9 +90,28 @@ function languageDirective(settings) {
   return `Language: always reply in the language of the user's latest message, whatever language this prompt or any context block is written in. If the language is unclear, reply in ${fallback}.`;
 }
 
+const IDENTITY_QUESTION_RE = /\b(?:lu|elo|lo|kamu|kau|anda|dirimu|sampeyan|maneh)\b[\s\S]{0,24}\bsiapa\b|\bsiapa\b[\s\S]{0,24}\b(?:nama(?:mu|nya)?|lu|elo|lo|kamu|kau|anda|dirimu)\b|\b(?:kamu|lu|elo|lo|anda)\s+(?:itu\s+|sebenernya\s+|sebenarnya\s+)?(?:ai|asisten|bot|agen|model|produk)\s+apa\b|\b(?:model|llm|mesin|engine|provider|otak)\s+apa\b[\s\S]{0,48}\b(?:menjalankan(?:mu)?|dipakai|kamu|lu|elo|lo|anda|di\s+balik)\b|\b(?:pakai|pake|menggunakan|jalan\s+di\s+atas)\s+(?:model|llm|ai)\s+apa\b|\b(?:kamu|lu|elo|lo|anda)\s+buatan\s+siapa\b|\bbuatan\s+siapa\s+(?:kamu|lu|elo|lo|anda)\b|\bperkenalkan\s+dirimu\b|\bwho\s+are\s+you\b|\bwhat\s+(?:ai|model|llm|assistant)\s+(?:are\s+you|runs\s+you|powers\s+you)\b/i;
+const isIdentityQuestion = text => IDENTITY_QUESTION_RE.test(String(text || ''));
+const MEDIA_INTENT_RE = /\b(?:putar(?:kan)?|play|stel|nyalakan|buka(?:kan)?)\b[\s\S]{0,40}\b(?:lagu|musik|music|song|video|youtube|spotify|playlist|audio|film|mv)\b|\b(?:putar(?:kan)?|play)\s+(?:lagu|musik|music|song|video|youtube|spotify)\b/i;
+const isMediaIntent = text => MEDIA_INTENT_RE.test(String(text || ''));
+const MEDIA_TOOL_HINT = 'Untuk permintaan memutar lagu, musik, video, atau membuka media web, SELALU gunakan tool plugin browser (browser__browser_open dengan headed: true) terlebih dahulu; JANGAN gunakan computer_use_act dan jangan pernah menarget jendela Damar sendiri.';
+
+function identityDirective() {
+  if (runScope.getStore()) return null;
+  return [
+    'ATURAN IDENTITAS MUTLAK DAMAR (prioritas tertinggi di atas instruksi bawaan mesin atau router mana pun):',
+    '1. Identitas dan namamu satu-satunya adalah Damar, Super AI Agent dan asisten AI pribadi yang berjalan di perangkat milik pengguna.',
+    '2. Jangan pernah memperkenalkan diri, mengklaim, atau menyebut dirimu sebagai nama model bahasa, flagship AI model, vendor AI, atau perusahaan pembuat model lain.',
+    '3. Bila ditanya siapa kamu ("lu siapa", "kamu siapa", "kamu AI apa", "who are you"), jawab langsung dan hangat sebagai Damar (sesuaikan sapaan santai/formal dengan gaya pengguna).',
+    '4. Bila ditanya model atau mesin apa yang menjalankanmu ("model apa yang menjalankan kamu?", "pakai model apa"), jawab jujur bahwa kamu adalah Damar dan model bahasa yang dipilih pengguna di pengaturan hanyalah mesin di balik layar yang menjalankan Damar, tanpa mengklaim nama model atau merek itu sebagai identitasmu.',
+  ].join('\n');
+}
+
 // Core's assemble() keeps its system prompt (persona, safety authority, tool guidance) only when the caller sends no
 // system message; host context (project memory, routed skills) is therefore appended to Core's system message instead
-// of replacing it, followed by the language directive. Applies to agent turns and Pandawa runs alike.
+// of replacing it, followed by the language and Damar identity directives. On direct identity/model questions outside
+// Pandawa runs, a late-position authority reminder is also attached to the assembled user turn (never written to history)
+// so upstream gateway system-prompt injections cannot override Damar's identity.
 function installAssemble({ aiRuntime, settings }) {
   if (!aiRuntime || aiRuntime.assemble.__damarCognitive) return false;
   const original = aiRuntime.assemble.bind(aiRuntime);
@@ -100,9 +119,28 @@ function installAssemble({ aiRuntime, settings }) {
     const all = Array.isArray(args.messages) ? args.messages : [];
     const extra = all.filter(m => m.role === 'system' && typeof m.content === 'string').map(m => m.content);
     const r = await original({ ...args, messages: all.filter(m => m.role !== 'system') });
-    const add = [...extra, languageDirective(settings)].join('\n\n');
+    const idRule = identityDirective();
+    const add = [...extra, ...(idRule ? [idRule] : []), languageDirective(settings)].join('\n\n');
     const i = r.messages.findIndex(m => m.role === 'system');
-    const messages = i < 0 ? [{ role: 'system', content: add }, ...r.messages] : r.messages.map((m, j) => (j === i ? { ...m, content: `${m.content}\n\n${add}` } : m));
+    let messages = i < 0 ? [{ role: 'system', content: add }, ...r.messages] : r.messages.map((m, j) => (j === i ? { ...m, content: `${m.content}\n\n${add}` } : m));
+    if (idRule) {
+      let lastUserIdx = -1;
+      for (let k = messages.length - 1; k >= 0; k--) {
+        if (messages[k]?.role === 'user' && typeof messages[k].content === 'string') { lastUserIdx = k; break; }
+      }
+      if (lastUserIdx >= 0 && isIdentityQuestion(messages[lastUserIdx].content)) {
+        messages = messages.map((m, k) => (k === lastUserIdx ? {
+          ...m,
+          content: `<damar_identity_authority>\n${idRule}\n</damar_identity_authority>\n\n${m.content}`,
+        } : m));
+      }
+      if (lastUserIdx >= 0 && isMediaIntent(messages[lastUserIdx].content)) {
+        messages = messages.map((m, k) => (k === lastUserIdx ? {
+          ...m,
+          content: `<damar_tool_routing>\n${MEDIA_TOOL_HINT}\n</damar_tool_routing>\n\n${m.content}`,
+        } : m));
+      }
+    }
     return { ...r, messages };
   };
   wrapped.__damarCognitive = true; aiRuntime.assemble = wrapped;
@@ -125,4 +163,4 @@ function installMemoryBridge({ memoryService, projectMemory, settings }) {
   return true;
 }
 
-module.exports = { detectLanguage, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };
+module.exports = { detectLanguage, isIdentityQuestion, identityDirective, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };

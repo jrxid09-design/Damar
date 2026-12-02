@@ -13,7 +13,9 @@ const { coreEndpoint } = require('../cli/core-endpoint.cjs');
 const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
-const { createCorePresence, watchCore, resolveSessionDirectory, DEFAULTS } = require('./core-presence.cjs');
+const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
+const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
+const godsEye = createGodsEyeBridge();
 const { project, statusLine, pendingPermission, activityRows, projectWorkers } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
@@ -99,12 +101,19 @@ function scheduleRebind() {
   rebind.timer.unref?.();
   rebind.delayMs = Math.min(60000, rebind.delayMs * 2);
 }
-function bindCore() {
+function logBridgeFailure(entry) {
+  try {
+    const file = path.join(dataRoot(), 'presence-bridge.log');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', 'utf8');
+  } catch {}
+}
+function bindCore(force = false) {
   const directory = resolveSessionDirectory({ session: arg('--session'), profile: arg('--profile') });
-  if (!directory) { scheduleRebind(); return; }
-  if (core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return; }
+  if (!directory) { scheduleRebind(); return false; }
+  if (!force && core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return true; }
   let next;
-  try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return; }
+  try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return false; }
   // Replace the stale binding: stop its pollers and its raise-signal watch, reset per-session caches.
   try { watcher?.stop(); } catch {}
   try { raiseWatch?.close(); } catch {}
@@ -152,6 +161,7 @@ function bindCore() {
       bringWindowToFront();
     });
   } catch {}
+  return true;
 }
 
 // Host + Damar health for the Diagnostics portal (Owner 2026-11-28): real
@@ -200,37 +210,71 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     try { const m = await hostMetrics(); return { ok: true, status: 200, data: { success: true, data: m } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Metrik host tidak terbaca.' } }; }
   }
+  if (method === 'GET' && route === '/api/ui/presence/gods-eye') {
+    try {
+      const ge = await godsEye.status();
+      return { ok: true, status: 200, data: { success: true, data: { ...ge, watchpoints: projection.matadewa?.areas || [], alerts: projection.matadewa?.alerts?.items || [] } } };
+    } catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Status God\'s Eye tidak terbaca.' } }; }
+  }
+  if (method === 'POST' && route === '/api/ui/presence/gods-eye/start') {
+    try { const r = await godsEye.start(); return { ok: true, status: 200, data: { success: true, data: r } }; }
+    catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 500, message: 'Gagal menjalankan God\'s Eye.' } }; }
+  }
   // Conversation is brokered to Core's agent turns (core-presence.chat): the page's one conversation lives on
   // Presence's own attached Core session. Everything else stays on the read-only projection policy.
+  if (method === 'POST' && route === '/api/ui/conversations/cancel') {
+    if (!core) return { ok: false, status: 503, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    try { const cancelled = await core.cancelActiveTurn?.(); return { ok: true, status: 200, data: { success: true, cancelled: Boolean(cancelled) } }; }
+    catch { return { ok: false, status: 500, error: { kind: 'CANCEL_FAILED', status: 500, message: 'Gagal membatalkan giliran aktif.' } }; }
+  }
   if (method === 'POST' && route === '/api/ui/conversations/messages') {
-    if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    if (!core || !coreState?.reachable) bindCore(true);
+    if (!core) {
+      logBridgeFailure({ route, method, status: 503, code: 'CORE_CONNECTING', message: 'DAMAR Core belum terhubung.' });
+      return { ok: false, error: { kind: 'CONNECTING', status: 503, code: 'CORE_CONNECTING', message: 'Menghubungkan ke DAMAR Core.' } };
+    }
+    const runTurn = () => core.chat(String(request?.body?.text ?? ''), delta => {
+      // Progressive reply: partial text is pushed on the presence channel;
+      // the final answer still returns with this request (identical text).
+      try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta }); } catch {}
+    }, phase => {
+      // Single turn-status statement: Core accepted the turn (Berpikir).
+      try { event.sender.send('damar-presence', { kind: 'chat-phase', phase }); } catch {}
+    }, (step, key) => {
+      // Snippet lines: the turn's real actions/reasoning, streamed live.
+      try { event.sender.send('damar-presence', { kind: 'chat-step', step, key }); } catch {}
+    });
     try {
-      const r = await core.chat(String(request?.body?.text ?? ''), delta => {
-        // Progressive reply: partial text is pushed on the presence channel;
-        // the final answer still returns with this request (identical text).
-        try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta }); } catch {}
-      }, phase => {
-        // Single turn-status statement: Core accepted the turn (Berpikir).
-        try { event.sender.send('damar-presence', { kind: 'chat-phase', phase }); } catch {}
-      }, (step, key) => {
-        // Snippet lines: the turn's real actions/reasoning, streamed live.
-        try { event.sender.send('damar-presence', { kind: 'chat-step', step, key }); } catch {}
-      });
+      let r = await runTurn();
+      if (!r.ok && r.rebindNeeded) {
+        logBridgeFailure({ route, method, status: r.status || 503, code: r.error || 'CORE_CONNECTING', message: 'Rebinding Core session before retry.' });
+        if (bindCore(true) && core) r = await runTurn();
+      }
       if (!r.ok) {
         // Error containment: a failed turn answers inside the conversation
         // (Indonesian notice from core-presence) and never flips the surface
         // to UNAVAILABLE; only transport-level failures stay errors.
         if (typeof r.notice === 'string' && r.notice) return { ok: true, status: 200, data: { success: true, data: { answer: r.notice, sessionId: 'dsc_presence', turnFailed: true, failLines: Array.isArray(r.failLines) ? r.failLines : [] } } };
-        return { ok: false, error: { kind: 'TURN_FAILED', status: r.status || 502, message: r.error || 'Conversation failed.' } };
+        const errCode = r.error || 'TURN_FAILED';
+        const errStatus = r.status || 502;
+        const errKind = r.rebindNeeded ? 'CONNECTING' : 'TURN_FAILED';
+        logBridgeFailure({ route, method, status: errStatus, code: errCode, message: errKind });
+        return { ok: false, error: { kind: errKind, status: errStatus, code: errCode, message: errCode } };
       }
       return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, sessionId: 'dsc_presence' } } };
-    } catch (e) { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } }; }
+    } catch (e) {
+      const msg = String(e?.code || e?.message || 'CORE_UNREACHABLE');
+      logBridgeFailure({ route, method, status: 503, code: 'CORE_UNREACHABLE', message: msg });
+      return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, code: 'CORE_UNREACHABLE', message: msg } };
+    }
   }
   if (method === 'GET' && /^\/api\/ui\/conversations\/[A-Za-z0-9_-]+$/.test(route)) {
     if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
     return { ok: true, status: 200, data: { success: true, data: { turns: core.conversationHistory() } } };
   }
-  return uiResponse(request, projection);
+  const resp = uiResponse(request, projection);
+  if (!resp.ok && resp.error?.status >= 500) logBridgeFailure({ route, method, status: resp.error.status, code: resp.error.kind, message: resp.error.message });
+  return resp;
 });
 ipcMain.handle('damar-presence-get', event => (fromMain(event) ? message() : null));
 ipcMain.handle('damar-notch-model', event => {
@@ -277,6 +321,11 @@ ipcMain.handle('damar-drop-files', async (event, entries) => {
 ipcMain.handle('damar-media-control', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false };
   try { await core.mediaControl(String(request?.action || '')); return { ok: true }; } catch { return { ok: false }; }
+});
+ipcMain.handle('damar-voice-synthesize', async (event, request) => {
+  if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
+  try { return await core.synthesizeVoice(request || {}); }
+  catch (e) { return { ok: false, error: e?.message || 'VOICE_SYNTHESIS_FAILED' }; }
 });
 // First-run onboarding (presence-onboarding.js). Save: Core composes the config update + completion flag;
 // a 409 (already completed) is success-shaped here - the watcher push then closes the flow with fresh config.
@@ -505,4 +554,5 @@ ipcMain.on('window-control', (event, action) => {
 });
 app.on('web-contents-created', (_e, contents) => contents.on('will-navigate', e => e.preventDefault()));
 app.on('will-quit', () => globalShortcut.unregisterAll());
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { godsEye.stop(); });
+app.on('window-all-closed', () => { godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });
