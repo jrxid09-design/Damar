@@ -544,6 +544,9 @@ async function child(directory, resume, recovered = false) {
     const onboardingChat = require('./onboarding-chat.cjs').createOnboardingChat({ registry, router: providerRouter });
     const voiceEngines = require(path.join(copyRoot, 'src/voice/local/engines.js'));
     const { computeEnvelope } = require(path.join(copyRoot, 'src/voice/providers/speechEnvelope.js'));
+    // OE-19: local whisper.cpp STT for Presence mic input; OE-14: per-request TTS/STT trace lines in core.log.
+    const voiceTrace = require('./voice-stt.cjs');
+    const voiceStt = voiceTrace.createVoiceStt({ engines: voiceEngines });
     const voiceTts = {
       async synthesize(text, opts = {}) {
         const cfg = coreSettings.voice().voice || {};
@@ -565,7 +568,11 @@ async function child(directory, resume, recovered = false) {
             eq_high_db: cfg.jarvisEqHighDb ?? 2,
           },
         };
-        const out = await voiceEngines.synthesize(text, { voice, steps, fx });
+        const tTts = Date.now();
+        let out;
+        try { out = await voiceEngines.synthesize(text, { voice, steps, fx }); }
+        catch (error) { voiceTrace.logTts({ requested: voice, error: error?.message || 'VOICE_SYNTHESIS_FAILED' }); throw error; }
+        voiceTrace.logTts({ requested: voice, out, text, totalMs: Date.now() - tTts });
         let env = null;
         try { env = computeEnvelope(out.audio, { frameMs: 40 }); } catch {}
         return {
@@ -581,7 +588,7 @@ async function child(directory, resume, recovered = false) {
       },
     };
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition

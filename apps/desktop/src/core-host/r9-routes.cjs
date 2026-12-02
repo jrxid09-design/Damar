@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, kapabilitas = null, voiceTts = null, restoreNotice = null, parallelRuns = 3 }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, kapabilitas = null, voiceTts = null, voiceStt = null, restoreNotice = null, parallelRuns = 3 }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -447,6 +447,19 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
           return json(200, { success: true, data: out });
         } catch (e) {
           return json(502, { success: false, error: e.message || 'VOICE_SYNTHESIS_FAILED' });
+        }
+      }
+      // Local whisper.cpp speech-to-text for the Presence microphone (OE-19, Owner only).
+      // Body: { wavBase64: PCM16 WAV, language?: id|en|auto }. The transcript is returned, never logged.
+      if (p === '/api/r9/voice/transcribe') {
+        if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!voiceStt) return json(503, { success: false, error: 'VOICE_STT_UNAVAILABLE' });
+        const input = await body(req, 8 * 1024 * 1024 + 4096);
+        try {
+          return json(200, { success: true, data: await voiceStt.transcribe(input) });
+        } catch (e) {
+          return json(e.status || 502, { success: false, error: e.code || 'VOICE_TRANSCRIBE_FAILED' });
         }
       }
       // Show/focus Idle Presence (Control's surface button): drop a raise signal into the session directory -
