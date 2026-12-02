@@ -46,7 +46,7 @@
     chef: 'costume-chef', hacker: 'costume-hacker',
     matadewa: 'costume-matadewa', detective: 'costume-detective'
   };
-  var DUR = { intro: 10000 }; // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
+  var DUR = { intro: 3000 }; // owner 2026-12-02: durasi putar intro 3 detik (klip sumber tetap utuh 10 dtk) // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
   var EXPR_DUR = 1950;
   var POKE_REACTIONS = ['expr-01', 'expr-03', 'expr-05', 'expr-07', 'expr-09', 'expr-02']; // owner 2026-12-02: klik karakter = reaksi bergiliran
   var pokeIdx = -1;
