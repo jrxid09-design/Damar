@@ -550,7 +550,14 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
       if (req.method === 'GET' && p === '/api/r9/models') {
         const id = url.searchParams.get('provider');
         if (!/^[a-z0-9-]{1,32}$/.test(id || '') || [...url.searchParams.keys()].length !== 1) return json(400, { success: false, error: 'PROVIDER_REQUIRED' });
-        return json(200, { success: true, data: { provider: id, models: await registry.models(id), metadataOnly: true } });
+        const models = await registry.models(id);
+        return json(200, { success: true, data: {
+          provider: id,
+          models,
+          entries: typeof registry.catalogEntries === 'function' ? registry.catalogEntries(id) : models.map(m => ({ id: m, source: 'upstream', upstreamMissing: false })),
+          catalogSync: typeof registry.catalogStatus === 'function' ? registry.catalogStatus(id) : null,
+          metadataOnly: true,
+        } });
       }
       // Session-bound agent services (Owner credential + the session lease): undo/redo checkpoints, interrupted turns.
       if ((p === '/api/r9/checkpoints' && checkpoints) || (p === '/api/r9/turns/interrupted' && turns) || (p === '/api/r9/memory' && memory)) {

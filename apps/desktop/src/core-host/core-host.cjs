@@ -259,7 +259,7 @@ async function child(directory, resume, recovered = false) {
   });
   // Materialize the (empty, valid) durable job state so inherited crash recovery always has a source to copy.
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
-  let shutdownTurns = async () => {}, shutdownGateway = async () => {}, sandboxLifecycle = null;
+  let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
   if (process.env.NODE_ENV !== 'test' && fixturesEnabled) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   const providers = {};
@@ -300,7 +300,7 @@ async function child(directory, resume, recovered = false) {
       turnContext: require('./agent-turns.cjs').turnContext });
     const keyStoreDir = process.env.DAMAR_KEY_STORE || path.join(require('node:os').homedir(), 'AppData', 'Local', 'DAMAR', 'provider-keys');
     const keyStore = require('./key-store.cjs').createKeyStore({ dir: keyStoreDir, python: process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null });
-    let registry = null;
+    let registry = null, coreSettings = null;
     // Grants are durable across Core sessions: journal + key beside provider-connections.json (tests: session directory).
     const grantsDir = fixturesEnabled ? directory : keyStoreDir;
     const modelGrants = require('./model-grants.cjs').createModelGrants({ directory: (fs.mkdirSync(grantsDir, { recursive: true }), grantsDir), candidate: CANDIDATE, port: PORT,
@@ -314,6 +314,7 @@ async function child(directory, resume, recovered = false) {
       // Provider connections are user-scoped and persist next to the remembered keys (isolated tests: the session directory).
       routeFile: path.join(fixturesEnabled ? directory : keyStoreDir, 'provider-connections.json'), modelGrants,
       keyStore, applyLive: providerRuntime ? args => providerRuntime.activate(args) : undefined,
+      defaultSelection: () => coreSettings?.view?.().lastSelection || null,
       applyFixture: async (fixture, model) => {
         if (!fixturesEnabled) throw Error('FIXTURES_DISABLED');
         providerConfig.setProvider('custom', { apiKey: 'offline-fixture', baseUrl: fixture.baseUrl(), model });
@@ -373,7 +374,7 @@ async function child(directory, resume, recovered = false) {
     // save (core-settings onVoiceSettings hook -> voice-runtime-config.cjs).
     const voiceRuntimeConfigFile = path.join(directory, 'canonical', 'configs', 'voice.json');
     const syncVoiceRuntimeConfig = voice => { try { require('./voice-runtime-config.cjs').writeVoiceRuntimeConfig(voiceRuntimeConfigFile, voice); } catch (error) { console.error('VOICE_RUNTIME_CONFIG_SYNC_FAILED ' + error.message); } };
-    const coreSettings = require('./core-settings.cjs').createCoreSettings({ file: settingsFile, isProtected: p => isProtected(p, PROTECTED), onVoiceSettings: syncVoiceRuntimeConfig });
+    coreSettings = require('./core-settings.cjs').createCoreSettings({ file: settingsFile, isProtected: p => isProtected(p, PROTECTED), onVoiceSettings: syncVoiceRuntimeConfig });
     // Restore the Owner's persisted provider selection (core-settings
     // lastSelection) so a Core restart does not silently disable live
     // inference: connections and grants are durable, but the registry's
@@ -650,9 +651,11 @@ async function child(directory, resume, recovered = false) {
     fs.writeFileSync(path.join(directory, 'core-host.json'), JSON.stringify(info));
     console.log(JSON.stringify({ status: 'READY', ...info, directory, readRoutes: READ_ROUTES.length, supervisor: 'OFF', liveInference: false }));
     lifecycleBridge.ready();
-    // Pre-warm local Supertonic TTS service in background after READY so port 8128 is live and first speech has 0 cold-load delay.
+    // Pre-warm local Supertonic TTS service and start async provider catalog sync after READY.
+    shutdownCatalogSync = () => registry.stopCatalogSync();
     if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
       setImmediate(() => { try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {} });
+      registry.startCatalogSync();
     }
     process.on('exit', () => { try { fs.writeFileSync(path.join(directory, 'egress-denied.json'), JSON.stringify({ count: egressDenied.length, denied: egressDenied.slice(0, 64) })); } catch {} });
   } catch (error) { await runtime.stop(); for (const p of Object.values(providers)) await p.close().catch(() => {}); throw error; }
@@ -665,6 +668,7 @@ async function child(directory, resume, recovered = false) {
   let stopping;
   const closeServerSockets = () => { try { runtime.server?.closeIdleConnections?.(); runtime.server?.closeAllConnections?.(); } catch {} };
   const stop = () => stopping ||= shutdownTurns().catch(() => {})
+    .then(() => { try { shutdownCatalogSync(); } catch {} })
     .then(() => shutdownGateway().catch(() => {}))
     .then(() => { stopVoice(); releaseGrants(); closeServerSockets(); })
     .then(() => runtime.stop())

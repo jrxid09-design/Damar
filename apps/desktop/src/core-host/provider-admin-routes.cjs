@@ -16,9 +16,10 @@ const only = (input, allowed) => { if (Object.keys(input).some(k => !allowed.inc
 
 function createProviderAdminRoutes({ registry, router, gateway, budget = null }) {
   const state = () => { const l = registry.list();
-    return { connections: l.providers.filter(p => p.kind === 'live' && !p.virtual).map(p => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, injectedTokens: p.injectedTokens, strategy: p.strategy, maxConcurrency: p.maxConcurrency, keys: p.keys, extraModels: p.extraModels, aliases: p.aliases, grantStatus: p.grantStatus })),
+    return { connections: l.providers.filter(p => p.kind === 'live' && !p.virtual).map(p => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, injectedTokens: p.injectedTokens, strategy: p.strategy, maxConcurrency: p.maxConcurrency, keys: p.keys, extraModels: p.extraModels, aliases: p.aliases, grantStatus: p.grantStatus, catalogSync: p.catalogSync || null })),
       combos: l.combos, routing: l.routing, strategies: registry.pool.STRATEGIES, gateway: gateway?.admin.view() || null,
-      concurrency: router.concurrency?.() || {}, meter: budget?.view() || null }; };
+      concurrency: router.concurrency?.() || {}, meter: budget?.view() || null,
+      activeModelMissing: l.activeModelMissing || null }; };
   return {
     async handle(req, res, url, { who, json, body, enqueue }) {
       if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
