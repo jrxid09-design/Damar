@@ -47,7 +47,7 @@
   function decideBehavior(sig, prev, now) {
     sig = sig || {};
     const pc = sig.pc || null;
-    let emote = 'pulih', costume = null, gesture = null, celebrate = false, kind = 'context'; // owner 2026-12-02: default idle = wajah tenang (modul memetakan pulih ke video intro kiriman owner); senang hanya untuk media dan penyelesaian segar
+    let emote = 'pulih', costume = null, gesture = null, celebrate = false, kind = 'context'; // owner 2026-12-02: default idle = wajah tenang (modul memetakan pulih ke video intro kiriman owner); senang hanya untuk penyelesaian segar
 
     if (sig.alertActive) {
       emote = 'siaga'; gesture = 'point'; kind = 'urgent';
@@ -70,7 +70,7 @@
       else if (sig.missionActive) costume = 'chef';
       else if (pc && CATEGORY_COSTUME[pc.category]) costume = CATEGORY_COSTUME[pc.category];
       if (sig.missionActive || sig.searching) emote = 'berpikir';
-      else if (sig.mediaPlaying || (pc && pc.category === 'media')) emote = 'senang';
+      else if (sig.mediaPlaying || (pc && pc.category === 'media')) emote = 'pulih'; // owner 2026-12-02: media tidak lagi mengubah wajah (love dan senang dicabut dari konteks media)
       else if (costume) emote = 'berpikir';
       kind = 'context';
     }

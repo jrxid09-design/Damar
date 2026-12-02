@@ -31,7 +31,7 @@
     senang: 'expr-01', ketawa: 'expr-01', ceria: 'expr-01',
     siaga: 'expr-04', keren: 'expr-04', bangga: 'expr-04',
     berpikir: 'expr-08', mikir: 'expr-08', cemas: 'expr-08',
-    cinta: 'expr-03', sayang: 'expr-03', kagum: 'expr-03',
+    cinta: 'intro', sayang: 'intro', kagum: 'intro', // owner 2026-12-02: ekspresi love dicabut, kembali ke intro tenang
     pesta: 'expr-05', rayakan: 'expr-05',
     marah: 'expr-06', error: 'expr-06', ngambek: 'expr-06',
     kaget: 'expr-07', padam: 'expr-07',
@@ -59,7 +59,7 @@
   };
   var DUR = { intro: 3000 }; // owner 2026-12-02: durasi putar intro 3 detik (klip sumber tetap utuh 10 dtk) // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
   var EXPR_DUR = 1950;
-  var POKE_REACTIONS = ['expr-01', 'expr-03', 'expr-05', 'expr-07', 'expr-09', 'expr-02']; // owner 2026-12-02: klik karakter = reaksi bergiliran
+  var POKE_REACTIONS = ['expr-01', 'expr-05', 'expr-07', 'expr-09', 'expr-02']; // owner 2026-12-02: klik karakter = reaksi bergiliran (love dicabut)
   var pokeIdx = -1;
   function clipUrl(stem) { return BASE + stem + '.webp'; }
 
@@ -187,7 +187,8 @@
       // loving loops while compact or docked in the orb. Full expressions
       // return when the island expands; costumes still override.
       if (islandState === 'compact' || islandState === 'orb') return 'intro';
-      if (mediaOn) return 'expr-03';
+      // Media playing no longer touches the loop (owner: the love face
+      // that used to follow media is removed entirely).
       return EMOTE_CLIP[emote] || 'expr-02';
     }
 
@@ -224,11 +225,13 @@
       setAll(clipUrl(currentLoopStem()));
     }
 
-    function playOnce(stem) {
+    function playOnce(stem, voiced) {
       var my = ++seq;
       var dur = DUR[stem] || EXPR_DUR;
       onceUntil = Date.now() + dur;
-      playClipAudio(stem, true);
+      // Owner: the character voices only when it is clicked (poke) and
+      // at the intro. Every other one-shot stays mute.
+      if (voiced) playClipAudio(stem, true);
       // A fragment-busted URL gives the one-shot a fresh animation timeline;
       // the scheme resolver ignores fragments, so the file still serves.
       setAll(clipUrl(stem) + '#r' + my);
@@ -267,7 +270,7 @@
         }, 700);
       },
       greet: function () { playOnce('expr-01'); },
-      playIntro: function () { playOnce('intro'); },
+      playIntro: function (voiced) { playOnce('intro', voiced === true); },
       playGreet: function () { playOnce('expr-01'); },
       setEmote: function (name) {
         if (!name || !EMOTE_CLIP[name]) return;
@@ -278,7 +281,7 @@
       reactError: function () { playOnce('expr-06'); },
       reactQuestion: function () { playOnce('expr-07'); },
       reactDecision: function () { playOnce('expr-04'); },
-      poke: function () { pokeIdx = (pokeIdx + 1) % POKE_REACTIONS.length; playOnce(POKE_REACTIONS[pokeIdx]); },
+      poke: function () { pokeIdx = (pokeIdx + 1) % POKE_REACTIONS.length; playOnce(POKE_REACTIONS[pokeIdx], true); },
       setGesture: function (g) {
         if (g === 'wave') playOnce('expr-02');
         else if (g === 'point') playOnce('expr-04');

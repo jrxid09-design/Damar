@@ -571,8 +571,8 @@ function inDropZone(p) {
   if (!win || win.isDestroyed()) return false;
   const b = win.getBounds();
   const cx = b.x + b.width / 2;
-  return (p.x >= cx - 350 && p.x <= cx + 350 && p.y >= b.y && p.y <= b.y + 280)
-    || (p.x >= cx - 170 && p.x <= cx + 170 && p.y >= b.y + b.height - 170 && p.y <= b.y + b.height);
+  // The notch and the orb both live in the top-center strip of the window.
+  return p.x >= cx - 350 && p.x <= cx + 350 && p.y >= b.y && p.y <= b.y + 340;
 }
 setInterval(() => {
   if (!win || win.isDestroyed() || win.isMinimized()) return;
