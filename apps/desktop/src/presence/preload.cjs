@@ -6,6 +6,7 @@ const EVENTS = new Set(['play-outro-before-close', 'window-restored', 'toggle-st
 contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   setIgnoreMouse: ignore => ipcRenderer.send('set-ignore-mouse', Boolean(ignore)),
   setStandbyMode: standby => ipcRenderer.send('set-standby-mode', Boolean(standby)),
+  setFocusable: focusable => ipcRenderer.send('set-focusable', Boolean(focusable)),
   windowControl: action => ipcRenderer.send('window-control', String(action)),
   navigateSurface: surface => ipcRenderer.invoke('damar-navigate-surface', String(surface)),
   launchCli: () => ipcRenderer.invoke('launch-damar-cli'),

@@ -567,7 +567,12 @@ ipcMain.on('set-standby-mode', (event, standby) => {
   try { win.setFocusable(!standby); } catch {}
   if (!standby) win.setIgnoreMouseEvents(false);
 });
-ipcMain.on('window-control', (event, action) => {
+ipcMain.on('set-focusable', (event, focusable) => {
+  if (!fromMain(event) || !win || win.isDestroyed()) return;
+  // The notch prompt borrows focusability while it is open so the Owner can
+  // type; standby normally keeps the window non-focusable (no focus steal).
+  try { win.setFocusable(Boolean(focusable)); if (focusable) win.focus(); } catch {}
+});ipcMain.on('window-control', (event, action) => {
   if (!fromMain(event)) return;
   if (action === 'minimize') { win.setIgnoreMouseEvents(false); savedBounds = win.getBounds(); win.webContents.send('enter-standby'); } // Minimize Presence = lipat ke orb standby (perilaku Owner 2026-11-30), BUKAN minimize OS: jendela harus tetap di layar supaya alur orb -> notch -> hover-reveal hidup.
   else if (action === 'maximize') { win.setIgnoreMouseEvents(false); if (savedBounds) win.setBounds(savedBounds); }

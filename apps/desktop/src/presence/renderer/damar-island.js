@@ -15,13 +15,17 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    #damarIsland { position:fixed; z-index:2147483000; top:0; left:50%; transform:translateX(-50%) translateY(0); width:184px; height:0; overflow:hidden; border:0; border-radius:0 0 14px 14px; background:#08080c; color:#f5f6f8; box-shadow:0 10px 34px rgba(0,0,0,.5); font:500 13px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; transition:width .38s cubic-bezier(.22,1.12,.36,1),height .38s cubic-bezier(.22,1.12,.36,1),border-radius .28s ease,transform .3s cubic-bezier(.16,1,.3,1),opacity .22s ease; opacity:0; pointer-events:none; user-select:none; }
-    #damarIsland[data-shrinking="true"] { transition:width .34s cubic-bezier(.45,0,.2,1),height .34s cubic-bezier(.45,0,.2,1),border-radius .28s cubic-bezier(.45,0,.2,1),opacity .22s ease; }
+    #damarIsland { position:fixed; z-index:2147483000; top:0; left:50%; transform:translateX(-50%) translateY(0); width:184px; height:0; overflow:hidden; display:grid; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; border:0; border-radius:0 0 14px 14px; background:#08080c; color:#f5f6f8; box-shadow:0 10px 34px rgba(0,0,0,.5); font:500 13px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; transition:width .38s cubic-bezier(.22,1.12,.36,1),height .38s cubic-bezier(.22,1.12,.36,1),border-radius .28s ease,padding .38s cubic-bezier(.22,1.12,.36,1),transform .3s cubic-bezier(.16,1,.3,1),opacity .22s ease; opacity:0; pointer-events:none; user-select:none; }
+    #damarIsland[data-shrinking="true"] { transition:width .34s cubic-bezier(.45,0,.2,1),height .34s cubic-bezier(.45,0,.2,1),border-radius .28s cubic-bezier(.45,0,.2,1),padding .34s cubic-bezier(.45,0,.2,1),opacity .22s ease; }
+    /* Owner 2026-12-02: the notch morph stays smooth even under reduced motion; the blanket calm rule in presence-adapter.js must not flatten the island geometry or the stage glide. */
+    html.damar-reduced-motion #damarIsland { transition:width .45s cubic-bezier(.22,1.12,.36,1),height .45s cubic-bezier(.22,1.12,.36,1),border-radius .3s ease,padding .45s cubic-bezier(.22,1.12,.36,1),transform .3s cubic-bezier(.16,1,.3,1),opacity .22s ease !important; }
+    html.damar-reduced-motion #damarIsland[data-shrinking="true"] { transition:width .36s cubic-bezier(.45,0,.2,1),height .36s cubic-bezier(.45,0,.2,1),border-radius .28s cubic-bezier(.45,0,.2,1),padding .36s cubic-bezier(.45,0,.2,1),opacity .22s ease !important; }
+    html.damar-reduced-motion #damarIsland .di-stage { transition:left .36s cubic-bezier(.22,1.12,.36,1),top .36s cubic-bezier(.22,1.12,.36,1),width .36s cubic-bezier(.22,1.12,.36,1) !important; }
     #damarIsland[data-state="hidden"] { width:184px; height:0; opacity:0; pointer-events:none; }
     #damarIsland[data-state="orb"] { width:184px; height:0; opacity:0; pointer-events:none; }
     #damarIsland[data-state="morph"] { width:184px; height:32px; border-radius:0 0 14px 14px; opacity:.96; pointer-events:auto; }
     #damarIsland[data-state="compact"] { width:288px; height:32px; border-radius:0 0 14px 14px; opacity:1; pointer-events:auto; }
-    #damarIsland[data-state="expanded"] { display:grid; box-sizing:border-box; width:min(640px,calc(100vw - 24px)); height:160px; border-radius:0 0 22px 22px; padding:8px 10px 10px; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; opacity:1; pointer-events:auto; }
+    #damarIsland[data-state="expanded"] { box-sizing:border-box; width:min(640px,calc(100vw - 24px)); height:160px; border-radius:0 0 22px 22px; padding:8px 10px 10px; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; opacity:1; pointer-events:auto; }
     #damarIsland[data-state="expanded"][data-view="greeting"] { height:150px; grid-template-rows:0 1fr; }
     #damarIsland[data-state="expanded"][data-view="drop"] { height:176px; }
     #damarIsland[data-state="expanded"][data-view="prompt"] { height:240px; }
@@ -276,6 +280,13 @@
     /* Hidden legacy workers container kept synced for projection diagnostics */
     #damarIsland .di-workers { display:none; }
     #damarIslandWake { position:fixed; z-index:2147482999; top:0; left:50%; transform:translateX(-50%); width:240px; height:6px; pointer-events:none; }
+    /* Prompt view polish (Owner 2026-12-02, chat harus rapi): the stage is a
+       small avatar dock above the chat bar instead of a full-height rail, the
+       empty log shows a quiet hint, and the chat bar gets a hairline frame. */
+    #damarIsland[data-state="expanded"][data-view="prompt"] .di-stage,
+    #damarIsland[data-state="expanded"][data-view="settings"] .di-stage { top:auto; bottom:60px; height:104px; width:76px; overflow:hidden; }
+    #damarIsland .di-chat-log:empty::after { content:'Tanyakan apa saja ke Damar'; margin:auto; align-self:center; color:#5f6570; font-size:12.5px; font-weight:500; }
+    #damarIsland .di-chat-bar { border:1px solid rgba(255,255,255,.09); }
 
     /* Standby orb exclusivity (OE-16): zero coexistence even on frame 0 */
     body.siri-dock-active #siriOrbDock { transition: top .5s cubic-bezier(.16,1,.3,1), width .4s ease, height .4s ease, transform .5s cubic-bezier(.16,1,.3,1), opacity .4s ease; }
@@ -852,12 +863,22 @@
     }
   }
 
+  let promptFocusHeld = false;
   function syncIslandView() {
     const v = expandedView();
     island.dataset.view = v;
     syncHeaderTabs(v);
     syncBotGlow(v);
     syncPromptHeight();
+    // Owner 2026-12-02: the notch chat must accept typing. In standby the
+    // window is non-focusable (it must not steal focus), so while the
+    // prompt view is open the island borrows focusability, then returns it.
+    const wantFocus = v === 'prompt' && fsm.state === 'expanded';
+    if (wantFocus && !promptFocusHeld) { promptFocusHeld = true; desktop()?.setFocusable?.(true); }
+    if (!wantFocus && promptFocusHeld) {
+      promptFocusHeld = false;
+      if (document.body.classList.contains('siri-dock-active')) desktop()?.setFocusable?.(false);
+    }
   }
 
   const countdownEl = island.querySelector('.di-countdown');
@@ -925,7 +946,7 @@
       const within = r => r && x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
       pointerInside = within(islandRect);
       const notchActive = NOTCH_STATES.has(fsm.state);
-      const standbyInteractive = !notchActive && !orbPhaseDone && within(orbRect);
+      const standbyInteractive = !notchActive && within(orbRect);
       setClickThrough(!(pointerInside || standbyInteractive));
       if (standbyInteractive && fsm.state === 'orb') fsm.orbActivity();
       if (island.dataset.state === 'hidden' && y <= 6 && Math.abs(x - innerWidth / 2) <= 120) {
@@ -942,6 +963,16 @@
 
   let transitionSeq = 0, wakeHoldUntil = 0;
   fsm.onTransition = (from, to) => { transitionSeq++; render(from, to); };
+  const fsmTransitionBase = fsm.transition.bind(fsm);
+  fsm.transition = (next) => {
+    // Owner 2026-12-02: from the orb the notch lands on the EXPANDED intro,
+    // never on the idle bar first: orb -> morph -> expanded (intro) -> compact.
+    if (next === 'compact' && fsm.state === 'morph' && orbArrivalPending) {
+      orbArrivalPending = false; orbIntro = true;
+      return fsmTransitionBase('expanded');
+    }
+    return fsmTransitionBase(next);
+  };
   setClickThrough(false);
   document.addEventListener('mousemove', updateHitTest, { passive: true });
   island.addEventListener('mouseenter', e => {
@@ -1156,6 +1187,15 @@
     chatLog.scrollTop = chatLog.scrollHeight;
     if (chatInput) chatInput.placeholder = chatMessages.length ? T('continuePlaceholder') : T('askPlaceholder');
     syncPromptHeight();
+    // Owner 2026-12-02: the notch chat must accept typing. In standby the
+    // window is non-focusable (it must not steal focus), so while the
+    // prompt view is open the island borrows focusability, then returns it.
+    const wantFocus = v === 'prompt' && fsm.state === 'expanded';
+    if (wantFocus && !promptFocusHeld) { promptFocusHeld = true; desktop()?.setFocusable?.(true); }
+    if (!wantFocus && promptFocusHeld) {
+      promptFocusHeld = false;
+      if (document.body.classList.contains('siri-dock-active')) desktop()?.setFocusable?.(false);
+    }
   }
   async function sendNotchChat() {
     if (!chatInput || chatStreaming) return;
@@ -1454,7 +1494,7 @@
   }
   function dragHasFiles(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')); }
   document.addEventListener('dragenter', e => {
-    if (!dragHasFiles(e) || !document.body.classList.contains('siri-dock-active')) return;
+    if (!dragHasFiles(e) || !(document.body.classList.contains('siri-dock-active') || NOTCH_STATES.has(fsm.state))) return;
     e.preventDefault(); dragDepth++;
     if (fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
     if (fsm.state === 'compact') fsm.transition('expanded');
