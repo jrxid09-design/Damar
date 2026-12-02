@@ -82,6 +82,7 @@
     // app open is creepy). The boot greet is visual only; from the
     // first click or keypress on, the voice follows the situation.
     var voiceArmed = false;
+    var islandState = '';
     window.addEventListener('pointerdown', function () { voiceArmed = true; }, true);
     window.addEventListener('keydown', function () { voiceArmed = true; }, true);
     // Leaving the orb is also an owner summon (click or wake word), so
@@ -90,13 +91,14 @@
     // greet, so the boot stays silent.
     window.addEventListener('damar-island-state', function (e) {
       if (e && e.detail && e.detail.from === 'orb') voiceArmed = true;
+      if (e && e.detail && e.detail.to) islandState = e.detail.to;
     }, true);
 
     // Character voice: play the original audio of the clip's source
-    // video. One-shots always voice; a loop voices once when its state
-    // is entered, not on every loop repeat. Never over Damar's TTS:
-    // while Damar is speaking (for example the wake greeting overlaps
-    // the intro), the character line waits and plays right after.
+    // video. Only one-shots and the intro voice; loops never voice, so
+    // emote or costume changes stay quiet (owner). Never over Damar's
+    // TTS: while Damar is speaking (for example the wake greeting
+    // overlaps the intro), the character line waits and plays after.
     var voiceRetry = null;
     // The custom scheme cannot answer media range requests, so <audio>
     // rejects the longer clips (intro, costumes) when loaded by file
@@ -181,6 +183,10 @@
 
     function currentLoopStem() {
       if (costume && COSTUME_CLIP[costume]) return COSTUME_CLIP[costume];
+      // Idle notch stays on the calm intro loop (owner): no laughing or
+      // loving loops while compact or docked in the orb. Full expressions
+      // return when the island expands; costumes still override.
+      if (islandState === 'compact' || islandState === 'orb') return 'intro';
       if (mediaOn) return 'expr-03';
       return EMOTE_CLIP[emote] || 'expr-02';
     }
@@ -211,10 +217,11 @@
 
     function playLoop() {
       // Do not cut a one-shot short: emote changes land when it ends.
+      // Loops stay silent (owner): the voice belongs to one-shots and
+      // the intro only, so state changes never chatter.
       if (Date.now() < onceUntil) return;
       seq++;
       setAll(clipUrl(currentLoopStem()));
-      playClipAudio(currentLoopStem(), false);
     }
 
     function playOnce(stem) {
