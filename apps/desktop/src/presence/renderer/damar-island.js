@@ -1318,7 +1318,7 @@
   window.addEventListener('damar-island-state', e => {
     const { from, to } = e.detail || {};
     if (((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from)) || (to === 'orb' && from === 'hidden')) slot.invoke('playIntro');
-    else if (to === 'expanded' && from !== 'expanded') slot.invoke('playGreet');
+    else if (to === 'expanded' && from !== 'expanded') slot.invoke('playIntro'); // owner 2026-12-02: expand pakai video intro owner
   });
 
   const sig = { pending: 0, lastFinalAt: 0, lastFailAt: 0, workUntil: 0, alertUntil: 0, matadewaUntil: 0, searchUntil: 0, mediaPlaying: false, sessionsWorking: 0, workersWorking: 0, pc: null };
@@ -1367,7 +1367,7 @@
     if (bPres) bPres.hidden = !(permission && !permission.allowable);
     island.dataset.attention = pending > 0 ? 'permission' : '';
     fsm.setPinned(pending > 0);
-    if (pending > 0) slot.invoke('setEmote', 'siaga');
+    if (pending > 0) { slot.invoke('setEmote', 'siaga'); behaviorPrev = { emote: 'siaga', costume: behaviorPrev?.costume ?? null, since: Date.now() }; behaviorPrev = { emote: 'siaga', costume: behaviorPrev?.costume ?? null, since: Date.now() }; }
     if (pending > lastPending) slot.invoke('reactQuestion');
     if (pending > lastPending && fsm.state === 'compact') fsm.transition('expanded');
     if (pending > lastPending && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
@@ -1391,10 +1391,10 @@
     }
     if (a.kind === 'final' && a.status === 'COMPLETED') {
       sig.lastFinalAt = Date.now();
-      slot.invoke('setEmote', 'senang'); slot.invoke('celebrate');
+      slot.invoke('setEmote', 'senang'); behaviorPrev = { emote: 'senang', costume: behaviorPrev?.costume ?? null, since: Date.now() }; slot.invoke('celebrate');
     } else if (a.kind === 'final') {
       sig.lastFailAt = Date.now();
-      slot.invoke('setEmote', 'pulih'); slot.invoke('reactError');
+      slot.invoke('setEmote', 'pulih'); behaviorPrev = { emote: 'pulih', costume: behaviorPrev?.costume ?? null, since: Date.now() }; slot.invoke('reactError');
       const card = island.querySelector('.di-view-notice .di-card');
       const dot = island.querySelector('.di-view-notice .di-who-dot');
       const kindEl = island.querySelector('.di-notice-kind');
@@ -1408,11 +1408,11 @@
       noticeTimer = setTimeout(() => { noticeView = null; syncIslandView(); }, 5000);
     } else if (['read', 'edit', 'run', 'shell'].includes(a.kind) || (a.kind === 'discussion' && a.state === 'RUNNING')) {
       sig.workUntil = Date.now() + 6000;
-      slot.invoke('setEmote', 'berpikir');
+      slot.invoke('setEmote', 'berpikir'); behaviorPrev = { emote: 'berpikir', costume: behaviorPrev?.costume ?? null, since: Date.now() };
     } else if (a.kind === 'alert') {
       sig.alertUntil = Date.now() + 8000;
       if (a.source === 'mata-dewa') sig.matadewaUntil = Date.now() + 90000;
-      slot.invoke('setEmote', 'siaga');
+      slot.invoke('setEmote', 'siaga'); behaviorPrev = { emote: 'siaga', costume: behaviorPrev?.costume ?? null, since: Date.now() };
     }
     if ((a.kind === 'alert' || a.kind === 'final') && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
     renderOverview();
@@ -1477,7 +1477,7 @@
       island.dataset.dropPhase = 'choose';
       activeTab = 'upload';
       dropActive = false;
-      if (res?.ok) { slot.invoke('setEmote', 'senang'); slot.invoke('celebrate'); }
+      if (res?.ok) { slot.invoke('setEmote', 'senang'); behaviorPrev = { emote: 'senang', costume: behaviorPrev?.costume ?? null, since: Date.now() }; slot.invoke('celebrate'); }
       clearTimeout(dropNoteTimer);
       dropNoteTimer = setTimeout(() => {
         if (fsm.state === 'expanded' && !pointerInside && activeTab === 'upload') {

@@ -48,6 +48,8 @@
   };
   var DUR = { intro: 10000 }; // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
   var EXPR_DUR = 1950;
+  var POKE_REACTIONS = ['expr-01', 'expr-03', 'expr-05', 'expr-07', 'expr-09', 'expr-02']; // owner 2026-12-02: klik karakter = reaksi bergiliran
+  var pokeIdx = -1;
   function clipUrl(stem) { return BASE + stem + '.webp'; }
 
   function createPlayer(ctx) {
@@ -73,7 +75,7 @@
       img.addEventListener('error', function () { img.src = BASE + 'poster.png'; });
       wrap.appendChild(img);
       container.appendChild(wrap);
-      var view = { wrap: wrap, img: img, kind: container.getAttribute('data-slot') || '' };
+      var view = { wrap: wrap, img: img, kind: container.getAttribute('data-slot') || '', url: '', fadeSeq: 0 };
       views.push(view);
       return view;
     }
@@ -84,9 +86,27 @@
       return EMOTE_CLIP[emote] || 'expr-02';
     }
 
+    // Dip transition (owner 2026-12-02): clip changes fade out briefly,
+    // swap, then fade in, instead of a hard cut. A crossfade between
+    // clips of different canvas sizes would ghost, so a short dip is
+    // the neat option. Superseded swaps are dropped by the url check.
+    var FADE_OUT_MS = 90, FADE_IN_MS = 160;
     function setAll(url) {
       for (var i = 0; i < views.length; i++) {
-        if (views[i].img.getAttribute('src') !== url) views[i].img.src = url;
+        (function (view) {
+          if (view.url === url) return;
+          view.url = url;
+          var img = view.img;
+          var my = ++view.fadeSeq;
+          img.style.transition = 'opacity ' + FADE_OUT_MS + 'ms ease';
+          img.style.opacity = '0';
+          setTimeout(function () {
+            if (destroyed || view.fadeSeq !== my || view.url !== url) return;
+            img.src = url;
+            img.style.transition = 'opacity ' + FADE_IN_MS + 'ms ease';
+            img.style.opacity = '1';
+          }, FADE_OUT_MS);
+        })(views[i]);
       }
     }
 
@@ -113,7 +133,8 @@
       attach: function (container) {
         if (!container) return;
         var view = makeView(container);
-        view.img.src = ctx.reducedMotion() ? BASE + 'poster.png' : clipUrl(currentLoopStem());
+        view.url = ctx.reducedMotion() ? BASE + 'poster.png' : clipUrl(currentLoopStem());
+        view.img.src = view.url;
       },
       start: function () {
         if (ctx.reducedMotion()) { setAll(BASE + 'poster.png'); return; }
@@ -148,7 +169,7 @@
       reactError: function () { playOnce('expr-06'); },
       reactQuestion: function () { playOnce('expr-07'); },
       reactDecision: function () { playOnce('expr-04'); },
-      poke: function () { playOnce('expr-09'); },
+      poke: function () { pokeIdx = (pokeIdx + 1) % POKE_REACTIONS.length; playOnce(POKE_REACTIONS[pokeIdx]); },
       setGesture: function (g) {
         if (g === 'wave') playOnce('expr-02');
         else if (g === 'point') playOnce('expr-04');
