@@ -1070,7 +1070,7 @@
     ctxChip.dataset.show = String(Boolean(promptContextFile));
     if (ctxName) ctxName.textContent = promptContextFile || '';
   }
-  let notchRecog = null, notchRecording = false;
+  let notchCapture = null, notchRecording = false;
   function setNotchRecording(on) {
     notchRecording = !!on;
     if (!chatMic) return;
@@ -1079,38 +1079,68 @@
     if (offIc) offIc.hidden = notchRecording;
     if (onIc) onIc.hidden = !notchRecording;
   }
-  function toggleNotchDictation() {
-    if (notchRecording) {
-      try { notchRecog?.stop(); } catch {}
-      setNotchRecording(false);
+  async function finishNotchDictation() {
+    const cap = notchCapture;
+    notchCapture = null;
+    setNotchRecording(false);
+    if (!cap) return;
+    let recorded;
+    try { recorded = cap.stop(); } catch { recorded = null; }
+    if (!recorded || !recorded.wavBase64 || recorded.durationMs < 250) {
+      if (chatInput) chatInput.placeholder = 'Rekaman terlalu singkat.';
       return;
     }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      if (chatInput) { chatInput.placeholder = 'Dikte suara tidak tersedia di perangkat ini'; chatInput.focus(); }
+    if (chatInput) chatInput.placeholder = 'Memproses suara...';
+    try {
+      const lang = window.DAMAR_I18N?.lang() === 'en' ? 'en' : 'id';
+      const res = await window.damarDesktop?.transcribeVoice?.({ wavBase64: recorded.wavBase64, language: lang });
+      const tr = String(res?.data?.text || '').trim();
+      if (res?.ok && tr && chatInput) {
+        const base = chatInput.value.trim();
+        chatInput.value = base ? `${base} ${tr}` : tr;
+        if (chatSend) chatSend.disabled = !chatInput.value.trim() || chatStreaming;
+        chatInput.focus();
+      } else if (chatInput) {
+        chatInput.placeholder = res?.ok ? 'Tidak ada ucapan dikenali.' : `Transkripsi gagal (${res?.error || 'STT_FAILED'}).`;
+      }
+    } catch {
+      if (chatInput) chatInput.placeholder = 'Transkripsi suara gagal.';
+    }
+  }
+  async function toggleNotchDictation() {
+    if (notchRecording) {
+      await finishNotchDictation();
+      return;
+    }
+    const captureMod = window.DamarVoiceCapture;
+    if (!captureMod || typeof captureMod.startCapture !== 'function' || typeof window.damarDesktop?.transcribeVoice !== 'function') {
+      if (chatInput) { chatInput.placeholder = 'Jalur suara lokal belum siap.'; chatInput.focus(); }
       return;
     }
     try {
-      const r = new SR();
-      r.lang = window.DAMAR_I18N?.lang() === 'en' ? 'en-US' : 'id-ID';
-      r.interimResults = true;
-      r.continuous = false;
-      const base = chatInput ? chatInput.value.trim() : '';
-      r.onresult = ev => {
-        let tr = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) tr += ev.results[i][0]?.transcript || '';
-        if (chatInput) {
-          chatInput.value = base ? `${base} ${tr.trim()}` : tr.trim();
-          if (chatSend) chatSend.disabled = !chatInput.value.trim() || chatStreaming;
-        }
-      };
-      r.onerror = () => setNotchRecording(false);
-      r.onend = () => setNotchRecording(false);
-      notchRecog = r;
+      notchCapture = await captureMod.startCapture({
+        onAuto(verdict) {
+          if (!notchRecording) return;
+          if (verdict === 'end') finishNotchDictation();
+          else {
+            try { notchCapture?.cancel(); } catch {}
+            notchCapture = null;
+            setNotchRecording(false);
+            if (chatInput) chatInput.placeholder = 'Tidak ada suara terdeteksi.';
+          }
+        },
+      });
       setNotchRecording(true);
-      r.start();
-    } catch {
+      if (chatInput) chatInput.placeholder = 'Mendengarkan... klik mikrofon lagi untuk kirim.';
+    } catch (e) {
+      notchCapture = null;
       setNotchRecording(false);
+      if (chatInput) {
+        chatInput.placeholder = e?.code === 'MIC_PERMISSION_DENIED'
+          ? 'Izin mikrofon belum aktif (Control > Pengaturan).'
+          : 'Mikrofon gagal dibuka.';
+        chatInput.focus();
+      }
     }
   }
   if (chatMic) chatMic.addEventListener('click', toggleNotchDictation);
@@ -1129,7 +1159,7 @@
   }
   async function sendNotchChat() {
     if (!chatInput || chatStreaming) return;
-    if (notchRecording) { try { notchRecog?.stop(); } catch {} setNotchRecording(false); }
+    if (notchRecording) { try { notchCapture?.cancel(); } catch {} notchCapture = null; setNotchRecording(false); }
     const rawText = chatInput.value.trim();
     if (!rawText) return;
     const text = promptContextFile ? `[Berkas: ${promptContextFile}] ${rawText}` : rawText;

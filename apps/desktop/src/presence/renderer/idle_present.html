@@ -347,6 +347,36 @@
       filter: drop-shadow(0 0 16px rgba(255, 246, 214, 0.5));
     }
 
+    .siri-orb-dock.live-mic {
+      filter: drop-shadow(0 0 18px rgba(255, 246, 214, 0.85));
+    }
+
+    .siri-orb-toast {
+      position: fixed;
+      left: 50%;
+      top: calc(100vh - 104px);
+      transform: translate(-50%, 6px);
+      max-width: min(460px, 86vw);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(14, 15, 19, 0.92);
+      border: 1px solid rgba(212, 175, 55, 0.42);
+      color: #fbeecb;
+      font-size: 12.5px;
+      line-height: 1.35;
+      text-align: center;
+      z-index: 481;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .siri-orb-toast.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
     #siriGlCanvas {
       width: 100%;
       height: 100%;
@@ -623,6 +653,7 @@
   <canvas id="computerUseCanvas"></canvas>
 
   <!-- WEBGL SIRI STANDBY/MICRO-ORB DOCK (DENGAN SPEKTRUM SUARA HALUS SAAT DAMAR BICARA) -->
+  <div class="siri-orb-toast" id="siriOrbToast" role="status" aria-live="polite"></div>
   <div class="siri-orb-dock" id="siriOrbDock" title="Klik: bicara dengan Damar. Klik kanan: Idle Presence. Klik kanan 2x: Notch.">
     <canvas id="siriGlCanvas" width="200" height="200"></canvas>
   </div>
@@ -812,7 +843,7 @@
               <button class="capsule-close" onclick="stopLiveVoicePresence()">Tutup sesi</button>
             </div>
             <canvas id="presenceVoiceCanvas" width="600" height="40"></canvas>
-            <div class="presence-transcript" id="presenceTranscript">Silakan bicara. Damar siap membantu melalui Computer Use.</div>
+            <div class="presence-transcript" id="presenceTranscript">Mendengarkan melalui Core STT lokal...</div>
             <!-- Tombol emas Computer Use DIHAPUS atas perintah owner 2026-12-01 (pemicu stub yang sama). -->
           </div>
 
@@ -2205,98 +2236,178 @@
       }
     }
 
-    let voiceHudTick = 0, voiceRec = null, micAudioCtx = null;
-    async function toggleLiveVoicePresence() {
-      if (liveMicActive) { stopLiveVoicePresence(); return; }
-      returnToOrb();
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) {
-        dismissDialogueCapsule(true);
-        const cap = document.getElementById('aiDialogueCapsule');
-        document.getElementById('aiStreamText').textContent = 'Pengenalan suara langsung tidak didukung di runtime ini. Silakan ketik perintah Anda di bawah.';
-        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
-        try { document.getElementById('promptInput')?.focus(); } catch {}
+    let voiceHudTick = 0, activeVoiceCapture = null, voiceTranscribing = false, orbToastTimer = null;
+    function showOrbVoiceToast(message, durationMs = 5500) {
+      const el = document.getElementById('siriOrbToast');
+      if (!el) return;
+      clearTimeout(orbToastTimer);
+      if (!message) { el.classList.remove('visible'); el.textContent = ''; return; }
+      el.textContent = message;
+      el.classList.add('visible');
+      if (durationMs > 0) orbToastTimer = setTimeout(() => { el.classList.remove('visible'); }, durationMs);
+    }
+    function mapVoiceErrorMessage(code, detail) {
+      switch (code) {
+        case 'MIC_PERMISSION_DENIED': return 'Izin mikrofon belum aktif. Aktifkan Suara Presence di DAMAR Control lalu Pengaturan, atau ketik perintah Anda di bawah.';
+        case 'MIC_NOT_FOUND': return 'Mikrofon tidak ditemukan pada perangkat ini.';
+        case 'MIC_API_MISSING': return 'Antarmuka mikrofon tidak tersedia di runtime ini.';
+        case 'MIC_OPEN_FAILED': return 'Mikrofon gagal dibuka' + (detail ? ' (' + detail + ')' : '') + '.';
+        case 'VOICE_STT_ENGINE_MISSING': return 'Mesin STT lokal (whisper.cpp) belum terpasang di Core.';
+        case 'VOICE_STT_MODEL_MISSING': return 'Model STT lokal belum ditemukan di Core.';
+        case 'VOICE_STT_UNAVAILABLE': return 'Layanan transkripsi Core belum siap.';
+        case 'VOICE_AUDIO_TOO_SHORT': return 'Rekaman terlalu singkat. Coba bicara sedikit lebih lama.';
+        case 'VOICE_AUDIO_TOO_LARGE':
+        case 'VOICE_AUDIO_TOO_LONG': return 'Rekaman terlalu panjang. Coba perintah yang lebih singkat.';
+        case 'NOT_ALLOWED': return 'Jembatan transkripsi Core belum terhubung.';
+        case 'NO_SPEECH': return 'Tidak ada suara terdeteksi. Silakan coba lagi atau ketik perintah Anda.';
+        case 'EMPTY_TRANSCRIPT': return 'Suara terekam, tetapi tidak ada ucapan yang dikenali.';
+        default: return 'Transkripsi suara gagal (' + (code || 'VOICE_TRANSCRIBE_FAILED') + ').';
+      }
+    }
+    function showVoiceStatus(message, onStandbyOrb) {
+      if (onStandbyOrb) { showOrbVoiceToast(message, 6000); return; }
+      const cap = document.getElementById('aiDialogueCapsule');
+      document.getElementById('aiStreamText').textContent = message;
+      cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+      try { document.getElementById('promptInput')?.focus(); } catch {}
+    }
+    function releaseVoiceUi(keepIslandVoice) {
+      liveMicActive = false;
+      window.__DAMAR_MIC_ACTIVE__ = false;
+      targetVoiceAmp = 0;
+      targetSiriSpectrumAmp = 0;
+      document.getElementById('presenceVoiceHud')?.classList.remove('visible');
+      document.getElementById('micBtn')?.classList.remove('live-mic');
+      document.getElementById('siriOrbDock')?.classList.remove('live-mic');
+      if (!keepIslandVoice) { try { window.__DAMAR_ISLAND__?.voiceEnd?.(); } catch {} }
+    }
+    async function finishLiveVoicePresence() {
+      const cap = activeVoiceCapture;
+      if (!cap || voiceTranscribing) return;
+      activeVoiceCapture = null;
+      voiceTranscribing = true;
+      const onStandbyOrb = uiSurfaceMode === 'STANDBY_ORB';
+      const surface = onStandbyOrb ? 'standby-orb' : 'dashboard';
+      let recorded;
+      try { recorded = cap.stop(); } catch { recorded = null; }
+      liveMicActive = false;
+      window.__DAMAR_MIC_ACTIVE__ = false;
+      targetVoiceAmp = 0;
+      targetSiriSpectrumAmp = 0.25;
+      document.getElementById('micBtn')?.classList.remove('live-mic');
+      document.getElementById('siriOrbDock')?.classList.remove('live-mic');
+      if (!recorded || !recorded.wavBase64 || recorded.durationMs < 250) {
+        voiceTranscribing = false;
+        const msg = mapVoiceErrorMessage('VOICE_AUDIO_TOO_SHORT');
+        window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'VOICE_AUDIO_TOO_SHORT', surface, audioMs: recorded?.durationMs || 0, message: msg, at: Date.now() };
+        releaseVoiceUi(false);
+        setDamarState('IDLE'); syncGreetingVisibility();
+        showVoiceStatus(msg, onStandbyOrb);
         return;
       }
+      setDamarState('PROCESSING', 'Memproses suara');
+      if (onStandbyOrb) showOrbVoiceToast('Memproses suara di Core...', 0);
+      else document.getElementById('presenceTranscript').textContent = 'Memproses suara di Core...';
       try {
-        if (navigator.mediaDevices?.getUserMedia) {
-          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (AC && micStream) {
-            micAudioCtx = new AC();
-            const src = micAudioCtx.createMediaStreamSource(micStream);
-            const an = micAudioCtx.createAnalyser(); an.fftSize = 64; src.connect(an);
-            const bins = new Uint8Array(an.frequencyBinCount);
-            const tickMic = () => {
-              if (!liveMicActive) return;
-              an.getByteFrequencyData(bins);
-              let sum = 0; for (let i = 0; i < bins.length; i++) sum += bins[i];
-              targetVoiceAmp = Math.min(1, (sum / (bins.length * 128)));
-              requestAnimationFrame(tickMic);
-            };
-            requestAnimationFrame(tickMic);
-          }
+        if (typeof window.damarDesktop?.transcribeVoice !== 'function') {
+          throw Object.assign(new Error('NOT_ALLOWED'), { code: 'NOT_ALLOWED' });
         }
-      } catch {
+        const lang = window.DAMAR_I18N?.lang?.() === 'en' ? 'en' : 'id';
+        const res = await window.damarDesktop.transcribeVoice({ wavBase64: recorded.wavBase64, language: lang });
+        voiceTranscribing = false;
+        if (!res?.ok) {
+          const code = res?.error || 'VOICE_TRANSCRIBE_FAILED';
+          const msg = mapVoiceErrorMessage(code);
+          window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'transcribe', code, surface, audioMs: recorded.durationMs, message: msg, at: Date.now() };
+          releaseVoiceUi(false);
+          setDamarState('IDLE'); syncGreetingVisibility();
+          showVoiceStatus(msg, onStandbyOrb);
+          return;
+        }
+        const text = String(res.data?.text || '').trim();
+        if (!text) {
+          const msg = mapVoiceErrorMessage('EMPTY_TRANSCRIPT');
+          window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'transcribe', code: 'EMPTY_TRANSCRIPT', engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, message: msg, at: Date.now() };
+          releaseVoiceUi(false);
+          setDamarState('IDLE'); syncGreetingVisibility();
+          showVoiceStatus(msg, onStandbyOrb);
+          return;
+        }
+        window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'transcribed', engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, chars: text.length, at: Date.now() };
+        if (onStandbyOrb) showOrbVoiceToast(text, 4000);
+        else document.getElementById('presenceTranscript').textContent = text;
+        releaseVoiceUi(true);
+        processUserInstruction(text, true);
+      } catch (err) {
+        voiceTranscribing = false;
+        const code = err?.code || 'VOICE_TRANSCRIBE_FAILED';
+        const msg = mapVoiceErrorMessage(code, err?.detail);
+        window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'transcribe', code, surface, audioMs: recorded?.durationMs || 0, message: msg, at: Date.now() };
+        releaseVoiceUi(false);
+        setDamarState('IDLE'); syncGreetingVisibility();
+        showVoiceStatus(msg, onStandbyOrb);
+      }
+    }
+    async function toggleLiveVoicePresence() {
+      if (voiceTranscribing) return;
+      if (liveMicActive) { await finishLiveVoicePresence(); return; }
+      const onStandbyOrb = uiSurfaceMode === 'STANDBY_ORB';
+      const surface = onStandbyOrb ? 'standby-orb' : 'dashboard';
+      if (!onStandbyOrb) returnToOrb();
+      const captureMod = window.DamarVoiceCapture;
+      if (!captureMod || typeof captureMod.startCapture !== 'function') {
+        const msg = mapVoiceErrorMessage('MIC_API_MISSING');
+        window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'MIC_API_MISSING', surface, message: msg, at: Date.now() };
+        showVoiceStatus(msg, onStandbyOrb);
+        return;
+      }
+      try { window.__DAMAR_ISLAND__?.voiceStart?.(); } catch {}
+      try {
+        activeVoiceCapture = await captureMod.startCapture({
+          onLevel(amp) {
+            if (!liveMicActive) return;
+            targetVoiceAmp = amp;
+            targetSiriSpectrumAmp = Math.max(0.22, amp);
+          },
+          onAuto(verdict) {
+            if (!liveMicActive) return;
+            if (verdict === 'end') { finishLiveVoicePresence(); }
+            else {
+              const msg = mapVoiceErrorMessage('NO_SPEECH');
+              window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'NO_SPEECH', surface, message: msg, at: Date.now() };
+              stopLiveVoicePresence();
+              showVoiceStatus(msg, onStandbyOrb);
+            }
+          },
+        });
+      } catch (err) {
+        const code = err?.code || 'MIC_OPEN_FAILED';
+        const msg = mapVoiceErrorMessage(code, err?.detail);
+        window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code, detail: err?.detail || null, surface, message: msg, at: Date.now() };
         stopLiveVoicePresence();
-        const cap = document.getElementById('aiDialogueCapsule');
-        document.getElementById('aiStreamText').textContent = 'Izin mikrofon belum aktif. Aktifkan di DAMAR Control lalu Pengaturan, atau ketik perintah Anda di bawah.';
-        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
-        try { document.getElementById('promptInput')?.focus(); } catch {}
+        showVoiceStatus(msg, onStandbyOrb);
         return;
       }
       liveMicActive = true;
-      document.getElementById('micBtn').classList.add('live-mic');
-      document.getElementById('presenceTranscript').textContent = 'Mendengarkan... silakan bicara.';
-      document.getElementById('presenceVoiceHud').classList.add('visible');
-      setDamarState('LISTENING', 'Mendengarkan'); syncGreetingVisibility();
-      try {
-        voiceRec = new SR();
-        voiceRec.lang = 'id-ID';
-        voiceRec.interimResults = true;
-        voiceRec.continuous = false;
-        let finalTranscript = '';
-        voiceRec.onresult = ev => {
-          let interim = '';
-          for (let i = ev.resultIndex; i < ev.results.length; i++) {
-            const t = ev.results[i][0]?.transcript || '';
-            if (ev.results[i].isFinal) finalTranscript += t; else interim += t;
-          }
-          const shown = (finalTranscript || interim).trim();
-          if (shown) document.getElementById('presenceTranscript').textContent = shown;
-        };
-        voiceRec.onerror = ev => {
-          const code = ev?.error || 'unknown';
-          stopLiveVoicePresence();
-          if (code === 'aborted') return;
-          const msg = code === 'not-allowed' ? 'Izin mikrofon ditolak. Aktifkan di DAMAR Control lalu Pengaturan.'
-            : code === 'no-speech' ? 'Tidak ada suara terdeteksi. Silakan coba lagi atau ketik perintah Anda.'
-            : 'Layanan pengenalan suara (' + code + ') tidak tersedia. Silakan ketik perintah Anda di bawah.';
-          const cap = document.getElementById('aiDialogueCapsule');
-          document.getElementById('aiStreamText').textContent = msg;
-          cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
-          try { document.getElementById('promptInput')?.focus(); } catch {}
-        };
-        voiceRec.onend = () => {
-          const text = finalTranscript.trim();
-          const wasActive = liveMicActive;
-          stopLiveVoicePresence();
-          if (wasActive && text) processUserInstruction(text, true);
-        };
-        voiceRec.start();
-      } catch {
-        stopLiveVoicePresence();
-        try { document.getElementById('promptInput')?.focus(); } catch {}
+      window.__DAMAR_MIC_ACTIVE__ = true;
+      window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'listening', surface, at: Date.now() };
+      document.getElementById('micBtn')?.classList.add('live-mic');
+      document.getElementById('siriOrbDock')?.classList.add('live-mic');
+      if (onStandbyOrb) {
+        showOrbVoiceToast('Mendengarkan... klik orb lagi untuk kirim.', 0);
+      } else {
+        document.getElementById('presenceTranscript').textContent = 'Mendengarkan... bicara lalu jeda atau klik mikrofon untuk kirim.';
+        document.getElementById('presenceVoiceHud').classList.add('visible');
       }
+      setDamarState('LISTENING', 'Mendengarkan'); syncGreetingVisibility();
     }
 
     function stopLiveVoicePresence() {
-      liveMicActive = false; damarIsSpeaking = false; targetVoiceAmp = 0;
-      if (voiceRec) { try { voiceRec.abort(); } catch {} voiceRec = null; }
-      if (micAudioCtx) { try { micAudioCtx.close(); } catch {} micAudioCtx = null; }
-      if (micStream) micStream.getTracks().forEach(t => t.stop()); micStream = null;
-      document.getElementById('presenceVoiceHud').classList.remove('visible');
-      document.getElementById('micBtn').classList.remove('live-mic');
+      voiceTranscribing = false;
+      damarIsSpeaking = false;
+      if (activeVoiceCapture) { try { activeVoiceCapture.cancel(); } catch {} activeVoiceCapture = null; }
+      releaseVoiceUi(false);
+      showOrbVoiceToast('', 0);
       setDamarState('IDLE'); syncGreetingVisibility();
     }
 

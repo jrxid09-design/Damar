@@ -302,10 +302,15 @@
       runId,
       opts,
       t0: typeof opts.t0 === 'number' ? opts.t0 : performance.now(),
+      t0At: opts.t0At || new Date().toISOString(),
       t1: typeof opts.t1 === 'number' ? opts.t1 : null,
       t2: typeof opts.t2 === 'number' ? opts.t2 : null,
+      tTtsStart: null,
+      ttsStartAt: null,
       t3: null,
+      firstAudioAt: null,
       endedAt: null,
+      endedAtIso: null,
       engine: 'pending',
       voice: null,
       pitchSemitones: null,
@@ -340,12 +345,20 @@
           peakAmp: Math.round(session.peakAmp * 1000) / 1000,
           nonZeroFrames: session.nonZeroFrames,
           t0: session.t0,
+          t0At: session.t0At,
           t1: session.t1,
           t2: session.t2,
+          tTtsStart: session.tTtsStart,
+          ttsStartAt: session.ttsStartAt,
           t3: session.t3,
+          firstAudioAt: session.firstAudioAt,
+          endedAt: session.endedAt,
+          endedAtIso: session.endedAtIso,
           t1_firstDeltaMs: session.t1 != null ? Math.round(session.t1 - session.t0) : null,
           t2_textDoneMs: session.t2 != null ? Math.round(session.t2 - session.t0) : null,
+          ttsStartMs: session.tTtsStart != null ? Math.round(session.tTtsStart - session.t0) : null,
           t3_voiceStartMs: session.t3 != null ? Math.round(session.t3 - session.t0) : null,
+          totalDoneMs: session.endedAt != null ? Math.round(session.endedAt - session.t0) : null,
           voiceAfterTextDoneMs: session.t3 != null && session.t2 != null ? Math.round(session.t3 - session.t2) : null,
           chunks: session.queue.map(c => ({ idx: c.idx, chars: c.text.length, steps: c.steps, synthMs: c.synthMs, fxMs: c.fxMs, ipcMs: c.ipcMs, durationMs: c.durationMs, wavBytes: c.wavBytes, wavHash: c.wavHash })),
         };
@@ -361,11 +374,15 @@
     if (!session.finalized || session.playingNow || session.playCursor < session.queue.length) return;
     stopVoiceLoop();
     session.endedAt = performance.now();
+    session.endedAtIso = new Date().toISOString();
     if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
     if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = 0.0;
     if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = 0.0;
     if (typeof damarState !== 'undefined' && damarState === 'EXECUTING' && typeof setDamarState === 'function') setDamarState('IDLE');
     if (typeof resetIdleTimer === 'function') resetIdleTimer();
+    if (!window.__DAMAR_MIC_ACTIVE__ && island()?.isVoiceActive?.()) {
+      try { island().voiceEnd(); } catch {}
+    }
     const snap = session.telemetry();
     window.__DAMAR_VOICE_LAST__ = snap;
     activeSession = null;
@@ -397,6 +414,10 @@
       next.state = 'synthesizing';
       session.inFlightSynth++;
       const reqStart = performance.now();
+      if (session.tTtsStart == null) {
+        session.tTtsStart = reqStart;
+        session.ttsStartAt = new Date().toISOString();
+      }
       desktop.synthesizeVoice({
         text: next.text,
         voice: session.opts.voice,
@@ -480,6 +501,7 @@
       activeSource = src;
       if (session.t3 == null) {
         session.t3 = performance.now();
+        session.firstAudioAt = new Date().toISOString();
         if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = true;
         if (typeof damarState !== 'undefined' && damarState === 'IDLE' && typeof setDamarState === 'function') setDamarState('EXECUTING', 'Menjawab');
         if (typeof pulseWave !== 'undefined') pulseWave = Math.max(pulseWave, 0.9);

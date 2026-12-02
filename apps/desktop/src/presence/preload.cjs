@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     style: typeof request?.style === 'string' ? request.style.slice(0, 16) : undefined,
     steps: Number.isInteger(request?.steps) && request.steps >= 3 && request.steps <= 8 ? request.steps : undefined,
   }),
+  // Local whisper.cpp STT through Core (OE-19): only a base64 PCM16 WAV and a language tag cross.
+  transcribeVoice: request => ipcRenderer.invoke('damar-voice-transcribe', {
+    wavBase64: typeof request?.wavBase64 === 'string' ? request.wavBase64.slice(0, 8 * 1024 * 1024) : '',
+    language: ['id', 'en', 'auto'].includes(request?.language) ? request.language : 'id',
+  }),
   // Notch file drop: resolves the page's File objects to real paths here
   // (the documented Electron pattern); main validates and reads them.
   dropFiles: files => {

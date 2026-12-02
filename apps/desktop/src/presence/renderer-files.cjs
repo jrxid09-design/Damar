@@ -9,11 +9,13 @@ const ROOT = path.join(__dirname, 'renderer');
 const SCHEME = 'damar-presence';
 const ENTRY = `${SCHEME}://app/idle_present`;
 const OWNER_SHA256 = '744d2065290df2721d0f947191c5de8867f2dfdbf8eb83c3a6c9d5e595b25e5b';
-const INJECT = ['presence-i18n.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'damar-notch-video-character.js', 'presence-adapter.js', 'presence-onboarding.js']
+const INJECT = ['presence-i18n.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'damar-notch-video-character.js', 'presence-voice-capture.js', 'presence-adapter.js', 'presence-onboarding.js']
   .map(f => `<script src="/${f}" defer></script>`).join('');
 const FILES = Object.freeze({
   '/damar-island-fsm.js': 'damar-island-fsm.js', '/argon-character-engine.js': 'argon-character-engine.js',
   '/damar-island.js': 'damar-island.js', '/damar-notch-character.js': 'damar-notch-character.js', '/presence-adapter.js': 'presence-adapter.js', '/presence-i18n.js': 'presence-i18n.js', '/damar-notch-behavior.js': 'damar-notch-behavior.js', '/damar-notch-rig-data.js': 'damar-notch-rig-data.js', '/presence-onboarding.js': 'presence-onboarding.js',
+  // OE-19 microphone capture (getUserMedia -> 16 kHz PCM16 WAV -> Core whisper.cpp over the IPC bridge).
+  '/presence-voice-capture.js': 'presence-voice-capture.js',
   // Damar Notch 3D stage (feat/notch-3d-base): vendored three.js r147 (MIT, see THIRD_PARTY_NOTICES.md) +
   // the stage module + the Owner's base model. The GLB route names the asset on the allowlist; the sandboxed
   // renderer itself receives the bytes over the IPC bridge (scheme fetch is disabled by design).

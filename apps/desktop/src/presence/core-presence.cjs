@@ -342,6 +342,23 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_SYNTHESIS_FAILED' };
       return { ok: true, status: 200, data: parsed.data };
     },
+    // Local whisper.cpp STT via Core (OE-19): the renderer's 16 kHz PCM16 WAV goes to
+    // POST /api/r9/voice/transcribe with the Owner credential (main process only).
+    async transcribeVoice(payload = {}) {
+      const wavBase64 = typeof payload?.wavBase64 === 'string' ? payload.wavBase64 : '';
+      if (!wavBase64 || wavBase64.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(wavBase64)) return { ok: false, status: 400, error: 'VOICE_AUDIO_INVALID' };
+      const body = { wavBase64 };
+      if (['id', 'en', 'auto'].includes(payload.language)) body.language = payload.language;
+      const response = await transport(endpoint + '/api/r9/voice/transcribe', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(70000),
+        headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+        body: JSON.stringify(body),
+      });
+      const parsed = await boundedResponse(response).catch(() => null);
+      if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_TRANSCRIBE_FAILED' };
+      const d = parsed.data || {};
+      return { ok: true, status: 200, data: { text: String(d.text || '').slice(0, 4000), engine: d.engine, model: d.model, language: d.language, audioMs: d.audioMs, sttMs: d.sttMs, totalMs: d.totalMs } };
+    },
     // First-run onboarding: save the confirmed answers. The client shapes the body to the route's allowlist;
     // Core composes the settings update and sets presence.onboardingCompleted itself (the flag is never sent).
     async saveOnboarding(values = {}) {
