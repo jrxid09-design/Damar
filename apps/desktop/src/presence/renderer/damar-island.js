@@ -1264,7 +1264,7 @@
       let inst = null;
       try {
         inst = factory.create({
-          isVisible: () => fsm.state === 'compact' || fsm.state === 'morph' || fsm.state === 'expanded',
+          isVisible: () => fsm.state === 'compact' || fsm.state === 'morph' || fsm.state === 'expanded' || fsm.state === 'orb',
           reducedMotion: () => document.body.classList.contains('degraded') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
         });
       } catch { return false; }
@@ -1317,7 +1317,7 @@
   }
   window.addEventListener('damar-island-state', e => {
     const { from, to } = e.detail || {};
-    if ((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from)) slot.invoke('playIntro');
+    if (((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from)) || (to === 'orb' && from === 'hidden')) slot.invoke('playIntro');
     else if (to === 'expanded' && from !== 'expanded') slot.invoke('playGreet');
   });
 

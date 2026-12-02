@@ -2787,10 +2787,10 @@
         }
       };
       const t0 = performance.now();
-      let lastW = 0, lastH = 0, frames = 0;
+      let lastW = 0, lastH = 0, frames = 0, lastDraw = 0;
       const frame = now => {
         if (run !== simRun || !document.contains(c)) return;
-        const t = now - t0;
+        if (now - lastDraw < 50) { requestAnimationFrame(frame); return; } lastDraw = now; const t = now - t0;
         if (!lastW || (frames++ & 31) === 0) { lastW = c.clientWidth; lastH = c.clientHeight; }
         const W = lastW, H = lastH;
         if (!W || !H) { requestAnimationFrame(frame); return; }
@@ -3297,8 +3297,8 @@
       // decorative keeps its original 60 FPS. The bounded gossamer canvas freed real adapter headroom, so this budget
       // banks it as lower GPU load instead of letting the uncapped RAF loop convert it into ~95 FPS orb cadence
       // (which also doubled the frame-count-based orb animation speed). Calibration knob: raise/remove to taste.
-      const frameBudget = { orb: 1000 / 45, gossamer: 1000 / 45, decorative: 1000 / 60 };
-      const nextJobFrame = { orb: 0, gossamer: 0, decorative: 0 };
+      const frameBudget = { orb: 1000 / 20, gossamer: 1000 / 20, decorative: 1000 / 20, siri: 1000 / 20, computerUse: 1000 / 20, voice: 1000 / 20 }; // owner 2026-12-02: render keseluruhan dibatasi 20 fps
+      const nextJobFrame = { orb: 0, gossamer: 0, decorative: 0, siri: 0, computerUse: 0, voice: 0 };
       const jobs = {
         siri: renderSiriGlLoop,
         computerUse: renderComputerUseSwirlyBorder,
