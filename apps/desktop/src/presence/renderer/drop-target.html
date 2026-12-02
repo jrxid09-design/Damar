@@ -4,30 +4,17 @@
 </head><body>
 <script>
 (function () {
-  var depth = 0;
-  function hasFiles(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0); }
-  document.addEventListener('dragenter', function (e) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    depth++;
-    if (depth === 1 && window.dropTarget) window.dropTarget.hover(true);
+  // Drag hover + drop are owned by the preload's own listeners (File
+  // objects lose their paths crossing the context bridge). This page
+  // only forwards plain mouse press/move coordinates.
+  document.addEventListener('mousedown', function (e) { if (window.dropTarget) window.dropTarget.press(e.clientX + window.screenX, e.clientY + window.screenY); });
+  var lastMove = 0;
+  document.addEventListener('mousemove', function (e) {
+    var now = Date.now();
+    if (now - lastMove < 40) return;
+    lastMove = now;
+    if (window.dropTarget) window.dropTarget.move(e.clientX + window.screenX, e.clientY + window.screenY);
   });
-  document.addEventListener('dragover', function (e) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    try { e.dataTransfer.dropEffect = 'copy'; } catch (err) {}
-  });
-  document.addEventListener('dragleave', function () {
-    if (depth > 0) depth--;
-    if (depth === 0 && window.dropTarget) window.dropTarget.hover(false);
-  });
-  document.addEventListener('drop', function (e) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    depth = 0;
-    if (window.dropTarget) { window.dropTarget.hover(false); window.dropTarget.files(e.dataTransfer.files); }
-  });
-  document.addEventListener('click', function () { if (window.dropTarget) window.dropTarget.click(); });
 })();
 </script>
 </body></html>

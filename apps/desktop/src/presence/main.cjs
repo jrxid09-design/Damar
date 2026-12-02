@@ -336,7 +336,9 @@ async function processDropEntries(entries) {
 }
 ipcMain.handle('damar-drop-files', async (event, entries) => {
   if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED' };
-  return processDropEntries(entries);
+  const res = await processDropEntries(entries);
+  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' result via=local ok=' + res.ok + ' saved=' + ((res.saved || []).length) + ' err=' + (res.error || '') + '\n'); } catch {}
+  return res;
 });
 ipcMain.handle('damar-media-control', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false };
@@ -575,8 +577,8 @@ function inDropZone(p) {
   if (!win || win.isDestroyed()) return false;
   const b = win.getBounds();
   const cx = b.x + b.width / 2;
-  // Matches the dedicated drop window's footprint at the top-center strip.
-  return p.x >= cx - 240 && p.x <= cx + 240 && p.y >= b.y && p.y <= b.y + 170;
+  // Matches the dedicated drop window's footprint over the orb.
+  return p.x >= cx - 140 && p.x <= cx + 140 && p.y >= b.y && p.y <= b.y + 130;
 }
 setInterval(() => {
   if (!win || win.isDestroyed() || win.isMinimized()) return;
@@ -601,14 +603,14 @@ ipcMain.on('set-ignore-mouse', (event, ignore) => {
 // over the orb strip, and forwards hover, clicks and dropped file paths.
 // The island arms it only while the notch is hidden or in orb state; in
 // every interactive state the main window takes drops natively.
-let dropWin = null;
+let dropWin = null, dropArmed = false, dropPressTimer = 0;
 function ensureDropWin() {
   if (dropWin && !dropWin.isDestroyed()) return dropWin;
   if (!win || win.isDestroyed()) return null;
   const b = win.getBounds();
   dropWin = new BrowserWindow({
-    width: 480, height: 170,
-    x: Math.round(b.x + b.width / 2 - 240), y: b.y,
+    width: 280, height: 130,
+    x: Math.round(b.x + b.width / 2 - 140), y: b.y,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
     focusable: false, resizable: false, movable: false, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'drop-target-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
@@ -619,23 +621,39 @@ function ensureDropWin() {
   return dropWin;
 }
 function armDropWin(armed) {
+  dropArmed = Boolean(armed);
   const w = ensureDropWin();
   if (!w) return;
   if (armed) { if (!w.isVisible()) w.showInactive(); }
   else if (w.isVisible()) w.hide();
 }
 ipcMain.on('set-drop-arm', (event, armed) => { if (!fromMain(event)) return; armDropWin(Boolean(armed)); });
+ipcMain.on('drop-debug', (event, info) => {
+  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' ' + JSON.stringify(info) + '\n'); } catch {}
+});
 ipcMain.on('dropwin-hover', (event, on) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-hover', Boolean(on));
 });
-ipcMain.on('dropwin-click', (event) => {
+ipcMain.on('dropwin-press', (event, pos) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
-  if (win && !win.isDestroyed()) win.webContents.send('toggle-standby-orb');
+  // Step aside for the duration of the click and hand the position to the
+  // Presence, which replays the click at the element under the point: a
+  // native click cannot complete here because this press was eaten by
+  // the drop window, and the replay is the only click the page receives.
+  if (dropWin.isVisible()) dropWin.hide();
+  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-click', pos || {});
+  clearTimeout(dropPressTimer);
+  dropPressTimer = setTimeout(() => { if (dropArmed && dropWin && !dropWin.isDestroyed() && !dropWin.isVisible()) dropWin.showInactive(); }, 450);
+});
+ipcMain.on('dropwin-move', (event, pos) => {
+  if (!dropWin || event.sender !== dropWin.webContents) return;
+  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-move', pos || {});
 });
 ipcMain.on('dropwin-files', async (event, entries) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
   const res = await processDropEntries(entries);
+  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' result via=dropwin ok=' + res.ok + ' saved=' + ((res.saved || []).length) + ' err=' + (res.error || '') + '\n'); } catch {}
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-result', res);
   armDropWin(false);
 });

@@ -1551,12 +1551,12 @@
     e.preventDefault(); dragDepth = 0; island.dataset.dragover = 'false';
     const files = e.dataTransfer?.files;
     if (!files || !files.length) { setDropActive(false); return; }
-    const pending = desktop()?.dropFiles?.(files);
-    if (!pending || typeof pending.then !== 'function') { setDropActive(false); return; }
-    pending.then(handleDropResult).catch(() => {
-      if (droppedEl) droppedEl.textContent = T('dropFailed');
-      setDropActive(false);
-    });
+    // The file paths are resolved by the preload from its own drop
+    // listener (File objects lose their paths crossing the context
+    // bridge); the processed result returns via 'damar-drop-resolved'.
+  });
+  document.addEventListener('damar-drop-resolved', e => {
+    if (e && e.detail) handleDropResult(e.detail);
   });
   // Drops received by the dedicated drop window (standby / orb states):
   // main forwards its hover so the island opens the drop view, and the
@@ -1570,6 +1570,18 @@
     } else if (dropActive) setDropActive(false);
   });
   desktop()?.onDropResult?.(res => { handleDropResult(res); });
+  // While armed, the drop window covers the orb strip and swallows the
+  // mouse; it forwards moves and clicks, replayed here as page input so
+  // hover reveal and the orb click keep working as if native.
+  desktop()?.onDropMove?.(pos => {
+    const x = (Number(pos?.x) || 0) - window.screenX, y = (Number(pos?.y) || 0) - window.screenY;
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
+  });
+  desktop()?.onDropClick?.(pos => {
+    const x = (Number(pos?.x) || 0) - window.screenX, y = (Number(pos?.y) || 0) - window.screenY;
+    const el = document.elementFromPoint(x, y) || document;
+    el.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }));
+  });
   function syncDropArm() {
     const armed = document.body.classList.contains('siri-dock-active') || fsm.state === 'orb';
     desktop()?.setDropArm?.(armed);

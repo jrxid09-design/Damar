@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     for (const f of Array.from(files || []).slice(0, 5)) {
       try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
     }
+    try { ipcRenderer.send('drop-debug', { src: 'main-preload', count: (files || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
     return ipcRenderer.invoke('damar-drop-files', out);
   },
   // Dedicated drop window (standby / orb): the island arms it, then main
@@ -63,6 +64,18 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     const wrapped = (_event, res) => listener(res);
     ipcRenderer.on('damar-drop-result', wrapped);
     return () => ipcRenderer.removeListener('damar-drop-result', wrapped);
+  },
+  onDropMove: listener => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, pos) => listener(pos);
+    ipcRenderer.on('damar-drop-move', wrapped);
+    return () => ipcRenderer.removeListener('damar-drop-move', wrapped);
+  },
+  onDropClick: listener => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, pos) => listener(pos);
+    ipcRenderer.on('damar-drop-click', wrapped);
+    return () => ipcRenderer.removeListener('damar-drop-click', wrapped);
   },
   // First-run onboarding: only the allowlisted answer fields cross the bridge (the completion flag never does).
   saveOnboarding: values => {
@@ -95,3 +108,22 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     return () => ipcRenderer.removeListener(event, wrapped);
   },
 }));
+
+// File objects lose their paths when they cross the context bridge, so
+// the page's drop handler can never resolve them. This listener runs in
+// the preload's own world on the same document, where the drop event
+// carries the genuine File objects; it resolves their paths, hands the
+// entries to main, and returns the processed result to the page as a
+// 'damar-drop-resolved' event the island consumes.
+document.addEventListener('drop', e => {
+  const dt = e && e.dataTransfer;
+  if (!dt || !Array.from(dt.types || []).includes('Files')) return;
+  const out = [];
+  for (const f of Array.from(dt.files || []).slice(0, 5)) {
+    try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
+  }
+  try { ipcRenderer.send('drop-debug', { src: 'main-preload-listener', count: (dt.files || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
+  ipcRenderer.invoke('damar-drop-files', out)
+    .then(res => { document.dispatchEvent(new CustomEvent('damar-drop-resolved', { detail: res })); })
+    .catch(() => { document.dispatchEvent(new CustomEvent('damar-drop-resolved', { detail: { ok: false, error: 'INVOKE_FAILED' } })); });
+});
