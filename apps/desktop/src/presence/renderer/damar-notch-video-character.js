@@ -46,7 +46,7 @@
     chef: 'costume-chef', hacker: 'costume-hacker',
     matadewa: 'costume-matadewa', detective: 'costume-detective'
   };
-  var DUR = { intro: 2500 }; // ms; expression clips are 46 frames @ 24fps
+  var DUR = { intro: 10000 }; // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
   var EXPR_DUR = 1950;
   function clipUrl(stem) { return BASE + stem + '.webp'; }
 
