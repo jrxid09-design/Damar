@@ -899,9 +899,9 @@
       if (!countdownTimer) countdownTimer = setInterval(updateCountdown, 100);
       if (orbIntro) {
         orbIntro = false;
-        greetingViewUntil = Date.now() + 2100;
+        greetingViewUntil = Date.now() + 3000; // owner 2026-12-02: fase intro di expand = 3 detik penuh
         clearTimeout(viewTimer);
-        viewTimer = setTimeout(() => { syncIslandView(); if (fsm.state === 'expanded' && !pointerInside) fsm.transition('compact'); }, 2150);
+        viewTimer = setTimeout(() => { syncIslandView(); if (fsm.state === 'expanded' && !pointerInside) fsm.transition('compact'); }, 3050);
       } else {
         clearTimeout(viewTimer);
         viewTimer = 0;
