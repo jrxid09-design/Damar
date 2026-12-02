@@ -27,7 +27,7 @@
   // Emote and reaction names -> clip stem. The behavior engine only emits
   // siaga/senang/pulih/berpikir; the rest are aliases for island invokes.
   var EMOTE_CLIP = {
-    idle: 'expr-02', tenang: 'expr-02', pulih: 'expr-02',
+    idle: 'intro', tenang: 'intro', pulih: 'intro', // owner 2026-12-02: notch idle pakai video intro kiriman owner
     senang: 'expr-01', ketawa: 'expr-01', ceria: 'expr-01',
     siaga: 'expr-04', keren: 'expr-04', bangga: 'expr-04',
     berpikir: 'expr-08', mikir: 'expr-08', cemas: 'expr-08',

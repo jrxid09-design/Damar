@@ -47,7 +47,7 @@
   function decideBehavior(sig, prev, now) {
     sig = sig || {};
     const pc = sig.pc || null;
-    let emote = 'senang', costume = null, gesture = null, celebrate = false, kind = 'context';
+    let emote = 'pulih', costume = null, gesture = null, celebrate = false, kind = 'context'; // owner 2026-12-02: default idle = wajah tenang (modul memetakan pulih ke video intro kiriman owner); senang hanya untuk media dan penyelesaian segar
 
     if (sig.alertActive) {
       emote = 'siaga'; gesture = 'point'; kind = 'urgent';
