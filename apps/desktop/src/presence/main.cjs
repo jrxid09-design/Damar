@@ -16,7 +16,7 @@ const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = pol
 const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
-const { project, statusLine, pendingPermission, activityRows, projectWorkers } = require('./projection.cjs');
+const { project, statusLine, pendingPermission, activityRows, projectWorkers, projectWorkerNotifications } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -49,7 +49,7 @@ const message = () => {
   } : null;
   return { config, view: { statusLine: statusLine(projection), status: projection.status, lifecycle: projection.presence?.lifecycle || null, lang,
     activity: { ...(projection.presence?.activity || {}), events: rows },
-    sessionPills: projection.presence?.sessionPills || [], workers: workersCache.rows, media: projection.presence?.media || null, provider: providerSummary, pcActivity: pcActivitySnapshot(),
+    sessionPills: projection.presence?.sessionPills || [], workers: workersCache.rows, workerNotifications: workersCache.notifications || [], media: projection.presence?.media || null, provider: providerSummary, pcActivity: pcActivitySnapshot(),
     // permissionId only; turnId stays in main (the renderer cannot target another turn).
     permission: p ? { permissionId: p.permissionId, tool: p.tool, file: p.file, detail: p.detail || (permDetail.id === p.permissionId ? permDetail.detail : null), added: p.added, removed: p.removed, allowable: p.allowable } : null,
     approvalHistory: histCache.rows } };
@@ -140,7 +140,17 @@ function bindCore(force = false) {
       // Notch worker rows (Coucou agent parity): Pandawa runs come from the
       // snapshot already in hand; gateway-connected agents need the owner
       // read, cached at 5 s like the approval history at 10 s.
-      if (core && Date.now() - workersCache.at > 5000) { workersCache.at = Date.now(); core.gatewayView().then(gw => { workersCache.rows = projectWorkers(coreState?.runs || [], gw, config.notificationPrivacy); push(); }).catch(() => {}); }
+      if (core && Date.now() - workersCache.at > 5000) {
+        workersCache.at = Date.now();
+        Promise.all([
+          core.gatewayView().catch(() => null),
+          core.mcpWorkersView ? core.mcpWorkersView().catch(() => null) : Promise.resolve(null),
+        ]).then(([gw, mcpW]) => {
+          workersCache.rows = projectWorkers(coreState?.runs || [], gw, config.notificationPrivacy, Date.now(), mcpW);
+          workersCache.notifications = projectWorkerNotifications(mcpW, config.notificationPrivacy);
+          push();
+        }).catch(() => {});
+      }
       // Enrich the pending permission with its command detail (owner read).
       const p = pending();
       if (p && !p.detail && permDetail.id !== p.permissionId) {

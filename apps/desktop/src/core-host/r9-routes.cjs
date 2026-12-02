@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, kapabilitas = null, voiceTts = null, restoreNotice = null, parallelRuns = 3 }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, kapabilitas = null, voiceTts = null, restoreNotice = null, parallelRuns = 3 }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -334,6 +334,36 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
           const data = p === '/api/r9/otomasi/config'
             ? await otomasi.daemonConfigure({ enabled: input.enabled, time: input.time }).catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }))
             : await otomasi.daemonRunNow().catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }));
+          return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
+        } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
+      }
+      // MCP Workers (ADDENDUM-14 / OE-22): live MCP worker sessions, T5
+      // notifications, and Damar -> worker delegations bridged from the
+      // canonical daemon. Owner only, like Cyber and Otomasi.
+      if (p === '/api/r9/mcp/workers' && req.method === 'GET' && !url.search) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        const data = mcpWorkers ? await mcpWorkers.daemonWorkers().catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU', sessions: [], notifications: [], delegations: [], agentBindings: [] }))
+          : { available: false, reason: 'BINDING_TIDAK_TERSEDIA', sessions: [], notifications: [], delegations: [], agentBindings: [] };
+        return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
+      }
+      if (p === '/api/r9/mcp/harnesses' && req.method === 'GET' && !url.search) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!mcpWorkers || typeof mcpWorkers.harnessCatalog !== 'function') return json(503, { success: false, error: 'MCP_HARNESS_CATALOG_UNAVAILABLE' });
+        try {
+          const data = await mcpWorkers.harnessCatalog();
+          return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
+        } catch (e) {
+          return json(500, { success: false, error: e && e.message ? e.message : 'HARNESS_CATALOG_ERROR' });
+        }
+      }
+      if ((p === '/api/r9/mcp/workers/delegate' || p === '/api/r9/mcp/workers/notifications/ack') && req.method === 'POST' && !url.search) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!mcpWorkers) return json(503, { success: false, error: 'MCP_WORKERS_BINDING_UNAVAILABLE' });
+        try {
+          const input = await body(req, 8192);
+          const data = p === '/api/r9/mcp/workers/delegate'
+            ? await mcpWorkers.daemonDelegate(input).catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }))
+            : await mcpWorkers.daemonAckNotifications(input).catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }));
           return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
         } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
       }

@@ -224,6 +224,11 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const r = await ownerGet('/api/r9/gateway');
       return r.ok && r.body?.success === true ? r.body.data : null;
     },
+    // MCP worker sessions, T5 notifications, and delegations (ADDENDUM-14 / OE-22).
+    async mcpWorkersView() {
+      const r = await ownerGet('/api/r9/mcp/workers');
+      return r.ok && r.body?.success === true ? r.body.data : null;
+    },
     // Notch file drop intake (Owner 2026-11-28, Coucou drop parity): the
     // main process reads the dropped files over its fixed IPC (validated,
     // size-capped) and hands them here. They are stored under the Owner's

@@ -588,6 +588,10 @@ async function child(directory, resume, recovered = false) {
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.
       otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
+      // MCP Workers binding (ADDENDUM-14 / OE-22): live MCP worker sessions,
+      // T5 notifications, and Damar -> worker delegations from the canonical
+      // daemon (single MCP server owner).
+      mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
       // Pusat Kapabilitas binding: guided Add flows over the canonical MCP
       // registry + client manager, the canonical plugin loader, and the
       // profile skills directory. Composition only; those owners stay single.
