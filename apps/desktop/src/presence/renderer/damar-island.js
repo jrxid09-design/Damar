@@ -1291,7 +1291,7 @@
     else if (to === 'expanded' && from !== 'expanded') slot.invoke('playGreet');
   });
 
-  const sig = { pending: 0, lastFinalAt: 0, lastFailAt: 0, workUntil: 0, alertUntil: 0, matadewaUntil: 0, mediaPlaying: false, sessionsWorking: 0, workersWorking: 0, pc: null };
+  const sig = { pending: 0, lastFinalAt: 0, lastFailAt: 0, workUntil: 0, alertUntil: 0, matadewaUntil: 0, searchUntil: 0, mediaPlaying: false, sessionsWorking: 0, workersWorking: 0, pc: null };
   let behaviorPrev = null;
 
   const btn = a => island.querySelector(`.di-view-approval [data-action="${a}"]`);
@@ -1509,6 +1509,7 @@
       pendingApprovals: sig.pending,
       alertActive: now < sig.alertUntil,
       matadewaMode: now < sig.matadewaUntil,
+      searching: now < sig.searchUntil,
       speaking: coreSpeaking(),
       mediaPlaying: sig.mediaPlaying,
       missionActive: now < sig.workUntil || sig.sessionsWorking > 0 || sig.workersWorking > 0 || chatStreaming,
@@ -1534,6 +1535,14 @@
   }, 90);
 
   window.addEventListener('damar-presence-behavior', e => { sig.pc = e.detail?.pcActivity || null; });
+  // Detective trigger (Owner, 2026-12-02): while a chat turn is doing
+  // search work (web search, file search, any search step), the character
+  // wears the detective costume for a short context window.
+  window.addEventListener('damar-chat-step', e => {
+    const d = e.detail || {};
+    const s = String(d.step || '') + ' ' + String(d.key || '');
+    if (/search|grep|glob|find|web|cari|telusur/i.test(s)) sig.searchUntil = Date.now() + 25000;
+  });
   window.addEventListener('damar-presence-provider', e => { providerInfo = e.detail || null; renderProviderStatus(); });
   window.addEventListener('damar-presence-mic', e => { island.setAttribute('data-mic', e.detail ? 'on' : 'off'); });
   window.addEventListener('damar-presence-lang', () => { renderLabels(); renderStatus(); renderWorkers(); });
