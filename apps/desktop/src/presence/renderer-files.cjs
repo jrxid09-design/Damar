@@ -39,6 +39,14 @@ const FILES = Object.freeze({
   '/notch-char/costume-hacker.webp': 'notch-char/costume-hacker.webp',
   '/notch-char/costume-matadewa.webp': 'notch-char/costume-matadewa.webp',
   '/notch-char/costume-detective.webp': 'notch-char/costume-detective.webp',
+  '/notch-char/intro.mp3': 'notch-char/intro.mp3',
+  '/notch-char/expr-01.mp3': 'notch-char/expr-01.mp3', '/notch-char/expr-02.mp3': 'notch-char/expr-02.mp3',
+  '/notch-char/expr-03.mp3': 'notch-char/expr-03.mp3', '/notch-char/expr-04.mp3': 'notch-char/expr-04.mp3',
+  '/notch-char/expr-05.mp3': 'notch-char/expr-05.mp3', '/notch-char/expr-06.mp3': 'notch-char/expr-06.mp3',
+  '/notch-char/expr-07.mp3': 'notch-char/expr-07.mp3', '/notch-char/expr-08.mp3': 'notch-char/expr-08.mp3',
+  '/notch-char/expr-09.mp3': 'notch-char/expr-09.mp3', '/notch-char/expr-10.mp3': 'notch-char/expr-10.mp3',
+  '/notch-char/costume-chef.mp3': 'notch-char/costume-chef.mp3', '/notch-char/costume-hacker.mp3': 'notch-char/costume-hacker.mp3',
+  '/notch-char/costume-matadewa.mp3': 'notch-char/costume-matadewa.mp3', '/notch-char/costume-detective.mp3': 'notch-char/costume-detective.mp3',
   '/notch-3d/damar-notch-base-3d.glb': 'argon-assets/visuals/notch-3d/damar-notch-base-3d.glb',
   // Damar Notch v3 sprite stage (approved glossy art, WebP).
   '/notch-v3/expr-happy.webp': 'argon-assets/visuals/notch-v3/expr-happy.webp', '/notch-v3/expr-alert.webp': 'argon-assets/visuals/notch-v3/expr-alert.webp', '/notch-v3/expr-thinking.webp': 'argon-assets/visuals/notch-v3/expr-thinking.webp', '/notch-v3/expr-recovering.webp': 'argon-assets/visuals/notch-v3/expr-recovering.webp', '/notch-v3/expr-surprised.webp': 'argon-assets/visuals/notch-v3/expr-surprised.webp',
@@ -47,7 +55,7 @@ const FILES = Object.freeze({
   '/fonts/Cinzel-VariableFont_wght.ttf': 'fonts/Cinzel-VariableFont_wght.ttf', '/fonts/CinzelDecorative-Bold.ttf': 'fonts/CinzelDecorative-Bold.ttf',
   '/damaricon-clean.PNG': 'damaricon-clean.png', '/damaricon-clean.png': 'damaricon-clean.png',
 });
-const TYPES = { '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 // No network from the renderer: all Core data arrives over the allowlisted IPC bridge. The Owner page's own Google
 // Fonts <link> is blocked here on purpose (privacy/offline); the same families are served from /fonts.
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src http://127.0.0.1:*; object-src 'none'";

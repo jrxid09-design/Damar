@@ -46,6 +46,17 @@
     chef: 'costume-chef', hacker: 'costume-hacker',
     matadewa: 'costume-matadewa', detective: 'costume-detective'
   };
+  // Original character voice (Owner, 2026-12-02): the audio tracks of the
+  // Owner's own character videos, cut from the same windows as the clips
+  // and served next to them as <stem>.mp3. The character voices itself
+  // with these; Damar's TTS voice is a separate path and is never mixed:
+  // while Damar is speaking, character voice clips stay silent.
+  var CLIP_AUDIO = {
+    intro: 1, 'expr-01': 1, 'expr-02': 1, 'expr-03': 1, 'expr-04': 1,
+    'expr-05': 1, 'expr-06': 1, 'expr-07': 1, 'expr-08': 1, 'expr-09': 1,
+    'expr-10': 1, 'costume-chef': 1, 'costume-hacker': 1,
+    'costume-matadewa': 1, 'costume-detective': 1
+  };
   var DUR = { intro: 3000 }; // owner 2026-12-02: durasi putar intro 3 detik (klip sumber tetap utuh 10 dtk) // owner 2026-12-02: intro = video peek-a-boo utuh 10 dtk dari owner // ms; expression clips are 46 frames @ 24fps
   var EXPR_DUR = 1950;
   var POKE_REACTIONS = ['expr-01', 'expr-03', 'expr-05', 'expr-07', 'expr-09', 'expr-02']; // owner 2026-12-02: klik karakter = reaksi bergiliran
@@ -62,6 +73,40 @@
     var timer = null;
     var destroyed = false;
     var suspended = false;
+    var sfxOn = true;
+    var sfxVol = 1;
+    var audioEl = null;
+    var lastVoiceStem = null;
+    // Voice stays silent until the Owner first interacts with the
+    // Presence (Owner, 2026-12-02: a laughing voice out of nowhere on
+    // app open is creepy). The boot greet is visual only; from the
+    // first click or keypress on, the voice follows the situation.
+    var voiceArmed = false;
+    window.addEventListener('pointerdown', function () { voiceArmed = true; }, true);
+    window.addEventListener('keydown', function () { voiceArmed = true; }, true);
+
+    // Character voice: play the original audio of the clip's source
+    // video. One-shots always voice; a loop voices once when its state
+    // is entered, not on every loop repeat. Never over Damar's TTS.
+    function playClipAudio(stem, force) {
+      if (!sfxOn || !CLIP_AUDIO[stem]) return;
+      if (!voiceArmed) return;
+      if (!force && stem === lastVoiceStem) return;
+      try { if (window.damarIsSpeaking) return; } catch (e) {}
+      lastVoiceStem = stem;
+      try {
+        if (!audioEl) audioEl = new Audio();
+        audioEl.src = BASE + stem + '.mp3';
+        audioEl.volume = sfxVol;
+        var p = audioEl.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+        window.__DNVC_AUDIO_LAST__ = { stem: stem, at: Date.now() };
+      } catch (e) {}
+    }
+    function stopClipAudio() {
+      lastVoiceStem = null;
+      if (audioEl) { try { audioEl.pause(); } catch (e) {} }
+    }
 
     function makeView(container) {
       var wrap = document.createElement('div');
@@ -115,12 +160,14 @@
       if (Date.now() < onceUntil) return;
       seq++;
       setAll(clipUrl(currentLoopStem()));
+      playClipAudio(currentLoopStem(), false);
     }
 
     function playOnce(stem) {
       var my = ++seq;
       var dur = DUR[stem] || EXPR_DUR;
       onceUntil = Date.now() + dur;
+      playClipAudio(stem, true);
       // A fragment-busted URL gives the one-shot a fresh animation timeline;
       // the scheme resolver ignores fragments, so the file still serves.
       setAll(clipUrl(stem) + '#r' + my);
@@ -203,11 +250,20 @@
         costume = (name && COSTUME_CLIP[name]) ? name : null;
         playLoop();
       },
-      setSfxEnabled: function () {},
-      setSoundVolume: function () {},
+      setSfxEnabled: function (on) {
+        sfxOn = on !== false;
+        if (!sfxOn) stopClipAudio();
+      },
+      setSoundVolume: function (v) {
+        var n = Number(v);
+        if (!Number.isFinite(n)) return;
+        sfxVol = Math.max(0, Math.min(1, n > 1 ? n / 100 : n));
+        if (audioEl) audioEl.volume = sfxVol;
+      },
       setSpeechLevel: function () {},
       destroy: function () {
         destroyed = true;
+        stopClipAudio();
         if (timer) clearInterval(timer);
         for (var i = 0; i < views.length; i++) {
           if (views[i].wrap.parentNode) views[i].wrap.parentNode.removeChild(views[i].wrap);
