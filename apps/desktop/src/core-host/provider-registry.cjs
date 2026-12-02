@@ -34,6 +34,51 @@ const PRESETS = Object.freeze([
 ].map(Object.freeze));
 const fail = (message, status) => { throw Object.assign(Error(message), { status }); };
 
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = new Array(n + 1), curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+function modelSimilarity(target, candidate) {
+  const a = String(target || '').toLowerCase(), b = String(candidate || '').toLowerCase();
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const tokA = new Set(a.split(/[/\-_.:@+]+/).filter(Boolean));
+  const tokB = new Set(b.split(/[/\-_.:@+]+/).filter(Boolean));
+  let inter = 0;
+  for (const t of tokA) if (tokB.has(t)) inter++;
+  const dice = (tokA.size + tokB.size) ? (2 * inter) / (tokA.size + tokB.size) : 0;
+  const baseA = a.includes('/') ? a.slice(a.lastIndexOf('/') + 1) : a;
+  const baseB = b.includes('/') ? b.slice(b.lastIndexOf('/') + 1) : b;
+  const baseSim = 1 - levenshtein(baseA, baseB) / Math.max(baseA.length, baseB.length, 1);
+  const fullSim = 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
+  const prefA = a.includes('/') ? a.slice(0, a.indexOf('/')) : '';
+  const prefB = b.includes('/') ? b.slice(0, b.indexOf('/')) : '';
+  const prefBonus = prefA && prefA === prefB ? 0.05 : 0;
+  return dice * 0.45 + baseSim * 0.35 + fullSim * 0.15 + prefBonus;
+}
+function suggestModels(target, candidates, limit = 3) {
+  if (!target || !Array.isArray(candidates) || !candidates.length) return [];
+  return [...new Set(candidates)]
+    .filter(c => c && c !== target)
+    .map(c => ({ id: c, score: modelSimilarity(target, c) }))
+    .sort((x, y) => (y.score - x.score) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    .slice(0, limit)
+    .map(x => x.id);
+}
+
 async function fetchModels(baseUrl, apiKey) {
   let r;
   try { r = await fetch(baseUrl.replace(/\/$/, '') + '/models', { redirect: 'error', signal: AbortSignal.timeout(8000), headers: apiKey ? { authorization: 'Bearer ' + apiKey } : {} }); }
@@ -254,6 +299,45 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       periodicSyncTimer.unref?.();
     }
   };
+  const catalogEntries = id => {
+    const e = entries.get(id);
+    if (!e) return [];
+    if (e.virtual) return combos.map(c => ({ id: c.id, source: 'combo', upstreamMissing: false }));
+    if (e.kind !== 'live') return (modelCache.get(e.id) || []).map(m => ({ id: m, source: 'fixture', upstreamMissing: false }));
+    const snap = snapshots.get(e.id);
+    const hasSynced = !!snap && snap.syncedAt !== null;
+    const upstream = hasSynced ? snap.upstream : [];
+    const upstreamSet = new Set(upstream);
+    const seen = new Set();
+    const out = [];
+    for (const m of upstream) if (!seen.has(m)) { seen.add(m); out.push({ id: m, source: 'upstream', upstreamMissing: false }); }
+    for (const m of e.extraModels) if (!seen.has(m)) { seen.add(m); out.push({ id: m, source: 'extra', upstreamMissing: hasSynced && !upstreamSet.has(m) }); }
+    for (const [aliasName, target] of Object.entries(e.aliases)) {
+      if (!seen.has(aliasName)) { seen.add(aliasName); out.push({ id: aliasName, source: 'alias', target, upstreamMissing: hasSynced && !upstreamSet.has(target) }); }
+    }
+    return out;
+  };
+  const activeModelMissing = () => {
+    let checkId = null, checkModel = null, source = null;
+    const activeEntry = entries.get(active);
+    if (activeEntry && activeEntry.kind === 'live' && !activeEntry.virtual && activeEntry.model) {
+      checkId = activeEntry.id; checkModel = activeEntry.model; source = 'active';
+    } else if (typeof defaultSelection === 'function') {
+      const sel = defaultSelection();
+      if (sel && typeof sel.provider === 'string' && typeof sel.model === 'string') {
+        checkId = sel.provider; checkModel = sel.model; source = 'default';
+      }
+    }
+    if (!checkId || !checkModel) return null;
+    const e = entries.get(checkId);
+    if (!e || e.kind !== 'live' || e.virtual) return null;
+    const snap = snapshots.get(e.id);
+    if (!snap || snap.syncedAt === null) return null;
+    if (snap.upstream.includes(checkModel)) return null;
+    if (e.extraModels.includes(checkModel)) return null;
+    if (Object.hasOwn(e.aliases, checkModel)) return null;
+    return { connection: e.id, model: checkModel, source, syncedAt: snap.syncedAt, suggestions: suggestModels(checkModel, snap.upstream, 3) };
+  };
   // Selectable model ids of a connection: its /models list + Owner-added models + aliases (combos: the combo ids).
   const withCatalog = (e, ids) => { if (e.virtual) { const out = combos.map(c => c.id); out.vision = new Set(); return out; }
     const out = [...new Set([...ids, ...e.extraModels, ...Object.keys(e.aliases)])]; out.vision = ids.vision || new Set(); return out; };
@@ -278,10 +362,11 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
   return {
     migration: loaded.migration,
     pool, persistHealth, resolveModel, comboTargets, COMBO_BASE,
-    syncConnection, syncAll, startCatalogSync, stopCatalogSync, catalogStatus,
+    syncConnection, syncAll, startCatalogSync, stopCatalogSync, catalogStatus, catalogEntries, activeModelMissing,
     list: () => { const selected = entries.get(active); return { active, configurationVersion: configurationVersion(), providers: [...entries.values()].map(view), presets: PRESETS,
       combos: combos.map(c => ({ ...c, available: comboTargets(c.id).map(t => t.id + '/' + t.model) })), routing: pool.routing(),
-      onboarding: entries.size ? null : 'CONNECT_A_PROVIDER', liveInferenceAuthorized: selected?.kind === 'live' && executable(selected) === true }; },
+      onboarding: entries.size ? null : 'CONNECT_A_PROVIDER', liveInferenceAuthorized: selected?.kind === 'live' && executable(selected) === true,
+      activeModelMissing: activeModelMissing() }; },
     active: () => { const e = entries.get(active); if (!e) return NONE();
       return { id: e.id, baseUrl: e.baseUrl(), model: e.model, executable: executable(e), limits: authorization(e.id, e.baseUrl(), e.model)?.limits, reason: executable(e) ? null : e.reason || 'LIVE_MODEL_NOT_AUTHORIZED', kind: e.kind, ...(e.virtual ? { virtual: true } : {}), ledger: e.fixture?.ledger || e.ledger || [], injectedTokens: e.injectedTokens ?? DEFAULT_INJECTED_TOKENS, capabilities: { imageInput: modelCapabilities.get(`${e.id}/${e.model}`) || 'unverified' } }; },
     // Routing targets for one selection: a connection (+ alias resolution) or a combo (fallback order; round-robin
@@ -295,8 +380,10 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     // Gateway catalog: `<connection>/<model>` for every grant-covered model of every connection, plus combos.
     catalog() {
       const out = [];
-      for (const e of live()) for (const m of withCatalog(e, modelCache.get(e.id) || [])) if (grantAuth(e.id, e.baseUrl(), m)) out.push({ id: e.id + '/' + m, owned_by: e.id, connection: e.id, model: m });
-      for (const c of combos) if (comboTargets(c.id).length) out.push({ id: c.id, owned_by: 'combos', connection: 'combos', model: c.id });
+      for (const e of live()) for (const entry of catalogEntries(e.id)) if (grantAuth(e.id, e.baseUrl(), entry.id)) {
+        out.push({ id: e.id + '/' + entry.id, owned_by: e.id, connection: e.id, model: entry.id, source: entry.source, upstreamMissing: entry.upstreamMissing, ...(entry.target ? { target: entry.target } : {}) });
+      }
+      for (const c of combos) if (comboTargets(c.id).length) out.push({ id: c.id, owned_by: 'combos', connection: 'combos', model: c.id, source: 'combo', upstreamMissing: false });
       return out;
     },
     // Pandawa team hook (pandawa-team.cjs): dispatch target for one connection + model; a live one is executable only
@@ -474,4 +561,4 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     },
   };
 }
-module.exports = { createProviderRegistry, fetchModels, loadConnections, writeConnections, loadCatalogSnapshots, writeCatalogSnapshots, validConnection, validCombo, BASE_URL, CONNECTION_ID, PRESETS, DEFAULT_INJECTED_TOKENS, COMBO_BASE, CATALOG_SYNC_INTERVAL_MS };
+module.exports = { createProviderRegistry, fetchModels, loadConnections, writeConnections, loadCatalogSnapshots, writeCatalogSnapshots, suggestModels, validConnection, validCombo, BASE_URL, CONNECTION_ID, PRESETS, DEFAULT_INJECTED_TOKENS, COMBO_BASE, CATALOG_SYNC_INTERVAL_MS };
