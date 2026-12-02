@@ -1,0 +1,588 @@
+'use strict';
+// Damar-side integration bridge for bilawalsidhu/gods-eye-view (OE-7).
+// Never modifies the external God's Eye repository: probes loopback ports or
+// launches the external app as an isolated child process and bridges Damar
+// Core watchpoints/alerts to Presence and Notch.
+//
+// OE-23 (2026-12-01): the upstream app hardens its dev AND preview servers
+// with X-Frame-Options: DENY and CSP frame-ancestors 'none' (build/vite.js
+// BROWSER_HEADERS), so a raw iframe of the vite server renders an empty
+// document. The bridge therefore exposes the app to Presence through a
+// loopback reverse proxy that rewrites ONLY those two framing headers;
+// every other byte and header passes through untouched, and the upstream
+// repository is never modified.
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const CANDIDATE_URLS = [
+  process.env.DAMAR_GODS_EYE_URL,
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:4173',
+].filter(u => typeof u === 'string' && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(u));
+
+const PROXY_PORT = Number(process.env.DAMAR_GODS_EYE_PROXY_PORT) || 5199;
+const PROXY_URL = `http://127.0.0.1:${PROXY_PORT}`;
+
+function findRepoDir() {
+  const candidates = [
+    process.env.DAMAR_GODS_EYE_DIR,
+    'D:\\Damar\\gods-eye-view',
+    path.join(os.homedir(), 'workspace', 'gods-eye-study'),
+    'C:\\Workspace\\gods-eye-view',
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'package.json')) && fs.existsSync(path.join(dir, 'vite.config.js'))) {
+        return dir;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function probeUrl(url, timeoutMs = 1000) {
+  return new Promise(resolve => {
+    try {
+      const req = http.get(url, { timeout: timeoutMs }, res => {
+        res.resume();
+        resolve(res.statusCode >= 200 && res.statusCode < 500);
+      });
+      req.on('timeout', () => { req.destroy(); resolve(false); });
+      req.on('error', () => resolve(false));
+    } catch { resolve(false); }
+  });
+}
+
+function rewriteFramingHeaders(headers) {
+  const out = { ...headers };
+  delete out['x-frame-options'];
+  let csp = out['content-security-policy'];
+  if (typeof csp === 'string') {
+    if (/frame-ancestors/.test(csp)) {
+      csp = csp.replace(/frame-ancestors[^;]*/, "frame-ancestors 'self' damar-presence:");
+    }
+    // OE-25b: the app CSP (script-src 'self' 'unsafe-eval', no unsafe-inline)
+    // silently blocks the injected Damar icon and credit script. Allow inline
+    // scripts on this local-only surface so the injected script can run.
+    if (/script-src/.test(csp) && !/script-src[^;]*'unsafe-inline'/.test(csp)) {
+      csp = csp.replace(/script-src/, "script-src 'unsafe-inline'");
+    }
+    out['content-security-policy'] = csp;
+  }
+  return out;
+}
+
+// OE-24 (owner 2026-12-01): inside Presence the surface is branded "Mata
+// Dewa" in the Presence gold-ember palette. The proxy rewrites ONLY display
+// text and the neon-cyan accent tokens in served text assets; code, data and
+// the upstream repository stay untouched.
+const NAME_REPLACEMENTS = [
+  ['GEV Stories', 'Mata Dewa Stories'],
+  ['GEV STORIES', 'MATA DEWA STORIES'],
+  ["GOD'S EYE VIEW", 'MATA DEWA'],
+  ["God's Eye View", 'Mata Dewa'],
+  ["God's Eye", 'Mata Dewa'],
+  ["GOD'S EYE", 'MATA DEWA'],
+  ['Gods Eye', 'Mata Dewa'],
+  ["God\\'s Eye View", 'Mata Dewa'],
+  ["God\\'s Eye", 'Mata Dewa'],
+  ["GOD\\'S EYE VIEW", 'MATA DEWA'],
+  ["GOD\\'S EYE", 'MATA DEWA'],
+  ['GOD’S EYE VIEW', 'MATA DEWA'],
+  ['God’s Eye View', 'Mata Dewa'],
+  ['God’s Eye', 'Mata Dewa'],
+  ['GOD’S EYE', 'MATA DEWA'],
+  // OE-25 (owner 2026-12-01): tagline removed, // display strings removed,
+  // main UI translated to Bahasa Indonesia.
+  ['NO PLACE LEFT BEHIND', ''],
+  ['TOP SECRET // SI-TK // NOFORN', 'SANGAT RAHASIA · SI-TK · NOFORN'],
+  ['Welcome to Mata Dewa', 'Selamat Datang di Mata Dewa'],
+  ['CHOOSE YOUR MODE', 'PILIH MODE'],
+  ['Where do you want to start?', 'Mau mulai dari mana?'],
+  ['Pick one to begin with. You can change everything later.', 'Pilih satu untuk memulai. Semua bisa diubah nanti.'],
+  ['Three things to know', 'Tiga hal yang perlu diketahui'],
+  ['That is all you need to get going.', 'Itu saja yang perlu diketahui untuk memulai.'],
+  ['MISSION CONTROL', 'KENDALI MISI'],
+  ['FIRST LAUNCH', 'PELUNCURAN PERTAMA'],
+  ["Don't show this again", 'Jangan tampilkan lagi'],
+  ['ENTER KEYHOLE', 'MASUK KEYHOLE'],
+  ['"NEXT"', '"LANJUT"'],
+  ["'NEXT'", "'LANJUT'"],
+  ['"BACK"', '"KEMBALI"'],
+  ["'BACK'", "'KEMBALI'"],
+  ['"SKIP"', '"LEWATI"'],
+  ["'SKIP'", "'LEWATI'"],
+  ['DATA LAYERS', 'LAPISAN DATA'],
+  ['BROWSE DATA LIBRARY', 'JELAJAHI PUSTAKA DATA'],
+  ['Search places, layers, flights', 'Cari tempat, lapisan, penerbangan'],
+  ['UTILITIES', 'UTILITAS'],
+  ['AUTHORING', 'PENYUSUNAN'],
+  ['MOVEMENT', 'PERGERAKAN'],
+  ['CAMERAS', 'KAMERA'],
+  ['BROWSE STORIES', 'JELAJAHI CERITA'],
+  ['NOT NOW', 'NANTI SAJA'],
+  ['Curated, interactive views of what is happening on Earth. Play one, take over the map whenever you like, then pick the story back up.', 'Tampilan interaktif pilihan tentang apa yang sedang terjadi di Bumi. Putar satu, ambil alih peta kapan pun, lalu lanjutkan lagi ceritanya.'],
+  ['Mata Dewa Stories', 'Cerita Mata Dewa'],
+  ['ACTIVE STYLE', 'GAYA AKTIF'],
+  ['"CONTEXT"', '"KONTEKS"'],
+  ["'CONTEXT'", "'KONTEKS'"],
+  ['"Layers"', '"Lapisan"'],
+  ["'Layers'", "'Lapisan'"],
+  ['"More"', '"Lainnya"'],
+  ["'More'", "'Lainnya'"],
+  ['Live Flights', 'Penerbangan Langsung'],
+  ['Military Flights', 'Penerbangan Militer'],
+  ['Local ADS-B', 'ADS-B Lokal'],
+  ['Live Vessels', 'Kapal Langsung'],
+  ['Street Traffic', 'Lalu Lintas Jalan'],
+  ['Bike Share', 'Sepeda Berbagi'],
+  ['"Satellites"', '"Satelit"'],
+  ["'Satellites'", "'Satelit'"],
+  ['"Transit"', '"Transportasi"'],
+  ["'Transit'", "'Transportasi'"],
+  ['"Rail"', '"Kereta"'],
+  ["'Rail'", "'Kereta'"],
+  ['Military aircraft', 'Pesawat militer'],
+  ['OpenStreetMap / TomTom', 'OpenStreetMap · TomTom'],
+  ['just now', 'baru saja'],
+  ['"Context"', '"Konteks"'],
+  ["'Context'", "'Konteks'"],
+  ['"STORIES"', '"CERITA"'],
+  ["'STORIES'", "'CERITA'"],
+  ['SKIP · ESC', 'LEWATI · ESC'],
+  ['>SKIP<', '>LEWATI<'],
+  ['It feels like a forbidden cockpit—then you realize the sources are public and the data is real.', 'Rasanya seperti kokpit terlarang, sampai kamu sadar sumbernya publik dan datanya nyata.'],
+  ['The spy-satellite simulator: circular scope, tactical HUD, and FLIR/NVG looks. For exploring.', 'Simulator satelit mata-mata: bidikan melingkar, HUD taktis, dan tampilan FLIR/NVG. Untuk menjelajah.'],
+  ['A cleaner, readable view where every value shows its source. For research and reporting.', 'Tampilan yang lebih bersih dan terbaca, setiap nilai menunjukkan sumbernya. Untuk riset dan pelaporan.'],
+  ['COMING SOON', 'SEGERA HADIR'],
+  ['CINEMATIC', 'SINEMATIK'],
+];
+// Neon cyan / sky blue tokens -> Presence gold ember, lightness role kept.
+const COLOR_MAP = {
+  '#36dcff': '#f2c14e', '#00dcff': '#f2c14e', '#00d4ff': '#e8b34b', '#00f6ff': '#f2c14e',
+  '#7af0ff': '#f2c14e', '#6be8ff': '#f2c14e', '#5fe6ff': '#f2c14e', '#7be8ff': '#f2c14e',
+  '#71eaff': '#f2c14e', '#74dbff': '#f2c14e', '#55dff5': '#f2c14e', '#82e9f7': '#f2c14e',
+  '#30c2e0': '#e0a93e', '#22e6e6': '#e0a93e', '#58cbd6': '#e0a93e', '#28b9db': '#e0a93e',
+  '#79b8ff': '#e8b34b', '#79c2ff': '#e8b34b',
+  '#e8fbff': '#fdf3d0', '#e8feff': '#fdf3d0', '#a8f7ff': '#fdf3d0', '#9defff': '#fdf3d0',
+  '#bceeff': '#fdf3d0', '#e1f4f8': '#fdf3d0',
+  '#001820': '#171106', '#031018': '#171106', '#001018': '#171106',
+  '#445472': '#7a6435',
+  '#00e1ff': '#f2c14e', '#00c8ff': '#f2c14e', '#00c7ff': '#f2c14e', '#00ecec': '#f2c14e',
+  '#00ffff': '#f2c14e', '#20e7f2': '#f2c14e', '#22e0ff': '#f2c14e', '#2fe0ff': '#f2c14e',
+  '#35d8ff': '#f2c14e', '#39d0ff': '#f2c14e', '#39d5ff': '#f2c14e', '#45d8ff': '#f2c14e',
+  '#45e0ff': '#f2c14e', '#4fd8ff': '#f2c14e', '#52d4ff': '#f2c14e', '#5fd6ff': '#f2c14e',
+  '#64d2ff': '#f2c14e', '#65f7ff': '#f2c14e', '#6eeaff': '#f2c14e', '#75e7ff': '#f2c14e',
+  '#7fe3ff': '#f2c14e', '#8be9ff': '#f2c14e', '#8fe7ff': '#f2c14e', '#91edff': '#f2c14e',
+  '#9fe8ff': '#f2c14e', '#9ff1ff': '#f2c14e', '#1fb9dd': '#f2c14e', '#31bdd0': '#f2c14e',
+  '#42bfd7': '#f2c14e', '#48c7d5': '#f2c14e', '#4bc4d8': '#f2c14e', '#4cc9f0': '#f2c14e',
+  '#4ecde7': '#f2c14e', '#4fc3f7': '#f2c14e', '#64cbd5': '#f2c14e', '#65d7e7': '#f2c14e',
+  '#66c9d1': '#f2c14e', '#6bcde0': '#f2c14e', '#79d7df': '#f2c14e', '#7bd3ef': '#f2c14e',
+  '#7fe6ed': '#f2c14e', '#7fe6ef': '#f2c14e', '#80c9e6': '#f2c14e', '#9ceaf1': '#f2c14e',
+  '#9ddce4': '#f2c14e', '#a3edf4': '#f2c14e', '#d6f4f5': '#f2c14e', '#8feaf2': '#f2c14e',
+  '#7fc7d2': '#f2c14e', '#6daeb5': '#e0a93e', '#43818d': '#e0a93e', '#517f84': '#e0a93e',
+  '#397080': '#e0a93e',
+  '#0088ff': '#e8b34b', '#0a84ff': '#e8b34b', '#44adff': '#e8b34b', '#5aa9ff': '#e8b34b',
+  '#5ab8ff': '#e8b34b', '#5b8cff': '#e8b34b', '#5f8bff': '#e8b34b', '#60a5fa': '#e8b34b',
+  '#7fa8ff': '#e8b34b', '#8ad4ff': '#e8b34b', '#8fcfff': '#e8b34b', '#268fce': '#e8b34b',
+  '#2876a3': '#e8b34b', '#1d4f91': '#e8b34b', '#315fc1': '#e8b34b', '#238ba8': '#e0a93e',
+  '#2491a8': '#e0a93e', '#1a5f78': '#e0a93e', '#0000ff': '#d4af37', '#0000f6': '#d4af37',
+  '#6f8fae': '#bfa05a', '#6fa8dc': '#bfa05a', '#6985b4': '#bfa05a', '#8cb4ce': '#bfa05a',
+  '#b6f5ff': '#fdf3d0', '#b9fbff': '#fdf3d0', '#bff4ff': '#fdf3d0', '#c9f6ff': '#fdf3d0',
+  '#d5f7ff': '#fdf3d0', '#d8f3ff': '#fdf3d0', '#d8f9ff': '#fdf3d0', '#d8ffff': '#fdf3d0',
+  '#d9f7ff': '#fdf3d0', '#dbfbff': '#fdf3d0', '#e3faff': '#fdf3d0', '#e6f5ff': '#fdf3d0',
+  '#eaf6ff': '#fdf3d0', '#dceaf8': '#fdf3d0', '#dceeff': '#fdf3d0', '#dcefff': '#fdf3d0',
+  '#c9dcf0': '#fdf3d0', '#d0e0ff': '#fdf3d0',
+  '#04131a': '#171106', '#04141c': '#171106', '#05111a': '#171106', '#06121c': '#171106',
+  '#06141b': '#171106', '#06151b': '#171106', '#071520': '#171106', '#071b25': '#171106',
+  '#08141e': '#171106', '#0b1420': '#171106', '#0b1620': '#171106', '#0b1820': '#171106',
+  '#0b1a2a': '#171106', '#0b202b': '#171106', '#0d1b26': '#171106', '#10212d': '#171106',
+  '#10232d': '#171106', '#10242e': '#171106', '#102830': '#171106', '#132433': '#171106',
+  '#132630': '#171106', '#1c2a36': '#171106', '#133a67': '#171106',
+  '#153440': '#241a0c', '#1a3743': '#241a0c',
+};
+const TUPLE_REPLACEMENTS = [
+  ['rgba(0, 212, 255', 'rgba(232, 179, 75'],
+  ['rgba(0,212,255', 'rgba(232,179,75'],
+  ['rgba(54, 220, 255', 'rgba(242, 193, 78'],
+  ['rgba(54,220,255', 'rgba(242,193,78'],
+  ['rgba(0, 220, 255', 'rgba(242, 193, 78'],
+  ['rgba(0,220,255', 'rgba(242,193,78'],
+  ['rgba(0, 246, 255', 'rgba(242, 193, 78'],
+  ['rgba(0,246,255', 'rgba(242,193,78'],
+  ['0, 212, 255', '232, 179, 75'],
+  ['0,212,255', '232,179,75'],
+  ['54, 220, 255', '242, 193, 78'],
+  ['54,220,255', '242,193,78'],
+  ['0, 220, 255', '242, 193, 78'],
+  ['0,220,255', '242,193,78'],
+  ['0, 246, 255', '242, 193, 78'],
+  ['0,246,255', '242,193,78'],
+  ['125 211 252', '242 193 78'],
+  ['56 189 248', '232 179 75'],
+  ['34 211 238', '242 193 78'],
+  ['103 232 249', '247 220 138'],
+  ['14 165 233', '224 169 62'],
+  ['6 182 212', '224 169 62'],
+];
+const REWRITABLE_TYPE = /text\/html|text\/css|javascript|image\/svg\+xml|application\/json|text\/plain/;
+const REWRITE_MAX_BYTES = 6 * 1024 * 1024;
+
+// OE-25 (owner 2026-12-01): exhaustive palette enforcement. Any saturated
+// color whose hue sits outside the gold (18-58 deg) and red (345-14 deg)
+// families is remapped to gold ember at the same lightness, so no neon
+// blue, green, violet or pink UI accent survives, including tokens nobody
+// catalogued by hand. Achromatic colors (the black family: black, white,
+// grays) pass untouched, as do golds and reds.
+function rgbToHsl(r, g, b) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let rgb;
+  if (h < 60) rgb = [c, x, 0];
+  else if (h < 120) rgb = [x, c, 0];
+  else if (h < 180) rgb = [0, c, x];
+  else if (h < 240) rgb = [0, x, c];
+  else if (h < 300) rgb = [x, 0, c];
+  else rgb = [c, 0, x];
+  return rgb.map(v => Math.round((v + m) * 255));
+}
+function goldShift(r, g, b) {
+  const [h, s, l] = rgbToHsl(r / 255, g / 255, b / 255);
+  if (s < 0.22) return null;
+  if ((h >= 18 && h <= 58) || h >= 345 || h <= 14) return null;
+  return hslToRgb(43, Math.max(s, 0.45), l);
+}
+function rgbHex(rgb) {
+  return '#' + rgb.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+}
+
+function rewriteBodyText(text) {
+  let out = text;
+  for (const [from, to] of NAME_REPLACEMENTS) {
+    if (out.includes(from)) out = out.split(from).join(to);
+  }
+  out = out.replace(/#([0-9a-f]{6})([0-9a-f]{2})?\b/gi, (m, hex, alpha) => {
+    const rep = COLOR_MAP['#' + hex.toLowerCase()];
+    if (rep) return rep + (alpha || '');
+    const shifted = goldShift(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16));
+    return shifted ? rgbHex(shifted) + (alpha || '') : m;
+  });
+  for (const [from, to] of TUPLE_REPLACEMENTS) {
+    if (out.includes(from)) out = out.split(from).join(to);
+  }
+  out = out.replace(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(,\s*[\d.]+\s*)?\)/g, (m, r, g, b, a) => {
+    const shifted = goldShift(Number(r), Number(g), Number(b));
+    if (!shifted) return m;
+    const hasA = typeof a === 'string';
+    return (hasA ? 'rgba(' : 'rgb(') + shifted[0] + ',' + shifted[1] + ',' + shifted[2] + (hasA ? a : '') + ')';
+  });
+  return out;
+}
+
+// OE-25: Damar skin injected into the app shell. Presence-style tokens.
+// Cesium credit containers stay in place; their Esri attribution text is
+// emptied by the injected script (owner order 2026-12-02). Tagline subtitle
+// hidden.
+const DAMAR_SKIN_CSS = '<style id="damar-skin">'
+  + ':root{--accent:#f2c14e!important;--accent-dim:rgba(242,193,78,.15)!important;--accent-glow:rgba(242,193,78,.4)!important;--glass-bg:rgba(15,11,5,.78)!important;--glass-border:rgba(242,193,78,.16)!important;--glass-border-hover:rgba(242,193,78,.34)!important;--scroll-thumb:rgba(242,193,78,.46)!important;--bg-dark:#0a0703!important;--menu-bg:#171106!important;--dock-label-color:rgba(247,220,160,.72)!important}'
+  + '.scene-text-holdout{display:none!important}'
+  + '::selection{background:rgba(242,193,78,.35)}'
+  + '.damar-ic{display:inline-flex;align-items:center;justify-content:center;color:#f2c14e;vertical-align:-0.18em}'
+  + '.damar-ic svg{width:1.15em;height:1.15em;flex:none}'
+  + 'img[src*="logo.svg"]{object-fit:contain!important}'
+  + '</style>';
+
+// OE-25: emoji used as icons are swapped for Damar-style gold SVG icons by a
+// small observer injected with the shell. Text glyphs (check marks, arrows)
+// are not emoji and are left alone.
+const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
+var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
+var MAP={
+'\u{1F6F0}':ic('<rect x="9.5" y="9.5" width="5" height="5"/><rect x="1.5" y="5.5" width="6" height="4" transform="rotate(-45 4.5 7.5)"/><rect x="16.5" y="14.5" width="6" height="4" transform="rotate(-45 19.5 16.5)"/><path d="M8 16l-2 2M16 8l2-2"/>'),
+'\u2708':ic('<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>'),
+'\u{1F396}':ic('<circle cx="12" cy="14" r="4"/><path d="M8.8 10.8L6 3h4l2 4.2L14 3h4l-2.8 7.8"/>'),
+'\u{1F4E1}':ic('<circle cx="12" cy="11" r="1.6"/><path d="M12 12.5V21M8.3 7.3a5.2 5.2 0 0 0 0 7.4M15.7 7.3a5.2 5.2 0 0 1 0 7.4M5.8 4.8a9.4 9.4 0 0 0 0 12.4M18.2 4.8a9.4 9.4 0 0 1 0 12.4"/>'),
+'\u2693':ic('<circle cx="12" cy="5" r="2.1"/><path d="M12 7.1V21M5 12H2.5C2.5 17 6.7 21 12 21s9.5-4 9.5-9H19M5 12l-1.2 3L7 14M19 12l1.2 3L17 14M8.5 10.5h7"/>'),
+'\u{1F697}':ic('<path d="M3.5 15.5l1.6-5.4A2 2 0 0 1 7 8.6h10a2 2 0 0 1 1.9 1.5l1.6 5.4M3.5 15.5h17M3.5 15.5V19M20.5 15.5V19M7 19h10"/><circle cx="7.2" cy="19" r="1.5"/><circle cx="16.8" cy="19" r="1.5"/>'),
+'\u{1F68C}':ic('<rect x="4" y="3.5" width="16" height="13.5" rx="2"/><path d="M4 10.5h16M8 20.5l1.2-3.5M16 20.5L14.8 17"/><path d="M7.5 13.8h.4M16.1 13.8h.4"/>'),
+'\u{1F686}':ic('<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><path d="M8.8 13.8h.4M14.8 13.8h.4"/>'),
+'\u{1F687}':ic('<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><path d="M8.8 13.8h.4M14.8 13.8h.4"/>'),
+'\u{1F68A}':ic('<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><path d="M8.8 13.8h.4M14.8 13.8h.4"/>'),
+'\u{1F68B}':ic('<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><path d="M8.8 13.8h.4M14.8 13.8h.4"/>'),
+'\u{1F69E}':ic('<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><path d="M8.8 13.8h.4M14.8 13.8h.4"/>'),
+'\u{1F68E}':ic('<rect x="4" y="3.5" width="16" height="13.5" rx="2"/><path d="M4 10.5h16M8 20.5l1.2-3.5M16 20.5L14.8 17"/><path d="M7.5 13.8h.4M16.1 13.8h.4"/>'),
+'\u{1F69D}':ic('<rect x="4" y="3.5" width="16" height="13.5" rx="2"/><path d="M4 10.5h16M8 20.5l1.2-3.5M16 20.5L14.8 17"/><path d="M7.5 13.8h.4M16.1 13.8h.4"/>'),
+'\u{1F47B}':ic('<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>'),
+'\u{1F6B2}':ic('<circle cx="5.5" cy="17" r="3.4"/><circle cx="18.5" cy="17" r="3.4"/><path d="M5.5 17L9.2 9h5.6l3.7 8M9.2 9L8.2 5H6.4M14.8 9l-1.4-4.2h-2"/>'),
+'\u{1F4F9}':ic('<rect x="2" y="7" width="13" height="11" rx="2"/><path d="M15 10.3l7-3.3v11l-7-3.3"/>'),
+'\u{1F4F7}':ic('<rect x="3" y="8" width="18" height="12" rx="2"/><circle cx="12" cy="14" r="3.2"/><path d="M8.5 8L10 5.5h4L15.5 8"/>'),
+'\u{1F30B}':ic('<path d="M3.5 20L9.8 9.5h4.4L20.5 20z"/><path d="M10.5 9.5c-1-2 .8-2.6 0-4.5M13.8 9.5c1-2-.8-2.6 0-4.5"/>'),
+'\u{1F525}':'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c2.2 4.2-3.2 5.8-3.2 9.2a5.2 5.2 0 0 0 10.4 0c0-2-1-3.6-2.1-5.2-.3 1.2-1 2.1-2 2.7.4-2.6-.7-5.4-3.1-6.7z"/></svg>',
+'\u2601':ic('<path d="M6.5 18.5a4.2 4.2 0 1 1 .7-8.34A5.6 5.6 0 0 1 17.9 8.7a4.3 4.3 0 0 1-.6 9.8z"/>'),
+'\u{1F32C}':ic('<path d="M3 8h8.6a2.6 2.6 0 1 0-2.5-3.4M2 12.5h13.6a2.6 2.6 0 1 1-2.5 3.4M3 17h6"/>'),
+'\u{1F680}':ic('<path d="M12 2.5c2.8 1.9 4.3 5.7 4.3 9.7L12 15l-4.3-2.8C7.7 8.2 9.2 4.4 12 2.5z"/><circle cx="12" cy="9" r="1.8"/><path d="M7.7 13.5L4 18.5l3.6-1M16.3 13.5L20 18.5l-3.6-1M10.6 18.2c0 1.8 1.4 2.6 1.4 3.8 0-1.2 1.4-2 1.4-3.8"/>'),
+'\u{1F5FA}':ic('<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>'),
+'\u{1F6AB}':ic('<circle cx="12" cy="12" r="8.8"/><path d="M6.2 6.2l11.6 11.6"/>'),
+'\u{1F4CD}':ic('<path d="M12 21.2S5.6 15.6 5.6 10.6a6.4 6.4 0 0 1 12.8 0c0 5-6.4 10.6-6.4 10.6z"/><circle cx="12" cy="10.5" r="2.2"/>'),
+'\u{1F30A}':ic('<path d="M2 9.5c2.4-2.8 4.9-2.8 7.3 0s4.9 2.8 7.3 0c1.2-1.4 2.4-2 3.4-1.7M2 15.5c2.4-2.8 4.9-2.8 7.3 0s4.9 2.8 7.3 0c1.2-1.4 2.4-2 3.4-1.7"/>'),
+'\u2615':ic('<path d="M5 9.5h11V14a5.5 5.5 0 0 1-5.5 5.5h0A5.5 5.5 0 0 1 5 14zM16 10.2h1.3a2.9 2.9 0 0 1 0 5.8H16M8.2 3.2c0 1.4-1 1.6-1 3M12 3.2c0 1.4-1 1.6-1 3"/>'),
+'\u26A0':ic('<path d="M12 3.8L2.8 19.5h18.4z"/><path d="M12 9.8v4.2M12 16.9v.3"/>'),
+'\u{1F6F8}':ic('<ellipse cx="12" cy="15" rx="8.8" ry="3.1"/><path d="M7.2 13.2a4.9 4 0 0 1 9.6 0"/><path d="M8.8 15.4h.4M11.8 15.9h.4M14.8 15.4h.4"/>'),
+'\u{1F319}':ic('<path d="M19.8 14.6A8.6 8.6 0 1 1 9.4 4.2a7 7 0 0 0 10.4 10.4z"/>'),
+'\u{1F321}':ic('<path d="M10 4a2 2 0 0 1 4 0v9.2a4.6 4.6 0 1 1-4 0z"/><circle cx="12" cy="17.6" r="1.5"/>'),
+'\u{1F4CE}':ic('<path d="M19.2 12.6l-7.9 7.9a5.1 5.1 0 0 1-7.2-7.2l7.9-7.9a3.4 3.4 0 0 1 4.8 4.8l-7.5 7.5a1.7 1.7 0 0 1-2.4-2.4l6.8-6.8"/>'),
+'\u{1F517}':ic('<path d="M10.2 13.2a4.6 4.6 0 0 0 6.9.5l2.8-2.8a4.6 4.6 0 0 0-6.5-6.5l-1.6 1.6"/><path d="M13.8 10.8a4.6 4.6 0 0 0-6.9-.5l-2.8 2.8a4.6 4.6 0 0 0 6.5 6.5l1.6-1.6"/>'),
+'\u26F4':ic('<path d="M3.5 15.5h17l-2.2 4.5H5.7zM12 15.5V6M12 6h5.5L12 10.5M7 15.5v-3"/>'),
+'\u{1F6A1}':ic('<rect x="6" y="8" width="12" height="7" rx="3.5"/><path d="M12 8V4.5M4 4.5h16M9 15l-1.5 5M15 15l1.5 5"/>'),
+'\u{1F68F}':ic('<path d="M9 21V5.5A1.5 1.5 0 0 1 10.5 4h6A1.5 1.5 0 0 1 18 5.5V21M9 21h9M12.5 4v4"/>'),
+'\u26F7':ic('<path d="M3 19.5L9.5 8l4 6 2.6-3.6L21 19.5z"/>'),
+'\u26F0':ic('<path d="M3 19.5L9.5 8l4 6 2.6-3.6L21 19.5z"/>'),
+'\u2622':ic('<path d="M12 3.8L2.8 19.5h18.4z"/><path d="M12 9.8v4.2M12 16.9v.3"/>'),
+'\u2623':ic('<path d="M12 3.8L2.8 19.5h18.4z"/><path d="M12 9.8v4.2M12 16.9v.3"/>'),
+'\u2691':ic('<path d="M5.5 21.5v-17c4-2.2 6.8 1.8 12 0v8.8c-5.2 1.8-8-2.2-12 0"/>'),
+'\u2766':ic('<path d="M12 3l1.7 6.1L20 11l-6.3 1.9L12 19l-1.7-6.1L4 11l6.3-1.9z"/>'),
+'\u2726':ic('<path d="M12 3l1.7 6.1L20 11l-6.3 1.9L12 19l-1.7-6.1L4 11l6.3-1.9z"/>'),
+'\u263E':ic('<path d="M19.8 14.6A8.6 8.6 0 1 1 9.4 4.2a7 7 0 0 0 10.4 10.4z"/>'),
+'\u{1F534}':'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="#ff4538"/></svg>',
+'\u{1F7E1}':'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="#f2c14e"/></svg>',
+'\u{1F989}':ic('<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="3.4"/><path d="M12 3.4v3M12 17.6v3M3.4 12h3M17.6 12h3"/>')
+};
+function stripVS(t){return t.split(String.fromCharCode(0xFE0F)).join('');}
+function make(html){var s=document.createElement('span');s.className='damar-ic';s.setAttribute('aria-hidden','true');s.innerHTML=html;return s;}
+function handleText(n){
+  var t=n.nodeValue;if(!t)return;
+  var p=n.parentNode;if(!p||(p.closest&&p.closest('script,style,textarea,.damar-ic')))return;
+  var trimmed=stripVS(t.trim());
+  if(MAP[trimmed]){p.replaceChild(make(MAP[trimmed]),n);return;}
+  for(var e in MAP){
+    if(t.indexOf(e)>=0||t.indexOf(stripVS(e))>=0){
+      if(p.dataset&&p.dataset.damarIc)break;
+      if(p.dataset)p.dataset.damarIc='1';
+      n.nodeValue=t.split(e).join('').split(stripVS(e)).join('');
+      p.insertBefore(make(MAP[e]),p.firstChild);
+      break;
+    }
+  }
+}
+function scan(root){
+  if(!root)return;
+  if(root.nodeType===3){handleText(root);return;}
+  if(!root.querySelectorAll)return;
+  var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  var nodes=[];while(w.nextNode())nodes.push(w.currentNode);
+  for(var i=0;i<nodes.length;i++)handleText(nodes[i]);
+}
+function blankEsri(){
+  var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+  var ns=[];while(w.nextNode())ns.push(w.currentNode);
+  for(var j=0;j<ns.length;j++){
+    var v=ns[j].nodeValue||'';if(!/esri/i.test(v))continue;
+    var p=ns[j].parentElement;if(!p||(p.closest&&p.closest('script,style')))continue;
+    if(/^\s*Powered by Esri\s*$/i.test(v)){ns[j].nodeValue='';continue;}
+    if(p.closest('.gev-credits-suppliers,.gev-credits-active-suppliers,.cesium-widget-credits,.cesium-credit-logoContainer,#cesium-credits'))ns[j].nodeValue='';
+  }
+  var sup=document.querySelectorAll('.gev-credits-suppliers,.gev-credits-active-suppliers');
+  for(var k=0;k<sup.length;k++){if(/esri/i.test(sup[k].getAttribute('title')||''))sup[k].removeAttribute('title');}
+}
+function boot(){
+  scan(document.body);
+  blankEsri();
+  var bt=0;var bi=setInterval(function(){blankEsri();if(++bt>240)clearInterval(bi);},1000);
+  var pending=[],timer=null;
+  var mo=new MutationObserver(function(muts){
+    for(var i=0;i<muts.length;i++){
+      var m=muts[i];
+      if(m.type==='characterData')pending.push(m.target);
+      for(var j=0;j<m.addedNodes.length;j++)pending.push(m.addedNodes[j]);
+    }
+    if(timer)return;
+    timer=setTimeout(function(){timer=null;var batch=pending;pending=[];for(var k=0;k<batch.length;k++)scan(batch[k]);blankEsri();},300);
+  });
+  mo.observe(document.body,{childList:true,subtree:true,characterData:true});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
+// OE-25: the app logo becomes the Damar icon. The bridge serves Damar's own
+// icon file for /logo.svg (header, loading screen and favicon all use it);
+// the upstream repository is not touched.
+let damarIconCache;
+function loadDamarIcon() {
+  if (damarIconCache !== undefined) return damarIconCache;
+  const candidates = [
+    path.join(__dirname, 'renderer', 'damaricon-clean.png'),
+    'C:\\Workspace\\Damar\\apps\\desktop\\src\\presence\\renderer\\damaricon-clean.png',
+    'C:\\Workspace\\Damar\\apps\\desktop\\dist\\stage\\DAMAR\\src\\presence\\renderer\\damaricon-clean.png',
+  ];
+  for (const p of candidates) {
+    try { damarIconCache = fs.readFileSync(p); return damarIconCache; } catch {}
+  }
+  damarIconCache = null;
+  return null;
+}
+
+function createGodsEyeBridge() {
+  let child = null;
+  let childUrl = null;
+  let proxy = null;
+  let proxyTargetPort = null;
+
+  function ensureProxy(targetPort) {
+    if (proxy && proxyTargetPort === targetPort) return;
+    if (proxy) { try { proxy.close(); } catch {} proxy = null; }
+    proxyTargetPort = targetPort;
+    proxy = http.createServer((req, res) => {
+      const reqPath = String(req.url || '').split('?')[0];
+      if (req.method === 'GET' && reqPath === '/logo.svg') {
+        const icon = loadDamarIcon();
+        if (icon) {
+          res.writeHead(200, { 'content-type': 'image/png', 'content-length': icon.length, 'cache-control': 'no-cache' });
+          res.end(icon);
+          return;
+        }
+      }
+      const upstream = http.request({
+        host: '127.0.0.1', port: targetPort, path: req.url, method: req.method,
+        headers: { ...req.headers, host: `127.0.0.1:${targetPort}`, 'accept-encoding': 'identity' },
+      }, up => {
+        const headers = rewriteFramingHeaders(up.headers);
+        const type = String(up.headers['content-type'] || '');
+        const declared = Number(up.headers['content-length'] || 0);
+        if (REWRITABLE_TYPE.test(type) && declared <= REWRITE_MAX_BYTES) {
+          const chunks = [];
+          up.on('data', c => chunks.push(c));
+          up.on('end', () => {
+            const body = Buffer.concat(chunks);
+            let text = rewriteBodyText(body.toString('utf8'));
+            if (/text\/html/.test(type)) {
+              const inject = DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT;
+              if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
+              else text += inject;
+            }
+            const outBody = Buffer.from(text, 'utf8');
+            delete headers.etag;
+            headers['content-length'] = outBody.length;
+            res.writeHead(up.statusCode || 502, headers);
+            res.end(outBody);
+          });
+          up.on('error', () => { try { res.writeHead(502); res.end(); } catch {} });
+        } else {
+          res.writeHead(up.statusCode || 502, headers);
+          up.pipe(res);
+        }
+      });
+      upstream.on('error', () => { try { res.writeHead(502); res.end(); } catch {} });
+      req.pipe(upstream);
+    });
+    proxy.on('upgrade', (req, socket, head) => {
+      const upstream = net.connect(targetPort, '127.0.0.1', () => {
+        const lines = [`${req.method} ${req.url} HTTP/1.1`];
+        for (const [k, v] of Object.entries(req.headers)) {
+          lines.push(`${k}: ${k.toLowerCase() === 'host' ? `127.0.0.1:${targetPort}` : v}`);
+        }
+        upstream.write(lines.join('\r\n') + '\r\n\r\n');
+        if (head && head.length) upstream.write(head);
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      });
+      upstream.on('error', () => { try { socket.destroy(); } catch {} });
+      socket.on('error', () => { try { upstream.destroy(); } catch {} });
+    });
+    proxy.on('error', () => { proxy = null; proxyTargetPort = null; });
+    proxy.listen(PROXY_PORT, '127.0.0.1');
+  }
+
+  async function detectRunning() {
+    if (childUrl && await probeUrl(childUrl, 800)) return childUrl;
+    for (const u of CANDIDATE_URLS) {
+      if (await probeUrl(u, 800)) return u;
+    }
+    return null;
+  }
+
+  async function status() {
+    const repoDir = findRepoDir();
+    const repoFound = Boolean(repoDir);
+    const depsInstalled = repoFound && fs.existsSync(path.join(repoDir, 'node_modules', 'vite'));
+    const builtDist = repoFound && fs.existsSync(path.join(repoDir, 'dist', 'index.html'));
+    const runningUrl = await detectRunning();
+    let url = null;
+    if (runningUrl) {
+      ensureProxy(Number(new URL(runningUrl).port));
+      url = PROXY_URL;
+    }
+    return {
+      repoFound,
+      repoDir,
+      depsInstalled,
+      builtDist,
+      running: Boolean(runningUrl),
+      url,
+      reason: runningUrl ? null : !repoFound ? 'REPO_NOT_FOUND' : !depsInstalled ? 'DEPENDENCIES_NOT_INSTALLED' : 'SERVICE_STOPPED',
+    };
+  }
+
+  async function start() {
+    const cur = await status();
+    if (cur.running) return { ok: true, ...cur };
+    if (!cur.repoFound) return { ok: false, ...cur };
+    if (!cur.depsInstalled) return { ok: false, ...cur };
+
+    const port = cur.builtDist ? 4173 : 5173;
+    const viteBin = path.join(cur.repoDir, 'node_modules', 'vite', 'bin', 'vite.js');
+    const args = cur.builtDist
+      ? [viteBin, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
+      : [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+    const targetUrl = `http://127.0.0.1:${port}`;
+    try {
+      child = spawn(process.execPath, args, {
+        cwd: cur.repoDir,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      childUrl = targetUrl;
+      child.once('exit', () => { child = null; childUrl = null; });
+    } catch (err) {
+      return { ok: false, running: false, url: null, reason: err?.message || 'SPAWN_FAILED' };
+    }
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      if (await probeUrl(targetUrl, 600)) return { ...(await status()), ok: true };
+      await new Promise(r => setTimeout(r, 300));
+    }
+    return { ...(await status()), ok: false };
+  }
+
+  function stop() {
+    if (child) {
+      try { child.kill(); } catch {}
+      child = null; childUrl = null;
+    }
+    if (proxy) {
+      try { proxy.close(); } catch {}
+      proxy = null; proxyTargetPort = null;
+    }
+  }
+
+  return { status, start, stop };
+}
+
+module.exports = { createGodsEyeBridge, findRepoDir };

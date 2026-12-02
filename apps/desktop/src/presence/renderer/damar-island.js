@@ -1,228 +1,283 @@
 'use strict';
-/* DAMAR Presence product port of C/scripts/preview-adapters/damar-island.js
- * (sha256 399c148c771a47fb9524714430baae31771fd977ffba81bdd2cfaea57dc3d2a7).
- * Product deltas only: demo-route fallbacks removed; Core-owned config (presence.idleToNotchMs, morphMs,
- * notchEnabled) applied live via configure(); voice conversation yields the notch to the orb; the orb stays hidden
- * while the notch is pointer-hidden after the first morph (Owner directive 2); status line from Core counts.
- * DAMAR-only Electron adaptation of Coucou's generic Island lifecycle.
- * Owner directives (pre-production):
- * 1. Notch = iPhone 12 Pro Max style: flush to the top edge, center-top,
- *    zero gap, rounded lower corners only, never a floating pill.
- * 2. The standby orb morphs into the notch and they are never visible
- *    together; after the morph the orb never returns.
- * 3. The notch reacts to mouse activity ONLY: expand on pointer entry,
- *    hide on pointer exit / outside click. No inactivity timers, no
- *    user interval settings. */
+/* DAMAR Notch - 1:1 Coucou Island clone (IslandRootView.swift + IslandTypes.swift + IslandViewContent.swift).
+ * Only differences permitted by Owner directive (ADDENDUM-5):
+ *   (1) Character: Damar's own character via DamarNotchSlot (Moci 2D interim drop-in),
+ *   (2) Voice: Damar's voice / SFX settings from Core,
+ *   (3) Identity labels: Damar labels in place of Coucou's own labels, in Bahasa Indonesia (no em-dash, no decorative emoji).
+ * Zero invented elements: exact Coucou dimensions, 34px IslandHeader (4 left capsule tabs + 3 right icons),
+ * Overview 2-card split (322px focused card + 288px 2-column AgentPillsView), EmptyStateView, ApprovalView
+ * (amber radial wash + AgentWho + monospace CodeBlock + Deny/Allow/Always), UploadView/ChooseView (176px),
+ * PromptView (240..300px live Core chat), LaunchView, SettingsIslandView, GreetingView (150px), CompactMiniGrid (2x2).
+ */
 (() => {
   if (window.__DAMAR_ISLAND__) return;
   const fsm = new window.DamarIslandFSM();
 
   const style = document.createElement('style');
   style.textContent = `
-    /* SIZE pass (Owner 2026-11-25 13:49 WIB: "ukuran notchnya samain Coucou
-       aja, bener-bener copas, cuma karakternya aja yang diganti"): the island
-       box now carries Coucou's exact layout numbers (windows/src/core/
-       layout.ts). Hidden retracts into the top edge as the 184x0 notch core
-       (NOTCH_W x 0); morph is that same 184 core at bar height; compact is
-       the 288x32 bar (184 + 104, radius 14); expanded is 640 wide, radius
-       22, with per-view heights (greeting 150, everything else 160 - the
-       inside layout puts body content beside the stage, so Damar needs
-       none of Coucou's taller view heights; see the mapping note at
-       expandedView()). The character lives INSIDE the island in every
-       state (Owner correction 13:56 WIB - the PERCH apron is superseded).
-       NOCHAR pass (Owner 2026-11-25 14:49 WIB: "Hapus aja karakternya"):
-       the character is REMOVED from the island - nothing is rendered for
-       it and no character factory is auto-attached. EMPTY-SLOT correction
-       (Owner 17:13/17:14 WIB: "Cuma bedanya ini karakternya kosong"): the
-       layout keeps Coucou's character zones exactly - the in-bar mini
-       position, the expanded left stage column, the greeting center
-       stage - as a BLANK drop-in slot (see DamarNotchSlot below): no
-       placeholder, no substitute graphic; the Owner's own character,
-       which he is building himself, mounts there later through the slot
-       contract without any layout rework.
-       Coucou's fixed 720x320 panel
-       is their window frame; Damar's window is the fullscreen Presence
-       surface, and every island footprint here fits inside that same
-       720x320 top-center region. The width/height CSS transition below
-       animates every resize, so state and view changes never jump. */
-    #damarIsland { position:fixed; z-index:2147483000; top:0; left:50%; transform:translateX(-50%) translateY(0); width:184px; height:0; overflow:hidden; border:0; border-radius:0 0 14px 14px; background:#08080c; color:#f5f6f8; box-shadow:0 10px 34px rgba(0,0,0,.5); font:500 13px/1.35 'Segoe UI',sans-serif; transition:width .26s cubic-bezier(.16,1,.3,1),height .26s cubic-bezier(.16,1,.3,1),border-radius .26s ease,transform .3s cubic-bezier(.16,1,.3,1),opacity .22s ease; opacity:0; pointer-events:none; }
+    #damarIsland { position:fixed; z-index:2147483000; top:0; left:50%; transform:translateX(-50%) translateY(0); width:184px; height:0; overflow:hidden; border:0; border-radius:0 0 14px 14px; background:#08080c; color:#f5f6f8; box-shadow:0 10px 34px rgba(0,0,0,.5); font:500 13px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; transition:width .38s cubic-bezier(.22,1.12,.36,1),height .38s cubic-bezier(.22,1.12,.36,1),border-radius .28s ease,transform .3s cubic-bezier(.16,1,.3,1),opacity .22s ease; opacity:0; pointer-events:none; user-select:none; }
+    #damarIsland[data-shrinking="true"] { transition:width .34s cubic-bezier(.45,0,.2,1),height .34s cubic-bezier(.45,0,.2,1),border-radius .28s cubic-bezier(.45,0,.2,1),opacity .22s ease; }
     #damarIsland[data-state="hidden"] { width:184px; height:0; opacity:0; pointer-events:none; }
     #damarIsland[data-state="orb"] { width:184px; height:0; opacity:0; pointer-events:none; }
-    #damarIsland[data-state="morph"] { width:184px; height:32px; border-radius:0 0 14px 14px; opacity:.92; pointer-events:auto; }
+    #damarIsland[data-state="morph"] { width:184px; height:32px; border-radius:0 0 14px 14px; opacity:.96; pointer-events:auto; }
     #damarIsland[data-state="compact"] { width:288px; height:32px; border-radius:0 0 14px 14px; opacity:1; pointer-events:auto; }
-    #damarIsland[data-state="expanded"] { width:min(640px,calc(100vw - 24px)); height:160px; border-radius:0 0 22px 22px; opacity:1; pointer-events:auto; }
-    #damarIsland[data-state="expanded"][data-view="greeting"] { height:150px; }
-    #damarIsland .di-head { height:32px; display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; }
-    /* EMPTY-SLOT layout (Owner 2026-11-25 17:13 WIB): expanded keeps
-       Coucou's two zones - the character's stage zone overlaid at the
-       card's left (their expanded botX 52-76 analog: a 108 px zone whose
-       center, x=64, sits in that range) and the card content indented
-       past it. The stage zone is the drop-in slot: present in the
-       geometry, rendered EMPTY while no character is registered; card
-       content never reflows into it. The head row carries the mini slot
-       at Coucou's compact mini position (slot center at (40,16) in
-       morph/compact: the head is left-aligned with padding-left:26px
-       around the 28x28 slot); in expanded the stage zone is the mount,
-       so the head slot retires (visibility:hidden - both mounts live
-       would duplicate it). */
-    #damarIsland .di-head { grid-area:head; }
-    #damarIsland .di-stage { grid-area:stage; }
-    #damarIsland .di-body { grid-area:body; }
-    #damarIsland .di-stage { display:none; }
-    #damarIsland .di-slot { display:block; position:relative; }
-    #damarIsland .di-stage .di-slot { position:absolute; inset:0; }
-    #damarIsland .di-head .di-slot { width:52px; height:32px; flex:none; }
-    #damarIsland[data-state="expanded"] .di-head .di-slot { visibility:hidden; }
+    #damarIsland[data-state="expanded"] { display:grid; box-sizing:border-box; width:min(640px,calc(100vw - 24px)); height:160px; border-radius:0 0 22px 22px; padding:8px 10px 10px; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; opacity:1; pointer-events:auto; }
+    #damarIsland[data-state="expanded"][data-view="greeting"] { height:150px; grid-template-rows:0 1fr; }
+    #damarIsland[data-state="expanded"][data-view="drop"] { height:176px; }
+    #damarIsland[data-state="expanded"][data-view="prompt"] { height:240px; }
+    #damarIsland[data-state="expanded"][data-view="question"] { height:200px; }
+
+    /* Head row: compact resting strip vs expanded 34px IslandHeader */
+    #damarIsland .di-head { grid-area:head; position:relative; height:32px; display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; }
     #damarIsland[data-state="morph"] .di-head, #damarIsland[data-state="compact"] .di-head { justify-content:flex-start; padding-left:26px; }
+    #damarIsland[data-state="expanded"] .di-head { height:34px; justify-content:space-between; padding:0; cursor:default; }
+    #damarIsland[data-state="expanded"][data-view="greeting"] .di-head { height:0; overflow:hidden; opacity:0; pointer-events:none; }
+    #damarIsland .di-slot { display:block; position:relative; }
+    #damarIsland .di-head .di-slot { width:52px; height:32px; flex:none; }
     #damarIsland[data-state="morph"] .di-head .di-slot, #damarIsland[data-state="compact"] .di-head .di-slot { width:28px; height:28px; }
-    /* CLONE layout anatomy (Coucou botPosition, Owner 2026-11-25 14:57 WIB
-       - the notch is a for-now clone of Coucou's system, named Damar
-       Notch): 8 px top inset + 34 px header row, so body content starts
-       at y=42.
-       CSS-FIDELITY pass (Owner 2026-11-25 18:52 WIB - "isi dan css beda
-       banget sama coucou, buat persis mirip"): the expanded layout now
-       carries Coucou's actual CSS system (windows/src/style.css). Shell
-       padding 8px 10px 10px; THE CARD fills the whole content area below
-       the header (background #141518, border-radius 20px, border 1px
-       solid rgba(255,255,255,.035), height 100%); the character stage is
-       an overlay zone ON the card at Coucou's bot placement (left = the
-       10 px shell pad, top 42 = 8 + 34 header, width 108, bottom = the
-       10 px shell pad); card content pads left 108px past that zone and
-       runs to the card's right edge - no dead black half, no content
-       rendered directly on the island black anymore. */
-    #damarIsland[data-state="expanded"] { display:grid; box-sizing:border-box; padding:8px 10px 10px; grid-template-rows:34px 1fr; grid-template-columns:1fr; grid-template-areas:"head" "body"; align-content:start; }
-    #damarIsland[data-state="expanded"] .di-head { height:34px; }
-    #damarIsland[data-state="expanded"] .di-stage { display:block; position:absolute; z-index:2; left:10px; top:42px; bottom:10px; width:108px; }
-    #damarIsland .di-body { display:none; }
-    #damarIsland[data-state="expanded"] .di-body { position:relative; z-index:1; height:100%; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; gap:6px; background:#141518; border:1px solid rgba(255,255,255,.035); border-radius:20px; padding:6px 16px 6px 108px; overflow:hidden; }
-    #damarIsland[data-state="expanded"][data-view="permission"] { height:200px; }
-    /* Greeting view (640x150): the stage zone centers ON the card (their
-       greeting botX 320 / botY ~90 analog: the card spans y 42..140, so
-       the stage centers at island (320, 91)) and the card shows only its
-       status line, centered at the bottom, while the greeting holds. */
-    #damarIsland[data-state="expanded"][data-view="greeting"] .di-stage { left:50%; transform:translateX(-50%); width:220px; }
-    #damarIsland[data-state="expanded"][data-view="greeting"] .di-body { justify-content:flex-end; align-items:center; padding-left:16px; }
-    #damarIsland[data-state="expanded"][data-view="greeting"] .di-pills, #damarIsland[data-state="expanded"][data-view="greeting"] .di-media, #damarIsland[data-state="expanded"][data-view="greeting"] .di-controls, #damarIsland[data-state="expanded"][data-view="greeting"] .di-workers, #damarIsland[data-state="expanded"][data-view="greeting"] .di-dropped { display:none; }
-    #damarIsland .di-status { margin:0; color:#f5f6f8; font-size:13px; font-weight:500; line-height:22px; min-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #damarIsland[data-attention="permission"] .di-status { font-size:15px; font-weight:600; }
-    /* Owner 2026-11-27: garis status ("Core READY ...") tidak tampil di Notch yang mengembang -
-       konten (media, peringatan, persetujuan) langsung tampil tanpa header status. */
-    #damarIsland[data-state="expanded"] .di-status { display:none; }
-    /* Default expanded view (Owner 2026-11-30, Coucou parity): compact home = character + one nav row. Session pills stay in compact state only; expanded they read as duplicate navigation. */
-    #damarIsland[data-state="expanded"][data-view="default"] { height:118px; grid-template-rows:0 1fr; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-head { height:0; overflow:hidden; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-stage { top:8px; bottom:8px; }
-    #damarIsland[data-state="expanded"][data-view="default"] .di-pills { display:none; }
-    /* Coucou pill system (style.css): activity pills are 28 px tall,
-       radius 999, card-flat #0e0f11 with a rgba(255,255,255,.14) border;
-       buttons are pill-shaped (500 12.5px, padding 7px 13px, radius
-       999, action-row gap 8px) - primary #f5f6f8 on #0b0c0e, secondary
-       rgba(255,255,255,.09) on #f1f2f4. Deny keeps the secondary surface
-       with Coucou's red detail text #ff8d97. The [hidden] guards below
-       are load-bearing: a display:flex row would otherwise override the
-       hidden attribute (the old media-row bug). */
-    #damarIsland .di-pills { display:flex; gap:6px; flex-wrap:nowrap; max-height:28px; overflow:hidden; justify-content:center; }
-    #damarIsland .di-pills[hidden] { display:none; }
-    #damarIsland .di-pill { height:28px; display:inline-flex; align-items:center; font-size:12px; font-weight:500; letter-spacing:.02em; color:#f5f6f8; background:#0e0f11; border:1px solid rgba(255,255,255,.14); border-radius:999px; padding:0 11px; white-space:nowrap; min-width:0; flex:0 1 auto; }
-    #damarIsland .di-pill-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    #damarIsland .di-pill-more { flex:none; }
-    #damarIsland .di-pill[data-state="WORKING"] { border-color:rgba(255,255,255,.38); }
-    #damarIsland .di-pill[data-state="CLOSED"] { opacity:.45; }
-    /* Dense stack: with a live media session AND session pills in the
-       160 px default view, the Coucou-sized stack no longer fits; the
-       pills (whose counts the status line already carries) yield until
-       the media session clears. The 200 px permission view fits all. */
-    #damarIsland[data-dense="media"] .di-pills { display:none; }
-    /* Generic now-playing (Owner 2026-11-25 18:53 WIB): whatever the OS
-       media session reports - title, subtitle (artist OR channel /
-       uploader), source app, play state, the transport actions Core
-       supports. No music-only fields or assumptions: a YouTube video
-       renders exactly like a song. */
-    #damarIsland .di-media { display:flex; flex-direction:column; gap:8px; }
-    #damarIsland .di-media-main { display:flex; align-items:center; gap:12px; }
+    #damarIsland[data-state="expanded"] .di-head .di-slot { display:none; }
+
+    /* CompactMiniGrid: 2x2 at x = islandW - 40 (right:26px, 28x28) */
+    #damarIsland .di-minis { display:none; position:absolute; right:26px; top:50%; transform:translateY(-50%); width:28px; height:28px; grid-template-columns:repeat(2,12px); grid-auto-rows:12px; gap:4px; align-items:center; justify-items:center; }
+    #damarIsland[data-state="compact"] .di-minis, #damarIsland[data-state="morph"] .di-minis { display:grid; }
+    #damarIsland .di-mini { width:8px; height:8px; border-radius:50%; background:#6b7079; flex:none; }
+    #damarIsland .di-mini[data-state="running"], #damarIsland .di-mini[data-state="working"] { background:#60a5fa; box-shadow:0 0 6px rgba(96,165,250,.65); animation:diDotPulse 1.6s ease-in-out infinite; }
+    #damarIsland .di-mini[data-state="waiting"], #damarIsland .di-mini[data-state="approval"] { background:#f59e0b; }
+    #damarIsland .di-mini[data-state="done"], #damarIsland .di-mini[data-state="finished"] { background:#4ade80; }
+    #damarIsland .di-mini[data-state="failed"], #damarIsland .di-mini[data-state="error"] { background:#f87171; }
+    #damarIsland .di-mini[data-state="media"] { background:#fa2d48; }
+    #damarIsland .di-mini[data-state="connected"] { background:#60a5fa; }
+    #damarIsland .di-mini-more { font-size:7px; font-weight:700; color:#f5f6f8; line-height:12px; text-align:center; width:12px; height:12px; }
+    @keyframes diDotPulse { 0%,100% { opacity:1; } 50% { opacity:.45; } }
+
+    /* IslandHeader (Coucou IslandRootView.swift:686-802): left tab capsules + right plain icons */
+    #damarIsland .di-hbar { display:none; width:100%; height:34px; align-items:center; justify-content:space-between; box-sizing:border-box; padding:0 6px 0 4px; }
+    #damarIsland[data-state="expanded"] .di-hbar { display:flex; }
+    #damarIsland .di-htabs { display:flex; align-items:center; gap:5px; }
+    #damarIsland button.di-tab { width:30px; height:22px; padding:0; border:0; border-radius:999px; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:background .16s ease,color .16s ease; }
+    #damarIsland button.di-tab:hover { background:rgba(255,255,255,.07); color:#b0b5be; }
+    #damarIsland button.di-tab[data-active="true"] { background:#1d1f23; color:#f5f6f8; }
+    #damarIsland button.di-tab svg { width:13px; height:13px; display:block; }
+    #damarIsland .di-hicons { display:flex; align-items:center; gap:14px; padding-right:2px; }
+    #damarIsland button.di-hicon { width:20px; height:20px; padding:0; border:0; border-radius:999px; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:color .15s ease; }
+    #damarIsland button.di-hicon:hover, #damarIsland button.di-hicon[data-active="true"] { color:#f5f6f8; }
+    #damarIsland button.di-hicon[hidden], #damarIsland svg[hidden] { display:none !important; }
+    #damarIsland button.di-hicon svg { width:14px; height:14px; display:block; }
+
+    /* Character stage overlay (BotPlacement in IslandRootView.swift:395-547) */
+    #damarIsland .di-stage { grid-area:stage; display:none; pointer-events:auto; }
+    #damarIsland .di-stage .di-slot { position:absolute; inset:0; }
+    #damarIsland .di-bot-glow { position:absolute; left:50%; top:54%; width:116px; height:116px; transform:translate(-50%,-50%); border-radius:50%; background:radial-gradient(circle, var(--di-glow, rgba(255,255,255,.15)) 0%, transparent 64%); filter:blur(6px); pointer-events:none; transition:background .35s ease,opacity .35s ease; }
+    #damarIsland[data-state="expanded"] .di-stage { display:block; position:absolute; z-index:3; left:10px; top:42px; bottom:10px; width:108px; transition:left .36s cubic-bezier(.22,1.12,.36,1),top .36s cubic-bezier(.22,1.12,.36,1),width .36s cubic-bezier(.22,1.12,.36,1); }
+    #damarIsland[data-state="expanded"][data-view="prompt"] .di-stage,
+    #damarIsland[data-state="expanded"][data-view="settings"] .di-stage { left:10px; top:44px; bottom:12px; width:82px; }
+    #damarIsland[data-state="expanded"][data-view="drop"][data-drop-phase="upload"] .di-stage { left:86px; top:48px; bottom:16px; width:108px; }
+    #damarIsland[data-state="expanded"][data-view="drop"][data-drop-phase="choose"] .di-stage { left:10px; top:48px; bottom:16px; width:92px; }
+    #damarIsland[data-state="expanded"][data-view="greeting"] .di-stage { left:50%; transform:translateX(-50%); top:14px; bottom:22px; width:176px; }
+
+    /* Body container (IslandContentView ZStack below 34px header) */
+    #damarIsland .di-body { grid-area:body; display:none; position:relative; z-index:1; height:100%; min-height:0; box-sizing:border-box; }
+    #damarIsland[data-state="expanded"] .di-body { display:block; }
+
+    /* CardBackground (IslandViewContent.swift:4985-5065): #141518, radius 20px, 1px rgba(255,255,255,.035), bottom radial wash */
+    #damarIsland .di-card { position:relative; box-sizing:border-box; background:#141518; border:1px solid rgba(255,255,255,.035); border-radius:20px; overflow:hidden; }
+    #damarIsland .di-card-pad { padding:6px 16px 6px 108px; }
+    #damarIsland .di-card[data-wash="amber"] { background:radial-gradient(280px circle at 50% 130%, rgba(245,165,36,.42) 0%, rgba(20,21,24,0) 70%), #141518; }
+    #damarIsland .di-card[data-wash="red"] { background:radial-gradient(280px circle at 50% 130%, rgba(244,80,94,.55) 0%, rgba(20,21,24,0) 70%), #141518; }
+    #damarIsland .di-card[data-wash="green"] { background:radial-gradient(280px circle at 50% 130%, rgba(52,211,153,.50) 0%, rgba(20,21,24,0) 70%), #141518; }
+    #damarIsland .di-card[data-wash="cyan"] { background:radial-gradient(280px circle at 50% 130%, rgba(34,211,238,.38) 0%, rgba(20,21,24,0) 70%), #141518; }
+    #damarIsland .di-card[data-wash="indigo"] { background:radial-gradient(280px circle at 50% 130%, rgba(99,102,241,.38) 0%, rgba(20,21,24,0) 70%), #141518; }
+
+    /* Views visibility */
+    #damarIsland .di-view { display:none; width:100%; height:100%; box-sizing:border-box; }
+    #damarIsland[data-state="expanded"][data-view="default"] .di-view-overview,
+    #damarIsland[data-state="expanded"][data-view="media"] .di-view-overview,
+    #damarIsland[data-state="expanded"][data-view="workers"] .di-view-overview { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="empty"] .di-view-empty { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="permission"] .di-view-approval,
+    #damarIsland[data-state="expanded"][data-view="question"] .di-view-approval { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="drop"] .di-view-drop { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="prompt"] .di-view-prompt { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="launch"] .di-view-launch { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="settings"] .di-view-settings { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="greeting"] .di-view-greeting { display:flex; }
+    #damarIsland[data-state="expanded"][data-view="finished"] .di-view-notice,
+    #damarIsland[data-state="expanded"][data-view="error"] .di-view-notice { display:flex; }
+
+    /* Shared Coucou Buttons (PrimaryButton & SecondaryButton: IslandViewContent.swift:5200-5270) */
+    #damarIsland button.di-btn-pri, #damarIsland button.di-btn-sec { border:0; border-radius:999px; padding:7px 13px; font:500 12.5px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; cursor:pointer; display:inline-flex; align-items:center; gap:7px; white-space:nowrap; transition:transform .12s ease,opacity .15s ease,background .15s ease; }
+    #damarIsland button.di-btn-pri { background:#f5f6f8; color:#0b0c0e; }
+    #damarIsland button.di-btn-pri:hover { background:#ffffff; }
+    #damarIsland button.di-btn-sec { background:rgba(255,255,255,.09); color:#f1f2f4; }
+    #damarIsland button.di-btn-sec:hover { background:rgba(255,255,255,.14); }
+    #damarIsland button.di-btn-pri:active, #damarIsland button.di-btn-sec:active { transform:scale(.96); }
+    #damarIsland button[hidden] { display:none !important; }
+    #damarIsland button:focus-visible { outline:2px solid #f5f6f8; outline-offset:2px; }
+
+    /* OverviewView (IslandViewContent.swift:72-244): 322px left card + 10px gap + right AgentPillsView card */
+    #damarIsland .di-view-overview { gap:10px; align-items:stretch; }
+    #damarIsland .di-ov-left { width:322px; flex:none; height:100%; padding:10px 12px 8px 108px; display:flex; flex-direction:column; justify-content:flex-start; gap:5px; }
+    #damarIsland .di-ov-right { flex:1; min-width:0; height:100%; display:flex; align-items:center; justify-content:center; padding:0 8px; }
+    #damarIsland button.di-jump { position:absolute; top:8px; right:10px; width:16px; height:16px; padding:0; border:0; border-radius:50%; background:rgba(255,255,255,.07); color:#5f646d; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+    #damarIsland button.di-jump:hover { background:rgba(255,255,255,.14); color:#f5f6f8; }
+    #damarIsland button.di-jump svg { width:9px; height:9px; }
+    #damarIsland .di-ov-head { display:flex; align-items:center; gap:6px; padding-right:24px; min-width:0; }
+    #damarIsland .di-dot7 { width:7px; height:7px; border-radius:50%; flex:none; background:#22c55e; }
+    #damarIsland .di-ov-title { font-size:12px; font-weight:600; color:#f5f6f8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-ov-src { font-size:11px; font-weight:400; color:#8e939c; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-ov-stepcnt { margin-left:auto; font-size:11px; color:#6b7079; font-variant-numeric:tabular-nums; flex:none; }
+
+    /* TickerView / SessionLines (IslandViewContent.swift:3981-4240) */
+    #damarIsland .di-ticker { display:flex; flex-direction:column; gap:3px; height:44px; justify-content:center; overflow:hidden; }
+    #damarIsland .di-ticker-row { display:flex; align-items:center; gap:6px; height:20px; min-width:0; }
+    #damarIsland .di-ticker-ic { width:12px; height:12px; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+    #damarIsland .di-ticker-ic svg { width:9px; height:9px; display:block; }
+    #damarIsland .di-ticker-row.is-done { transform:scale(.885); transform-origin:left center; }
+    #damarIsland .di-ticker-row.is-done .di-ticker-ic { color:#454850; }
+    #damarIsland .di-ticker-txt { font-size:13px; font-weight:500; color:#c9cdd4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-ticker-row.is-done .di-ticker-txt { color:#6b7079; }
+    #damarIsland .di-ticker-row.is-working .di-ticker-txt { background:linear-gradient(90deg,#7c818a 0%,#f2f3f5 45%,#7c818a 80%); background-size:200% 100%; -webkit-background-clip:text; -webkit-text-fill-color:transparent; animation:diShimmer 2.2s linear infinite; }
+    @keyframes diShimmer { from { background-position:120% 0; } to { background-position:-80% 0; } }
+
+    /* CountdownBar (Coucou IslandRootView.swift:566-622) */
+    #damarIsland .di-countdown { position:absolute; left:50%; bottom:2px; transform:translateX(-50%); width:0; height:2px; border-radius:2px; background:rgba(255,255,255,.35); pointer-events:none; z-index:4; transition:width .1s linear,opacity .2s ease; opacity:0; }
+    #damarIsland[data-state="expanded"] .di-countdown[data-active="true"] { opacity:1; }
+
+    /* MusicCardView inside Overview left card (IslandViewContent.swift:4562-4650) */
+    #damarIsland .di-media { display:flex; flex-direction:column; gap:4px; min-width:0; }
     #damarIsland .di-media[hidden] { display:none; }
-    #damarIsland .di-media-info { display:flex; flex-direction:column; min-width:0; flex:1; }
-    #damarIsland .di-media-title { font-size:15px; font-weight:600; letter-spacing:.01em; color:#f5f6f8; line-height:19px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow:hidden; max-height:38px; }
-    #damarIsland .di-media-sub { font-size:13px; font-weight:400; color:#9398a1; line-height:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #damarIsland .di-media-actions { display:flex; gap:8px; flex:none; }
-    /* Ambience (Owner 2026-11-27): the Notch borrows Idle Presence's gold-ember warmth. A soft ember wash
-       on the media card and the expanded card, breathing very slowly, fully calm while media plays, and
-       the surface stays semi-transparent: no opaque panel is added anywhere. */
-    #damarIsland .di-media { background:linear-gradient(100deg, rgba(251,146,60,.17), rgba(251,146,60,.05) 62%, rgba(251,146,60,.02)); border:1px solid rgba(245,197,88,.24); border-radius:14px; padding:10px 12px; animation:diEmberPulse 7s ease-in-out infinite; }
-    #damarIsland .di-media-title { color:#fbeecb; }
-    #damarIsland[data-state="expanded"] .di-body { background:radial-gradient(130% 100% at 16% 0%, rgba(251,146,60,.13), rgba(20,21,24,0) 55%), #141518; }
-    #damarIsland[data-state="compact"] { box-shadow:0 10px 34px rgba(0,0,0,.5), 0 4px 22px rgba(251,146,60,.10); }
-    @keyframes diEmberPulse { 0%,100% { box-shadow:inset 0 1px 0 rgba(255,255,255,.06), inset 0 0 16px rgba(251,146,60,.07), 0 2px 14px rgba(0,0,0,.25); } 50% { box-shadow:inset 0 1px 0 rgba(255,255,255,.06), inset 0 0 26px rgba(251,146,60,.13), 0 2px 14px rgba(0,0,0,.25); } }
-    #damarIsland[data-media="playing"] .di-media { animation:none; box-shadow:inset 0 1px 0 rgba(255,255,255,.06), inset 0 0 18px rgba(251,146,60,.09), 0 2px 14px rgba(0,0,0,.25); }
-    /* Media cover (Owner 2026-11-28): the Core media feed carries no artwork
-       (title/artist/source only), so the card gives the track a designed
-       ember cover tile: a vinyl-toned disc keyed to the source app's initial,
-       with a tiny ember equalizer that only moves while playback is live.
-       Compact and restrained; no extra render loop (pure CSS). */
-    #damarIsland .di-media-cover { position:relative; flex:none; width:52px; height:52px; border-radius:12px; overflow:hidden; background:radial-gradient(circle at 50% 50%, rgba(251,146,60,.32) 0 24%, rgba(16,17,20,.94) 25% 45%, rgba(251,146,60,.15) 46% 61%, rgba(16,17,20,.95) 62%); border:1px solid rgba(245,197,88,.38); box-shadow:inset 0 0 14px rgba(251,146,60,.22), 0 2px 10px rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; }
-    #damarIsland .di-media-art { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-    /* Player finish (Owner 2026-11-28): real SMTC artwork when the session
-       provides it, timeline progress from the session, round SVG transport
-       controls, and a dedicated media view height in the per-view system. */
-    #damarIsland .di-media-progress { display:flex; flex-direction:column; gap:4px; }
-    #damarIsland .di-media-bar { height:3px; border-radius:2px; background:rgba(245,197,88,.18); overflow:hidden; }
-    #damarIsland .di-media[data-timeline="none"] .di-media-bar { display:none; }
-    #damarIsland .di-media-fill { height:100%; width:0%; border-radius:2px; background:linear-gradient(90deg, rgba(251,146,60,.75), rgba(245,197,88,.95)); transition:width .6s linear; }
-    #damarIsland .di-media-times { display:flex; justify-content:space-between; font-size:10.5px; color:rgba(245,238,203,.55); font-variant-numeric:tabular-nums; }
-    #damarIsland .di-media-actions button { width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; }
-    #damarIsland .di-media-actions svg { width:15px; height:15px; }
+    #damarIsland .di-media-sub { font-size:11px; color:#8e939c; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-media-actions { display:flex; align-items:center; gap:10px; padding-top:4px; }
+    #damarIsland .di-media-actions button { width:22px; height:22px; padding:0; border:0; border-radius:50%; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+    #damarIsland .di-media-actions button:hover { color:#f5f6f8; background:rgba(255,255,255,.07); }
+    #damarIsland .di-media-actions button[data-media="toggle"] { color:#fa2d48; }
+    #damarIsland .di-media-actions svg { width:11px; height:11px; }
     #damarIsland .di-media .di-ic-pause { display:none; }
     #damarIsland .di-media[data-playing="true"] .di-ic-pause { display:block; }
     #damarIsland .di-media[data-playing="true"] .di-ic-play { display:none; }
-    #damarIsland[data-state="expanded"][data-view="media"] { height:196px; }
-    #damarIsland .di-media-cover-letter { font-family:'Cinzel',serif; font-size:19px; font-weight:700; color:#fbeecb; text-shadow:0 0 10px rgba(251,146,60,.55); }
-    #damarIsland .di-media-eq { position:absolute; right:5px; bottom:5px; display:none; align-items:flex-end; gap:2px; height:10px; }
-    #damarIsland[data-media="playing"] .di-media-eq { display:flex; }
-    #damarIsland .di-media-eq i { width:3px; height:10px; border-radius:2px; background:rgba(251,190,90,.92); transform-origin:bottom; animation:diEq 1.15s ease-in-out infinite alternate; }
-    #damarIsland .di-media-eq i:nth-child(2) { animation-delay:.28s; }
-    #damarIsland .di-media-eq i:nth-child(3) { animation-delay:.57s; }
-    @keyframes diEq { from { transform:scaleY(.3); } to { transform:scaleY(1); } }
-    #damarIsland .di-media button:hover { border-color:rgba(245,197,88,.45); color:#fbeecb; }
-    #damarIsland .di-media button { padding:7px 10px; }
-    #damarIsland .di-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; }
-    /* Worker rows + compact minis + drop view (Coucou agent/drop parity,
-       Owner 2026-11-28). Same card language as the rest of the island:
-       #141518 stage, gold-ember accents, no new animation variables - the
-       only keyframe is the running dot's state pulse, like diEq/diEmberPulse. */
-    #damarIsland .di-head { position:relative; }
-    #damarIsland .di-minis { display:none; position:absolute; right:16px; top:50%; transform:translateY(-50%); gap:5px; align-items:center; }
-    #damarIsland[data-state="compact"] .di-minis, #damarIsland[data-state="morph"] .di-minis { display:flex; }
-    #damarIsland .di-mini { width:8px; height:8px; border-radius:50%; background:#8a8f98; flex:none; }
-    #damarIsland .di-mini[data-state="running"] { background:#f5c558; box-shadow:0 0 8px rgba(245,197,88,.8); animation:diDotPulse 1.6s ease-in-out infinite; }
-    #damarIsland .di-mini[data-state="waiting"], #damarIsland .di-worker-dot[data-state="waiting"] { background:#d9a441; }
-    #damarIsland .di-mini[data-state="done"], #damarIsland .di-worker-dot[data-state="done"] { background:#7bc47f; }
-    #damarIsland .di-mini[data-state="failed"], #damarIsland .di-worker-dot[data-state="failed"] { background:#ff8d97; }
-    #damarIsland .di-mini[data-state="connected"], #damarIsland .di-worker-dot[data-state="connected"] { background:#9db4c8; }
-    #damarIsland .di-workers { display:flex; flex-direction:column; gap:5px; }
-    #damarIsland .di-workers[hidden] { display:none; }
-    #damarIsland .di-worker { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#e8e9ec; min-width:0; }
-    #damarIsland .di-worker-dot { width:8px; height:8px; border-radius:50%; flex:none; background:#8a8f98; }
-    #damarIsland .di-worker-dot[data-state="running"] { background:#f5c558; box-shadow:0 0 8px rgba(245,197,88,.8); animation:diDotPulse 1.6s ease-in-out infinite; }
-    #damarIsland .di-worker-name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #damarIsland .di-worker-state { color:#9398a1; font-size:11.5px; white-space:nowrap; }
-    #damarIsland .di-worker-detail { color:#6f747e; font-size:11px; margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px; }
-    @keyframes diDotPulse { 0%,100% { opacity:1; } 50% { opacity:.45; } }
-    #damarIsland[data-state="expanded"][data-view="workers"] { height:196px; }
-    #damarIsland[data-view="workers"] .di-pills, #damarIsland[data-view="workers"] .di-status { display:none; }
-    #damarIsland[data-dense="media"] .di-workers { display:none; }
-    #damarIsland[data-state="expanded"][data-view="drop"] { height:176px; }
-    #damarIsland .di-drop { display:none; border:1.5px dashed rgba(245,197,88,.55); border-radius:14px; padding:18px 12px; text-align:center; color:#fbeecb; font-size:13px; background:rgba(251,146,60,.07); }
-    #damarIsland[data-view="drop"] .di-drop { display:block; }
-    #damarIsland[data-view="drop"] .di-pills, #damarIsland[data-view="drop"] .di-media, #damarIsland[data-view="drop"] .di-controls, #damarIsland[data-view="drop"] .di-workers, #damarIsland[data-view="drop"] .di-status, #damarIsland[data-view="drop"] .di-dropped { display:none; }
-    #damarIsland .di-dropped { margin:0; font-size:12px; color:#f5c558; text-align:center; }
-    #damarIsland .di-dropped[hidden] { display:none; }
-    #damarIsland button { border:1px solid transparent; border-radius:999px; padding:7px 13px; background:rgba(255,255,255,.09); color:#f1f2f4; font:500 12.5px/1.25 'Segoe UI',sans-serif; cursor:pointer; }
-    #damarIsland button[data-action="allow-once"], #damarIsland button[data-action="presence"] { background:#f5f6f8; color:#0b0c0e; }
-    #damarIsland button[data-action="deny"] { color:#ff8d97; }
-    #damarIsland button:focus-visible { outline:2px solid #f5f6f8; outline-offset:2px; }
+    #damarIsland .di-media-time { margin-left:auto; font-size:10px; color:#6b7079; font-variant-numeric:tabular-nums; }
+
+    /* AgentPillsView (IslandViewContent.swift:4269-4448): 2-column grid of 28px #0E0F11 capsules */
+    #damarIsland .di-pills { width:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; }
+    #damarIsland .di-pills[hidden] { display:none; }
+    #damarIsland button.di-pill { position:relative; height:28px; width:100%; box-sizing:border-box; padding:0 10px 0 26px; border-radius:999px; background:#0e0f11; border:1px solid rgba(255,255,255,.14); color:#6b7079; font:600 10px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:transform .16s cubic-bezier(.22,1.12,.36,1),background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease; min-width:0; }
+    #damarIsland button.di-pill:hover, #damarIsland button.di-pill[data-focused="true"] { transform:scale(1.03); background:var(--pill-bg, rgba(96,165,250,.18)); border-color:var(--pill-bd, rgba(96,165,250,.55)); color:var(--pill-fg, #bfdbfe); box-shadow:0 2px 10px var(--pill-sh, rgba(96,165,250,.25)); }
+    #damarIsland .di-pill-dot { position:absolute; left:9px; top:50%; transform:translateY(-50%); width:9px; height:9px; border-radius:50%; background:var(--pill-c, #60a5fa); }
+    #damarIsland .di-pill-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #damarIsland .di-pill-media { position:relative; }
+    #damarIsland .di-pill-media:hover { padding-right:48px; }
+    #damarIsland .di-pill-mctrls { position:absolute; right:4px; top:50%; transform:translateY(-50%) scale(.85); display:flex; align-items:center; gap:2px; opacity:0; pointer-events:none; transition:opacity .16s ease,transform .16s cubic-bezier(.22,1.12,.36,1); }
+    #damarIsland .di-pill-media:hover .di-pill-mctrls { opacity:1; pointer-events:auto; transform:translateY(-50%) scale(1); }
+    #damarIsland .di-pill-mbtn { width:20px; height:20px; padding:0; border-radius:50%; background:#0e0f11; border:1px solid rgba(250,45,72,.35); color:#fda4af; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:background .15s ease,transform .12s ease; }
+    #damarIsland .di-pill-mbtn:hover { background:rgba(250,45,72,.28); border-color:rgba(250,45,72,.65); color:#fff; transform:scale(1.08); }
+    #damarIsland .di-pill-mbtn svg { width:8px; height:8px; display:block; }
+    #damarIsland .di-int-status { display:flex; align-items:center; gap:5px; font-size:11px; color:#6b7079; padding-top:2px; }
+    #damarIsland .di-int-status i { width:5px; height:5px; border-radius:50%; background:#22c55e; display:block; flex:none; }
+    #damarIsland .di-pill-badge { position:absolute; right:-3px; top:-3px; width:14px; height:14px; border-radius:50%; background:#0b0c0e; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+    #damarIsland .di-pill-badge-in { width:12px; height:12px; border-radius:50%; background:var(--badge-c, #f5a524); color:#000; display:flex; align-items:center; justify-content:center; box-shadow:0 0 4px var(--badge-sh, rgba(245,165,36,.6)); }
+    #damarIsland .di-pill-badge-in svg { width:7px; height:7px; display:block; }
+    #damarIsland button.di-pill-wait { padding:0 10px; background:#0e0f11; border:1px solid rgba(245,158,11,.32); color:#c9a35a; gap:4px; }
+    #damarIsland button.di-pill-wait svg { width:9px; height:9px; display:block; flex:none; }
+    #damarIsland button.di-pill-wait:hover { background:rgba(245,158,11,.18); border-color:rgba(245,158,11,.55); color:#fcd34d; }
+
+    /* EmptyStateView (IslandViewContent.swift:382-405) */
+    #damarIsland .di-view-empty .di-card { width:100%; height:100%; padding:6px 18px 6px 118px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    #damarIsland .di-empty-copy { display:flex; flex-direction:column; gap:5px; min-width:0; }
+    #damarIsland .di-empty-title { font-size:15px; font-weight:600; color:#f5f6f8; line-height:19px; }
+    #damarIsland .di-empty-sub { font-size:13px; color:#9398a1; line-height:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+    /* ApprovalView (IslandViewContent.swift:409-486) */
+    #damarIsland .di-view-approval .di-card { width:100%; height:100%; padding:6px 16px 6px 116px; display:flex; flex-direction:column; justify-content:center; gap:5px; }
+    #damarIsland .di-who { display:flex; align-items:center; gap:7px; font-size:12px; color:#8e939c; }
+    #damarIsland .di-who-dot { width:8px; height:8px; border-radius:50%; background:#f5a524; flex:none; }
+    #damarIsland .di-who-name { font-weight:600; color:#f5f6f8; }
+    #damarIsland .di-who-qcnt { font-weight:600; color:#8e939c; font-variant-numeric:tabular-nums; }
+    #damarIsland .di-status { margin:0; font:500 12px/16px Consolas,'SF Mono','Cascadia Mono',monospace; padding:5px 10px; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.06); border-radius:10px; color:#e8e9ec; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-controls { display:flex; align-items:center; gap:8px; }
+    #damarIsland .di-controls button { padding:5px 12px; font-size:12px; }
+
+    /* UploadView & ChooseView (IslandViewContent.swift:1032-1205) */
+    #damarIsland .di-view-drop .di-drop-upload { position:relative; width:100%; height:100%; border-radius:20px; background:#0e0f11; box-sizing:border-box; padding:0 18px 0 196px; display:flex; flex-direction:column; justify-content:center; gap:8px; transition:background .2s ease; }
+    #damarIsland .di-drop-border { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+    #damarIsland .di-drop-border rect { fill:none; stroke:rgba(255,255,255,.15); stroke-width:1.5; stroke-dasharray:6 5; stroke-dashoffset:0; }
+    #damarIsland[data-state="expanded"][data-view="drop"] .di-drop-border rect { animation:diDashMarch .55s linear infinite, diDashBreathe 7s ease-in-out infinite; }
+    #damarIsland[data-dragover="true"] .di-drop-border rect { stroke:rgba(34,197,94,.65); animation:diDashMarch .55s linear infinite; }
+    @keyframes diDashMarch { from { stroke-dashoffset:0; } to { stroke-dashoffset:-11; } }
+    @keyframes diDashBreathe { 0%,100% { stroke-opacity:.74; } 50% { stroke-opacity:1; } }
+    #damarIsland[data-dragover="true"] .di-view-drop .di-drop-upload { background:radial-gradient(200px circle at 50% 100%, rgba(34,197,94,.14), transparent 75%), #0e0f11; }
+    #damarIsland .di-drop-title { font-size:13px; font-weight:500; color:#d5d7db; }
+    #damarIsland[data-dragover="true"] .di-drop-title { color:#34d399; }
+    #damarIsland .di-drop-chips { display:flex; gap:6px; flex-wrap:wrap; }
+    #damarIsland .di-drop-chip { font-size:11px; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,.07); color:#b9bdc4; }
+    #damarIsland .di-view-drop .di-drop-choose { display:none; width:100%; height:100%; padding:8px 18px 8px 98px; flex-direction:column; justify-content:center; gap:7px; }
+    #damarIsland[data-drop-phase="choose"] .di-view-drop .di-drop-upload { display:none; }
+    #damarIsland[data-drop-phase="choose"] .di-view-drop .di-drop-choose { display:flex; }
+    #damarIsland .di-dropped { margin:0; font-size:14px; font-weight:600; color:#f5f6f8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-drop-sub { font-size:12.5px; color:#9398a1; }
+
+    /* PromptView (IslandViewContent.swift:1462-1600): live Core chat inside Notch */
+    #damarIsland .di-view-prompt .di-card { width:100%; height:100%; padding:10px 16px 10px 84px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; }
+    #damarIsland .di-ctx-chip { display:none; align-items:center; gap:5px; align-self:flex-start; max-width:100%; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.08); color:#c5c8cd; font-size:11px; }
+    #damarIsland .di-ctx-chip[data-show="true"] { display:inline-flex; }
+    #damarIsland .di-ctx-chip svg { width:10px; height:10px; flex:none; color:#8e939c; }
+    #damarIsland .di-ctx-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:260px; }
+    #damarIsland button.di-ctx-x { width:14px; height:14px; padding:0; border:0; border-radius:50%; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+    #damarIsland button.di-ctx-x:hover { color:#f5f6f8; background:rgba(255,255,255,.12); }
+    #damarIsland .di-chat-log { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; scrollbar-width:none; }
+    #damarIsland .di-chat-log::-webkit-scrollbar { display:none; }
+    #damarIsland .di-chat-msg { max-width:88%; font-size:12.5px; line-height:1.38; padding:6px 10px; word-break:break-word; user-select:text; }
+    #damarIsland .di-chat-msg[data-role="user"] { align-self:flex-end; background:rgba(255,255,255,.13); color:#f1f2f4; border-radius:12px; }
+    #damarIsland .di-chat-msg[data-role="assistant"] { align-self:flex-start; background:rgba(255,255,255,.05); color:#b0b5be; border-radius:8px; }
+    #damarIsland .di-typing { display:inline-flex; align-items:center; gap:4px; padding:4px 2px; }
+    #damarIsland .di-typing i { width:5px; height:5px; border-radius:50%; background:#8e939c; display:block; animation:diTypeDot 1.1s ease-in-out infinite; }
+    #damarIsland .di-typing i:nth-child(2) { animation-delay:.18s; }
+    #damarIsland .di-typing i:nth-child(3) { animation-delay:.36s; }
+    @keyframes diTypeDot { 0%,80%,100% { opacity:.3; transform:scale(.85); } 40% { opacity:1; transform:scale(1.1); } }
+    #damarIsland .di-chat-meta { display:flex; justify-content:flex-end; padding:0 4px; }
+    #damarIsland .di-chat-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:999px; background:rgba(255,255,255,.06); color:#7b8089; font-size:10.5px; font-weight:500; }
+    #damarIsland .di-chat-chip i { width:6px; height:6px; border-radius:50%; background:#e07950; display:block; }
+    #damarIsland .di-chat-bar { display:flex; align-items:center; gap:8px; padding:5px 8px 5px 10px; background:rgba(255,255,255,.07); border-radius:12px; }
+    #damarIsland .di-chat-input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:#f5f6f8; font:400 13px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+    #damarIsland .di-chat-input::placeholder { color:#6b7079; }
+    #damarIsland button.di-chat-mic { width:20px; height:20px; padding:0; border:0; border-radius:50%; background:transparent; color:#8e939c; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; transition:color .15s ease; }
+    #damarIsland button.di-chat-mic:hover { color:#f5f6f8; }
+    #damarIsland button.di-chat-mic[data-recording="true"] { color:#f4505e; }
+    #damarIsland button.di-chat-mic svg { width:12px; height:12px; display:block; }
+    #damarIsland button.di-chat-send { width:26px; height:26px; padding:0; border:0; border-radius:50%; background:#f5f6f8; color:#0b0c0e; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:none; }
+    #damarIsland button.di-chat-send:disabled { opacity:.35; cursor:default; }
+    #damarIsland button.di-chat-send svg { width:11px; height:11px; }
+
+    /* LaunchView & NoticeView (FinishedView / ErrorView: IslandViewContent.swift:733-864) */
+    #damarIsland .di-view-launch .di-card, #damarIsland .di-view-notice .di-card { width:100%; height:100%; padding:6px 16px 6px 116px; display:flex; flex-direction:column; justify-content:center; gap:6px; }
+    #damarIsland .di-card-h { font-size:14.5px; font-weight:600; color:#f5f6f8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #damarIsland .di-card-sub { font-size:12px; color:#9398a1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+    /* SettingsIslandView (IslandViewContent.swift:5294-5398) */
+    #damarIsland .di-view-settings .di-card { width:100%; height:100%; padding:10px 16px 10px 98px; display:flex; flex-direction:column; justify-content:space-between; }
+    #damarIsland .di-set-row { display:flex; align-items:center; gap:10px; font-size:12px; color:#c5c8cd; }
+    #damarIsland button.di-switch { position:relative; width:32px; height:18px; padding:0; border:0; border-radius:999px; background:rgba(255,255,255,.16); cursor:pointer; transition:background .16s ease; flex:none; }
+    #damarIsland button.di-switch[aria-checked="true"] { background:#22c55e; }
+    #damarIsland button.di-switch i { position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:transform .16s ease; }
+    #damarIsland button.di-switch[aria-checked="true"] i { transform:translateX(14px); }
+    #damarIsland input.di-vol { width:72px; accent-color:#f5f6f8; cursor:pointer; }
+    #damarIsland .di-set-pills { margin-left:auto; display:flex; gap:5px; }
+    #damarIsland button.di-chip-btn { border:0; border-radius:999px; padding:3px 9px; background:#252830; color:#f5f6f8; font-size:11px; cursor:pointer; }
+    #damarIsland button.di-chip-btn:hover { background:#323641; }
+    #damarIsland .di-badge { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#8e939c; }
+    #damarIsland .di-badge i { width:6px; height:6px; border-radius:50%; background:#22c55e; display:block; }
+    #damarIsland .di-badge[data-ok="false"] i { background:#f4505e; }
+    #damarIsland button.di-link-btn { margin-left:auto; border:0; padding:0; background:transparent; color:#8e939c; font-size:11.5px; cursor:pointer; }
+    #damarIsland button.di-link-btn:hover { color:#f5f6f8; }
+
+    /* GreetingView (IslandRootView.swift:127-135 + COUCOU-STUDY.md:12-22) */
+    #damarIsland .di-view-greeting .di-card { width:100%; height:100%; align-items:flex-end; justify-content:center; display:flex; padding-bottom:10px; background:radial-gradient(160px circle at 50% 55%, rgba(255,255,255,.07), transparent 72%), #141518; }
+    #damarIsland .di-greet-badge { font-size:11.5px; font-weight:500; color:#9398a1; padding:3px 10px; border-radius:999px; background:rgba(255,255,255,.06); }
+
+    /* Hidden legacy workers container kept synced for projection diagnostics */
+    #damarIsland .di-workers { display:none; }
     #damarIslandWake { position:fixed; z-index:2147482999; top:0; left:50%; transform:translateX(-50%); width:240px; height:6px; pointer-events:none; }
-    /* Owner directive: saat notch aktif (morph/compact/expanded), orb standby
-       di bawah ikut morph-out — tidak ada state final dengan keduanya tampil. */
+
+    /* Standby orb exclusivity (OE-16): zero coexistence even on frame 0 */
     body.siri-dock-active #siriOrbDock { transition: top .5s cubic-bezier(.16,1,.3,1), width .4s ease, height .4s ease, transform .5s cubic-bezier(.16,1,.3,1), opacity .4s ease; }
     body.siri-dock-active[data-island-notch="morph"] #siriOrbDock,
     body.siri-dock-active[data-island-notch="compact"] #siriOrbDock,
@@ -231,35 +286,243 @@
       top: 14px !important;
       transform: translate(-50%, -50%) scale(.34) !important;
       opacity: 0 !important;
+      transition: none !important;
       pointer-events: none !important;
       filter: none !important;
     }
   `;
   document.head.appendChild(style);
-  const wake = document.createElement('div'); wake.id = 'damarIslandWake'; wake.setAttribute('aria-hidden','true');
+
+  const wake = document.createElement('div');
+  wake.id = 'damarIslandWake';
+  wake.setAttribute('aria-hidden', 'true');
+
   const island = document.createElement('section');
-  island.id = 'damarIsland'; island.dataset.state = 'hidden'; island.setAttribute('aria-label','Damar Notch');
-  island.innerHTML = `<div class="di-head" role="button" tabindex="0" aria-label="Damar Notch"><div class="di-slot" data-slot="mini" aria-hidden="true"></div><div class="di-minis" aria-hidden="true"></div></div><div class="di-stage"><div class="di-slot" data-slot="stage" aria-hidden="true"></div></div><div class="di-body"><p class="di-status" role="status" aria-live="polite">DAMAR Core not connected</p><div class="di-pills" hidden></div><div class="di-media" hidden><div class="di-media-main"><div class="di-media-cover" aria-hidden="true"><img class="di-media-art" alt="" hidden><span class="di-media-cover-letter"></span><span class="di-media-eq"><i></i><i></i><i></i></span></div><div class="di-media-info"><span class="di-media-title"></span><span class="di-media-sub"></span></div><div class="di-media-actions"><button type="button" data-media="previous" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button><button type="button" data-media="toggle" aria-label="Putar atau jeda"><svg class="di-ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="di-ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><button type="button" data-media="next" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button></div></div><div class="di-media-progress"><div class="di-media-bar"><div class="di-media-fill"></div></div><div class="di-media-times"><span class="di-media-pos">0:00</span><span class="di-media-dur">0:00</span></div></div></div><div class="di-workers" hidden></div><div class="di-drop"><span data-t="dropHint">Lepaskan berkas di sini</span></div><p class="di-dropped" hidden></p><div class="di-controls"><button type="button" data-action="presence" data-t="returnPresence">Return to Presence</button><button type="button" data-action="dashboard" data-t="dashboard">Control</button><button type="button" data-action="allow-once" data-t="allowOnce" hidden>Allow once</button><button type="button" data-action="allow-session" data-t="allowSession" hidden>Allow for session</button><button type="button" data-action="deny" data-t="deny" hidden>Deny</button></div></div>`;
+  island.id = 'damarIsland';
+  island.dataset.state = 'hidden';
+  island.dataset.dropPhase = 'upload';
+  island.setAttribute('aria-label', 'Damar Notch');
+  island.innerHTML = `
+    <div class="di-head" role="toolbar" aria-label="Damar Notch">
+      <div class="di-slot" data-slot="mini" aria-hidden="true"></div>
+      <div class="di-minis" aria-hidden="true"></div>
+      <div class="di-hbar">
+        <div class="di-htabs">
+          <button type="button" class="di-tab" data-tab="overview" data-active="true" aria-label="Beranda">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2 3 10.6v9.2a1.2 1.2 0 0 0 1.2 1.2h5.3v-6.2h5v6.2h5.3a1.2 1.2 0 0 0 1.2-1.2v-9.2L12 3.2z"/></svg>
+          </button>
+          <button type="button" class="di-tab" data-tab="prompt" aria-label="Percakapan">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.5 4h15A2.5 2.5 0 0 1 22 6.5v8A2.5 2.5 0 0 1 19.5 17H9.2l-4.5 3.6A.7.7 0 0 1 3.5 20v-3.2A2.5 2.5 0 0 1 2 14.5v-8A2.5 2.5 0 0 1 4.5 4z"/></svg>
+          </button>
+          <button type="button" class="di-tab" data-tab="upload" aria-label="Lepas berkas">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button type="button" class="di-tab" data-tab="launch" aria-label="Sesi Damar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4"/></svg>
+          </button>
+        </div>
+        <div class="di-hicons">
+          <button type="button" class="di-hicon" data-tab="settings" aria-label="Pengaturan">
+            <svg class="di-ic-gear-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg class="di-ic-gear-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path fill-rule="evenodd" clip-rule="evenodd" d="M10.1 2.4a1.9 1.9 0 0 1 3.8 0v.3c0 .8.6 1.5 1.4 1.6.5.1 1 .3 1.4.6.7.4 1.6.3 2.2-.3l.2-.2a1.9 1.9 0 1 1 2.7 2.7l-.2.2c-.6.6-.7 1.5-.3 2.2.3.4.5.9.6 1.4.1.8.8 1.4 1.6 1.4h.3a1.9 1.9 0 1 1 0 3.8h-.3c-.8 0-1.5.6-1.6 1.4-.1.5-.3 1-.6 1.4-.4.7-.3 1.6.3 2.2l.2.2a1.9 1.9 0 1 1-2.7 2.7l-.2-.2c-.6-.6-1.5-.7-2.2-.3-.4.3-.9.5-1.4.6-.8.1-1.4.8-1.4 1.6v.3a1.9 1.9 0 1 1-3.8 0v-.3c0-.8-.6-1.5-1.4-1.6-.5-.1-1-.3-1.4-.6-.7-.4-1.6-.3-2.2.3l-.2.2a1.9 1.9 0 1 1-2.7-2.7l.2-.2c.6-.6.7-1.5.3-2.2-.3-.4-.5-.9-.6-1.4-.1-.8-.8-1.4-1.6-1.4H2.4a1.9 1.9 0 1 1 0-3.8h.3c.8 0 1.5-.6 1.6-1.4.1-.5.3-1 .6-1.4.4-.7.3-1.6-.3-2.2l-.2-.2a1.9 1.9 0 1 1 2.7-2.7l.2.2c.6.6 1.5.7 2.2.3.4-.3.9-.5 1.4-.6.8-.1 1.4-.8 1.4-1.6v-.3zM12 8.7a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6z"/></svg>
+          </button>
+          <button type="button" class="di-hicon" data-action="toggle-sound" aria-label="Suara karakter">
+            <svg class="di-ic-snd-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.8 5.8a9 9 0 0 1 0 12.4"/></svg>
+            <svg class="di-ic-snd-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+          </button>
+          <button type="button" class="di-hicon" data-action="collapse" aria-label="Lipat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="di-stage"><div class="di-bot-glow" aria-hidden="true"></div><div class="di-slot" data-slot="stage" aria-hidden="true"></div></div>
+    <div class="di-body">
+      <!-- OverviewView: 322px focused card + 288px AgentPillsView -->
+      <div class="di-view di-view-overview">
+        <div class="di-card di-ov-left">
+          <button type="button" class="di-jump" data-action="jump" aria-label="Buka permukaan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+          </button>
+          <div class="di-ov-head">
+            <span class="di-dot7"></span>
+            <span class="di-ov-title">Damar Presence</span>
+            <span class="di-ov-src">Damar</span>
+            <span class="di-ov-stepcnt"></span>
+          </div>
+          <div class="di-ticker"></div>
+          <div class="di-media" hidden>
+            <div class="di-media-sub"></div>
+            <div class="di-media-actions">
+              <button type="button" data-media="previous" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+              <button type="button" data-media="toggle" aria-label="Putar atau jeda"><svg class="di-ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="di-ic-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+              <button type="button" data-media="next" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+              <span class="di-media-time"></span>
+            </div>
+          </div>
+        </div>
+        <div class="di-card di-ov-right">
+          <div class="di-pills"></div>
+        </div>
+      </div>
+
+      <!-- EmptyStateView -->
+      <div class="di-view di-view-empty">
+        <div class="di-card">
+          <div class="di-empty-copy">
+            <span class="di-empty-title" data-t="emptyTitle">Belum ada yang berjalan.</span>
+            <span class="di-empty-sub" data-t="emptySub">Lepaskan berkas, atau tanyakan apa saja.</span>
+          </div>
+          <button type="button" class="di-btn-pri" data-action="open-prompt" data-t="askDamar">Tanya Damar</button>
+        </div>
+      </div>
+
+      <!-- ApprovalView -->
+      <div class="di-view di-view-approval">
+        <div class="di-card" data-wash="amber">
+          <div class="di-who">
+            <span class="di-who-dot"></span>
+            <span class="di-who-name">Damar</span>
+            <span class="di-who-label" data-t="needsPerm">meminta izin</span>
+            <span class="di-who-qcnt"></span>
+          </div>
+          <p class="di-status" role="status" aria-live="polite">DAMAR Core tidak terhubung</p>
+          <div class="di-controls">
+            <button type="button" class="di-btn-sec" data-action="deny" data-t="deny" hidden>Tolak</button>
+            <button type="button" class="di-btn-pri" data-action="allow-once" data-t="allowOnce" hidden>Izinkan</button>
+            <button type="button" class="di-btn-sec" data-action="allow-session" data-t="allowSession" hidden>Selalu</button>
+            <button type="button" class="di-btn-sec" data-action="presence" data-t="returnPresence" hidden>Buka Presence</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- UploadView & ChooseView -->
+      <div class="di-view di-view-drop">
+        <div class="di-drop-upload">
+          <svg class="di-drop-border" viewBox="0 0 620 124" preserveAspectRatio="none" aria-hidden="true"><rect x="1" y="1" width="618" height="122" rx="19" ry="19"/></svg>
+          <span class="di-drop-title" data-t="dropHint">Lepaskan berkas di sini</span>
+          <div class="di-drop-chips">
+            <span class="di-drop-chip">PDF</span>
+            <span class="di-drop-chip">Gambar</span>
+            <span class="di-drop-chip">Kode</span>
+            <span class="di-drop-chip">Dokumen</span>
+          </div>
+        </div>
+        <div class="di-card di-drop-choose">
+          <p class="di-dropped"></p>
+          <span class="di-drop-sub" data-t="dropSub">Apa yang ingin kamu lakukan?</span>
+          <div class="di-controls">
+            <button type="button" class="di-btn-pri" data-action="open-prompt" data-t="askFile">Tanyakan sesuatu</button>
+            <button type="button" class="di-btn-sec" data-action="drop-done" data-t="doneBtn">Selesai</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PromptView: live Core chat -->
+      <div class="di-view di-view-prompt">
+        <div class="di-card" data-wash="indigo">
+          <div class="di-ctx-chip" data-show="false">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 1.5H4a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 1.5z"/><path d="M9.5 1.5v4h4M5.5 8.5h5M5.5 11h3.5"/></svg>
+            <span class="di-ctx-name"></span>
+            <button type="button" class="di-ctx-x" data-action="clear-ctx" aria-label="Hapus konteks"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" width="8" height="8" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5"/></svg></button>
+          </div>
+          <div class="di-chat-log"></div>
+          <div class="di-chat-meta"><span class="di-chat-chip"><i></i><span class="di-chat-chip-lbl">Damar Core</span><svg viewBox="0 0 12 12" fill="none" stroke="#5c6370" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="9" height="9" aria-hidden="true"><path d="M3.5 4.5 6 2l2.5 2.5M3.5 7.5 6 10l2.5-2.5"/></svg></span></div>
+          <div class="di-chat-bar">
+            <input type="text" class="di-chat-input" placeholder="Tanyakan apa saja..." autocomplete="off" spellcheck="false">
+            <button type="button" class="di-chat-mic" data-recording="false" aria-label="Dikte suara">
+              <svg class="di-ic-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
+              <svg class="di-ic-mic-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" class="di-chat-send" aria-label="Kirim" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LaunchView -->
+      <div class="di-view di-view-launch">
+        <div class="di-card">
+          <span class="di-card-h" data-t="launchTitle">Buka sesi Damar</span>
+          <span class="di-card-sub" data-t="launchSub">Lanjutkan di permukaan Presence atau terminal CLI.</span>
+          <div class="di-controls">
+            <button type="button" class="di-btn-pri" data-action="presence" data-t="returnPresence">Buka Presence</button>
+            <button type="button" class="di-btn-sec" data-action="cli" data-t="openCli">Buka CLI</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SettingsIslandView -->
+      <div class="di-view di-view-settings">
+        <div class="di-card">
+          <div class="di-set-row">
+            <button type="button" class="di-switch" data-action="toggle-sound" role="switch" aria-checked="true"><i></i></button>
+            <span data-t="soundLabel">Suara</span>
+            <input type="range" class="di-vol" min="0" max="100" value="30" aria-label="Volume suara karakter">
+          </div>
+          <div class="di-set-row">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8e939c" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9.5 2h5"/></svg>
+            <span class="di-set-timer">Standby · 120d / 1800d</span>
+          </div>
+          <div class="di-set-row">
+            <span class="di-badge" data-badge="core" data-ok="true"><i></i><span>Damar Core</span></span>
+            <span class="di-badge" data-badge="cli" data-ok="true"><i></i><span>API</span></span>
+            <button type="button" class="di-link-btn" data-action="dashboard" data-t="dashboard">Pengaturan...</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- NoticeView (FinishedView / ErrorView) -->
+      <div class="di-view di-view-notice">
+        <div class="di-card" data-wash="green">
+          <div class="di-who"><span class="di-who-dot"></span><span class="di-who-name">Damar</span><span class="di-notice-kind">selesai</span></div>
+          <span class="di-card-h di-notice-line">Sesi selesai</span>
+          <div class="di-controls">
+            <button type="button" class="di-btn-pri" data-action="presence" data-t="returnPresence">Buka Presence</button>
+            <button type="button" class="di-btn-sec" data-action="collapse" data-t="okBtn">OK</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- GreetingView -->
+      <div class="di-view di-view-greeting">
+        <div class="di-card"><span class="di-greet-badge">Damar</span></div>
+      </div>
+
+      <div class="di-workers" hidden></div>
+    </div>
+    <div class="di-countdown" aria-hidden="true"></div>
+  `;
   document.body.append(wake, island);
   const head = island.querySelector('.di-head');
 
   const desktop = () => window.damarDesktop;
+  const escHtml = s => String(s ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+  const T = (k, ...a) => window.DAMAR_I18N?.t(k, ...a) ?? k;
   let pointerInside = false;
 
   const NOTCH_STATES = new Set(['morph', 'compact', 'expanded']);
-  // Owner rule: setelah orb pernah morph menjadi notch, jangan pernah kembali
-  // ke orb kecil lagi. Orb hanya untuk standby awal sebelum notch pertama.
+  const STATE_RANK = { hidden: 0, orb: 0, morph: 1, compact: 1, expanded: 2 };
   let orbPhaseDone = false;
   function syncOrbMorph(state) {
     if (state === 'morph') orbPhaseDone = true;
     if (NOTCH_STATES.has(state)) document.body.dataset.islandNotch = state;
-    // Owner directive 2: after the morph the orb never returns (except voice, below), also while the notch is hidden.
     else if (state === 'hidden' && orbPhaseDone && !voiceActive) document.body.dataset.islandNotch = 'hidden';
     else delete document.body.dataset.islandNotch;
   }
-  let voiceActive = false, notchEnabled = true;
-  // Voice conversation uses the orb: the notch yields, the orb stays (no morph) while voice runs, then the normal
-  // orb window (idleToNotchMs) runs again and morphs back to the notch.
+
+  let voiceActive = false, notchEnabled = true, soundEnabled = true, soundVol = 30;
+  let cfgOrbSec = 120, cfgHideSec = 1800;
+  function syncSoundUi() {
+    const onIc = island.querySelector('.di-ic-snd-on'), offIc = island.querySelector('.di-ic-snd-off');
+    if (onIc) onIc.hidden = !soundEnabled;
+    if (offIc) offIc.hidden = soundEnabled;
+    const sw = island.querySelector('.di-switch');
+    if (sw) sw.setAttribute('aria-checked', String(soundEnabled));
+    const vol = island.querySelector('.di-vol');
+    if (vol) { vol.value = String(soundVol); vol.style.opacity = soundEnabled ? '1' : '0.4'; }
+  }
   function voiceStart() {
     if (voiceActive || !document.body.classList.contains('siri-dock-active')) return;
     voiceActive = true;
@@ -271,34 +534,38 @@
     voiceActive = false;
     if (fsm.state === 'orb' && notchEnabled) fsm.scheduleOrbMorph();
   }
+
   let configKey = '';
   function configure({ orbToNotchSec, notchHideSec, idleToNotchMs, morphMs, notchEnabled: enabled, characterSoundEnabled, characterSoundVolume } = {}) {
-    // Core settings arrive in SECONDS (store rule); the FSM runs on ms - the conversion lives at this boundary.
-    // idleToNotchMs is still accepted for older callers, seconds win when both are present.
     const orbMs = Number.isFinite(orbToNotchSec) ? orbToNotchSec * 1000 : idleToNotchMs;
     const hideMs = Number.isFinite(notchHideSec) ? notchHideSec * 1000 : undefined;
+    if (Number.isFinite(orbToNotchSec)) cfgOrbSec = orbToNotchSec;
+    if (Number.isFinite(notchHideSec)) cfgHideSec = notchHideSec;
+    const timerEl = island.querySelector('.di-set-timer');
+    if (timerEl) timerEl.textContent = `Standby · ${cfgOrbSec}d / ${cfgHideSec}d`;
     const key = JSON.stringify([orbMs, hideMs, morphMs, enabled, characterSoundEnabled, characterSoundVolume]);
-    if (key === configKey) return; // identical pushes (every Core state change carries the config) change nothing
+    if (key === configKey) return;
     configKey = key;
     if (typeof enabled === 'boolean') notchEnabled = enabled;
-    // Only a real change reschedules the running orb window (repeated identical config must not reset it).
     if ((Number.isFinite(orbMs) && orbMs !== fsm.orbMorphAfterMs) || (Number.isFinite(morphMs) && morphMs !== fsm.morphMs) || (Number.isFinite(hideMs) && hideMs !== fsm.notchHideAfterMs))
       fsm.setIntervals({ orbMorphAfterMs: orbMs, morphMs, notchHideAfterMs: hideMs });
-    // Character sound: Core-owned mute + volume (the character gates itself further on media playback).
-    if (typeof characterSoundEnabled === 'boolean') slot.invoke('setSfxEnabled', characterSoundEnabled);
-    if (Number.isFinite(characterSoundVolume)) slot.invoke('setSoundVolume', Math.max(0, Math.min(100, characterSoundVolume)) / 100);
+    if (typeof characterSoundEnabled === 'boolean') { soundEnabled = characterSoundEnabled; slot.invoke('setSfxEnabled', soundEnabled); }
+    if (Number.isFinite(characterSoundVolume)) { soundVol = Math.max(0, Math.min(100, characterSoundVolume)); slot.invoke('setSoundVolume', soundVol / 100); }
+    syncSoundUi();
     if (voiceActive && fsm.state === 'orb') fsm.cancelTimers();
     else if (!notchEnabled) {
       fsm.cancelTimers();
       if (NOTCH_STATES.has(fsm.state) || fsm.state === 'hidden') { fsm.hide(); if (document.body.classList.contains('siri-dock-active')) { orbPhaseDone = false; fsm.enterOrb(); fsm.cancelTimers(); } }
     } else if (fsm.state === 'orb' && !voiceActive) fsm.scheduleOrbMorph();
   }
+
   const enterOrbBase = fsm.enterOrb.bind(fsm);
   fsm.enterOrb = () => { enterOrbBase(); if (!notchEnabled || voiceActive) fsm.cancelTimers(); };
   const revealBase = fsm.reveal.bind(fsm);
   fsm.reveal = () => { if (notchEnabled && !voiceActive) revealBase(); };
   const orbActivityBase = fsm.orbActivity.bind(fsm);
   fsm.orbActivity = () => { if (notchEnabled && !voiceActive) orbActivityBase(); };
+
   function orbVisible() {
     const orb = document.getElementById('siriOrbDock');
     if (!orb) return false;
@@ -309,169 +576,625 @@
     return Number(cs.opacity) > 0.05;
   }
   function assertNoCoexistence(state) {
-    // Invariant Owner: notch aktif => orb standby tidak terlihat.
     if (NOTCH_STATES.has(state) && document.body.classList.contains('siri-dock-active') && orbVisible()) {
       document.body.dataset.islandNotchViolation = 'orb-visible-during-notch';
     } else {
       delete document.body.dataset.islandNotchViolation;
     }
   }
-  function setClickThrough(ignore) {
-    const api = desktop();
-    if (api?.setIgnoreMouse) api.setIgnoreMouse(Boolean(ignore));
-  }
+  function setClickThrough(ignore) { desktop()?.setIgnoreMouse?.(Boolean(ignore)); }
   function setStandbyMode(standby) {
     desktop()?.setStandbyMode?.(Boolean(standby));
     setClickThrough(Boolean(standby));
     assertNoCoexistence(fsm.state);
   }
-  // Expanded per-view sizing (SIZE pass + CLONE mapping, Owner 2026-11-25
-  // 14:57 WIB): the box height follows Coucou's per-view heights, mapped
-  // to Damar's own content types. The greeting view (640x150) holds
-  // briefly after the expanded entry; default content (status, session
-  // pills, media card, activity, error/finished status) is the standard
-  // 640x160; a pending permission/question - the view that presents
-  // option rows (Allow once / Allow for session / Deny) - takes Coucou's
-  // QUESTION_PICKER_H, 640x200. Coucou's chat/prompt growth (240 + 40 per
-  // row, capped 300) has no Damar island analog yet; this per-view hook
-  // is where it slots in. The drop view takes Coucou's upload height,
-  // 640x176; Coucou's remaining taller heights (184/240/248) belong to
-  // views Damar does not have (mail, recap, whatsNew). Reads state only,
-  // so it is safe to call from any handler.
-  let greetingViewUntil = 0, viewTimer = 0;
-  // Intro gating (Owner 2026-11-28): the greeting/intro view belongs ONLY to
-  // the orb -> Notch arrival (orb -> morph -> expand with intro -> settle to
-  // compact standby). Expanding from standby at any other time shows content
-  // immediately, no intro.
-  let orbArrivalPending = false, orbIntro = false;
+
+  // View routing (Coucou IslandViewContent + IslandHeader tabs)
+  let activeTab = 'overview'; // 'overview' | 'prompt' | 'upload' | 'launch' | 'settings'
+  let focusedItemId = null;
+  let greetingViewUntil = 0, viewTimer = 0, orbArrivalPending = false, orbIntro = false;
+  let dropActive = false, dropChosenFile = '', dropChosenFileName = '', promptContextFile = '', dragDepth = 0, dropNoteTimer = 0;
+  let permission = null, lastPending = 0, statusText = '';
+  let mediaData = null, mediaPresent = false, providerInfo = null;
+  let sessions = [], workers = [], tickerHistory = [];
+  let chatMessages = [], chatStreaming = false;
+  let noticeView = null, noticeTimer = 0;
+
+  const HARNESS_PALETTE = [
+    { re: /claude/i, color: '#E07950', bg: 'rgba(224,121,80,.18)', bd: 'rgba(224,121,80,.55)', fg: '#fed7aa', sh: 'rgba(224,121,80,.28)', src: 'Claude Code' },
+    { re: /codex/i, color: '#10A37F', bg: 'rgba(16,163,127,.18)', bd: 'rgba(16,163,127,.55)', fg: '#a7f3d0', sh: 'rgba(16,163,127,.28)', src: 'Codex' },
+    { re: /antigravity|agy/i, color: '#4285F4', bg: 'rgba(66,133,244,.18)', bd: 'rgba(66,133,244,.55)', fg: '#bfdbfe', sh: 'rgba(66,133,244,.28)', src: 'Antigravity' },
+    { re: /cursor/i, color: '#A1A1AA', bg: 'rgba(161,161,170,.18)', bd: 'rgba(161,161,170,.55)', fg: '#e4e4e7', sh: 'rgba(161,161,170,.24)', src: 'Cursor' },
+    { re: /opencode/i, color: '#F59E0B', bg: 'rgba(245,158,11,.18)', bd: 'rgba(245,158,11,.55)', fg: '#fde68a', sh: 'rgba(245,158,11,.26)', src: 'OpenCode' },
+    { re: /hermes/i, color: '#A78BFA', bg: 'rgba(167,139,250,.18)', bd: 'rgba(167,139,250,.55)', fg: '#ddd6fe', sh: 'rgba(167,139,250,.26)', src: 'Hermes' },
+    { re: /deepseek/i, color: '#5B8FF9', bg: 'rgba(91,143,249,.18)', bd: 'rgba(91,143,249,.55)', fg: '#bfdbfe', sh: 'rgba(91,143,249,.26)', src: 'DeepSeek' },
+    { re: /kimi/i, color: '#7C5CFC', bg: 'rgba(124,92,252,.18)', bd: 'rgba(124,92,252,.55)', fg: '#ddd6fe', sh: 'rgba(124,92,252,.26)', src: 'Kimi Code' },
+    { re: /zcode/i, color: '#2EC4A0', bg: 'rgba(46,196,160,.18)', bd: 'rgba(46,196,160,.55)', fg: '#a7f3d0', sh: 'rgba(46,196,160,.26)', src: 'ZCode' },
+    { re: /\bdot\b/i, color: '#EC4899', bg: 'rgba(236,72,153,.18)', bd: 'rgba(236,72,153,.55)', fg: '#fbcfe8', sh: 'rgba(236,72,153,.26)', src: 'Dot' },
+    { re: /\bmuse\b/i, color: '#38BDF8', bg: 'rgba(56,189,248,.18)', bd: 'rgba(56,189,248,.55)', fg: '#bae6fd', sh: 'rgba(56,189,248,.26)', src: 'Muse' },
+  ];
+  function harnessStyleFor(w) {
+    const hay = `${w.harness || ''} ${w.name || ''} ${w.source || ''} ${w.id || ''}`;
+    for (const h of HARNESS_PALETTE) if (h.re.test(hay)) return h;
+    return null;
+  }
+
+  function buildOverviewItems() {
+    const items = [];
+    if (mediaPresent && mediaData) {
+      items.push({
+        id: 'media:smtc',
+        kind: 'media',
+        name: mediaData.title || 'Media',
+        source: String(mediaData.sourceApp || 'Media').replace(/\.exe$/i, ''),
+        color: '#FA2D48',
+        bg: 'rgba(250,45,72,.18)', bd: 'rgba(250,45,72,.55)', fg: '#fda4af', sh: 'rgba(250,45,72,.28)',
+        miniState: 'media',
+        playing: !!mediaData.playing,
+        artist: mediaData.artist || '',
+      });
+    }
+    for (let i = 0; i < workers.length; i++) {
+      const w = workers[i];
+      const st = String(w.state || 'connected');
+      const hs = harnessStyleFor(w);
+      const stateColor = st === 'running' ? '#3B9EFF' : st === 'waiting' ? '#F5A524' : st === 'done' ? '#22C55E' : st === 'failed' ? '#F4505E' : '#60A5FA';
+      const color = hs ? hs.color : stateColor;
+      const defaultSrc = w.kind === 'mcp' ? 'MCP' : w.kind === 'gateway' ? 'Gateway' : w.kind === 'pandawa' ? 'Pandawa' : (hs ? hs.src : 'Worker');
+      const isIdleConn = st === 'connected' && (!Array.isArray(w.steps) || !w.steps.length);
+      items.push({
+        id: 'worker:' + (w.id || w.name || i),
+        kind: 'worker',
+        workerKind: w.kind || 'worker',
+        name: w.name || 'Worker',
+        source: w.source || defaultSrc,
+        color,
+        bg: hs ? hs.bg : (st === 'running' ? 'rgba(59,158,255,.18)' : 'rgba(96,165,250,.16)'),
+        bd: hs ? hs.bd : (st === 'running' ? 'rgba(59,158,255,.55)' : 'rgba(96,165,250,.48)'),
+        fg: hs ? hs.fg : '#dbeafe',
+        sh: hs ? hs.sh : 'rgba(59,158,255,.24)',
+        miniState: st,
+        working: st === 'running',
+        idleConnected: isIdleConn,
+        detail: w.detail || '',
+        badgeKind: st === 'waiting' ? 'approval' : st === 'failed' ? 'error' : st === 'done' ? 'finished' : '',
+        steps: Array.isArray(w.steps) && w.steps.length ? w.steps : [w.detail || T({ running: 'wRunning', waiting: 'wWaiting', done: 'wDone', failed: 'wFailed', connected: 'wConnected' }[st] || 'wConnected')].filter(Boolean),
+        target: 'dashboard',
+      });
+    }
+    for (let i = 0; i < sessions.length; i++) {
+      const s = sessions[i];
+      const label = String(s.label || 'Damar');
+      const isControl = /control/i.test(label);
+      const isPresence = /presence/i.test(label);
+      const working = s.state === 'WORKING' || (Number(s.openOperations) > 0);
+      const color = isPresence ? '#E07950' : isControl ? '#2EC4A0' : '#60A5FA';
+      const steps = isPresence && tickerHistory.length
+        ? tickerHistory.slice(-2)
+        : [working ? T('turnsRunning', s.openOperations || 1) : (statusText || 'Core READY · ' + T('idle'))];
+      items.push({
+        id: 'session:' + (s.sessionId || label || i),
+        kind: 'session',
+        name: label,
+        source: isPresence ? 'Presence' : isControl ? 'Control' : 'CLI',
+        color,
+        bg: isPresence ? 'rgba(224,121,80,.18)' : 'rgba(46,196,160,.18)',
+        bd: isPresence ? 'rgba(224,121,80,.55)' : 'rgba(46,196,160,.55)',
+        fg: isPresence ? '#fed7aa' : '#a7f3d0',
+        sh: isPresence ? 'rgba(224,121,80,.25)' : 'rgba(46,196,160,.25)',
+        miniState: working ? 'working' : 'connected',
+        working,
+        steps,
+        target: isPresence ? 'presence' : isControl ? 'dashboard' : 'cli',
+      });
+    }
+    return items;
+  }
+
   function expandedView() {
     if (fsm.state !== 'expanded') return 'default';
-    if (dropActive) return 'drop';
     if (Date.now() < greetingViewUntil) return 'greeting';
     if (permission) return 'permission';
-    if (mediaPresent) return 'media';
-    if (workers.length) return 'workers';
+    if (dropActive || activeTab === 'upload') return 'drop';
+    if (activeTab === 'prompt') return 'prompt';
+    if (activeTab === 'launch') return 'launch';
+    if (activeTab === 'settings') return 'settings';
+    if (noticeView) return noticeView.kind;
+    const items = buildOverviewItems();
+    if (!items.length) return 'empty';
+    const focused = items.find(it => it.id === focusedItemId) || items[0];
+    if (focused.kind === 'media') return 'media';
+    if (focused.kind === 'worker') return 'workers';
     return 'default';
   }
-  function syncIslandView() { island.dataset.view = expandedView(); }
+
+  function syncPromptHeight() {
+    if (fsm.state === 'expanded' && expandedView() === 'prompt') {
+      const h = Math.min(300, 240 + chatMessages.length * 28);
+      island.style.height = h + 'px';
+    } else {
+      island.style.height = '';
+    }
+  }
+
+  function syncHeaderTabs(v) {
+    island.querySelectorAll('.di-tab').forEach(b => {
+      const t = b.dataset.tab;
+      const on = t === 'overview' ? ['default', 'empty', 'media', 'workers'].includes(v) : t === activeTab && v === (t === 'upload' ? 'drop' : t);
+      b.dataset.active = String(on);
+    });
+    const gear = island.querySelector('.di-hicon[data-tab="settings"]');
+    if (gear) {
+      const on = v === 'settings';
+      gear.dataset.active = String(on);
+      const gOff = gear.querySelector('.di-ic-gear-off'), gOn = gear.querySelector('.di-ic-gear-on');
+      if (gOff) gOff.hidden = on;
+      if (gOn) gOn.hidden = !on;
+    }
+    const closeBtn = island.querySelector('.di-hicon[data-action="collapse"]');
+    if (closeBtn) closeBtn.hidden = !!permission;
+  }
+
+  function syncBotGlow(v) {
+    const glow = island.querySelector('.di-bot-glow');
+    if (!glow) return;
+    let c = 'rgba(255,255,255,.15)';
+    if (v === 'permission') c = 'rgba(245,165,36,.58)';
+    else if (v === 'error') c = 'rgba(244,80,94,.58)';
+    else if (v === 'finished') c = 'rgba(52,211,153,.55)';
+    else if (v === 'prompt' || chatStreaming) c = 'rgba(167,139,250,.55)';
+    else if (sig.sessionsWorking > 0 || sig.workersWorking > 0) c = 'rgba(59,158,255,.55)';
+    glow.style.setProperty('--di-glow', c);
+  }
+
+  function renderCompactMinis(items) {
+    const minisEl = island.querySelector('.di-minis');
+    if (!minisEl) return;
+    const list = items.length ? items : [];
+    if (!list.length) { minisEl.innerHTML = ''; return; }
+    const show = list.length <= 4 ? list : list.slice(0, 3);
+    let html = show.map(it => `<span class="di-mini" data-state="${escHtml(it.miniState)}" style="background:${escHtml(it.color || '#60a5fa')}" title="${escHtml(it.name)}"></span>`).join('');
+    if (list.length > 4) html += `<span class="di-mini-more">+${list.length - 3}</span>`;
+    minisEl.innerHTML = html;
+  }
+
+  const mediaProg = { pos: 0, dur: 0, at: 0, playing: false };
+  const fmtMediaTime = sec => { const t = Math.max(0, Math.floor(Number(sec) || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+
+  function renderOverview() {
+    const items = buildOverviewItems();
+    renderCompactMinis(items);
+    const pillsEl = island.querySelector('.di-pills');
+    if (!items.length) {
+      if (pillsEl) { pillsEl.hidden = true; pillsEl.innerHTML = ''; }
+      return;
+    }
+    if (!focusedItemId || !items.some(it => it.id === focusedItemId)) {
+      focusedItemId = items[0].id;
+    }
+    const focused = items.find(it => it.id === focusedItemId) || items[0];
+
+    // Left Card
+    const dot = island.querySelector('.di-ov-left .di-dot7');
+    const titleEl = island.querySelector('.di-ov-title');
+    const srcEl = island.querySelector('.di-ov-src');
+    const stepCntEl = island.querySelector('.di-ov-stepcnt');
+    const tickerEl = island.querySelector('.di-ticker');
+    const mediaEl = island.querySelector('.di-media');
+    const jumpBtn = island.querySelector('.di-jump');
+
+    if (dot) dot.style.background = focused.color;
+    if (titleEl) titleEl.textContent = focused.name;
+    if (srcEl) srcEl.textContent = focused.kind === 'media' ? '' : focused.source;
+    if (jumpBtn) jumpBtn.hidden = focused.kind === 'media';
+
+    if (focused.kind === 'media' && mediaData) {
+      if (stepCntEl) stepCntEl.textContent = '';
+      if (tickerEl) tickerEl.style.display = 'none';
+      if (mediaEl) {
+        mediaEl.hidden = false;
+        mediaEl.dataset.playing = mediaData.playing ? 'true' : 'false';
+        const sub = mediaEl.querySelector('.di-media-sub');
+        if (sub) sub.textContent = [mediaData.artist, focused.source].filter(Boolean).join(' · ') || focused.source;
+        const toggle = mediaEl.querySelector('[data-media="toggle"]');
+        if (toggle) toggle.dataset.action2 = mediaData.playing ? 'pause' : 'play';
+        const tm = mediaEl.querySelector('.di-media-time');
+        if (tm) tm.textContent = mediaProg.dur > 0 ? `${fmtMediaTime(mediaProg.pos)} / ${fmtMediaTime(mediaProg.dur)}` : '';
+      }
+    } else {
+      if (mediaEl) mediaEl.hidden = true;
+      if (tickerEl) {
+        tickerEl.style.display = 'flex';
+        if (focused.idleConnected) {
+          if (stepCntEl) stepCntEl.textContent = '';
+          const connLabel = focused.detail ? `${T('wConnected')} · ${focused.detail}` : T('wConnected');
+          tickerEl.innerHTML = `<div class="di-int-status"><i></i><span>${escHtml(connLabel)}</span></div>`;
+        } else {
+          const steps = Array.isArray(focused.steps) && focused.steps.length ? focused.steps : ['Siaga'];
+          if (stepCntEl) stepCntEl.textContent = steps.length > 1 ? `${steps.length}/${steps.length}` : '';
+          const prev = steps.length > 1 ? steps[steps.length - 2] : '';
+          const curr = steps[steps.length - 1];
+          const svgCheck = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.2 4.8 8.8 9.8 3.4"/></svg>';
+          const svgChev = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.4 7.8 6 4.2 9.6"/></svg>';
+          tickerEl.innerHTML = (prev ? `<div class="di-ticker-row is-done"><span class="di-ticker-ic">${svgCheck}</span><span class="di-ticker-txt">${escHtml(prev)}</span></div>` : '')
+            + `<div class="di-ticker-row ${focused.working ? 'is-working' : ''}"><span class="di-ticker-ic">${focused.working ? svgChev : svgCheck}</span><span class="di-ticker-txt">${escHtml(curr)}</span></div>`;
+        }
+      }
+    }
+
+    // Right Card: AgentPillsView (2-column grid, max 4 slots with +N overflow stack + MusicPill hover controls)
+    if (pillsEl) {
+      pillsEl.hidden = false;
+      const slots = items.length <= 4 ? items : items.slice(0, 3);
+      const badgeSvg = kind => {
+        if (kind === 'approval') return { c: '#f5a524', sh: 'rgba(245,165,36,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 2.2v3.3M5 7.7h.01"/></svg>' };
+        if (kind === 'error') return { c: '#f4505e', sh: 'rgba(244,80,94,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.8 2.8l4.4 4.4M7.2 2.8 2.8 7.2"/></svg>' };
+        return { c: '#22c55e', sh: 'rgba(34,197,94,.6)', ic: '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 5.2 4.2 7.2 7.8 3.2"/></svg>' };
+      };
+      const hourglassSvg = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.8h6M3 10.2h6M3.6 1.8v1.8c0 1.2 2.4 1.8 2.4 2.4s-2.4 1.2-2.4 2.4v1.8M8.4 1.8v1.8c0 1.2-2.4 1.8-2.4 2.4s2.4 1.2 2.4 2.4v1.8"/></svg>';
+      const mPlaySvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      const mPauseSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+      const mNextSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>';
+      let html = slots.map(it => {
+        const isFoc = it.id === focused.id;
+        const b = it.badgeKind ? badgeSvg(it.badgeKind) : null;
+        if (it.kind === 'media') {
+          const toggleAct = it.playing ? 'pause' : 'play';
+          return `<div class="di-pill-wrap" style="position:relative;min-width:0"><button type="button" class="di-pill di-pill-media" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span><span class="di-pill-mctrls"><span role="button" tabindex="0" class="di-pill-mbtn" data-pill-media="${toggleAct}" aria-label="Putar atau jeda">${it.playing ? mPauseSvg : mPlaySvg}</span><span role="button" tabindex="0" class="di-pill-mbtn" data-pill-media="next" aria-label="Berikutnya">${mNextSvg}</span></span></button></div>`;
+        }
+        return `<button type="button" class="di-pill" data-pill-id="${escHtml(it.id)}" data-focused="${isFoc}" style="--pill-c:${it.color};--pill-bg:${it.bg};--pill-bd:${it.bd};--pill-fg:${it.fg};--pill-sh:${it.sh}"><span class="di-pill-dot"></span><span class="di-pill-label">${escHtml(it.name)}</span>${b ? `<span class="di-pill-badge"><span class="di-pill-badge-in" style="--badge-c:${b.c};--badge-sh:${b.sh}">${b.ic}</span></span>` : ''}</button>`;
+      }).join('');
+      if (items.length > 4) {
+        const nextOverflow = items.slice(3).find(it => it.id !== focused.id) || items[3];
+        html += `<button type="button" class="di-pill di-pill-wait" data-pill-id="${escHtml(nextOverflow.id)}">${hourglassSvg}<span>+${items.length - 3}</span></button>`;
+      }
+      pillsEl.innerHTML = html;
+    }
+  }
+
+  function syncIslandView() {
+    const v = expandedView();
+    island.dataset.view = v;
+    syncHeaderTabs(v);
+    syncBotGlow(v);
+    syncPromptHeight();
+  }
+
+  const countdownEl = island.querySelector('.di-countdown');
+  let countdownTimer = 0, expandedAt = 0;
+  function stopCountdown() {
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
+    if (countdownEl) { countdownEl.style.width = '0px'; countdownEl.dataset.active = 'false'; }
+  }
+  function updateCountdown() {
+    if (!countdownEl || fsm.state !== 'expanded' || fsm.pinned || pointerInside || activeTab === 'prompt') {
+      if (countdownEl) { countdownEl.style.width = '0px'; countdownEl.dataset.active = 'false'; }
+      return;
+    }
+    const autoClose = Math.max(5, Math.min(30, cfgHideSec || 15));
+    const win = Math.min(10, autoClose * 0.6);
+    const rem = autoClose - (Date.now() - expandedAt) / 1000;
+    const w = rem < win ? Math.max(0, (rem / win) * 160) : 0;
+    countdownEl.style.width = w.toFixed(1) + 'px';
+    countdownEl.dataset.active = String(w > 0.5);
+  }
+
   function render(from, to) {
+    island.dataset.shrinking = String((STATE_RANK[to] ?? 0) < (STATE_RANK[from] ?? 0));
     island.dataset.state = to;
     island.setAttribute('aria-expanded', String(to === 'expanded'));
     syncOrbMorph(to);
     assertNoCoexistence(to);
+    if (to !== 'expanded') { clearTimeout(viewTimer); viewTimer = 0; greetingViewUntil = 0; stopCountdown(); }
     if (to === 'morph') orbArrivalPending = true;
-    if (to === 'hidden') { orbArrivalPending = false; orbIntro = false; }
+    if (to === 'hidden') { orbArrivalPending = false; orbIntro = false; activeTab = 'overview'; dropActive = false; island.dataset.dropPhase = 'upload'; }
+    if (to === 'compact' && from === 'expanded' && !chatStreaming) { activeTab = 'overview'; dropActive = false; }
     if (to === 'compact' && orbArrivalPending) {
       orbArrivalPending = false; orbIntro = true;
       setTimeout(() => { if (fsm.state === 'compact' && orbIntro) fsm.transition('expanded'); }, 40);
     }
     if (to === 'expanded') {
       setClickThrough(false);
+      expandedAt = Date.now();
+      if (!countdownTimer) countdownTimer = setInterval(updateCountdown, 100);
       if (orbIntro) {
         orbIntro = false;
-        greetingViewUntil = Date.now() + 2100; // the greeting view holds ~2 s
+        greetingViewUntil = Date.now() + 2100;
         clearTimeout(viewTimer);
         viewTimer = setTimeout(() => { syncIslandView(); if (fsm.state === 'expanded' && !pointerInside) fsm.transition('compact'); }, 2150);
-      } else greetingViewUntil = 0;
+      } else {
+        clearTimeout(viewTimer);
+        viewTimer = 0;
+        greetingViewUntil = 0;
+      }
+      renderOverview();
     }
     syncIslandView();
     if (to === 'hidden' || to === 'compact') updateHitTest();
     window.dispatchEvent(new CustomEvent('damar-island-state', { detail: { from, to } }));
   }
+
   function updateHitTest(event) {
     const standbyMode = document.body.classList.contains('siri-dock-active');
-    if (!standbyMode) { return; } // Di luar standby, click-through dashboard milik mesin transparan idle_present.html; memaksa false di sini menimpanya tiap mousemove.
+    if (!standbyMode) return;
     const x = event?.clientX, y = event?.clientY;
     if (Number.isFinite(x) && Number.isFinite(y)) {
       const islandRect = island.getBoundingClientRect();
       const orb = document.getElementById('siriOrbDock');
       const orbRect = orb?.getBoundingClientRect();
-      const within = (r) => r && x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
+      const within = r => r && x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
       pointerInside = within(islandRect);
       const notchActive = NOTCH_STATES.has(fsm.state);
       const standbyInteractive = !notchActive && !orbPhaseDone && within(orbRect);
       setClickThrough(!(pointerInside || standbyInteractive));
-      // Aktivitas pointer di area orb/notch memperpanjang jendela Owner:
-      // orb -> 10 detik (menuju morph). Notch TIDAK pakai timer.
       if (standbyInteractive && fsm.state === 'orb') fsm.orbActivity();
-      // Hover wake: pointer ke strip bangun Coucou (240x6 di tepi atas) saat
-      // hidden (auto-hidden) -> compact lagi.
       if (island.dataset.state === 'hidden' && y <= 6 && Math.abs(x - innerWidth / 2) <= 120) {
+        wakeHoldUntil = Date.now() + 260;
         fsm.reveal();
-        return; // jangan jalankan compact-check dengan rect/pointerInside lama pada event yang sama
+        return;
       }
-      // (Dulu: compact + pointer jauh + mousemove -> pointerLeft -> hidden
-      // dalam ~90 ms. Itu membunuh notch beberapa detik setelah morph dari
-      // orb dan menabrak aturan Owner notchHideSec 1800 detik; dihapus.
-      // Notch compact kini hanya hilang lewat timer notchHideSec atau
-      // dismiss eksplisit.)
+      if (wakeHoldUntil && fsm.state === 'compact' && y > 6 && within(islandRect) && Date.now() >= wakeHoldUntil) {
+        wakeHoldUntil = 0;
+        fsm.pointerEntered();
+      }
     }
   }
-  let transitionSeq = 0;
+
+  let transitionSeq = 0, wakeHoldUntil = 0;
   fsm.onTransition = (from, to) => { transitionSeq++; render(from, to); };
   setClickThrough(false);
   document.addEventListener('mousemove', updateHitTest, { passive: true });
-  // Mouse-only lifecycle: pointer masuk/keluar mengendalikan notch penuh.
-  island.addEventListener('mouseenter', () => fsm.pointerEntered());
-  island.addEventListener('mouseleave', () => fsm.pointerLeft());
-  // Klik di luar notch menutupnya (tanpa timer). Klik pada orb standby dikecualikan:
-  // itu pemicu morph orb -> notch.
+  island.addEventListener('mouseenter', e => {
+    if (Date.now() < wakeHoldUntil && (e?.clientY ?? 0) <= 6) return;
+    wakeHoldUntil = 0;
+    fsm.pointerEntered();
+  });
+  island.addEventListener('mouseleave', () => {
+    wakeHoldUntil = 0;
+    if (activeTab === 'prompt' && document.activeElement === island.querySelector('.di-chat-input')) return;
+    fsm.pointerLeft();
+  });
   document.addEventListener('click', event => {
     if (event.target.closest('#siriOrbDock')) return;
     if (!island.contains(event.target)) fsm.dismiss();
   }, true);
-  // Klik orb standby TIDAK lagi memicu morph: peta gestur orb (Owner
-  // 2026-11-28) hidup di halaman: kiri = suara, kanan 1x = Presence,
-  // kanan 2x = Notch (reveal lewat __DAMAR_ISLAND__).
+
   const activate = () => { if (fsm.state === 'hidden' || fsm.state === 'orb') fsm.reveal(); else fsm.toggle(); };
-  head.addEventListener('click', activate);
-  head.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } });
+  head.addEventListener('click', e => {
+    if (e.target.closest('button')) return;
+    if (fsm.state !== 'expanded') activate();
+  });
+
+  // Tab, Pill, & Action clicks inside the Island
   island.addEventListener('click', async event => {
+    const tabBtn = event.target.closest('[data-tab]');
+    if (tabBtn) {
+      const t = tabBtn.dataset.tab;
+      noticeView = null;
+      if (t === 'settings' && activeTab === 'settings') activeTab = 'overview';
+      else activeTab = t;
+      if (t === 'upload') { dropActive = false; island.dataset.dropPhase = dropChosenFile ? 'choose' : 'upload'; }
+      syncIslandView();
+      if (activeTab === 'prompt') setTimeout(() => island.querySelector('.di-chat-input')?.focus(), 40);
+      return;
+    }
+    const pillMediaBtn = event.target.closest('[data-pill-media]');
+    if (pillMediaBtn) {
+      event.stopPropagation();
+      const act = pillMediaBtn.dataset.pillMedia;
+      if (act) window.damarDesktop?.mediaControl?.(act);
+      return;
+    }
+    const pillBtn = event.target.closest('[data-pill-id]');
+    if (pillBtn) {
+      focusedItemId = pillBtn.dataset.pillId;
+      renderOverview();
+      syncIslandView();
+      return;
+    }
     const action = event.target.closest('[data-action]')?.dataset.action;
-    if (action === 'dashboard') {
+    if (!action) return;
+    if (action === 'collapse') {
+      noticeView = null;
+      activeTab = 'overview';
+      fsm.pointerLeft();
+    } else if (action === 'toggle-sound') {
+      soundEnabled = !soundEnabled;
+      slot.invoke('setSfxEnabled', soundEnabled);
+      syncSoundUi();
+    } else if (action === 'open-prompt') {
+      if (dropChosenFile) {
+        promptContextFile = dropChosenFileName || dropChosenFile;
+        syncContextChip();
+      }
+      dropActive = false;
+      activeTab = 'prompt';
+      syncIslandView();
+      setTimeout(() => island.querySelector('.di-chat-input')?.focus(), 40);
+    } else if (action === 'clear-ctx') {
+      promptContextFile = '';
+      syncContextChip();
+    } else if (action === 'drop-done') {
+      dropChosenFile = '';
+      dropChosenFileName = '';
+      dropActive = false;
+      island.dataset.dropPhase = 'upload';
+      activeTab = 'overview';
+      syncIslandView();
+    } else if (action === 'jump') {
+      const items = buildOverviewItems();
+      const focused = items.find(it => it.id === focusedItemId) || items[0];
+      const tgt = focused?.target || 'presence';
       fsm.hide();
-      // Opens DAMAR Control (the single configuration surface) in the Owner's browser; never a demo route.
+      if (tgt === 'dashboard') await desktop()?.navigateSurface?.('dashboard');
+      else if (tgt === 'cli') await desktop()?.launchCli?.();
+      else if (typeof window.wakeFromMiniOrb === 'function') window.wakeFromMiniOrb();
+    } else if (action === 'dashboard') {
+      fsm.hide();
       await desktop()?.navigateSurface?.('dashboard');
-    } else if (['allow-once', 'allow-session', 'deny'].includes(action) && permission) {
-      // Owner decision from the notch: main process authenticates it; the renderer only names the pending request.
-      const decision = action === 'deny' ? 'deny' : action === 'allow-session' ? 'session' : 'once';
-      // The mounted character stamps the decision (its DISETUJUI / DITOLAK
-      // seal states) at click time; the decision itself still round-trips
-      // through decidePermission, unchanged.
-      slot.invoke('reactDecision', action === 'deny' ? 'deny' : 'approve');
-      const res = await desktop()?.decidePermission?.({ permissionId: permission.permissionId, decision });
-      // A failed delivery must not look like a decision: say so on the status
-      // line; the next Core snapshot re-renders the still-pending request.
-      if (res && res.ok === false) { const el = island.querySelector('.di-status'); if (el) el.textContent = 'Keputusan gagal terkirim. Coba lagi.'; }
+    } else if (action === 'cli') {
+      fsm.hide();
+      await desktop()?.launchCli?.();
     } else if (action === 'presence') {
       fsm.hide();
       if (typeof window.wakeFromMiniOrb === 'function') window.wakeFromMiniOrb();
+    } else if (['allow-once', 'allow-session', 'deny'].includes(action) && permission) {
+      const decision = action === 'deny' ? 'deny' : action === 'allow-session' ? 'session' : 'once';
+      slot.invoke('reactDecision', action === 'deny' ? 'deny' : 'approve');
+      const res = await desktop()?.decidePermission?.({ permissionId: permission.permissionId, decision });
+      if (res && res.ok === false) {
+        const el = island.querySelector('.di-status');
+        if (el) el.textContent = 'Keputusan gagal terkirim. Coba lagi.';
+      }
     }
   });
+
+  // Volume slider in SettingsIslandView
+  const volInput = island.querySelector('.di-vol');
+  if (volInput) {
+    volInput.addEventListener('input', () => {
+      soundVol = Math.max(0, Math.min(100, Number(volInput.value) || 0));
+      slot.invoke('setSoundVolume', soundVol / 100);
+    });
+  }
+
+  // PromptView live chat wired to Core's canonical conversation + dictation + ContextChip
+  const chatInput = island.querySelector('.di-chat-input');
+  const chatSend = island.querySelector('.di-chat-send');
+  const chatMic = island.querySelector('.di-chat-mic');
+  const chatLog = island.querySelector('.di-chat-log');
+  const ctxChip = island.querySelector('.di-ctx-chip');
+  const ctxName = island.querySelector('.di-ctx-name');
+  function syncContextChip() {
+    if (!ctxChip) return;
+    ctxChip.dataset.show = String(Boolean(promptContextFile));
+    if (ctxName) ctxName.textContent = promptContextFile || '';
+  }
+  let notchRecog = null, notchRecording = false;
+  function setNotchRecording(on) {
+    notchRecording = !!on;
+    if (!chatMic) return;
+    chatMic.dataset.recording = String(notchRecording);
+    const offIc = chatMic.querySelector('.di-ic-mic-off'), onIc = chatMic.querySelector('.di-ic-mic-on');
+    if (offIc) offIc.hidden = notchRecording;
+    if (onIc) onIc.hidden = !notchRecording;
+  }
+  function toggleNotchDictation() {
+    if (notchRecording) {
+      try { notchRecog?.stop(); } catch {}
+      setNotchRecording(false);
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      if (chatInput) { chatInput.placeholder = 'Dikte suara tidak tersedia di perangkat ini'; chatInput.focus(); }
+      return;
+    }
+    try {
+      const r = new SR();
+      r.lang = window.DAMAR_I18N?.lang() === 'en' ? 'en-US' : 'id-ID';
+      r.interimResults = true;
+      r.continuous = false;
+      const base = chatInput ? chatInput.value.trim() : '';
+      r.onresult = ev => {
+        let tr = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) tr += ev.results[i][0]?.transcript || '';
+        if (chatInput) {
+          chatInput.value = base ? `${base} ${tr.trim()}` : tr.trim();
+          if (chatSend) chatSend.disabled = !chatInput.value.trim() || chatStreaming;
+        }
+      };
+      r.onerror = () => setNotchRecording(false);
+      r.onend = () => setNotchRecording(false);
+      notchRecog = r;
+      setNotchRecording(true);
+      r.start();
+    } catch {
+      setNotchRecording(false);
+    }
+  }
+  if (chatMic) chatMic.addEventListener('click', toggleNotchDictation);
+
+  function renderChatLog() {
+    if (!chatLog) return;
+    chatLog.innerHTML = chatMessages.map(m => {
+      if (m.role === 'assistant' && m.content === '...' && chatStreaming) {
+        return '<div class="di-chat-msg" data-role="assistant"><span class="di-typing" aria-label="Mengetik"><i></i><i></i><i></i></span></div>';
+      }
+      return `<div class="di-chat-msg" data-role="${escHtml(m.role)}">${escHtml(m.content)}</div>`;
+    }).join('');
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (chatInput) chatInput.placeholder = chatMessages.length ? T('continuePlaceholder') : T('askPlaceholder');
+    syncPromptHeight();
+  }
+  async function sendNotchChat() {
+    if (!chatInput || chatStreaming) return;
+    if (notchRecording) { try { notchRecog?.stop(); } catch {} setNotchRecording(false); }
+    const rawText = chatInput.value.trim();
+    if (!rawText) return;
+    const text = promptContextFile ? `[Berkas: ${promptContextFile}] ${rawText}` : rawText;
+    chatInput.value = '';
+    if (chatSend) chatSend.disabled = true;
+    chatMessages.push({ role: 'user', content: rawText });
+    chatMessages.push({ role: 'assistant', content: '...' });
+    chatStreaming = true;
+    renderChatLog();
+    syncBotGlow('prompt');
+    try {
+      const res = await desktop()?.runtimeRequest?.({ path: '/api/ui/conversations/messages', method: 'POST', body: { text, channel: 'notch' } });
+      const ans = res?.data?.data?.answer || res?.error?.message || T('notConnected');
+      chatMessages[chatMessages.length - 1].content = ans;
+      if (typeof window.speakWithOrbReactivity === 'function' && !res?.data?.data?.turnFailed) {
+        try { window.speakWithOrbReactivity(ans); } catch {}
+      }
+    } catch {
+      chatMessages[chatMessages.length - 1].content = T('notConnected');
+    } finally {
+      chatStreaming = false;
+      renderChatLog();
+      syncBotGlow(expandedView());
+    }
+  }
+  if (chatInput && chatSend) {
+    chatInput.addEventListener('input', () => { chatSend.disabled = !chatInput.value.trim() || chatStreaming; });
+    chatInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); sendNotchChat(); }
+      if (e.key === 'Escape') { e.stopPropagation(); chatInput.blur(); activeTab = 'overview'; syncIslandView(); }
+    });
+    chatSend.addEventListener('click', sendNotchChat);
+  }
+  window.addEventListener('damar-chat-delta', e => {
+    if (!chatStreaming || !chatMessages.length) return;
+    const d = typeof e.detail === 'string' ? e.detail : '';
+    if (!d) return;
+    const last = chatMessages[chatMessages.length - 1];
+    if (last.role === 'assistant') {
+      last.content = last.content === '...' ? d : last.content + d;
+      renderChatLog();
+    }
+  });
+
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && (fsm.state === 'expanded' || fsm.state === 'compact')) { fsm.dismiss(); event.preventDefault(); }
+    if (event.key === 'Escape' && (fsm.state === 'expanded' || fsm.state === 'compact')) {
+      if (activeTab !== 'overview') { activeTab = 'overview'; syncIslandView(); event.preventDefault(); return; }
+      fsm.dismiss(); event.preventDefault();
+    }
     if (event.altKey && event.key.toLowerCase() === 'd') fsm.toggle();
   });
   desktop()?.on?.('toggle-standby-orb', activate);
-  desktop()?.on?.('window-restored', () => { setClickThrough(false); updateHitTest(); });
-  // Blur bukan pointer pergi: jendela bisa kehilangan fokus sementara pointer
-  // tetap di atas notch (klik aplikasi lain, notifikasi sistem, Alt-Tab).
-  // Menyusutkan notch yang sedang diperluas dalam keadaan itu memanggil
-  // bentuk compact tanpa pemicu pointer apa pun, dan hover tidak bisa
-  // mengembangkannya lagi karena tidak ada mouseenter baru selama pointer
-  // tidak pernah keluar. Susutkan hanya bila pointer memang sudah di luar.
+  desktop()?.on?.('window-restored', () => {
+    if (fsm.state === 'hidden' && document.body.classList.contains('siri-dock-active')) fsm.reveal();
+    setClickThrough(false); updateHitTest();
+  });
   window.addEventListener('blur', () => { if (fsm.state === 'expanded' && !pointerInside) fsm.pointerLeft(); });
   window.addEventListener('beforeunload', () => { fsm.cancelTimers(); setClickThrough(false); });
+
   const standbyObserver = new MutationObserver(() => {
     const standby = document.body.classList.contains('siri-dock-active');
     setStandbyMode(standby);
-    // Alur Owner final: Idle Presence penuh -> (idle pemicu prototipe) -> orb;
-    // FSM memegang timer 10s orb->morph; notch tidak punya timer (pointer/klik
-    // luar yang menutup). Setelah notch, TIDAK kembali ke orb; hover area notch
-    // memunculkan kembali.
     if (standby && fsm.state === 'hidden' && !orbPhaseDone) fsm.enterOrb();
     else if (!standby && (fsm.state === 'orb' || fsm.state === 'compact' || fsm.state === 'expanded')) fsm.hide();
-    if (!standby && fsm.state === 'hidden') { orbPhaseDone = false; delete document.body.dataset.islandNotch; } // fase orb di-reset hanya dari Idle Presence penuh
+    if (!standby && fsm.state === 'hidden') { orbPhaseDone = false; delete document.body.dataset.islandNotch; }
     assertNoCoexistence(fsm.state);
   });
   standbyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -479,34 +1202,19 @@
   if (document.body.classList.contains('siri-dock-active') && fsm.state === 'hidden') fsm.enterOrb();
   window.addEventListener('pagehide', () => { standbyObserver.disconnect(); setStandbyMode(false); }, { once: true });
 
-  // ===== Orb standby drawing (Idle Presence) =====
-  // The standby orb is drawn by the Argon engine (argon-character-engine.js,
-  // design/prototype/notch-buddy.html lineage) on its own canvas below.
-  // NOCHAR (Owner 2026-11-25 14:49 WIB): the notch island itself ships
-  // with NO character - nothing is auto-attached; the character lives
-  // only through the drop-in slot defined further below.
+  // Orb standby drawing
   const orbCanvas = document.getElementById('siriGlCanvas');
   let argonRaf = 0, argonStart = performance.now();
-  function emoteForState(state) {
-    if (state === 'orb') return 'orbStandby';
-    if (state === 'morph') return 'siaga';
-    if (state === 'expanded') return 'senang';
-    return 'siaga';
-  }
   function argonFrame(now) {
     const t = (now - argonStart) / 1000;
     try {
-      if (typeof window.drawDamarNotch60fps === 'function') {
-        if (fsm.state === 'orb' && orbCanvas) {
-          const octx = orbCanvas.getContext('2d');
-          octx.save();
-          octx.clearRect(0, 0, orbCanvas.width, orbCanvas.height);
-          octx.translate(orbCanvas.width / 2, orbCanvas.height / 2);
-          window.drawOrbStandby60fps(octx, t);
-          octx.restore();
-        }
-        // The layered character renders itself from its own loop; only the
-        // orb standby (separate WebGL-style canvas) is drawn here.
+      if (typeof window.drawDamarNotch60fps === 'function' && fsm.state === 'orb' && orbCanvas) {
+        const octx = orbCanvas.getContext('2d');
+        octx.save();
+        octx.clearRect(0, 0, orbCanvas.width, orbCanvas.height);
+        octx.translate(orbCanvas.width / 2, orbCanvas.height / 2);
+        window.drawOrbStandby60fps(octx, t);
+        octx.restore();
       }
     } catch {}
     argonRaf = requestAnimationFrame(argonFrame);
@@ -517,22 +1225,6 @@
   }
 
   // ===== Damar Notch character slot (drop-in mount) =====
-  // EMPTY-SLOT contract (Owner 2026-11-25 17:13/17:14 WIB): the island
-  // ships with NO character. The two slot containers in the island DOM
-  // are the mount points at Coucou's character placement - "mini" in the
-  // bar head (morph/compact) and "stage" in the expanded left column /
-  // greeting center zone. A character module drops in by calling
-  // window.DamarNotchSlot.register(factory), where factory follows the
-  // repo's character factory pattern: factory.create({ isVisible,
-  // reducedMotion }) returns an instance with attach(el) (called once
-  // per slot container), start(), optional destroy(), and the emote /
-  // gesture API (setEmote, setGesture, setSpeaking, setSpeechLevel,
-  // setCostume, celebrate, poke, setGaze, setHover, playIntro, playGreet,
-  // reactQuestion, reactError, setMediaPlaying). Every character-facing
-  // call in this file routes through slot.invoke(...), which no-ops
-  // safely while no character is registered; unregister() empties the
-  // containers again. The legacy character modules in this directory are
-  // NEVER auto-attached - registration is the only way in.
   const slotContainers = { mini: island.querySelector('[data-slot="mini"]'), stage: island.querySelector('[data-slot="stage"]') };
   let slotCharacter = null;
   const slot = {
@@ -576,15 +1268,11 @@
     isMounted: () => slot.isMounted(),
     containers: slotContainers,
   });
-  // Character attention wiring (Coucou parity): gaze follows the pointer
-  // over the head and across the window, hover/poke land on the head and
-  // the stage zone, and island state changes fire the intro/greet hooks.
-  // All of it routes through the slot - with no character mounted these
-  // listeners are inert.
+
   head.addEventListener('pointermove', e => { const r = head.getBoundingClientRect(); slot.invoke('setGaze', (e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width / 2), (e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height / 2)); });
   head.addEventListener('pointerenter', () => slot.invoke('setHover', true));
   head.addEventListener('pointerleave', () => { slot.invoke('setHover', false); slot.invoke('setGaze', 0, 0); });
-  head.addEventListener('pointerdown', () => slot.invoke('poke'));
+  head.addEventListener('pointerdown', e => { if (!e.target.closest('button')) slot.invoke('poke'); });
   document.addEventListener('mousemove', e => {
     if (!slot.isMounted()) return;
     if (e.target && e.target.closest && e.target.closest('.di-head')) return;
@@ -602,232 +1290,230 @@
     if ((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from)) slot.invoke('playIntro');
     else if (to === 'expanded' && from !== 'expanded') slot.invoke('playGreet');
   });
-  // Signal memory feeding the behavior engine (below): Core-event state
-  // the engine folds every 1.2 s. It exists independently of the slot;
-  // with no character mounted it simply accumulates, unused.
+
   const sig = { pending: 0, lastFinalAt: 0, lastFailAt: 0, workUntil: 0, alertUntil: 0, matadewaUntil: 0, mediaPlaying: false, sessionsWorking: 0, workersWorking: 0, pc: null };
   let behaviorPrev = null;
 
-  // Coucou-parity attention: a new pending permission peeks the notch out (compact; never auto-expands, no timer).
-  // Allow is offered only when Core says the request is fully shown here (file write/edit with name + diff counts);
-  // anything else is Deny or "Answer in CLI". Decisions go through main (Owner credential), never from this page.
-  let lastPending = 0, permission = null, statusText = '';
-  const T = (k, ...a) => window.DAMAR_I18N?.t(k, ...a) ?? k;
-  const btn = a => island.querySelector(`[data-action="${a}"]`);
-  function renderLabels() { island.querySelectorAll('[data-t]').forEach(b => { b.textContent = T(b.dataset.t); }); }
+  const btn = a => island.querySelector(`.di-view-approval [data-action="${a}"]`);
+  function renderLabels() {
+    island.querySelectorAll('[data-t]').forEach(b => { b.textContent = T(b.dataset.t); });
+    if (chatInput) chatInput.placeholder = chatMessages.length ? T('continuePlaceholder') : T('askPlaceholder');
+  }
+  function renderProviderStatus() {
+    const coreOk = !/tidak terhubung|not connected/i.test(statusText || '');
+    const apiBadge = island.querySelector('[data-badge="cli"]');
+    if (apiBadge) apiBadge.dataset.ok = String(Boolean(coreOk && providerInfo?.connected));
+    const chipLbl = island.querySelector('.di-chat-chip-lbl');
+    if (chipLbl) chipLbl.textContent = (providerInfo && (providerInfo.model || providerInfo.label)) ? String(providerInfo.model || providerInfo.label).slice(0, 28) : 'Damar Core';
+  }
   function renderStatus() {
     const el = island.querySelector('.di-status');
-    if (!permission) { el.textContent = statusText; return; }
+    const coreBadge = island.querySelector('[data-badge="core"]');
+    if (coreBadge) coreBadge.dataset.ok = String(!/tidak terhubung|not connected/i.test(statusText || ''));
+    renderProviderStatus();
+    if (!permission) {
+      if (el) el.textContent = statusText;
+      renderOverview();
+      return;
+    }
     const p = permission;
-    el.textContent = (p.file && (p.tool === 'workspace_write' || p.tool === 'workspace_edit'))
-      ? (p.tool === 'workspace_edit' ? T('permEdit', p.file, p.added, p.removed) : T('permWrite', p.file, p.added, p.removed))
-      : (p.detail ? T('permAsk', T('tool', p.tool), p.detail) : T('permOther', T('tool', p.tool)));
+    const qcnt = island.querySelector('.di-who-qcnt');
+    if (qcnt) qcnt.textContent = sig.pending > 1 ? `1/${sig.pending}` : '';
+    if (el) {
+      el.textContent = (p.file && (p.tool === 'workspace_write' || p.tool === 'workspace_edit'))
+        ? (p.tool === 'workspace_edit' ? T('permEdit', p.file, p.added, p.removed) : T('permWrite', p.file, p.added, p.removed))
+        : (p.detail ? T('permAsk', T('tool', p.tool), p.detail) : T('permOther', T('tool', p.tool)));
+    }
   }
+
   window.addEventListener('damar-presence-attention', e => {
     const pending = Number(e.detail?.pendingPermissions) || 0;
     permission = e.detail?.permission || null;
-    btn('allow-once').hidden = btn('allow-session').hidden = !(permission && permission.allowable);
-    btn('deny').hidden = !permission;
-    // While a request waits, the row is the decision (Deny always; Allow only when fully shown). The CLI that owns
-    // the turn still shows its own card; the first answer from either surface wins.
-    btn('presence').hidden = btn('dashboard').hidden = !!permission;
-    island.dataset.attention = pending > 0 ? 'permission' : '';
-    if (typeof notchPhysics !== 'undefined' && pending > 0) notchPhysics.emote = 'siaga';
     sig.pending = pending;
-    // Coucou alert parity: an unanswered request pins the island open -
-    // the hide timer must not take it away before the Owner decides.
+    const bAllowOnce = btn('allow-once'), bAllowSess = btn('allow-session'), bDeny = btn('deny'), bPres = btn('presence');
+    if (bAllowOnce) bAllowOnce.hidden = !(permission && permission.allowable);
+    if (bAllowSess) bAllowSess.hidden = !(permission && permission.allowable);
+    if (bDeny) bDeny.hidden = !permission;
+    if (bPres) bPres.hidden = !(permission && !permission.allowable);
+    island.dataset.attention = pending > 0 ? 'permission' : '';
     fsm.setPinned(pending > 0);
     if (pending > 0) slot.invoke('setEmote', 'siaga');
-    // A NEW waiting request gets the question reaction (blink + head tilt on a mounted character).
     if (pending > lastPending) slot.invoke('reactQuestion');
-    // A new request presents itself: a compact notch expands into the
-    // permission view (context + full decision set), never a lone button
-    // leaked under another view (Owner 2026-11-28).
     if (pending > lastPending && fsm.state === 'compact') fsm.transition('expanded');
     if (pending > lastPending && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
-    lastPending = pending; renderStatus(); syncDense(); syncIslandView();
-  });
-  // Live activity ticker (Core GET /api/r9/activity, redacted) + finished-turn emote.
-  window.addEventListener('damar-presence-activity', e => {
-    const a = e.detail; if (!a) return;
-    if (typeof notchPhysics !== 'undefined') {
-      if (a.kind === 'final' && a.status === 'COMPLETED') { notchPhysics.emote = 'senang'; notchPhysics.isDancing = true; setTimeout(() => { notchPhysics.isDancing = false; }, 1600); }
-      else if (a.kind === 'final') notchPhysics.emote = 'pulih';
-      else if (['read', 'edit', 'run', 'shell'].includes(a.kind) || (a.kind === 'discussion' && a.state === 'RUNNING')) notchPhysics.emote = 'berpikir';
-      else if (a.kind === 'discussion') notchPhysics.emote = a.state === 'COMPLETED' ? 'senang' : 'pulih';
-      else if (a.kind === 'alert') notchPhysics.emote = 'siaga';
-    }
-    if (a.kind === 'final' && a.status === 'COMPLETED') sig.lastFinalAt = Date.now();
-    else if (a.kind === 'final') sig.lastFailAt = Date.now();
-    else if (['read', 'edit', 'run', 'shell'].includes(a.kind) || a.kind === 'discussion') sig.workUntil = Date.now() + 6000;
-    if (a.kind === 'alert') { sig.alertUntil = Date.now() + 8000; if (a.source === 'mata-dewa') sig.matadewaUntil = Date.now() + 90000; }
-    if (a.kind === 'final' && a.status === 'COMPLETED') { slot.invoke('setEmote', 'senang'); slot.invoke('celebrate'); }
-    else if (a.kind === 'final') { slot.invoke('setEmote', 'pulih'); slot.invoke('reactError'); }
-    else if (['read', 'edit', 'run', 'shell'].includes(a.kind) || (a.kind === 'discussion' && a.state === 'RUNNING')) slot.invoke('setEmote', 'berpikir');
-    else if (a.kind === 'discussion') slot.invoke('setEmote', a.state === 'COMPLETED' ? 'senang' : 'pulih');
-    else if (a.kind === 'alert') slot.invoke('setEmote', 'siaga');
-    // A watchlist alert peeks the notch out like a permission request (compact only; never auto-expands, no timer).
-    if (a.kind === 'alert' && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
-    // A finished turn peeks out the same way (Coucou finished parity): the
-    // Owner sees work land in compact without opening anything.
-    if (a.kind === 'final' && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
-    window.dispatchEvent(new CustomEvent('damar-presence-motion-pulse'));
-  });
-  // Session pills + now-playing (Fase 3 last mile): rendered from the Core
-  // projection the adapter forwards - Core session registry and the SMTC
-  // sense, never surface-local state, so CLI/headless work appears here.
-  const pillsEl = island.querySelector('.di-pills');
-  window.addEventListener('damar-presence-sessions', e => {
-    const pills = Array.isArray(e.detail) ? e.detail : [];
-    sig.sessionsWorking = pills.filter(p => p.state === 'WORKING').length;
-    pillCount = pills.length;
-    pillsEl.hidden = pills.length === 0;
-    const shownPills = pills.slice(0, 4);
-    pillsEl.innerHTML = shownPills.map(p => '<span class="di-pill" data-state="' + p.state + '"><span class="di-pill-label">' + String(p.label || 'CLI session').replace(/[<>&"]/g, '') + '</span>' + (p.openOperations ? ' - ' + p.openOperations : '') + '</span>').join('') + (pills.length > shownPills.length ? '<span class="di-pill di-pill-more">+' + (pills.length - shownPills.length) + '</span>' : '');
-    syncDense();
+    lastPending = pending;
+    renderStatus();
     syncIslandView();
   });
-  // Worker connections (Coucou agent parity, Owner 2026-11-28): rows and
-  // compact minis projected in main from Core's own registries (Pandawa
-  // runs + DAMAR gateway connections) - the island renders, never invents.
-  // Expanded shows the rows with running/waiting/done states; compact
-  // shows Coucou's mini dots in the head's right ear.
+
+  window.addEventListener('damar-presence-activity', e => {
+    const a = e.detail; if (!a) return;
+    let stepText = '';
+    if (a.kind === 'read') stepText = T('read', a.file);
+    else if (a.kind === 'edit') stepText = T('edit', a.file, a.added, a.removed);
+    else if (a.kind === 'run') stepText = T('run');
+    else if (a.kind === 'shell') stepText = T('shell');
+    else if (a.kind === 'alert') stepText = a.label ? T('alert', a.label) : T('alertCount', 1);
+    else if (a.kind === 'final') stepText = a.status === 'COMPLETED' ? T('done') : T('failed') + a.status;
+    if (stepText) {
+      tickerHistory.push(stepText);
+      if (tickerHistory.length > 12) tickerHistory.shift();
+    }
+    if (a.kind === 'final' && a.status === 'COMPLETED') {
+      sig.lastFinalAt = Date.now();
+      slot.invoke('setEmote', 'senang'); slot.invoke('celebrate');
+    } else if (a.kind === 'final') {
+      sig.lastFailAt = Date.now();
+      slot.invoke('setEmote', 'pulih'); slot.invoke('reactError');
+      const card = island.querySelector('.di-view-notice .di-card');
+      const dot = island.querySelector('.di-view-notice .di-who-dot');
+      const kindEl = island.querySelector('.di-notice-kind');
+      const lineEl = island.querySelector('.di-notice-line');
+      if (card) card.dataset.wash = 'red';
+      if (dot) dot.style.background = '#F4505E';
+      if (kindEl) kindEl.textContent = T('wFailed');
+      if (lineEl) lineEl.textContent = stepText || T('turnErrTitle');
+      noticeView = { kind: 'error' };
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => { noticeView = null; syncIslandView(); }, 5000);
+    } else if (['read', 'edit', 'run', 'shell'].includes(a.kind) || (a.kind === 'discussion' && a.state === 'RUNNING')) {
+      sig.workUntil = Date.now() + 6000;
+      slot.invoke('setEmote', 'berpikir');
+    } else if (a.kind === 'alert') {
+      sig.alertUntil = Date.now() + 8000;
+      if (a.source === 'mata-dewa') sig.matadewaUntil = Date.now() + 90000;
+      slot.invoke('setEmote', 'siaga');
+    }
+    if ((a.kind === 'alert' || a.kind === 'final') && fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
+    renderOverview();
+    syncIslandView();
+    window.dispatchEvent(new CustomEvent('damar-presence-motion-pulse'));
+  });
+
+  window.addEventListener('damar-presence-sessions', e => {
+    sessions = Array.isArray(e.detail) ? e.detail : [];
+    sig.sessionsWorking = sessions.filter(p => p.state === 'WORKING').length;
+    renderOverview();
+    syncIslandView();
+  });
+
   const workersEl = island.querySelector('.di-workers');
-  const minisEl = island.querySelector('.di-minis');
-  const escHtml = s => String(s ?? '').replace(/[<>&"]/g, '');
   const WORKER_LABEL = { running: 'wRunning', waiting: 'wWaiting', done: 'wDone', failed: 'wFailed', connected: 'wConnected' };
-  let workers = [];
   function renderWorkers() {
     sig.workersWorking = workers.filter(w => w.state === 'running').length;
-    workersEl.hidden = workers.length === 0;
-    workersEl.innerHTML = workers.slice(0, 5).map(w => '<div class="di-worker"><span class="di-worker-dot" data-state="' + w.state + '"></span><span class="di-worker-name">' + escHtml(w.name) + '</span><span class="di-worker-state">' + T(WORKER_LABEL[w.state] || 'wConnected') + '</span>' + (w.detail ? '<span class="di-worker-detail">' + escHtml(w.detail) + '</span>' : '') + '</div>').join('');
-    minisEl.innerHTML = workers.slice(0, 4).map(w => '<span class="di-mini" data-state="' + w.state + '" title="' + escHtml(w.name + ' · ' + T(WORKER_LABEL[w.state] || 'wConnected')) + '"></span>').join('');
+    if (workersEl) {
+      workersEl.hidden = workers.length === 0;
+      workersEl.innerHTML = workers.slice(0, 5).map(w => `<div class="di-worker" data-state="${escHtml(w.state)}">${escHtml(w.name)} · ${escHtml(T(WORKER_LABEL[w.state] || 'wConnected'))}</div>`).join('');
+    }
+    if (workers.length && (!focusedItemId || !focusedItemId.startsWith('worker:'))) {
+      focusedItemId = 'worker:' + (workers[0].id || workers[0].name || 0);
+    }
+    renderOverview();
     syncIslandView();
   }
   window.addEventListener('damar-presence-workers', e => { workers = Array.isArray(e.detail) ? e.detail : []; renderWorkers(); });
-  // File drop (Coucou drop parity, Owner 2026-11-28): dragging files over
-  // the standby surface wakes the notch into its drop view; dropping hands
-  // the files to main, which stores them in Core as task attachments; the
-  // next Presence chat turn carries them as context. Standby only - the
-  // full Presence page keeps its own surface. Exclusivity holds: the drop
-  // view only ever switches the expanded view flag or reveals from hidden
-  // through the normal path, exactly like an alert.
-  let dropActive = false, dragDepth = 0, dropNoteTimer = 0;
+
+  // Drag & Drop (Coucou UploadView -> ChooseView)
   const droppedEl = island.querySelector('.di-dropped');
-  function setDropActive(v) { if (dropActive === v) return; dropActive = v; syncIslandView(); }
+  function setDropActive(v) {
+    if (dropActive === v) return;
+    dropActive = v;
+    island.dataset.dragover = String(v);
+    if (v) island.dataset.dropPhase = 'upload';
+    syncIslandView();
+  }
   function dragHasFiles(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')); }
   document.addEventListener('dragenter', e => {
     if (!dragHasFiles(e) || !document.body.classList.contains('siri-dock-active')) return;
     e.preventDefault(); dragDepth++;
     if (fsm.state === 'hidden' && orbPhaseDone && notchEnabled && !voiceActive) fsm.reveal();
     if (fsm.state === 'compact') fsm.transition('expanded');
-    if (fsm.state === 'expanded') setDropActive(true);
+    setDropActive(true);
   });
   document.addEventListener('dragover', e => { if (dragHasFiles(e)) e.preventDefault(); });
   document.addEventListener('dragleave', () => { if (dragDepth > 0) dragDepth--; if (dragDepth === 0) setDropActive(false); });
   document.addEventListener('drop', e => {
     if (!dragHasFiles(e)) return;
-    e.preventDefault(); dragDepth = 0; setDropActive(false);
+    e.preventDefault(); dragDepth = 0; island.dataset.dragover = 'false';
     const files = e.dataTransfer?.files;
-    if (!files || !files.length) return;
+    if (!files || !files.length) { setDropActive(false); return; }
     const pending = desktop()?.dropFiles?.(files);
-    if (!pending || typeof pending.then !== 'function') return;
+    if (!pending || typeof pending.then !== 'function') { setDropActive(false); return; }
     pending.then(res => {
       const saved = res?.saved || [];
-      droppedEl.hidden = false;
-      droppedEl.textContent = res?.ok ? (saved.length > 1 ? T('dropReceivedMany', saved.length) : T('dropReceived', saved[0]?.name || '')) : T('dropFailed');
+      dropChosenFileName = saved.length > 1 ? `${saved.length} berkas` : (saved[0]?.name || 'Berkas');
+      dropChosenFile = res?.ok ? (saved.length > 1 ? T('dropReceivedMany', saved.length) : T('dropReceived', saved[0]?.name || 'Berkas')) : T('dropFailed');
+      if (droppedEl) droppedEl.textContent = dropChosenFile;
+      island.dataset.dropPhase = 'choose';
+      activeTab = 'upload';
+      dropActive = false;
       if (res?.ok) { slot.invoke('setEmote', 'senang'); slot.invoke('celebrate'); }
       clearTimeout(dropNoteTimer);
-      dropNoteTimer = setTimeout(() => { droppedEl.hidden = true; if (fsm.state === 'expanded' && !pointerInside) fsm.transition('compact'); }, 2600);
+      dropNoteTimer = setTimeout(() => {
+        if (fsm.state === 'expanded' && !pointerInside && activeTab === 'upload') {
+          activeTab = 'overview'; dropChosenFile = ''; island.dataset.dropPhase = 'upload'; fsm.transition('compact');
+        }
+      }, 6000);
       syncIslandView();
-    }).catch(() => { droppedEl.hidden = false; droppedEl.textContent = T('dropFailed'); });
+    }).catch(() => {
+      if (droppedEl) droppedEl.textContent = T('dropFailed');
+      setDropActive(false);
+    });
   });
-  const mediaEl = island.querySelector('.di-media');
-  const mediaCoverLetter = island.querySelector('.di-media-cover-letter');
-  const mediaArt = island.querySelector('.di-media-art');
-  const mediaFill = island.querySelector('.di-media-fill');
-  const mediaPosEl = island.querySelector('.di-media-pos');
-  const mediaDurEl = island.querySelector('.di-media-dur');
-  const mediaProg = { pos: 0, dur: 0, at: 0, playing: false };
-  const fmtMediaTime = sec => { const t = Math.max(0, Math.floor(Number(sec) || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
-  function drawMediaProgress(pos) {
-    const dur = mediaProg.dur;
-    mediaEl.dataset.timeline = dur > 0 ? 'bar' : 'none';
-    if (mediaFill) mediaFill.style.width = dur > 0 ? Math.min(100, (pos / dur) * 100) + '%' : '0%';
-    if (mediaPosEl) mediaPosEl.textContent = fmtMediaTime(pos);
-    if (mediaDurEl) mediaDurEl.textContent = dur > 0 ? fmtMediaTime(dur) : '';
-  }
+
+  // Media SMTC updates (MusicCardView inside Overview)
   setInterval(() => {
     if (mediaPresent && mediaProg.playing && mediaProg.dur > 0) {
-      drawMediaProgress(Math.min(mediaProg.dur, mediaProg.pos + (Date.now() - mediaProg.at) / 1000));
+      const cur = Math.min(mediaProg.dur, mediaProg.pos + (Date.now() - mediaProg.at) / 1000);
+      const tm = island.querySelector('.di-media-time');
+      if (tm) tm.textContent = `${fmtMediaTime(cur)} / ${fmtMediaTime(mediaProg.dur)}`;
     }
   }, 1000);
-  const mediaTitle = island.querySelector('.di-media-title');
-  const mediaSub = island.querySelector('.di-media-sub');
-  const mediaToggle = island.querySelector('[data-media="toggle"]');
-  let pillCount = 0;
-  let mediaPresent = false;
-  function syncDense() { island.dataset.dense = (!permission && mediaPresent && pillCount > 0) ? 'media' : ''; }
+
   window.addEventListener('damar-presence-media', e => {
     const m = e.detail;
+    const wasPresent = mediaPresent;
+    mediaData = m || null;
     mediaPresent = !!m;
     island.dataset.media = m ? (m.playing ? 'playing' : 'paused') : 'none';
     sig.mediaPlaying = !!(m && m.playing);
-    // A mounted character bounces along while the widget plays (real SMTC signal, via the slot).
     slot.invoke('setMediaPlaying', sig.mediaPlaying);
-    mediaEl.hidden = !m;
     if (m) {
-      // Generic now-playing (Owner 2026-11-25 18:53 WIB): the projection
-      // already forwards the full SMTC shape - title, artist (a song's
-      // artist OR a video's channel/uploader), sourceApp, status. Render
-      // exactly that; the source app label only loses its .exe suffix.
-      mediaTitle.textContent = m.title || 'Unknown';
-      const app = String(m.sourceApp || '').replace(/\.exe$/i, '');
-      if (mediaCoverLetter) mediaCoverLetter.textContent = (app || m.title || 'D').trim().charAt(0).toUpperCase();
-      // Real artwork only when the projection sends it (track change); an
-      // omitted field means "unchanged", an empty string means "none".
-      if (m.artwork !== undefined && mediaArt) {
-        if (m.artwork) { mediaArt.src = m.artwork; mediaArt.hidden = false; if (mediaCoverLetter) mediaCoverLetter.style.display = 'none'; }
-        else { mediaArt.hidden = true; mediaArt.removeAttribute('src'); if (mediaCoverLetter) mediaCoverLetter.style.display = ''; }
-      }
       mediaProg.pos = Number(m.positionSec) || 0;
       mediaProg.dur = Number(m.durationSec) || 0;
       mediaProg.at = Date.now();
       mediaProg.playing = !!m.playing;
-      drawMediaProgress(mediaProg.pos);
-      mediaSub.textContent = [m.artist, app].filter(Boolean).join(' · ');
-      mediaEl.dataset.playing = m.playing ? 'true' : 'false';
-      mediaToggle.dataset.action2 = m.playing ? 'pause' : 'play';
+      if (!wasPresent) focusedItemId = 'media:smtc';
+    } else if (focusedItemId === 'media:smtc') {
+      focusedItemId = null;
     }
-    syncDense();
+    renderOverview();
     syncIslandView();
   });
-  mediaEl.addEventListener('click', e => {
-    const b = e.target.closest('[data-media]'); if (!b) return;
-    const action = b.dataset.media === 'toggle' ? (b.dataset.action2 || 'play') : b.dataset.media;
-    window.damarDesktop?.mediaControl?.(action);
-  });
-  // Behavior engine driver (Fase 2 v3): every 1.2 s the island folds its
-  // Core-event signal memory + PC activity into signals and lets the
-  // engine pick the character's emote/costume. EMPTY-SLOT: the driver and
-  // the 90 ms lip-sync fast path route every character call through the
-  // slot; with no character registered the tick exits immediately and
-  // every invoke no-ops, so the empty notch costs nothing. The event
-  // handlers above keep their island duties regardless: peek reveals,
-  // session pills, the media widget and the permission state.
+
+  const mediaActionsEl = island.querySelector('.di-media-actions');
+  if (mediaActionsEl) {
+    mediaActionsEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-media]'); if (!b) return;
+      const action = b.dataset.media === 'toggle' ? (b.dataset.action2 || 'play') : b.dataset.media;
+      window.damarDesktop?.mediaControl?.(action);
+    });
+  }
+
+  // Character behavior & 90ms lip-sync
   const coreSpeaking = () => { try { return typeof damarIsSpeaking !== 'undefined' && !!damarIsSpeaking; } catch { return false; } };
   setInterval(() => {
     if (!slot.isMounted() || typeof window.DamarNotchBehavior === 'undefined') return;
     const now = Date.now();
     const d = window.DamarNotchBehavior.decideBehavior({
-      pendingPermissions: sig.pending,
+      pendingApprovals: sig.pending,
       alertActive: now < sig.alertUntil,
-      mataDewaActive: now < sig.matadewaUntil,
+      matadewaMode: now < sig.matadewaUntil,
       speaking: coreSpeaking(),
       mediaPlaying: sig.mediaPlaying,
-      working: now < sig.workUntil || sig.sessionsWorking > 0 || sig.workersWorking > 0,
-      justFinished: now - sig.lastFinalAt < 9000,
-      justFailed: now - sig.lastFailAt < 9000,
+      missionActive: now < sig.workUntil || sig.sessionsWorking > 0 || sig.workersWorking > 0 || chatStreaming,
+      recentCompletion: now - sig.lastFinalAt < 9000,
+      recentFailure: now - sig.lastFailAt < 9000,
       pc: sig.pc,
     }, behaviorPrev, now);
     slot.invoke('setGesture', d.gesture || null);
@@ -839,10 +1525,6 @@
       slot.invoke('setCostume', d.costume);
     }
   }, 1200);
-  // Lip-sync fast path: while Damar speaks, the mouth follows the LIVE
-  // speech state (page-global damarIsSpeaking) + voice amplitude at 90 ms
-  // - the 1.2 s behavior tick is too coarse for mouth flaps. Attention and
-  // a waiting approval suppress the talk pose. Slot-routed like the rest.
   setInterval(() => {
     if (!slot.isMounted()) return;
     const now = Date.now();
@@ -850,14 +1532,19 @@
     slot.invoke('setSpeaking', talkNow);
     if (talkNow) { try { if (typeof voiceAmp === 'number' && Number.isFinite(voiceAmp)) slot.invoke('setSpeechLevel', Math.max(0, Math.min(1, voiceAmp))); } catch {} }
   }, 90);
+
   window.addEventListener('damar-presence-behavior', e => { sig.pc = e.detail?.pcActivity || null; });
-  window.addEventListener('damar-presence-mic', e => { island.dataset.mic = e.detail ? 'on' : 'off'; });
+  window.addEventListener('damar-presence-provider', e => { providerInfo = e.detail || null; renderProviderStatus(); });
+  window.addEventListener('damar-presence-mic', e => { island.setAttribute('data-mic', e.detail ? 'on' : 'off'); });
   window.addEventListener('damar-presence-lang', () => { renderLabels(); renderStatus(); renderWorkers(); });
-  renderLabels();
   window.addEventListener('damar-presence-status', e => { if (typeof e.detail === 'string') { statusText = e.detail; renderStatus(); } });
+  renderLabels();
+  syncSoundUi();
+  renderOverview();
+
   window.__DAMAR_ISLAND__ = Object.freeze({
     fsm, configure, voiceStart, voiceEnd, isVoiceActive: () => voiceActive, reveal: () => fsm.reveal(), hide: () => fsm.hide(), getState: () => fsm.state,
     enterOrb: () => fsm.enterOrb(), wakeFromOrb: () => fsm.wakeFromOrb(), dismiss: () => fsm.dismiss(),
-    slot: window.DamarNotchSlot
+    slot: window.DamarNotchSlot,
   });
 })();

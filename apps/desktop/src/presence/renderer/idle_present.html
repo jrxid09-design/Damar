@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
@@ -738,9 +738,7 @@
               <span id="statusText"></span>
             </div>
 
-            <button class="ctrl-btn" onclick="startComputerUseMode('Mengoperasikan Visual Studio Code & Browser QA untuk proyek ini')" title="Aktifkan Mode Computer Use (Micro Siri-Orb mengikuti jendela)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </button>
+            <!-- Tombol ikon Computer Use DIHAPUS atas perintah owner 2026-12-01 (stub mati, tidak berguna lagi). -->
             <button class="ctrl-btn" onclick="enterStandbyMiniOrb()" title="Masuk ke Mode Standby Siri-Orb di Tengah Bawah Layar">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
@@ -788,7 +786,7 @@
             <button class="toggle-pill active" id="presBalanced" onclick="setPresentationMode('BALANCED')">Balanced</button>
             <button class="toggle-pill" id="presDetailed" onclick="setPresentationMode('DETAILED')">Detailed</button>
           </div>
-          <div class="settings-row"><span>Serabut Sutra Optik</span><button class="toggle-pill" onclick="toggleConduits(this)">OFF</button></div>
+          <div class="settings-row"><span>Serabut Sutra Optik</span><button class="toggle-pill active" onclick="toggleConduits(this)">ON</button></div>
           <div class="settings-row"><span>Efek Suara Sinematik</span><button class="toggle-pill active" onclick="toggleSoundFx(this)">ON</button></div>
 
           <div class="settings-title" style="margin-top:8px;">Runtime State</div>
@@ -815,9 +813,7 @@
             </div>
             <canvas id="presenceVoiceCanvas" width="600" height="40"></canvas>
             <div class="presence-transcript" id="presenceTranscript">Silakan bicara. Damar siap membantu melalui Computer Use.</div>
-            <div class="presence-quick-prompts">
-              <button class="gold-btn" onclick="startComputerUseMode('Membuka Visual Studio Code, memeriksa repository Damar, dan menjalankan pengujian')">Operasikan komputer dan kerjakan proyek</button>
-            </div>
+            <!-- Tombol emas Computer Use DIHAPUS atas perintah owner 2026-12-01 (pemicu stub yang sama). -->
           </div>
 
           <div class="ai-dialogue-capsule" id="aiDialogueCapsule">
@@ -926,7 +922,7 @@
       document.head.appendChild(link);
     })();
 
-    let soundFxOn = true, conduitsOn = false, parallaxOn = true, audioCtx = null;
+    let soundFxOn = true, conduitsOn = true, parallaxOn = true, audioCtx = null;
     let presentationMode = 'BALANCED', damarState = 'IDLE', currentWorkspace = null, hoveredCardEl = null, isShuttingDown = false;
     let uiSurfaceMode = 'DASHBOARD'; // 'DASHBOARD' | 'STANDBY_ORB' | 'COMPUTER_USE'
     // UI-only launch choreography; never canonical Presence/runtime state.
@@ -1736,6 +1732,8 @@
         window.damarDesktop.on('play-outro-before-close', () => playOrbCollapseOutro());
         window.damarDesktop.on('window-restored', () => {
           lastIgnoreState = false;
+          if (uiSurfaceMode === 'STANDBY' && window.__DAMAR_ISLAND__?.state?.() === 'hidden') wakeFromMiniOrb();
+          resetIdleTimer();
           pulseWave = 1.1;
           showToast('Damar window restored.');
         });
@@ -1874,15 +1872,104 @@
       return { x, y };
     }
 
-    const silkPulses = Array.from({ length: 28 }, (_, i) => ({ cardIndex: i % 12, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.09 + Math.random() * 0.06 }));
+    const PULSE_PER_CARD = 30, PULSE_PER_CARD_ACTIVE = 50;
+    const silkPulses = Array.from({ length: Math.max(1, document.querySelectorAll('.interactive-card').length) * PULSE_PER_CARD_ACTIVE }, (_, i) => ({ cardIndex: Math.floor(i / PULSE_PER_CARD_ACTIVE), rank: i % PULSE_PER_CARD_ACTIVE, strand: i % 5, t: Math.random(), speed: 0.0045 + Math.random() * 0.005, len: 0.15 + Math.random() * 0.09 }));
+
+    // MEDAN PARTIKEL LATAR MENYELURUH & BUSUR PARTIKEL ORB (OE-15 / ADDENDUM-1:
+    // berjalan independen dari filamen conduitsOn; garis filamen tetap mati saat conduitsOn=false).
+    const ambientFieldParticles = Array.from({ length: 140 }, (_, i) => ({
+      u: Math.random(),
+      v: Math.random(),
+      vx: (Math.random() - 0.5) * 0.00022,
+      vy: -0.00012 - Math.random() * 0.00024,
+      size: 0.85 + (i % 5) * 0.44,
+      phase: Math.random() * Math.PI * 2,
+      bright: i % 3 === 0,
+      arcIdx: i < 64 ? (i % 4) : -1,
+      arcT: (i / 64) * Math.PI * 2
+    }));
+
+    function renderAmbientParticleField(cRect, isErr) {
+      const w = window.innerWidth, h = window.innerHeight;
+      if (!conduitsOn) {
+        if (synCanvas.width !== w || synCanvas.height !== h) {
+          synCanvas.width = w; synCanvas.height = h;
+          synCanvas.style.width = w + 'px'; synCanvas.style.height = h + 'px';
+        }
+        if (synCanvas._bx !== 0 || synCanvas._by !== 0) {
+          synCanvas._bx = 0; synCanvas._by = 0;
+          synCanvas.style.left = '0px'; synCanvas.style.top = '0px';
+        }
+      }
+      synTick += 0.016;
+      const cx = cRect ? (cRect.left + cRect.width * 0.44) : w * 0.46;
+      const cy = cRect ? (cRect.top + cRect.height * 0.44) : h * 0.46;
+      const baseRx = cRect ? cRect.width * 0.42 : 340;
+      const baseRy = cRect ? cRect.height * 0.42 : 250;
+
+      synCtx.save();
+      synCtx.globalCompositeOperation = 'lighter';
+
+      // Busur gelombang orb halus beserta titik-titik partikel keemasan di sepanjang busur (seperti referensi-partikel.jpg)
+      for (let a = 0; a < 4; a++) {
+        const rx = baseRx * (0.64 + a * 0.24);
+        const ry = baseRy * (0.62 + a * 0.22);
+        synCtx.beginPath();
+        synCtx.ellipse(cx, cy, rx, ry, -0.22 + Math.sin(synTick * 0.35 + a) * 0.04, 0, Math.PI * 2);
+        synCtx.strokeStyle = isErr
+          ? `rgba(239, 68, 68, ${0.11 - a * 0.018})`
+          : `rgba(249, 228, 152, ${0.12 - a * 0.020})`;
+        synCtx.lineWidth = 1.15;
+        synCtx.stroke();
+      }
+
+      ambientFieldParticles.forEach((p, idx) => {
+        let px, py;
+        if (p.arcIdx >= 0) {
+          p.arcT += 0.0026 * (p.arcIdx % 2 === 0 ? 1 : -1) * orbEnergy;
+          const rx = baseRx * (0.52 + p.arcIdx * 0.25);
+          const ry = baseRy * (0.50 + p.arcIdx * 0.23);
+          px = cx + Math.cos(p.arcT) * rx + Math.sin(synTick * 0.9 + idx) * 6;
+          py = cy + Math.sin(p.arcT) * ry + Math.cos(synTick * 0.8 + idx) * 6;
+        } else {
+          p.u = (p.u + p.vx * orbEnergy + 1) % 1;
+          p.v = (p.v + p.vy * orbEnergy + 1) % 1;
+          px = p.u * w;
+          py = p.v * h;
+        }
+        const twinkle = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(synTick * 2.4 + p.phase));
+        const r = p.size * (0.88 + twinkle * 0.36);
+        synCtx.beginPath();
+        synCtx.arc(px, py, r, 0, Math.PI * 2);
+        synCtx.fillStyle = isErr
+          ? (p.bright ? `rgba(254, 202, 202, ${twinkle * 0.90})` : `rgba(239, 68, 68, ${twinkle * 0.76})`)
+          : (p.bright ? `rgba(255, 246, 214, ${twinkle * 0.94})` : `rgba(212, 175, 55, ${twinkle * 0.82})`);
+        synCtx.shadowColor = isErr ? '#ef4444' : '#f9e498';
+        synCtx.shadowBlur = p.bright ? 8 : 4;
+        synCtx.fill();
+      });
+      synCtx.shadowBlur = 0;
+      synCtx.restore();
+    }
+
+    function filamentRowT(idx, rects, cRect) {
+      const midX = cRect.left + cRect.width / 2;
+      const mine = (rects[idx].left + rects[idx].width / 2) < midX;
+      let row = 0, count = 0;
+      rects.forEach((rr, i) => { const left = (rr.left + rr.width / 2) < midX; if (left === mine) { if (i === idx) row = count; count++; } });
+      return count > 1 ? (0.18 + (row * 0.64) / (count - 1)) : 0.5;
+    }
 
     function renderGossamerFilaments() {
       synCtx.setTransform(1, 0, 0, 1, 0, 0);
       synCtx.clearRect(0, 0, synCanvas.width, synCanvas.height);
-      if (!conduitsOn || document.body.classList.contains('orb-shell-collapsed')) return;
+      if (document.body.classList.contains('orb-shell-collapsed')) return;
       const centerWin = document.getElementById('centerMainWindow');
       if (!centerWin) return;
       const cRect = centerWin.getBoundingClientRect(), cards = Array.from(document.querySelectorAll('.interactive-card')), isErr = damarState === 'ERROR';
+      if (!conduitsOn) {
+        return;
+      }
 
       // Batasi bidang backing transparan hanya pada wilayah yang mungkin dipakai
       // filamen: koordinat dunia tetap sama, hanya dipetakan ke layer komposit
@@ -1908,9 +1995,9 @@
       synCtx.save(); synCtx.globalCompositeOperation = 'lighter';
 
       cards.forEach((card, idx) => {
-        const r = rects[idx], isLeft = idx < 6, isActive = card.classList.contains('active-card') || card === hoveredCardEl;
+        const r = rects[idx], isLeft = (r.left + r.width / 2) < (cRect.left + cRect.width / 2), isActive = card.classList.contains('active-card') || card === hoveredCardEl;
         const p0 = { x: isLeft ? r.right - 2 : r.left + 2, y: r.top + r.height / 2 };
-        const p3 = { x: isLeft ? cRect.left + 2 : cRect.right - 2, y: cRect.top + (cRect.height * (0.18 + (idx % 6) * 0.128)) };
+        const p3 = { x: isLeft ? cRect.left + 2 : cRect.right - 2, y: cRect.top + (cRect.height * filamentRowT(idx, rects, cRect)) };
         const span = Math.abs(p3.x - p0.x) * 0.52;
         const p1 = { x: p0.x + (isLeft ? span : -span), y: p0.y }, p2 = { x: p3.x + (isLeft ? -span : span), y: p3.y };
         card._filament = { p0, p1, p2, p3, isLeft, isActive };
@@ -1934,11 +2021,12 @@
         const card = cards[sp.cardIndex];
         if (!card || !card._filament) return;
         const { p0, p1, p2, p3, isLeft, isActive } = card._filament;
+        if (sp.rank >= (isActive ? PULSE_PER_CARD_ACTIVE : PULSE_PER_CARD)) return; // owner 2026-12-01: 30 comet per kartu, kartu dipilih naik 50
         sp.t += sp.speed * (isActive ? 2.2 : 0.85); if (sp.t > 1.1) sp.t = -0.1;
         for (let k = 0; k < 8; k++) {
           const t0 = sp.t - (k / 8) * sp.len, t1 = sp.t - ((k + 1) / 8) * sp.len;
           if (t0 < 0 || t0 > 1 || t1 < 0 || t1 > 1) continue;
-          const prog0 = isLeft ? t0 : 1 - t0, prog1 = isLeft ? t1 : 1 - t1;
+          const prog0 = t0, prog1 = t1; // arah aliran: kartu ke panel utama di kedua sisi (owner 2026-12-01: sisi kanan sebelumnya terbalik)
           const pt0 = getFilamentPoint(p0, p1, p2, p3, prog0, sp.strand, synTick), pt1 = getFilamentPoint(p0, p1, p2, p3, prog1, sp.strand, synTick);
           const fade = (1 - k / 8) * Math.sin(prog0 * Math.PI);
           synCtx.beginPath(); synCtx.moveTo(pt0.x, pt0.y); synCtx.lineTo(pt1.x, pt1.y);
@@ -2117,14 +2205,95 @@
       }
     }
 
-    let voiceHudTick = 0;
-    function toggleLiveVoicePresence() {
+    let voiceHudTick = 0, voiceRec = null, micAudioCtx = null;
+    async function toggleLiveVoicePresence() {
+      if (liveMicActive) { stopLiveVoicePresence(); return; }
       returnToOrb();
-      presentTruthUnavailable('Voice');
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        dismissDialogueCapsule(true);
+        const cap = document.getElementById('aiDialogueCapsule');
+        document.getElementById('aiStreamText').textContent = 'Pengenalan suara langsung tidak didukung di runtime ini. Silakan ketik perintah Anda di bawah.';
+        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+        return;
+      }
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC && micStream) {
+            micAudioCtx = new AC();
+            const src = micAudioCtx.createMediaStreamSource(micStream);
+            const an = micAudioCtx.createAnalyser(); an.fftSize = 64; src.connect(an);
+            const bins = new Uint8Array(an.frequencyBinCount);
+            const tickMic = () => {
+              if (!liveMicActive) return;
+              an.getByteFrequencyData(bins);
+              let sum = 0; for (let i = 0; i < bins.length; i++) sum += bins[i];
+              targetVoiceAmp = Math.min(1, (sum / (bins.length * 128)));
+              requestAnimationFrame(tickMic);
+            };
+            requestAnimationFrame(tickMic);
+          }
+        }
+      } catch {
+        stopLiveVoicePresence();
+        const cap = document.getElementById('aiDialogueCapsule');
+        document.getElementById('aiStreamText').textContent = 'Izin mikrofon belum aktif. Aktifkan di DAMAR Control lalu Pengaturan, atau ketik perintah Anda di bawah.';
+        cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+        return;
+      }
+      liveMicActive = true;
+      document.getElementById('micBtn').classList.add('live-mic');
+      document.getElementById('presenceTranscript').textContent = 'Mendengarkan... silakan bicara.';
+      document.getElementById('presenceVoiceHud').classList.add('visible');
+      setDamarState('LISTENING', 'Mendengarkan'); syncGreetingVisibility();
+      try {
+        voiceRec = new SR();
+        voiceRec.lang = 'id-ID';
+        voiceRec.interimResults = true;
+        voiceRec.continuous = false;
+        let finalTranscript = '';
+        voiceRec.onresult = ev => {
+          let interim = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const t = ev.results[i][0]?.transcript || '';
+            if (ev.results[i].isFinal) finalTranscript += t; else interim += t;
+          }
+          const shown = (finalTranscript || interim).trim();
+          if (shown) document.getElementById('presenceTranscript').textContent = shown;
+        };
+        voiceRec.onerror = ev => {
+          const code = ev?.error || 'unknown';
+          stopLiveVoicePresence();
+          if (code === 'aborted') return;
+          const msg = code === 'not-allowed' ? 'Izin mikrofon ditolak. Aktifkan di DAMAR Control lalu Pengaturan.'
+            : code === 'no-speech' ? 'Tidak ada suara terdeteksi. Silakan coba lagi atau ketik perintah Anda.'
+            : 'Layanan pengenalan suara (' + code + ') tidak tersedia. Silakan ketik perintah Anda di bawah.';
+          const cap = document.getElementById('aiDialogueCapsule');
+          document.getElementById('aiStreamText').textContent = msg;
+          cap.classList.add('visible'); start60sCountdown(); syncGreetingVisibility();
+          try { document.getElementById('promptInput')?.focus(); } catch {}
+        };
+        voiceRec.onend = () => {
+          const text = finalTranscript.trim();
+          const wasActive = liveMicActive;
+          stopLiveVoicePresence();
+          if (wasActive && text) processUserInstruction(text, true);
+        };
+        voiceRec.start();
+      } catch {
+        stopLiveVoicePresence();
+        try { document.getElementById('promptInput')?.focus(); } catch {}
+      }
     }
 
     function stopLiveVoicePresence() {
-      liveMicActive = false; damarIsSpeaking = false;
+      liveMicActive = false; damarIsSpeaking = false; targetVoiceAmp = 0;
+      if (voiceRec) { try { voiceRec.abort(); } catch {} voiceRec = null; }
+      if (micAudioCtx) { try { micAudioCtx.close(); } catch {} micAudioCtx = null; }
       if (micStream) micStream.getTracks().forEach(t => t.stop()); micStream = null;
       document.getElementById('presenceVoiceHud').classList.remove('visible');
       document.getElementById('micBtn').classList.remove('live-mic');
@@ -2206,11 +2375,12 @@
       responseDismissTimer = setTimeout(() => dismissDialogueCapsule(true), 60000);
     }
 
-    function presentTruthUnavailable(subject) {
+    function presentTruthUnavailable(subject, detail) {
       returnToOrb();
       dismissDialogueCapsule(true);
       const capsule = document.getElementById('aiDialogueCapsule');
-      document.getElementById('aiStreamText').textContent = `${subject} tidak tersedia. ${presenceTruth.reason}`;
+      const codeSuffix = detail ? ' (' + detail + ')' : '';
+      document.getElementById('aiStreamText').textContent = subject + ' tidak tersedia' + codeSuffix + '. ' + presenceTruth.reason;
       capsule.classList.add('visible');
       start60sCountdown();
       syncGreetingVisibility();
@@ -2275,6 +2445,9 @@
         clearTimeout(silenceTimer);
         window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep);
         window.__damarCancelTurn = null; turnInFlight = false;
+        if (kind === 'cancel') {
+          try { canonicalAdapter.request('/api/ui/conversations/cancel', 'POST').catch(() => {}); } catch {}
+        }
         if (kind === 'timeout') {
           streamEl.textContent = 'Belum ada respons setelah 3 menit. Permintaan mungkin masih diproses di latar dan jawaban akhirnya tercatat di riwayat percakapan. Kamu bisa mengirim pesan baru.';
           capsule0.classList.add('visible'); setDamarState('DONE', 'Selesai'); syncGreetingVisibility();
@@ -2291,7 +2464,18 @@
       try { result = await canonicalAdapter.request('/api/ui/conversations/messages', 'POST', { text, channel: 'console' }); }
       finally { window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep); clearTimeout(silenceTimer); window.__damarCancelTurn = null; turnInFlight = false; }
       if (turnClosed) return; // watchdog/cancel closed the UI turn; a late answer stays in Core history
-      if (!result.ok) { setDamarState('ERROR', 'Tidak tersedia'); presentTruthUnavailable('Percakapan'); resetIdleTimer(); return; }
+      if (!result.ok) {
+        const err = result.error || {};
+        if (err.kind === 'CONNECTING' || err.code === 'CORE_CONNECTING') {
+          setDamarState('PLANNING', 'Menghubungkan');
+          streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
+          capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer(); return;
+        }
+        const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
+        setDamarState('ERROR', err.code || 'Tidak tersedia');
+        presentTruthUnavailable('Percakapan', detail);
+        resetIdleTimer(); return;
+      }
       const runtime = result.data?.data;
       const id = runtime?.sessionId || runtime?.session_id || runtime?.canonicalSessionId || null;
       if (typeof id === 'string' && id.startsWith('dsc_')) presenceTruth.conversationId = id;
@@ -2730,88 +2914,53 @@
         return;
       }
       if (key === 'matadewa') {
-        const md = presenceTruth.matadewa;
-        const icons = {
-          sun: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><circle cx=\"12\" cy=\"12\" r=\"4.2\"/><path d=\"M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7\"/></svg>',
-          part: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><circle cx=\"8\" cy=\"8\" r=\"3\"/><path d=\"M8 2.8v1.6M2.8 8h1.6M4.3 4.3l1.1 1.1M11.7 4.3l-1.1 1.1\"/><path d=\"M10 20h8.2a3.4 3.4 0 0 0 .6-6.7 5 5 0 0 0-9.6 1A3.2 3.2 0 0 0 10 20z\"/></svg>',
-          cloud: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 18.5h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 18.5z\"/></svg>',
-          rain: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 15h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 15z\"/><path d=\"M8.5 18l-.8 2.2M12.5 18l-.8 2.2M16.5 18l-.8 2.2\"/></svg>',
-          snow: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 15h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 15z\"/><circle cx=\"9\" cy=\"19\" r=\".9\" fill=\"currentColor\"/><circle cx=\"13\" cy=\"20.4\" r=\".9\" fill=\"currentColor\"/><circle cx=\"16.5\" cy=\"19\" r=\".9\" fill=\"currentColor\"/></svg>',
-          fog: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 13.5h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 13.5z\"/><path d=\"M5 17.5h14M7 21h10\"/></svg>',
-          storm: '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M7 14h9.5a4 4 0 0 0 .7-7.9 5.6 5.6 0 0 0-10.9 1A3.6 3.6 0 0 0 7 14z\"/><path d=\"M12.4 14.5l-2 3h2.6l-1.8 3.4\" stroke-linejoin=\"round\"/></svg>'
+        const ge = presenceTruth.godsEye;
+        const renderGodsEyeStage = g => {
+          if (g?.running && g?.url) {
+            return `<div style="flex:1;min-height:0;display:flex;"><iframe id="godsEyeFrame" src="${esc(g.url)}" title="Mata Dewa 3D" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#050608;" allow="geolocation"></iframe></div>`;
+          }
+          if (g?.reason === 'REPO_NOT_FOUND') {
+            return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><div class="mdw-note">Repositori Mata Dewa belum ditemukan di perangkat.</div></div>`;
+          }
+          if (g?.reason === 'DEPENDENCIES_NOT_INSTALLED') {
+            return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><div class="mdw-note">Dependensi Mata Dewa belum dipasang di folder repositori.</div></div>`;
+          }
+          return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><button class="gold-btn" style="padding:10px 22px;font-size:14px;" onclick="window.__geStart()">Jalankan Mata Dewa</button></div>`;
         };
-        const iconFor = sky => { const t = String(sky || '').toLowerCase(); if (t.includes('thunder') || t.includes('storm')) return icons.storm; if (t.includes('rain') || t.includes('drizzle') || t.includes('shower')) return icons.rain; if (t.includes('snow') || t.includes('sleet')) return icons.snow; if (t.includes('fog') || t.includes('mist')) return icons.fog; if (t.includes('partly') || t.includes('fair')) return icons.part; if (t.includes('clear')) return icons.sun; return icons.cloud; };
-        let widgets = '', attrs = [], layerBar = '';
-        window.__mdwToggle = k => { const s = window.__mdwHidden || (window.__mdwHidden = new Set()); s.has(k) ? s.delete(k) : s.add(k); renderWorkspaceContent('matadewa'); };
-        window.__mdwAsk = () => { const el = document.getElementById('mdwAskInput'); const q = (el?.value || '').trim(); if (!q) return; el.value = '';
-          const m2 = presenceTruth.matadewa || {}; const bits = [];
-          if (m2.imagery?.items?.[0]) bits.push('citra satelit terakhir ' + m2.imagery.items[0].name + ' dari lintasan ' + m2.imagery.items[0].day);
-          if (m2.weather?.items?.[0]) bits.push('cuaca ' + (m2.areas[0]?.name || 'titik pantau') + ' ' + (m2.weather.items[0].temperatureC ?? '-') + '°C ' + (m2.weather.items[0].sky || ''));
-          if (m2.earthquakes?.items?.[0]) bits.push('gempa terbaru M' + (m2.earthquakes.items[0].mag ?? '-') + ' ' + (m2.earthquakes.items[0].place || ''));
-          if (m2.alerts?.items?.length) bits.push(m2.alerts.items.length + ' peringatan terakhir, terbaru: ' + m2.alerts.items[0].message);
-          sendCanonicalConversation('Konteks Mata Dewa saat ini: ' + (bits.join('; ') || 'belum ada data') + '. Pertanyaan saya: ' + q, false); };
-        if (!md) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Data Mata Dewa belum terbaca dari Core.</div></div>`;
-        else if (!md.consent) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Umpan publik belum aktif. Aktifkan di Control, menu Mata Dewa.</div></div>`;
-        else {
-          const hidden = window.__mdwHidden || (window.__mdwHidden = new Set());
-          const LAYERS = [
-            ['quakes', 'Gempa', !!md.earthquakes?.items?.length], ['weather', 'Cuaca', !!md.weather?.items?.length],
-            ['points', 'Titik Pantau', !!((md.watchPoints || []).length || (md.areas || []).length)], ['imagery', 'Citra Satelit', !!md.imagery?.items?.length], ['disasters', 'Bencana', !!md.disasters?.items?.length],
-            ['cyclones', 'Siklon', !!md.cyclones?.items?.length], ['air', 'Udara', !!md.airQuality?.items?.length], ['flights', 'Pesawat', !!md.flights],
-            ['sats', 'Satelit', !!md.satellites], ['launches', 'Peluncuran', !!md.launches?.items?.length], ['alerts', 'Peringatan', !!md.alerts?.items?.length]
-          ];
-          layerBar = `<div class=\"mdw-layers\">${LAYERS.filter(l => l[2]).map(l => `<button class=\"mdw-lchip${hidden.has(l[0]) ? '' : ' on'}\" onclick=\"window.__mdwToggle('${l[0]}')\">${l[1]}</button>`).join('')}</div>`;
-          const show = k => !hidden.has(k);
-          if (md.imagery?.chip) window.__mdwChip = { url: md.imagery.chip, for: md.imagery.chipFor || '' };
-          if (show('quakes') && md.earthquakes?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Gempa terbaru</div>${md.earthquakes.items.map(q => `<div class=\"mdw-row\"><span class=\"mdw-chip\">M${q.mag ?? '-'}</span><div class=\"mdw-row-main\">${esc(q.place || '-')}</div><div class=\"mdw-row-sub\">${q.depthKm != null ? q.depthKm + ' km' : ''}${q.source ? ' · ' + q.source : ''}</div></div>`).join('')}</div>`;
-            if (md.earthquakes.attribution) attrs.push(md.earthquakes.attribution);
+        window.__geStart = async () => {
+          const r = await canonicalAdapter.request('/api/ui/presence/gods-eye/start', 'POST').catch(() => null);
+          if (r && r.ok && r.data?.data) { presenceTruth.godsEye = r.data.data; if (currentWorkspace === 'matadewa') renderWorkspaceContent('matadewa'); }
+          for (let i = 0; i < 24; i++) {
+            if (presenceTruth.godsEye?.running) break;
+            await new Promise(res => setTimeout(res, 4000));
+            const s = await canonicalAdapter.request('/api/ui/presence/gods-eye').catch(() => null);
+            if (s && s.ok && s.data?.data) {
+              presenceTruth.godsEye = s.data.data;
+              if (s.data.data.running && currentWorkspace === 'matadewa') { renderWorkspaceContent('matadewa'); break; }
+            }
           }
-          const w = md.weather?.items?.[0];
-          if (show('weather') && w) {
-            const fc = (md.weather.items || []).slice(1, 4).map(x => `<div class=\"mdw-fc\"><span style=\"text-transform:capitalize;\">${esc(x.sky || 'Cuaca')}</span><b>${x.temperatureC != null ? x.temperatureC + '°C' : '-'}</b></div>`).join('');
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Cuaca titik pantau</div>${(md.weather.items || []).filter(x => x.temperatureC != null).length > 1 ? '<canvas class="spark" id="mdTempSpark"></canvas>' : ''}<div class=\"mdw-weather-main\"><div class=\"mdw-weather-icon\">${iconFor(w.sky)}</div><div><div class=\"mdw-temp\">${w.temperatureC != null ? w.temperatureC + '°' : '-'}</div><div class=\"mdw-loc\">${esc(md.areas[0]?.name || 'Titik pantau')}</div><div class=\"mdw-cond\">${esc(w.sky || '')}</div>${md.areas[0]?.seeded ? `<div class=\"mdw-cond\">Titik bawaan Damar. Atur atau ganti di Control, menu Mata Dewa.</div>` : ''}</div></div>${fc}</div>`;
-            if (md.weather.attribution) attrs.push(md.weather.attribution);
-          }
-          if (show('points') && ((md.watchPoints || []).length || (md.areas || []).length)) {
-            const rows = (md.areas || []).map(a => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(a.name)}</div><div class=\"mdw-row-sub\">Area</div></div>`).join('') +
-              (md.watchPoints || []).map(w2 => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(w2.name)}</div><div class=\"mdw-row-sub\">${w2.profile === 'asset' ? 'Aset' : 'Personal'}</div></div>`).join('');
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Titik pantau</div>${rows}<div class=\"mdw-note\">Kelola titik dan aturannya di Control, menu Mata Dewa.</div></div>`;
-          }
-          if (show('imagery') && md.imagery?.items?.length) {
-            const it0 = md.imagery.items[0], chip = window.__mdwChip;
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Citra satelit titik pantau</div>${chip && chip.for === it0.name ? `<img class=\"mdw-img\" src=\"${chip.url}\" alt=\"${esc(it0.name)}\" />` : ''}<div class=\"mdw-loc\">${esc(it0.name)}</div><div class=\"mdw-cond\">${esc(it0.product || '')} · Lintasan ${esc(it0.day || '')}${it0.cloudCoverPct != null ? ' · Awan ' + it0.cloudCoverPct + '%' : ''}</div><div class=\"mdw-note\">Citra bertanggal dari lintasan satelit terbaru, bukan pantauan langsung.</div>${md.imagery.items.slice(1).map(it => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(it.name)}</div><div class=\"mdw-row-sub\">${esc(it.day || '')}</div></div>`).join('')}</div>`;
-            if (md.imagery.attribution) attrs.push(md.imagery.attribution);
-          }
-          if (show('disasters') && md.disasters?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peringatan bencana</div>${md.disasters.items.map(d => `<div class=\"mdw-row mdw-row-stack\"><div class=\"mdw-row-main\">${esc(d.event || '-')}</div><div class=\"mdw-row-sub\">${esc([d.country, d.severity].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>`;
-            if (md.disasters.attribution) attrs.push(md.disasters.attribution);
-          }
-          if (show('cyclones') && md.cyclones?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Siklon tropis</div>${md.cyclones.items.map(c => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(c.name || '-')}</div><div class=\"mdw-row-sub\">${esc([c.classification, c.intensityKt != null ? c.intensityKt + ' kt' : ''].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>`;
-            if (md.cyclones.attribution) attrs.push(md.cyclones.attribution);
-          }
-          if (show('air') && md.airQuality?.items?.length) {
-            const a0 = md.airQuality.items[0];
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Kualitas udara</div><div class=\"mdw-temp\">${a0.europeanAqi != null ? a0.europeanAqi : '-'}</div><div class=\"mdw-cond\">Indeks Eropa${a0.pm25 != null ? ' · PM2.5 ' + a0.pm25 + ' µg/m³' : ''}</div></div>`;
-            if (md.airQuality.attribution) attrs.push(md.airQuality.attribution);
-          }
-          if (show('flights') && md.flights) widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Pesawat terpantau</div><div class=\"mdw-temp\">${md.flights.count ?? 0}</div><div class=\"mdw-cond\">Di sekitar titik pantau</div></div>`;
-          if (show('sats') && md.satellites) widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Satelit terpantau</div><div class=\"mdw-temp\">${md.satellites.count ?? 0}</div><div class=\"mdw-cond\">Grup satelit terpilih di Control</div></div>`;
-          if (show('launches') && md.launches?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peluncuran berikutnya</div>${md.launches.items.map(l => `<div class=\"mdw-row\"><div class=\"mdw-row-main\">${esc(l.name || '-')}</div><div class=\"mdw-row-sub\">${esc(l.net ? new Date(l.net).toLocaleDateString() : '')}</div></div>`).join('')}</div>`;
-            if (md.launches.attribution) attrs.push(md.launches.attribution);
-          }
-          if (show('alerts') && md.alerts?.items?.length) {
-            widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Peringatan terakhir</div>${md.alerts.items.map(x => `<div class=\"mdw-row mdw-row-stack\"><div class=\"mdw-row-main\">${esc(x.message || '-')}</div><div class=\"mdw-row-sub\">${esc(x.at ? new Date(x.at).toLocaleString() : '')}</div></div>`).join('')}</div>`;
-          }
-          widgets += `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Tanya Damar</div><div class=\"mdw-ask\"><input id=\"mdwAskInput\" type=\"text\" placeholder=\"Tanya soal titik pantau Anda\" maxlength=\"300\" onkeydown=\"if(event.key==='Enter')window.__mdwAsk()\" /><button onclick=\"window.__mdwAsk()\">Tanya</button></div><div class=\"mdw-note\">Damar menjawab dari data Mata Dewa di atas. Bicara juga bisa, lewat suara Damar seperti biasa.</div></div>`;
-          if (!widgets) widgets = `<div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Mata Dewa</div><div class=\"mdw-note\">Umpan umum belum memuat data terbaru saat ini.</div></div>`;
+        };
+        /* Mata Dewa stage guard: a data refresh re-renders the open workspace
+           (canonicalAdapter.refresh), but rebuilding this stage destroys the
+           gods-eye iframe and restarts the Cesium app before it can finish
+           loading. Keep the live iframe when it already shows the same URL;
+           the gods-eye fetch below still rebuilds the grid when the service
+           state actually changes (start, stop, or a different URL). */
+        const __geFrame = stage.querySelector('#godsEyeFrame');
+        const __geWantUrl = ge?.running && ge?.url ? String(ge.url) : null;
+        if (!(__geFrame && __geWantUrl && __geFrame.getAttribute('src') === __geWantUrl)) {
+          stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;">${renderGodsEyeStage(ge)}</div></div>`;
         }
-        const shortAttr = a => { const t = String(a || ''); if (/usgs/i.test(t)) return 'USGS'; if (/gdacs/i.test(t)) return 'GDACS'; if (/nasa/i.test(t)) return 'NASA'; if (/bmkg/i.test(t)) return 'BMKG'; if (/met|yr\.no|norweg/i.test(t)) return 'MET Norway'; if (/open-meteo/i.test(t)) return 'Open-Meteo'; return t.split(/[·,]/)[0].trim().slice(0, 24); };
-        const attrLine = attrs.length ? `<div class=\"mdw-attr\">Sumber: ${esc([...new Set(attrs.map(shortAttr))].join(' · '))}</div>` : '';
-        stage.innerHTML = `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Mata Dewa</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid graf\">${layerBar}${widgets}${attrLine}</div></div>`;
-        if (md?.weather?.items?.length > 1) drawSpark('mdTempSpark', md.weather.items.map(x => x.temperatureC).filter(v => v != null));
+        canonicalAdapter.request('/api/ui/presence/gods-eye').then(r => {
+          if (currentWorkspace !== 'matadewa' || !r?.ok || !r.data?.data) return;
+          const nextGe = r.data.data;
+          if (JSON.stringify(presenceTruth.godsEye) !== JSON.stringify(nextGe)) {
+            presenceTruth.godsEye = nextGe;
+            const grid = stage.querySelector('.mdw-grid');
+            if (grid) grid.innerHTML = renderGodsEyeStage(nextGe);
+          }
+          if (!nextGe.running && nextGe.reason !== 'REPO_NOT_FOUND' && nextGe.reason !== 'DEPENDENCIES_NOT_INSTALLED' && !window.__geAutoStarted) { window.__geAutoStarted = true; window.__geStart(); }
+        }).catch(() => {});
         return;
       }
       const connectedNow = presenceTruth.presence != null || presenceTruth.providers != null;
@@ -2923,17 +3072,53 @@
     }
 
     const brainCanvas = document.getElementById('brainCanvas'), bCtx = brainCanvas.getContext('2d');
-    const brainPts = [[0.18,0.54],[0.16,0.44],[0.19,0.34],[0.25,0.25],[0.34,0.19],[0.45,0.15],[0.56,0.15],[0.67,0.18],[0.76,0.24],[0.83,0.33],[0.86,0.44],[0.84,0.54],[0.78,0.62],[0.79,0.70],[0.73,0.77],[0.63,0.78],[0.56,0.72],[0.52,0.84],[0.47,0.82],[0.46,0.70],[0.38,0.68],[0.29,0.66],[0.22,0.61],[0.27,0.44],[0.33,0.33],[0.43,0.27],[0.54,0.26],[0.65,0.29],[0.73,0.38],[0.75,0.49],[0.67,0.55],[0.56,0.56]].map((pt, idx) => ({ bx: pt[0] * 86 + 5, by: pt[1] * 58 + 3, phase: idx * 0.45, size: idx < 20 ? 1.4 : 1.1 }));
+    // Motif cincin partikel hidup kartu Memory sesuai referensi-partikel.jpg (titik-titik emas/putih membentuk cincin elips hidup)
+    const brainRingPts = [
+      ...Array.from({ length: 24 }, (_, i) => {
+        const a = (i / 24) * Math.PI * 2;
+        return { angle: a, rx: 32, ry: 18.5, ring: 0, phase: i * 0.42, size: 1.7 + (i % 3) * 0.35, white: i < 11 };
+      }),
+      ...Array.from({ length: 14 }, (_, i) => {
+        const a = (i / 14) * Math.PI * 2 + 0.2;
+        return { angle: a, rx: 21, ry: 11.5, ring: 1, phase: i * 0.55, size: 1.25 + (i % 2) * 0.3, white: i < 5 };
+      })
+    ];
     function renderBrain() {
       bCtx.clearRect(0, 0, brainCanvas.width, brainCanvas.height);
-      const now = performance.now() * 0.0032; bCtx.lineWidth = 0.65;
-      for (let i = 0; i < brainPts.length; i++) {
-        for (let j = i + 1; j < brainPts.length; j++) {
-          const dist = Math.hypot(brainPts[i].bx - brainPts[j].bx, brainPts[i].by - brainPts[j].by);
-          if (dist < 15) { bCtx.strokeStyle = `rgba(212, 175, 55, ${(1 - dist / 15) * 0.55})`; bCtx.beginPath(); bCtx.moveTo(brainPts[i].bx, brainPts[i].by); bCtx.lineTo(brainPts[j].bx, brainPts[j].by); bCtx.stroke(); }
+      const now = performance.now() * 0.0026;
+      const cx = brainCanvas.width / 2, cy = brainCanvas.height / 2;
+      const pts = brainRingPts.map((n, idx) => {
+        const a = n.angle + now * (n.ring === 0 ? 0.35 : -0.45);
+        const wobble = Math.sin(now * 2.2 + n.phase) * 1.4;
+        return {
+          x: cx + Math.cos(a) * (n.rx + wobble),
+          y: cy + Math.sin(a) * (n.ry + wobble * 0.6),
+          p: 0.5 + 0.5 * Math.sin(now * 2.6 + n.phase),
+          size: n.size,
+          white: n.white,
+          ring: n.ring
+        };
+      });
+      bCtx.lineWidth = 0.6;
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const dist = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+          if (dist < 13.5) {
+            bCtx.strokeStyle = `rgba(212, 175, 55, ${(1 - dist / 13.5) * 0.42})`;
+            bCtx.beginPath(); bCtx.moveTo(pts[i].x, pts[i].y); bCtx.lineTo(pts[j].x, pts[j].y); bCtx.stroke();
+          }
         }
       }
-      brainPts.forEach(n => { const p = 0.5 + 0.5 * Math.sin(now + n.phase); bCtx.beginPath(); bCtx.arc(n.bx, n.by, n.size + p * 0.4, 0, Math.PI * 2); bCtx.fillStyle = p > 0.78 ? '#fffdf5' : '#d4af37'; bCtx.fill(); });
+      pts.forEach(pt => {
+        bCtx.beginPath();
+        bCtx.arc(pt.x, pt.y, pt.size + pt.p * 0.45, 0, Math.PI * 2);
+        const isIvory = pt.white || pt.p > 0.78;
+        bCtx.fillStyle = isIvory ? '#fffdf5' : (pt.p > 0.45 ? '#f9e498' : '#d4af37');
+        bCtx.shadowColor = isIvory ? '#fff6d6' : '#d4af37';
+        bCtx.shadowBlur = isIvory ? 5 : 3;
+        bCtx.fill();
+      });
+      bCtx.shadowBlur = 0;
     }
 
     const evoCanvas = document.getElementById('evoCanvas'), eCtx = evoCanvas.getContext('2d');
@@ -3039,7 +3224,7 @@
         if (visible) {
           if (!dashboard && siriGl && siriProg) wanted.add('siri');
           if (cuActive) wanted.add('computerUse');
-          if (dashboard && !collapsed && conduitsOn) wanted.add('gossamer');
+          if (dashboard && !collapsed) wanted.add('gossamer');
           if (dashboard && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('orb');
           if (dashboard && !collapsed && document.getElementById('presenceVoiceHud').classList.contains('visible') && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('voice');
           if (cardsVisible || performance.now() < cardGraceUntil) wanted.add('decorative');

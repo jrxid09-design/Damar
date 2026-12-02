@@ -9,7 +9,7 @@ const ROOT = path.join(__dirname, 'renderer');
 const SCHEME = 'damar-presence';
 const ENTRY = `${SCHEME}://app/idle_present`;
 const OWNER_SHA256 = '744d2065290df2721d0f947191c5de8867f2dfdbf8eb83c3a6c9d5e595b25e5b';
-const INJECT = ['presence-i18n.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'presence-adapter.js', 'presence-onboarding.js']
+const INJECT = ['presence-i18n.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'damar-notch-video-character.js', 'presence-adapter.js', 'presence-onboarding.js']
   .map(f => `<script src="/${f}" defer></script>`).join('');
 const FILES = Object.freeze({
   '/damar-island-fsm.js': 'damar-island-fsm.js', '/argon-character-engine.js': 'argon-character-engine.js',
@@ -20,6 +20,23 @@ const FILES = Object.freeze({
   '/vendor/three.min.js': 'vendor/three.min.js', '/vendor/GLTFLoader.js': 'vendor/GLTFLoader.js', '/vendor/SkeletonUtils.js': 'vendor/SkeletonUtils.js', '/damar-notch-3d.js': 'damar-notch-3d.js',
   // Interim 2D character (Owner-supplied Moci, 2026-11-25): registers itself with the island slot.
   '/damar-notch-moci.js': 'damar-notch-moci.js',
+  // Owner's own character (2026-12-02): video character module + alpha WebM clips, registered after Moci so it wins the slot.
+  '/damar-notch-video-character.js': 'damar-notch-video-character.js',
+  '/notch-char/intro.webp': 'notch-char/intro.webp', '/notch-char/poster.png': 'notch-char/poster.png',
+  '/notch-char/expr-01.webp': 'notch-char/expr-01.webp',
+  '/notch-char/expr-02.webp': 'notch-char/expr-02.webp',
+  '/notch-char/expr-03.webp': 'notch-char/expr-03.webp',
+  '/notch-char/expr-04.webp': 'notch-char/expr-04.webp',
+  '/notch-char/expr-05.webp': 'notch-char/expr-05.webp',
+  '/notch-char/expr-06.webp': 'notch-char/expr-06.webp',
+  '/notch-char/expr-07.webp': 'notch-char/expr-07.webp',
+  '/notch-char/expr-08.webp': 'notch-char/expr-08.webp',
+  '/notch-char/expr-09.webp': 'notch-char/expr-09.webp',
+  '/notch-char/expr-10.webp': 'notch-char/expr-10.webp',
+  '/notch-char/costume-chef.webp': 'notch-char/costume-chef.webp',
+  '/notch-char/costume-hacker.webp': 'notch-char/costume-hacker.webp',
+  '/notch-char/costume-matadewa.webp': 'notch-char/costume-matadewa.webp',
+  '/notch-char/costume-detective.webp': 'notch-char/costume-detective.webp',
   '/notch-3d/damar-notch-base-3d.glb': 'argon-assets/visuals/notch-3d/damar-notch-base-3d.glb',
   // Damar Notch v3 sprite stage (approved glossy art, WebP).
   '/notch-v3/expr-happy.webp': 'argon-assets/visuals/notch-v3/expr-happy.webp', '/notch-v3/expr-alert.webp': 'argon-assets/visuals/notch-v3/expr-alert.webp', '/notch-v3/expr-thinking.webp': 'argon-assets/visuals/notch-v3/expr-thinking.webp', '/notch-v3/expr-recovering.webp': 'argon-assets/visuals/notch-v3/expr-recovering.webp', '/notch-v3/expr-surprised.webp': 'argon-assets/visuals/notch-v3/expr-surprised.webp',
@@ -31,7 +48,7 @@ const FILES = Object.freeze({
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 // No network from the renderer: all Core data arrives over the allowlisted IPC bridge. The Owner page's own Google
 // Fonts <link> is blocked here on purpose (privacy/offline); the same families are served from /fonts.
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src http://127.0.0.1:*; object-src 'none'";
 const HEADERS = Object.freeze({ 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
 
 function ownerPage() { return fs.readFileSync(path.join(ROOT, 'idle_present.html'), 'utf8').replace(/<\/body\s*>/i, `${INJECT}</body>`); }

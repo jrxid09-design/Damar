@@ -1,0 +1,204 @@
+'use strict';
+/* Damar Notch video character: the Owner's own character (chibi, navy hood,
+ * gold flame emblem, amber eyes), delivered 2026-12-01 and installed
+ * 2026-12-02 as the slot's character, replacing the interim Moci 2D.
+ *
+ * Slot contract (see damar-island.js, DamarNotchSlot): this module loads
+ * after damar-notch-moci.js, so its registration wins the slot. The island
+ * calls create(ctx) once, attach(mini) + attach(stage), start(), greet(),
+ * then drives the character through invoke(): playIntro, playGreet,
+ * setEmote ('siaga' | 'senang' | 'pulih' | 'berpikir' from the behavior
+ * engine), celebrate, reactError, reactQuestion, reactDecision, poke,
+ * setGesture, setMediaPlaying, setSpeaking, setGaze, setHover.
+ *
+ * Rendering: animated WebP clips in <img> elements, keyed from the Owner's
+ * own videos (10 expression clips + the peek-a-boo intro) and served from
+ * /notch-char/ by the renderer allowlist. Costume clips (chef, hacker,
+ * matadewa, detective) come from the Owner's chroma-screen videos sent the
+ * same day; setCostume() plays them as the loop while the behavior engine
+ * dresses the character for the work on screen. <video> cannot be used here: the
+ * damar-presence:// scheme handler does not serve media Chromium accepts
+ * (MEDIA_ERR_SRC_NOT_SUPPORTED, verified live 2026-12-02), while images
+ * load fine. Expression clips are encoded ping-pong so loops have no seam.
+ * No audio: the spoken voice pipeline is a separate path, untouched here.
+ */
+(function () {
+  var BASE = '/notch-char/';
+  // Emote and reaction names -> clip stem. The behavior engine only emits
+  // siaga/senang/pulih/berpikir; the rest are aliases for island invokes.
+  var EMOTE_CLIP = {
+    idle: 'expr-02', tenang: 'expr-02', pulih: 'expr-02',
+    senang: 'expr-01', ketawa: 'expr-01', ceria: 'expr-01',
+    siaga: 'expr-04', keren: 'expr-04', bangga: 'expr-04',
+    berpikir: 'expr-08', mikir: 'expr-08', cemas: 'expr-08',
+    cinta: 'expr-03', sayang: 'expr-03', kagum: 'expr-03',
+    pesta: 'expr-05', rayakan: 'expr-05',
+    marah: 'expr-06', error: 'expr-06', ngambek: 'expr-06',
+    kaget: 'expr-07', padam: 'expr-07',
+    ngantuk: 'expr-09', tidur: 'expr-09',
+    sakit: 'expr-10', pusing: 'expr-10'
+  };
+  // Behavior costume name -> clip stem (Owner's chroma-screen costume
+  // videos, delivered and installed 2026-12-02). 'artist' and 'engineer'
+  // have no Owner video yet: those costumes fall back to the plain
+  // expression clips until he sends them.
+  var COSTUME_CLIP = {
+    chef: 'costume-chef', hacker: 'costume-hacker',
+    matadewa: 'costume-matadewa', detective: 'costume-detective'
+  };
+  var DUR = { intro: 2500 }; // ms; expression clips are 46 frames @ 24fps
+  var EXPR_DUR = 1950;
+  function clipUrl(stem) { return BASE + stem + '.webp'; }
+
+  function createPlayer(ctx) {
+    var views = []; // {wrap, img, kind}
+    var emote = 'idle';
+    var mediaOn = false;
+    var costume = null;
+    var seq = 0; // bumped on every show(); stale one-shot timers check it
+    var onceUntil = 0; // a one-shot is playing until this timestamp
+    var timer = null;
+    var destroyed = false;
+    var suspended = false;
+
+    function makeView(container) {
+      var wrap = document.createElement('div');
+      wrap.className = 'dnvc-wrap';
+      wrap.style.cssText = 'position:relative;width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center;overflow:visible;pointer-events:none;';
+      var img = document.createElement('img');
+      img.className = 'dnvc-img';
+      img.alt = '';
+      img.draggable = false;
+      img.style.cssText = 'height:100%;width:auto;max-width:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 6px rgba(0,0,0,.45));';
+      img.addEventListener('error', function () { img.src = BASE + 'poster.png'; });
+      wrap.appendChild(img);
+      container.appendChild(wrap);
+      var view = { wrap: wrap, img: img, kind: container.getAttribute('data-slot') || '' };
+      views.push(view);
+      return view;
+    }
+
+    function currentLoopStem() {
+      if (costume && COSTUME_CLIP[costume]) return COSTUME_CLIP[costume];
+      if (mediaOn) return 'expr-03';
+      return EMOTE_CLIP[emote] || 'expr-02';
+    }
+
+    function setAll(url) {
+      for (var i = 0; i < views.length; i++) {
+        if (views[i].img.getAttribute('src') !== url) views[i].img.src = url;
+      }
+    }
+
+    function playLoop() {
+      // Do not cut a one-shot short: emote changes land when it ends.
+      if (Date.now() < onceUntil) return;
+      seq++;
+      setAll(clipUrl(currentLoopStem()));
+    }
+
+    function playOnce(stem) {
+      var my = ++seq;
+      var dur = DUR[stem] || EXPR_DUR;
+      onceUntil = Date.now() + dur;
+      // A fragment-busted URL gives the one-shot a fresh animation timeline;
+      // the scheme resolver ignores fragments, so the file still serves.
+      setAll(clipUrl(stem) + '#r' + my);
+      setTimeout(function () {
+        if (!destroyed && seq === my) { onceUntil = 0; playLoop(); }
+      }, dur);
+    }
+
+    var api = {
+      attach: function (container) {
+        if (!container) return;
+        var view = makeView(container);
+        view.img.src = ctx.reducedMotion() ? BASE + 'poster.png' : clipUrl(currentLoopStem());
+      },
+      start: function () {
+        if (ctx.reducedMotion()) { setAll(BASE + 'poster.png'); return; }
+        playLoop();
+        // Preload the intro so playIntro does not pop in late.
+        var pre = new Image(); pre.src = clipUrl('intro');
+        // Preload the costume clips too: a costume switch is a calm
+        // context change and should not wait on a cold cache.
+        for (var ck in COSTUME_CLIP) { var ci = new Image(); ci.src = clipUrl(COSTUME_CLIP[ck]); }
+        timer = setInterval(function () {
+          if (destroyed) return;
+          var vis = true;
+          try { vis = ctx.isVisible(); } catch (e) {}
+          if (!vis && !suspended) {
+            suspended = true;
+            setAll(BASE + 'poster.png');
+          } else if (vis && suspended) {
+            suspended = false;
+            playLoop();
+          }
+        }, 700);
+      },
+      greet: function () { playOnce('expr-01'); },
+      playIntro: function () { playOnce('intro'); },
+      playGreet: function () { playOnce('expr-01'); },
+      setEmote: function (name) {
+        if (!name || !EMOTE_CLIP[name]) return;
+        emote = name;
+        playLoop();
+      },
+      celebrate: function () { playOnce('expr-05'); },
+      reactError: function () { playOnce('expr-06'); },
+      reactQuestion: function () { playOnce('expr-07'); },
+      reactDecision: function () { playOnce('expr-04'); },
+      poke: function () { playOnce('expr-09'); },
+      setGesture: function (g) {
+        if (g === 'wave') playOnce('expr-02');
+        else if (g === 'point') playOnce('expr-04');
+      },
+      setMediaPlaying: function (on) {
+        mediaOn = !!on;
+        playLoop();
+      },
+      setSpeaking: function (on) {
+        for (var i = 0; i < views.length; i++) {
+          views[i].wrap.style.transform = on ? 'scale(1.03)' : '';
+          views[i].wrap.style.transition = 'transform .25s ease';
+        }
+      },
+      setGaze: function (x, y) {
+        for (var i = 0; i < views.length; i++) {
+          if (views[i].kind !== 'stage') continue;
+          var dx = Math.max(-1, Math.min(1, x || 0)) * 4;
+          var dy = Math.max(-1, Math.min(1, y || 0)) * 2;
+          views[i].img.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
+        }
+      },
+      setHover: function (on) {
+        for (var i = 0; i < views.length; i++) {
+          if (views[i].kind !== 'stage') continue;
+          views[i].img.style.scale = on ? '1.05' : '';
+          views[i].img.style.transition = 'scale .25s ease, transform .2s ease';
+        }
+      },
+      setCostume: function (name) {
+        costume = (name && COSTUME_CLIP[name]) ? name : null;
+        playLoop();
+      },
+      setSfxEnabled: function () {},
+      setSoundVolume: function () {},
+      setSpeechLevel: function () {},
+      destroy: function () {
+        destroyed = true;
+        if (timer) clearInterval(timer);
+        for (var i = 0; i < views.length; i++) {
+          if (views[i].wrap.parentNode) views[i].wrap.parentNode.removeChild(views[i].wrap);
+        }
+        views = [];
+      }
+    };
+    return api;
+  }
+
+  var factory = { create: createPlayer };
+  if (window.DamarNotchSlot && typeof window.DamarNotchSlot.register === 'function') {
+    window.DamarNotchSlot.register(factory);
+  }
+})();
