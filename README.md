@@ -80,7 +80,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 - **Presence & Notch** — greets you by name, shows activity, carries permission requests and now-playing media.
 - **Productivity (MCP)** — servers for Google Workspace, Microsoft 365, Notion, GitHub, Slack, Spotify, Todoist, Blender, filesystem and web are included. The Control page is **read-only for now**: connecting, disconnecting, service toggles, folder grants and the Blender target cannot yet be changed from Control (their write routes are disabled until a gated Core route exists). Generic MCP servers can still be added from Control's Capabilities Hub.
 - **Mata Dewa (opt-in)** — public world feeds in Control: earthquakes, weather, air quality, flights, satellites. Nothing loads until you consent. The default air-quality and flight feeds need no key; the alternative measured-air-quality and flight-track sources need your own API key or client credentials (Control tells you where to get them).
-- **Built-in skills** — 4924 skills shipped with DAMAR (79 Damar originals + 4845 curated from repositories whose root license was recorded as MIT / Apache-2.0) (see *Katalog Skill* below), found with `skill_search` and read with `skill_load`; your own skills are searched the same way.
+- **Built-in skills** — 4920 skills shipped with DAMAR (79 Damar originals + 4841 curated from repositories whose root license was recorded as MIT / Apache-2.0) (see *Katalog Skill* below), found with `skill_search` and read with `skill_load`; your own skills are searched the same way.
 - **English & Indonesian UI.**
 
 <br />
@@ -89,7 +89,7 @@ Bring your own model: connect any OpenAI-compatible provider (cloud API or a loc
 
 ## Katalog Skill
 
-DAMAR ships 4924 built-in skills in `apps/desktop/skills`. The agent finds them with `skill_search` and reads one with `skill_load` before following it; skills in the Owner's local skill library (see *Lokal* below) and your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way; your own skills win over a built-in or local skill with the same name. Loading a skill never runs scripts. Every listed skill passed the acceptance gate (front matter parses, indexed by the product loader, loads through `skill_load`).
+DAMAR ships 4920 built-in skills in `apps/desktop/skills`. The agent finds them with `skill_search` and reads one with `skill_load` before following it; skills in the Owner's local skill library (see *Lokal* below) and your own skills (workspace `.damar/skills` or the profile skills folder) are searched the same way; your own skills win over a built-in or local skill with the same name. Loading a skill never runs scripts. Every listed skill passed the acceptance gate (front matter parses, indexed by the product loader, loads through `skill_load`).
 
 ### Damar (asli) — 79
 
@@ -177,24 +177,24 @@ Written for DAMAR.
 | `vision-perception-skills` | Use for understanding visual input — recognizing objects and text in images, reading documents from scans, comparing visuals, and interpreting scenes or… | Damar (asli) |
 | `voice-operations` | Operate Damar's voice subsystem — the "Damar" wake word, local voiceprint enrollment, voiceprint-bound approvals, per-chunk TTS so text and speech stay in… | Damar (asli) |
 
-### Kurasi bawaan git (lisensi root MIT / Apache-2.0 tercatat kurator) — 4845
+### Kurasi bawaan git (lisensi root MIT / Apache-2.0 tercatat kurator) — 4841
 
 Third-party skills from public repositories whose root license file the curator read as MIT or Apache-2.0 at curation time, and whose folder content was byte-identical to a folder in that repository clone (attribution `scan`, a content-hash match, recorded per skill). This is attribution to the repository the copy was found in, not verified upstream provenance: aggregator repositories mirror other collections (90 of the 93 `*-automation` skills are credited to the aggregator sickn33/agentic-awesome-skills, 87 skills refer to Composio / Rube tooling, and 1,391 declare `source: community` in their own front matter), and where those skills were first written was not checked. Shipped as `SKILL.md` plus plain-text references only (no scripts, code or media). Per-skill source and license: `apps/desktop/skills/catalog.json`; license status of every source and the license texts shipped: `apps/desktop/skills/LICENSES.md`. A skill that carries its own license or notice file in the curated copy ships it unchanged next to its `SKILL.md` (404 files; some are CC BY, CC BY-SA, CC0, BSD-3-Clause or Apache-2.0 inside MIT repositories, and that file governs the skill). The repository-root license texts were not kept by the curation and are not reproduced here.
 
 | Source repository | License | Skills |
 |---|---|---|
 | [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills) | MIT | 2930 |
-| [davila7/claude-code-templates](https://github.com/davila7/claude-code-templates) | MIT | 370 |
+| [davila7/claude-code-templates](https://github.com/davila7/claude-code-templates) | MIT | 369 |
 | [affaan-m/ECC](https://github.com/affaan-m/ECC) | MIT | 326 |
 | [nexu-io/open-design](https://github.com/nexu-io/open-design) | Apache-2.0 | 282 |
-| [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) | MIT | 170 |
+| [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) | MIT | 169 |
 | [nexu-io/openmotion](https://github.com/nexu-io/openmotion) | Apache-2.0 | 121 |
 | [googleworkspace/cli](https://github.com/googleworkspace/cli) | Apache-2.0 | 95 |
 | [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | Apache-2.0 | 79 |
 | [wshobson/agents](https://github.com/wshobson/agents) | MIT | 63 |
 | [phuryn/pm-skills](https://github.com/phuryn/pm-skills) | MIT | 61 |
 | [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) | MIT | 50 |
-| [yikart/AiToEarn](https://github.com/yikart/AiToEarn) | MIT | 44 |
+| [yikart/AiToEarn](https://github.com/yikart/AiToEarn) | MIT | 42 |
 | [AgriciDaniel/claude-ads](https://github.com/AgriciDaniel/claude-ads) | MIT | 33 |
 | [kubesphere/kubesphere](https://github.com/kubesphere/kubesphere) | Apache-2.0 | 31 |
 | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | MIT | 25 |

@@ -60,8 +60,8 @@ function cleanEnvironment(directory) {
     DAMAR_CORE_PORT: String(PORT),
     USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
     TEMP: path.join(home, 'tmp'), TMP: path.join(home, 'tmp'),
-    // Production unless the offline test fixtures are requested (they refuse to run outside NODE_ENV=test).
-    NODE_ENV: process.env.DAMAR_CORE_TEST_FIXTURES === '1' ? 'test' : 'production',
+    // Production unless the caller explicitly runs under NODE_ENV=test.
+    NODE_ENV: process.env.NODE_ENV === 'test' ? 'test' : 'production',
     NODE_PATH: (process.env.DAMAR_REQUIRE_TRACE && process.env.DAMAR_TRACE_NODE_PATH) || path.join(SNAPSHOT, 'node_modules'), DAMAR_CORE_HOST_CHILD: '1', DAMAR_CORE_SNAPSHOT: SNAPSHOT,
   });
   if (process.env.DAMAR_CORE_TEST_FIXTURES === '1') env.DAMAR_CORE_TEST_FIXTURES = '1';
@@ -261,7 +261,9 @@ async function child(directory, resume, recovered = false) {
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
   let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
-  if (process.env.NODE_ENV !== 'test' && fixturesEnabled) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
+  const prodDataRoot = path.resolve(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
+  const isProdDataRoot = !DATA_ROOT || path.resolve(DATA_ROOT).toLowerCase() === prodDataRoot;
+  if (fixturesEnabled && (process.env.NODE_ENV !== 'test' || PORT === 29623 || isProdDataRoot)) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   const providers = {};
   if (fixturesEnabled) {
     const { createOfflineProvider } = require('./offline-provider.cjs');

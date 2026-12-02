@@ -92,6 +92,9 @@ const STATIC_OVERRIDES = [
     "tag.gpgSign=false",
     "push.gpgSign=false",
     "protocol.ext.allow=never",
+    // AUDIT4-002: transport lokal (jalur/file://) menjalankan receive-pack
+    // dan hook repo tujuan tanpa override ini; tidak pernah dipakai.
+    "protocol.file.allow=never",
     "sequence.editor=true",
     "interactive.diffFilter="
 ];
@@ -116,6 +119,9 @@ function safeEnv() {
     env.GIT_PAGER = "cat";
     env.GIT_ASKPASS = "";
     env.GIT_EDITOR = "true";
+    // core.gitProxy bernilai-banyak (yang pertama menang), jadi -c tidak bisa
+    // menimpanya; env ini (walau kosong) membuat git mengabaikan config itu.
+    env.GIT_PROXY_COMMAND = "";
 
     return env;
 
@@ -207,7 +213,7 @@ async function dynamicOverrides(repo, timeoutMs) {
 
 }
 
-async function runGitRaw(repo, args, timeoutMs) {
+async function runGitRaw(repo, args, timeoutMs, extra = []) {
 
     const dynamic = await dynamicOverrides(repo, timeoutMs);
 
@@ -224,7 +230,7 @@ async function runGitRaw(repo, args, timeoutMs) {
     return execGit(
         repo,
         sub,
-        [...withOverrides([...STATIC_OVERRIDES, ...dynamic]), ...subArgs],
+        [...withOverrides([...STATIC_OVERRIDES, ...dynamic, ...extra]), ...subArgs],
         timeoutMs
     );
 
@@ -266,9 +272,9 @@ async function ensureRepo(repoPath) {
 }
 
 /** Jalankan git di repo yang sudah tervalidasi, keluaran dibatasi. */
-async function runGit(repo, args, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function runGit(repo, args, timeoutMs = DEFAULT_TIMEOUT_MS, extraOverrides = []) {
 
-    const { stdout, stderr } = await runGitRaw(repo, args, timeoutMs);
+    const { stdout, stderr } = await runGitRaw(repo, args, timeoutMs, extraOverrides);
 
     const out = truncate(stdout);
     const err = truncate(stderr);

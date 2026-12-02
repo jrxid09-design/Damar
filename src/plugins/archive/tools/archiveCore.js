@@ -128,17 +128,28 @@ function loadJSZip() {
  * bisa berubah bentuk lebih dulu dan lolos dari pesan penolakan yang
  * sebenarnya, walau tetap tidak bisa keluar folder tujuan.
  */
+function findEocdOffset(buffer) {
+    const minOff = Math.max(0, buffer.length - 22 - 0xffff);
+    for (let i = buffer.length - 22; i >= minOff; i--) {
+        if (buffer.readUInt32LE(i) === 0x06054b50) return i;
+    }
+    return -1;
+}
+
 function assertZipRawNamesSafe(buffer) {
 
     const sig = Buffer.from([0x50, 0x4b, 0x01, 0x02]); // PK\x01\x02
     const seen = new Set();
-    let offset = 0;
+    const eocd = findEocdOffset(buffer);
+    let offset = eocd >= 0 ? buffer.readUInt32LE(eocd + 16) : 0;
+    const end = eocd >= 0 ? eocd : buffer.length;
+    if (offset < 0 || offset >= buffer.length) offset = 0;
     let found = 0;
 
-    while (offset + 46 <= buffer.length) {
+    while (offset + 46 <= end) {
 
         const idx = buffer.indexOf(sig, offset);
-        if (idx === -1 || idx + 46 > buffer.length) break;
+        if (idx === -1 || idx + 46 > end) break;
 
         const nameLen = buffer.readUInt16LE(idx + 28);
         const extraLen = buffer.readUInt16LE(idx + 30);
@@ -171,18 +182,25 @@ function assertZipRawNamesSafe(buffer) {
         throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
     }
 
+    return found;
+
 }
 
 async function listZip(buffer) {
 
-    assertZipRawNamesSafe(buffer);
+    const rawCount = assertZipRawNamesSafe(buffer);
 
     const JSZip = loadJSZip();
     const zip = await JSZip.loadAsync(buffer);
+    const zipFiles = Object.values(zip.files);
+
+    if (rawCount !== zipFiles.length) {
+        throw new Error(`Jumlah record central directory ZIP (${rawCount}) tidak cocok dengan entri JSZip (${zipFiles.length}).`);
+    }
 
     const entries = [];
 
-    for (const file of Object.values(zip.files)) {
+    for (const file of zipFiles) {
 
         const name = validateEntryName(file.name);
 
@@ -204,16 +222,21 @@ async function listZip(buffer) {
 
 async function extractZip(buffer, destDir, overwrite) {
 
-    assertZipRawNamesSafe(buffer);
+    const rawCount = assertZipRawNamesSafe(buffer);
 
     const JSZip = loadJSZip();
     const zip = await JSZip.loadAsync(buffer);
+    const zipFiles = Object.values(zip.files);
+
+    if (rawCount !== zipFiles.length) {
+        throw new Error(`Jumlah record central directory ZIP (${rawCount}) tidak cocok dengan entri JSZip (${zipFiles.length}).`);
+    }
 
     // Pra-validasi SEMUA entri sebelum satu berkas pun ditulis.
     const plan = [];
     let total = 0;
 
-    for (const file of Object.values(zip.files)) {
+    for (const file of zipFiles) {
 
         const name = validateEntryName(file.name);
         const target = resolveWithin(destDir, name);
@@ -245,7 +268,7 @@ async function extractZip(buffer, destDir, overwrite) {
         plan.push({ directory: false, target, name, file });
     }
 
-    if (plan.filter(p => !p.directory).length > LIMITS.maxEntries) {
+    if (plan.length > LIMITS.maxEntries) {
         throw new Error(`Jumlah entri melebihi batas ${LIMITS.maxEntries}.`);
     }
 
@@ -254,7 +277,7 @@ async function extractZip(buffer, destDir, overwrite) {
     const budget = { total: 0 };
 
     return stagedExtract(destDir, plan, async (item, stagedTarget) =>
-        streamZipEntry(item.file, item.name, stagedTarget, budget));
+        streamZipEntry(item.file, item.name, stagedTarget, budget), overwrite);
 
 }
 
@@ -339,10 +362,44 @@ function existingAncestor(dir) {
  * @param {Array} plan   item {directory, target, name, ...} hasil pra-validasi
  * @param {(item, stagedTarget) => Promise<number>} writeItem  tulis isi, kembalikan ukuran
  */
-async function stagedExtract(destDir, plan, writeItem) {
+function recoverOrphanStaging(parentDir) {
+    let entries;
+    try { entries = fs.readdirSync(parentDir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+        if (!ent.isDirectory() || !ent.name.startsWith(".damar-extract-")) continue;
+        const dir = path.join(parentDir, ent.name);
+        const journalFile = path.join(dir, "journal.json");
+        try {
+            if (fs.existsSync(journalFile)) {
+                const j = JSON.parse(fs.readFileSync(journalFile, "utf8"));
+                const items = Array.isArray(j.items) ? j.items : [];
+                for (let i = items.length - 1; i >= 0; i--) {
+                    const it = items[i];
+                    if (!it || it.directory) continue;
+                    const target = path.join(j.dest, it.rel);
+                    const backup = path.join(j.backupDir, String(it.index));
+                    const stagedFile = path.join(j.payload, it.rel);
+                    if (it.hadOriginal) {
+                        if (fs.existsSync(backup)) {
+                            try { fs.rmSync(target, { force: true }); } catch {}
+                            try { fs.renameSync(backup, target); } catch {}
+                        }
+                    } else if (!fs.existsSync(stagedFile) && fs.existsSync(target)) {
+                        try { fs.rmSync(target, { force: true }); } catch {}
+                    }
+                }
+            }
+        } catch {}
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+}
+
+async function stagedExtract(destDir, plan, writeItem, overwrite = false) {
 
     const dest = path.resolve(destDir);
-    const staging = await fsp.mkdtemp(path.join(existingAncestor(path.dirname(dest)), ".damar-extract-"));
+    const parentDir = existingAncestor(path.dirname(dest));
+    recoverOrphanStaging(parentDir);
+    const staging = await fsp.mkdtemp(path.join(parentDir, ".damar-extract-"));
     const payload = path.join(staging, "payload");
 
     try {
@@ -375,7 +432,7 @@ async function stagedExtract(destDir, plan, writeItem) {
 
         } else {
 
-            await mergeInto(payload, dest, items, path.join(staging, "backup"));
+            await mergeInto(payload, dest, items, path.join(staging, "backup"), overwrite, staging);
 
         }
 
@@ -391,7 +448,65 @@ async function stagedExtract(destDir, plan, writeItem) {
 
 }
 
-async function mergeInto(payload, dest, items, backupDir) {
+/**
+ * AUDIT4-003: overwrite hanya berkas menimpa berkas. Bila tujuan (atau
+ * leluhurnya di dalam dest) sudah ada dengan tipe berbeda dari item
+ * arsip (folder vs berkas), SELURUH ekstrak ditolak sebelum apa pun
+ * dipindah: folder Owner tidak pernah dipindah ke backup lalu terhapus.
+ */
+function assertMergeable(dest, items) {
+
+    const kind = p => {
+        try { return fs.statSync(p).isDirectory() ? "folder" : "berkas"; }
+        catch { return null; }
+    };
+
+    for (const item of items) {
+
+        const want = item.directory ? "folder" : "berkas";
+        const target = path.join(dest, item.rel);
+        const have = kind(target);
+
+        if (have && have !== want) {
+            throw new Error(
+                `Ekstrak ditolak: tujuan ${target} sudah ada sebagai ${have}, ` +
+                `arsip memuat ${want} bernama sama. overwrite hanya menimpa berkas dengan berkas; ` +
+                "tidak ada yang diubah."
+            );
+        }
+
+        for (let d = path.dirname(target); d.length > dest.length; d = path.dirname(d)) {
+            if (kind(d) === "berkas") {
+                throw new Error(
+                    `Ekstrak ditolak: ${d} di tujuan adalah berkas, arsip memuat isi di bawahnya; ` +
+                    "tidak ada yang diubah."
+                );
+            }
+        }
+
+    }
+
+}
+
+async function mergeInto(payload, dest, items, backupDir, overwrite = false, staging = null) {
+
+    assertMergeable(dest, items);
+
+    if (staging) {
+        const journal = {
+            dest,
+            backupDir,
+            payload,
+            items: items.map((it, index) => ({
+                index,
+                rel: it.rel,
+                directory: it.directory,
+                hadOriginal: !it.directory && fs.existsSync(path.join(dest, it.rel)),
+            })),
+        };
+        const fd = fs.openSync(path.join(staging, "journal.json"), "w");
+        try { fs.writeFileSync(fd, JSON.stringify(journal)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    }
 
     const undo = [];
 
@@ -419,13 +534,32 @@ async function mergeInto(payload, dest, items, backupDir) {
 
             await ensureDir(path.dirname(target));
 
+            const stagedFile = path.join(payload, item.rel);
+            if (!overwrite) {
+                if (fs.existsSync(target)) {
+                    throw new Error(`Berkas tujuan sudah ada: ${target}. Set overwrite=true untuk menimpa.`);
+                }
+                try {
+                    await fsp.link(stagedFile, target);
+                } catch (linkErr) {
+                    if (linkErr?.code === "EXDEV" || linkErr?.code === "EPERM") {
+                        await fsp.copyFile(stagedFile, target, fs.constants.COPYFILE_EXCL);
+                    } else {
+                        throw linkErr;
+                    }
+                }
+                await fsp.unlink(stagedFile);
+                undo.push(async () => fsp.rm(target, { force: true }));
+                continue;
+            }
+
             if (fs.existsSync(target)) {
                 const backup = path.join(backupDir, String(index));
                 await fsp.rename(target, backup);
                 undo.push(async () => fsp.rename(backup, target));
             }
 
-            await fsp.rename(path.join(payload, item.rel), target);
+            await fsp.rename(stagedFile, target);
             undo.push(async () => fsp.rm(target, { force: true }));
 
         }
@@ -687,7 +821,7 @@ async function extractTar(archivePath, format, destDir, overwrite) {
     return stagedExtract(destDir, plan, async (item, stagedTarget) => {
         await fsp.writeFile(stagedTarget, item.data, { flag: "wx" });
         return item.data.length;
-    });
+    }, overwrite);
 
 }
 
