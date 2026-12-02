@@ -1192,6 +1192,7 @@
     // Owner 2026-12-02: the notch chat must accept typing. In standby the
     // window is non-focusable (it must not steal focus), so while the
     // prompt view is open the island borrows focusability, then returns it.
+    const v = expandedView();
     const wantFocus = v === 'prompt' && fsm.state === 'expanded';
     if (wantFocus && !promptFocusHeld) { promptFocusHeld = true; desktop()?.setFocusable?.(true); }
     if (!wantFocus && promptFocusHeld) {
