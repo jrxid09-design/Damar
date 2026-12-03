@@ -1742,15 +1742,16 @@ function decodeRailPayload(raw) {
   });
 
   // Decode train schedules using the exact logic of trafik.live's kereta-*.js:
-  // cumulative g += delta[o] * 30 seconds from 00:00 WIB (03:30 / 12600s is
-  // the service-day rollover cutoff, not an additive base offset).
+  // stop time = base 03:30 (12600s) + cumulative g += delta[o] * 30 seconds.
+  // Verified against KA 1100: Depok 07:22 -> Bogor 07:48 (fix 2026-12-03,
+  // the first decode omitted the base and showed every time 3.5 hours early).
   // days: 0 = Setiap hari, 1 = Senin-Jumat, 2 = Sabtu-Minggu.
   const trains = raw.trains.map(tr => {
     const [no, lineIdx, toIdx, days, patIdx, deltas, route, via, toOverride, extraKai, extraMeta] = tr;
     const pat = raw.patterns[patIdx] || [];
     const dArr = Array.isArray(deltas) ? deltas : [];
     const passSet = new Set((extraMeta && Array.isArray(extraMeta.pass)) ? extraMeta.pass : []);
-    let g = 0;
+    let g = 12600;
     const stops = [];
     for (let o = 0; o < pat.length; o++) {
       g += (Number(dArr[o]) || 0) * 30;
