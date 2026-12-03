@@ -487,8 +487,8 @@ function ensureGroup(){
     grp.id='damar-id-layers';
     var h3=document.createElement('h3');
     h3.className='data-layer-group-heading';
-    h3.setAttribute('data-group','group:Indonesia');
-    h3.textContent='Indonesia';
+    h3.setAttribute('data-group','group:Favorit');
+    h3.textContent='Favorit';
     grp.appendChild(h3);
     for(var i=0;i<LAYER_ORDER.length;i++){
       var slot=document.createElement('div');
@@ -2331,11 +2331,11 @@ function ensureRow(){
       +'<button type="button" class="data-toggle-btn" data-feed-state="off" aria-pressed="false" title="Aktifkan lapisan Sambaran Petir">NONAKTIF</button>'
       +'</div>'
       +'</div>'
-      +'<div class="data-toggle-meta damar-row-trigger">Sambaran petir Indonesia \u00B7 Xweather</div>'
+      +'<div class="data-toggle-meta damar-row-trigger">Sambaran petir Jawa Barat \u00B7 Xweather</div>'
       +'<div class="damar-layer-expand">'
       +'<div class="dl-box">'
       +'<div class="dl-row"><span class="dl-dot"></span><span class="dl-status">Peta mati</span></div>'
-      +'<div class="dl-row dl-counts">Bogor (10/30/60 mnt): - / - / -</div>'
+      +'<div class="dl-row dl-counts">Jawa Barat (10/30/60 mnt): - / - / -</div>'
       +'<div class="dl-row dl-attr">Data petir: Xweather</div>'
       +'</div>'
       +'</div>';
@@ -2432,9 +2432,9 @@ function renderPanel(){
       var m10=num(c.m10);
       var m30=num(c.m30);
       var m60=num(c.m60);
-      cntEl.textContent='Bogor (10/30/60 mnt): '+(m10!==null?m10:0)+' / '+(m30!==null?m30:0)+' / '+(m60!==null?m60:0);
+      cntEl.textContent='Jawa Barat (10/30/60 mnt): '+(m10!==null?m10:0)+' / '+(m30!==null?m30:0)+' / '+(m60!==null?m60:0);
     }else{
-      cntEl.textContent='Bogor (10/30/60 mnt): - / - / -';
+      cntEl.textContent='Jawa Barat (10/30/60 mnt): - / - / -';
     }
   }
   if(cnt){
@@ -2639,11 +2639,8 @@ const LIGHTNING_VIEWER_TTL_MS = 10 * 60 * 1000;
 const LIGHTNING_BUFFER_TTL_MS = 60 * 60 * 1000;
 const LIGHTNING_CENTERS = [
   { id: 'bogor', name: 'Bogor', lat: -6.59, lon: 106.79, radiusKm: 100 },
-  { id: 'surabaya', name: 'Surabaya', lat: -7.25, lon: 112.75, radiusKm: 100 },
-  { id: 'medan', name: 'Medan', lat: 3.59, lon: 98.67, radiusKm: 100 },
-  { id: 'semarang', name: 'Semarang', lat: -6.97, lon: 110.42, radiusKm: 100 },
-  { id: 'makassar', name: 'Makassar', lat: -5.15, lon: 119.43, radiusKm: 100 },
-  { id: 'denpasar', name: 'Denpasar', lat: -8.65, lon: 115.22, radiusKm: 100 },
+  { id: 'bandung', name: 'Bandung', lat: -6.91, lon: 107.61, radiusKm: 100 },
+  { id: 'cirebon', name: 'Cirebon', lat: -6.73, lon: 108.55, radiusKm: 100 },
 ];
 
 async function fetchTextWithTimeout(fetchFn, url, timeoutMs = 10000, accept = 'application/json, text/plain, */*') {
@@ -3129,8 +3126,6 @@ function createLightningDataFetcher(opts = {}) {
   function buildPayload(now, noKey) {
     syncQuotaDay(now);
     pruneBuffer(now);
-    const bogor = centers[0] || LIGHTNING_CENTERS[0];
-    const bogorRadius = Number(bogor.radiusKm) > 0 ? Number(bogor.radiusKm) : 100;
     const strikes = Array.from(buffer.values()).sort((a, b) => b.t - a.t);
     let m10 = 0;
     let m30 = 0;
@@ -3138,12 +3133,9 @@ function createLightningDataFetcher(opts = {}) {
     for (const s of strikes) {
       const age = now - s.t;
       if (age > bufferTtlMs) continue;
-      const dist = haversineKm(bogor.lat, bogor.lon, s.lat, s.lon);
-      if (dist <= bogorRadius) {
-        m60 += 1;
-        if (age <= 30 * 60 * 1000) m30 += 1;
-        if (age <= 10 * 60 * 1000) m10 += 1;
-      }
+      m60 += 1;
+      if (age <= 30 * 60 * 1000) m30 += 1;
+      if (age <= 10 * 60 * 1000) m10 += 1;
     }
     const payload = {
       at: lastSuccessAt ? new Date(lastSuccessAt).toISOString() : (lastPollAt ? new Date(lastPollAt).toISOString() : null),
