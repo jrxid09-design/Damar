@@ -209,7 +209,7 @@ function rgbHex(rgb) {
 //   name them, in the recipes (main bundle) and the story catalog chunk.
 // The locale seed makes 'id' the stored default on first run; a language
 // the Owner later picks in the app's own picker is respected as stored.
-const DAMAR_LOCALE_SEED = '<script id="damar-locale-seed">(function(){try{if(!window.localStorage.getItem(\'gev:locale:v1\'))window.localStorage.setItem(\'gev:locale:v1\',\'id\');if(!window.localStorage.getItem(\'gev:layer-state:v2\'))window.localStorage.setItem(\'gev:layer-state:v2\',\'{"v":2,"l":["cctv","earthquakes","flights","gnss-integrity","local-datacenters","military","military-awareness","military-installations","news","radio","recent-imagery","satellites","sea-marks","shipwrecks","telegeography-submarine-cables","weather-cyclones","weather-satellite","wildlife-sightings","wind"],"o":{"air-quality":{"view":"aqi"},"cctv":{"coverageMode":"on","showProjection":true,"autoHop":false},"flights":{"models3d":true,"models3dMode":"proximity","selectedFlightsTrackingId":null,"selectedMilitaryTrackingId":null},"local-firms":{"minFrp":0,"confidence":"all"},"radio":{"filter":"all","volume":0.8},"rail":{"transit":true,"local":true,"regional":true,"national":true,"international":true},"recent-imagery":{"west":null,"south":null,"east":null,"north":null,"a":null,"b":null,"mode":0,"split":50,"viirs":false},"satellites":{"catalog":"core","selectedSatTrackingId":null,"classes":"sitpd"},"street-level":{"mapillary":true,"providerSwitches":"","pano":"all","sinceDays":0},"traffic":{"roadMode":null,"lines":false,"dots":true},"weather-lightning":{"opacity":"strong"},"weather-radar":{"opacity":"strong"},"weather-satellite":{"infrared":100,"opacity":"strong","product":"clouds"},"wildlife-sightings":{"confirmed":false,"taxa":"all"},"wind":{"model":"gfs","overlay":"none","units":"km/h","paused":false}}}\');}catch(e){}})();</script>';
+const DAMAR_LOCALE_SEED = '<script id="damar-locale-seed">(function(){try{if(!window.localStorage.getItem(\'gev:locale:v1\'))window.localStorage.setItem(\'gev:locale:v1\',\'id\');if(!window.localStorage.getItem(\'gev:layer-state:v2\'))window.localStorage.setItem(\'gev:layer-state:v2\',\'{"v":2,"l":["cctv","earthquakes","flights","gnss-integrity","local-datacenters","local-firms","military","military-awareness","military-installations","news","radio","recent-imagery","satellites","sea-marks","shipwrecks","telegeography-submarine-cables","weather-cyclones","weather-satellite","wildlife-sightings","wind"],"o":{"air-quality":{"view":"aqi"},"cctv":{"coverageMode":"on","showProjection":true,"autoHop":false},"flights":{"models3d":true,"models3dMode":"proximity","selectedFlightsTrackingId":null,"selectedMilitaryTrackingId":null},"local-firms":{"minFrp":0,"confidence":"all"},"radio":{"filter":"all","volume":0.8},"rail":{"transit":true,"local":true,"regional":true,"national":true,"international":true},"recent-imagery":{"west":null,"south":null,"east":null,"north":null,"a":null,"b":null,"mode":0,"split":50,"viirs":false},"satellites":{"catalog":"core","selectedSatTrackingId":null,"classes":"sitpd"},"street-level":{"mapillary":true,"providerSwitches":"","pano":"all","sinceDays":0},"traffic":{"roadMode":null,"lines":false,"dots":true},"weather-lightning":{"opacity":"strong"},"weather-radar":{"opacity":"strong"},"weather-satellite":{"infrared":100,"opacity":"strong","product":"clouds"},"wildlife-sightings":{"confirmed":false,"taxa":"all"},"wind":{"model":"gfs","overlay":"none","units":"km/h","paused":false}}}\');}catch(e){}})();</script>';
 const DAMAR_MAIN_PATCHES = [
   ['["en","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]',
    '["en","id","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]'],
@@ -563,6 +563,24 @@ function createGodsEyeBridge() {
         childEnv.CCTV_SOURCES_FILE = idCctvFile;
         childEnv.CCTV_FORCE_AUSTIN = '1';
       }
+      // Wire Mata Dewa panel keys from the Core DPAPI vault into the server
+      // env. The vault stays the only store; the plaintext lives only in this
+      // process and the child env, never on disk or in logs. A missing or
+      // undecryptable blob simply leaves the keyed layer off.
+      try {
+        const ksDir = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'DAMAR', 'provider-keys');
+        let python = process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null;
+        if (!python) {
+          for (const dir of String(process.env.PATH || '').split(';')) {
+            if (!dir || /WindowsApps/i.test(dir)) continue;
+            const exe = path.join(dir, 'python.exe');
+            if (fs.existsSync(exe)) { python = exe; break; }
+          }
+        }
+        const ks = require('../core-host/key-store.cjs').createKeyStore({ dir: ksDir, python });
+        const firmsKey = ks.load('matadewa-fires');
+        if (firmsKey) childEnv.FIRMS_MAP_KEY = firmsKey;
+      } catch { /* vault unavailable: keyed layers stay off */ }
       child = spawn(process.execPath, args, {
         cwd: cur.repoDir,
         stdio: 'ignore',
