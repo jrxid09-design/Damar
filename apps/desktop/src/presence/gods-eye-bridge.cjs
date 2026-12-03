@@ -802,6 +802,633 @@ function boot(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
+// Fitur Sidebar "Kereta" untuk Mata Dewa: jaringan rel Jabodetabek (KRL, MRT,
+// LRT Jabodebek, LRT Jakarta, KA Bandara, KA Antarkota) dari /damar-data/rail.json
+// + polyline jalur & stasiun Cesium di globe.
+const DAMAR_RAIL_SCRIPT = `<script id="damar-rail">(function(){
+var PREFIX='damar-rail-';
+var SYSTEMS=[
+  {id:'krl',name:'KRL Commuter Line'},
+  {id:'mrt',name:'MRT Jakarta'},
+  {id:'jbdb',name:'LRT Jabodebek'},
+  {id:'lrtj',name:'LRT Jakarta'},
+  {id:'bandara',name:'KA Bandara Soekarno-Hatta'},
+  {id:'kai',name:'KA Antarkota'}
+];
+var DAY_LABEL={0:'Setiap hari',1:'Senin\u2013Jumat',2:'Sabtu\u2013Minggu'};
+var DAY_SHORT={0:'',1:'Sen\u2013Jum',2:'Sab\u2013Min'};
+var state={
+  open:false,layerOn:false,inited:false,
+  tab:'lines',query:'',
+  data:null,err:false,loading:false,
+  enabledLines:{},
+  selectedStation:null,
+  selectedTrainIdx:null,
+  stationMap:{},
+  departuresByStation:{},
+  trackByPair:{},
+  viewerTimer:null,
+  hookedViewer:null
+};
+
+function esc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function pairKey(a,b){return a<b?a+'/'+b:b+'/'+a;}
+function getViewer(){
+  try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}
+}
+function reqRender(v){
+  try{
+    if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();
+    if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();
+  }catch(e){}
+}
+function toCartesian(v,lng,lat,h){
+  var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);
+  if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);
+  var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;
+  if(ell&&typeof ell.cartographicToCartesian==='function'){
+    return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});
+  }
+  return null;
+}
+function toColor(v,hex,alpha){
+  var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);
+  if(Col&&typeof Col.fromCssColorString==='function'){
+    var c=Col.fromCssColorString(hex);
+    if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);
+    return c;
+  }
+  var s=String(hex||'#ffffff').replace('#','');
+  return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};
+}
+function makeOffset(x,y){
+  return (window.Cesium&&window.Cesium.Cartesian2)?new window.Cesium.Cartesian2(x,y):{x:x,y:y};
+}
+function makeDistCond(near,far){
+  return (window.Cesium&&window.Cesium.DistanceDisplayCondition)?new window.Cesium.DistanceDisplayCondition(near,far):undefined;
+}
+function flyTo(lng,lat,height){
+  var v=getViewer();
+  if(!v||!v.camera||typeof v.camera.flyTo!=='function')return;
+  var dest=toCartesian(v,lng,lat,height||8000);
+  if(!dest)return;
+  try{
+    v.camera.flyTo({destination:dest,duration:1.2});
+    reqRender(v);
+  }catch(e){}
+}
+function clearEntities(onlyPrefix){
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  var pfx=onlyPrefix||PREFIX;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];
+    var ids=[];
+    for(var i=0;i<vals.length;i++){
+      var id=vals[i]&&vals[i].id;
+      if(typeof id==='string'&&id.indexOf(pfx)===0)ids.push(id);
+    }
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function hookViewerSelection(v){
+  if(!v||state.hookedViewer===v)return;
+  if(!v.selectedEntityChanged||typeof v.selectedEntityChanged.addEventListener!=='function')return;
+  state.hookedViewer=v;
+  v.selectedEntityChanged.addEventListener(function(ent){
+    if(!ent||typeof ent.id!=='string'||ent.id.indexOf(PREFIX+'st-')!==0)return;
+    var code=ent.id.slice((PREFIX+'st-').length);
+    if(state.stationMap[code])selectStation(code,true);
+  });
+}
+function indexData(d){
+  state.stationMap={};
+  state.departuresByStation={};
+  state.trackByPair={};
+  var lines=Array.isArray(d.lines)?d.lines:[];
+  for(var li=0;li<lines.length;li++){
+    if(state.enabledLines[li]===undefined)state.enabledLines[li]=true;
+  }
+  var stations=Array.isArray(d.stations)?d.stations:[];
+  for(var si=0;si<stations.length;si++){
+    state.stationMap[stations[si].code]=stations[si];
+  }
+  var tracks=Array.isArray(d.tracks)?d.tracks:[];
+  for(var ti=0;ti<tracks.length;ti++){
+    var trk=tracks[ti];
+    var k=pairKey(trk.from,trk.to);
+    if(!state.trackByPair[k])state.trackByPair[k]=trk;
+  }
+  var trains=Array.isArray(d.trains)?d.trains:[];
+  for(var i=0;i<trains.length;i++){
+    var t=trains[i];
+    var stops=Array.isArray(t.stops)?t.stops:[];
+    for(var j=0;j<stops.length-1;j++){
+      var sp=stops[j];
+      if(!sp||sp.pass)continue;
+      if(!state.departuresByStation[sp.code])state.departuresByStation[sp.code]=[];
+      state.departuresByStation[sp.code].push({trainIdx:i,stopIdx:j,time:sp.time,sec:Number(sp.sec)||0});
+    }
+  }
+  for(var code in state.departuresByStation){
+    state.departuresByStation[code].sort(function(a,b){
+      if(a.sec!==b.sec)return a.sec-b.sec;
+      var ta=trains[a.trainIdx],tb=trains[b.trainIdx];
+      return String(ta&&ta.no||'').localeCompare(String(tb&&tb.no||''));
+    });
+  }
+}
+function syncHighlight(){
+  clearEntities(PREFIX+'hl-');
+  if(!state.layerOn||!state.data||state.selectedTrainIdx===null)return;
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  var tr=state.data.trains&&state.data.trains[state.selectedTrainIdx];
+  if(!tr||!Array.isArray(tr.stops)||tr.stops.length<2)return;
+  var posList=[];
+  for(var i=1;i<tr.stops.length;i++){
+    var a=tr.stops[i-1].code,b=tr.stops[i].code;
+    var seg=state.trackByPair[pairKey(a,b)];
+    if(seg&&Array.isArray(seg.points)&&seg.points.length){
+      var pts=seg.from===a?seg.points:seg.points.slice().reverse();
+      for(var p=0;p<pts.length;p++){
+        var c=toCartesian(v,pts[p][1],pts[p][0],40);
+        if(c)posList.push(c);
+      }
+    }else{
+      var sa=state.stationMap[a],sb=state.stationMap[b];
+      if(sa){var ca=toCartesian(v,sa.lng,sa.lat,40);if(ca)posList.push(ca);}
+      if(sb){var cb=toCartesian(v,sb.lng,sb.lat,40);if(cb)posList.push(cb);}
+    }
+  }
+  if(posList.length<2)return;
+  try{
+    v.entities.suspendEvents();
+    v.entities.add({
+      id:PREFIX+'hl-route',
+      name:'Rute '+(tr.name?tr.name+' ('+tr.no+')':tr.no),
+      polyline:{positions:posList,width:5,material:toColor(v,'#f2c14e',0.98)}
+    });
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function syncEntities(){
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(!state.layerOn){clearEntities();return;}
+  if(!state.data)return;
+  var v=getViewer();
+  if(!v||!v.entities){
+    state.viewerTimer=setTimeout(syncEntities,1000);
+    return;
+  }
+  hookViewerSelection(v);
+  clearEntities();
+  var lines=Array.isArray(state.data.lines)?state.data.lines:[];
+  var tracks=Array.isArray(state.data.tracks)?state.data.tracks:[];
+  var stations=Array.isArray(state.data.stations)?state.data.stations:[];
+  var stFill=toColor(v,'#fdf3d0',0.96);
+  var stOutline=toColor(v,'#f2c14e',0.95);
+  var darkOutline=toColor(v,'#0a0703',0.92);
+  var lblFill=toColor(v,'#fdf3d0',0.95);
+  var pxOff=makeOffset(0,-10);
+  var distCond=makeDistCond(0,65000);
+  try{
+    v.entities.suspendEvents();
+    for(var ti=0;ti<tracks.length;ti++){
+      var trk=tracks[ti];
+      var trkLines=Array.isArray(trk.lines)?trk.lines:[];
+      var activeLineIdx=-1;
+      for(var li=0;li<trkLines.length;li++){
+        if(state.enabledLines[trkLines[li]]){activeLineIdx=trkLines[li];break;}
+      }
+      if(activeLineIdx<0)continue;
+      var pts=Array.isArray(trk.points)?trk.points:[];
+      if(pts.length<2)continue;
+      var cPts=[];
+      for(var p=0;p<pts.length;p++){
+        var cp=toCartesian(v,pts[p][1],pts[p][0],15);
+        if(cp)cPts.push(cp);
+      }
+      if(cPts.length<2)continue;
+      var lineObj=lines[activeLineIdx];
+      var colHex=(lineObj&&lineObj.color)||'#f2c14e';
+      v.entities.add({
+        id:PREFIX+'trk-'+ti,
+        name:(lineObj&&lineObj.name)||'Jalur Kereta',
+        polyline:{positions:cPts,width:3,material:toColor(v,colHex,0.92)}
+      });
+    }
+    for(var si=0;si<stations.length;si++){
+      var st=stations[si];
+      var sLines=Array.isArray(st.lines)?st.lines:[];
+      var visible=false;
+      for(var k=0;k<sLines.length;k++){
+        if(state.enabledLines[sLines[k]]){visible=true;break;}
+      }
+      if(!visible)continue;
+      var pos=toCartesian(v,st.lng,st.lat,25);
+      if(!pos)continue;
+      var lblCfg={text:String(st.name||''),font:'10.5px Inter, sans-serif',fillColor:lblFill,outlineColor:darkOutline,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY};
+      if(distCond)lblCfg.distanceDisplayCondition=distCond;
+      v.entities.add({
+        id:PREFIX+'st-'+st.code,
+        name:String(st.name||'Stasiun'),
+        position:pos,
+        point:{pixelSize:6,color:stFill,outlineColor:stOutline,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+        label:lblCfg
+      });
+    }
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+  if(state.selectedTrainIdx!==null)syncHighlight();
+}
+function selectStation(code,openPanel){
+  var st=state.stationMap[code];
+  if(!st)return;
+  state.selectedStation=code;
+  state.selectedTrainIdx=null;
+  clearEntities(PREFIX+'hl-');
+  if(openPanel&&!state.open){
+    state.open=true;
+    var el=ensurePanel();
+    if(el){
+      el.setAttribute('data-open','true');
+      var h=el.querySelector('.dr-head');
+      if(h)h.setAttribute('aria-expanded','true');
+    }
+  }
+  flyTo(st.lng,st.lat,8000);
+  renderPanel();
+}
+function injectStyle(){
+  if(document.getElementById('damar-rail-style'))return;
+  var st=document.createElement('style');
+  st.id='damar-rail-style';
+  st.textContent=''
+    +'#damar-rail-panel{width:100%;max-width:100%;pointer-events:auto;flex:0 1 auto;display:flex;flex-direction:column;background:var(--glass-bg,rgba(15,11,5,.86));border:1px solid var(--glass-border,rgba(242,193,78,.22));border-radius:10px;color:#fdf3d0;font-family:Inter,system-ui,sans-serif;font-size:12px;backdrop-filter:blur(10px);box-shadow:0 6px 22px rgba(0,0,0,.45);overflow:hidden;box-sizing:border-box}'
+    +'#damar-rail-panel:hover{border-color:var(--glass-border-hover,rgba(242,193,78,.4))}'
+    +'.dr-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;cursor:pointer;user-select:none;background:rgba(242,193,78,.06)}'
+    +'.dr-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;letter-spacing:.3px;color:#f2c14e;min-width:0}'
+    +'.dr-title svg{width:14px;height:14px;flex:none}'
+    +'.dr-head-act{display:flex;align-items:center;gap:6px;flex:none}'
+    +'.dr-toggle{appearance:none;border:1px solid rgba(242,193,78,.35);background:rgba(15,11,5,.7);color:#d6c7a0;font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;cursor:pointer;line-height:1.4}'
+    +'.dr-toggle[aria-pressed="true"]{background:rgba(242,193,78,.22);border-color:#f2c14e;color:#fdf3d0}'
+    +'.dr-chev{color:#f2c14e;font-size:11px;transition:transform .15s ease}'
+    +'#damar-rail-panel[data-open="true"] .dr-chev{transform:rotate(180deg)}'
+    +'.dr-body{display:none;flex-direction:column;border-top:1px solid rgba(242,193,78,.14);max-height:48vh;min-height:0}'
+    +'#damar-rail-panel[data-open="true"] .dr-body{display:flex}'
+    +'.dr-notice{padding:5px 10px;font-size:10px;color:#f7dc8a;background:rgba(242,193,78,.09);border-bottom:1px solid rgba(242,193,78,.14);line-height:1.35}'
+    +'.dr-tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;padding:6px 8px;border-bottom:1px solid rgba(242,193,78,.1)}'
+    +'.dr-tab{background:rgba(255,255,255,.03);border:1px solid rgba(242,193,78,.15);color:rgba(253,243,208,.75);border-radius:6px;padding:4px 4px;font-size:10.5px;font-weight:500;cursor:pointer;text-align:center}'
+    +'.dr-tab[aria-selected="true"]{background:rgba(242,193,78,.18);border-color:#f2c14e;color:#fdf3d0;font-weight:600}'
+    +'.dr-search{padding:5px 8px;border-bottom:1px solid rgba(242,193,78,.1)}'
+    +'.dr-search input{width:100%;box-sizing:border-box;background:rgba(255,255,255,.05);border:1px solid rgba(242,193,78,.22);border-radius:6px;padding:4px 8px;color:#fdf3d0;font-size:11px;outline:none}'
+    +'.dr-search input:focus{border-color:#f2c14e}'
+    +'.dr-content{overflow-y:auto;flex:1 1 auto;padding:5px 7px 7px;display:flex;flex-direction:column;gap:4px;scrollbar-width:thin;scrollbar-color:rgba(242,193,78,.45) transparent}'
+    +'.dr-grp-title{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:rgba(242,193,78,.82);padding:5px 3px 2px}'
+    +'.dr-line-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid transparent;cursor:pointer;color:inherit;width:100%;box-sizing:border-box;text-align:left}'
+    +'.dr-line-row:hover{background:rgba(242,193,78,.09);border-color:rgba(242,193,78,.24)}'
+    +'.dr-line-left{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}'
+    +'.dr-chip{display:inline-block;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;color:#fff;flex:none;line-height:1.45;text-shadow:0 1px 2px rgba(0,0,0,.45)}'
+    +'.dr-line-name{font-size:11px;color:#fdf3d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.dr-sw{width:28px;height:15px;border-radius:999px;background:rgba(255,255,255,.15);position:relative;flex:none;transition:background .15s ease}'
+    +'.dr-sw::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#d6c7a0;transition:transform .15s ease}'
+    +'.dr-line-row[aria-pressed="true"] .dr-sw{background:rgba(242,193,78,.65)}'
+    +'.dr-line-row[aria-pressed="true"] .dr-sw::after{transform:translateX(13px);background:#fdf3d0}'
+    +'.dr-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid transparent;cursor:pointer;text-align:left;color:inherit;width:100%;box-sizing:border-box}'
+    +'.dr-row:hover{background:rgba(242,193,78,.11);border-color:rgba(242,193,78,.28)}'
+    +'.dr-row.dr-cur{background:rgba(242,193,78,.16);border-color:rgba(242,193,78,.45)}'
+    +'.dr-main{min-width:0;flex:1 1 auto}'
+    +'.dr-name{font-size:11.5px;font-weight:500;color:#fdf3d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.dr-sub{font-size:10px;color:rgba(253,243,208,.64);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.dr-right{display:flex;align-items:center;gap:4px;flex:none;font-family:"JetBrains Mono",monospace;font-size:11px;color:#f2c14e}'
+    +'.dr-back-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-bottom:1px solid rgba(242,193,78,.12);background:rgba(255,255,255,.02)}'
+    +'.dr-back{background:none;border:1px solid rgba(242,193,78,.28);color:#f2c14e;border-radius:5px;padding:2px 7px;font-size:10.5px;cursor:pointer}'
+    +'.dr-back:hover{background:rgba(242,193,78,.15)}'
+    +'.dr-detail-head{padding:6px 8px;border-bottom:1px solid rgba(242,193,78,.12);display:flex;flex-direction:column;gap:4px}'
+    +'.dr-chips{display:flex;flex-wrap:wrap;gap:4px}'
+    +'.dr-day{font-family:Inter,system-ui,sans-serif;font-size:9px;padding:1px 5px;border-radius:999px;border:1px solid rgba(242,193,78,.35);color:#f7dc8a}'
+    +'.dr-empty{padding:14px 10px;text-align:center;color:rgba(253,243,208,.68);font-size:11px}';
+  (document.head||document.documentElement).appendChild(st);
+}
+function ensurePanel(){
+  injectStyle();
+  var el=document.getElementById('damar-rail-panel');
+  if(!el){
+    el=document.createElement('section');
+    el.id='damar-rail-panel';
+    el.setAttribute('data-open','false');
+    el.innerHTML=''
+      +'<div class="dr-head" role="button" tabindex="0" aria-expanded="false">'
+      +'<span class="dr-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M8.5 21L12 17l3.5 4"/><circle cx="9" cy="13.5" r=".7"/><circle cx="15" cy="13.5" r=".7"/></svg><span>Kereta</span></span>'
+      +'<span class="dr-head-act">'
+      +'<button type="button" class="dr-toggle" aria-pressed="false" title="Tampilkan jalur dan stasiun kereta di globe">Peta</button>'
+      +'<span class="dr-chev" aria-hidden="true">\u25BC</span>'
+      +'</span></div>'
+      +'<div class="dr-body">'
+      +'<div class="dr-notice">Jadwal GAPEKA 2026, bukan posisi kereta live</div>'
+      +'<div class="dr-slot"></div>'
+      +'</div>';
+    var head=el.querySelector('.dr-head');
+    var tog=el.querySelector('.dr-toggle');
+    head.addEventListener('click',function(ev){
+      if(ev.target&&ev.target.closest&&ev.target.closest('.dr-toggle'))return;
+      state.open=!state.open;
+      el.setAttribute('data-open',state.open?'true':'false');
+      head.setAttribute('aria-expanded',state.open?'true':'false');
+      if(state.open){
+        if(!state.inited){state.inited=true;state.layerOn=true;}
+        syncToggleUi(el);
+        if(!state.data&&!state.loading)loadData();
+        else syncEntities();
+        renderPanel();
+      }
+    });
+    head.addEventListener('keydown',function(ev){
+      if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();head.click();}
+    });
+    tog.addEventListener('click',function(ev){
+      ev.stopPropagation();
+      state.inited=true;
+      state.layerOn=!state.layerOn;
+      syncToggleUi(el);
+      if(state.layerOn&&!state.data&&!state.loading)loadData();
+      else syncEntities();
+    });
+    el.querySelector('.dr-slot').addEventListener('click',function(ev){
+      var t=ev.target;
+      if(!t||!t.closest)return;
+      var retry=t.closest('.dr-retry');
+      if(retry){loadData();return;}
+      var tabBtn=t.closest('.dr-tab');
+      if(tabBtn){state.tab=tabBtn.getAttribute('data-tab')||'lines';renderPanel();return;}
+      var lineBtn=t.closest('.dr-line-row');
+      if(lineBtn){
+        var idx=Number(lineBtn.getAttribute('data-line'));
+        if(Number.isFinite(idx)){
+          state.enabledLines[idx]=!state.enabledLines[idx];
+          if(state.layerOn)syncEntities();
+          renderPanel();
+        }
+        return;
+      }
+      var backSt=t.closest('[data-act="back-list"]');
+      if(backSt){
+        state.selectedStation=null;
+        state.selectedTrainIdx=null;
+        clearEntities(PREFIX+'hl-');
+        renderPanel();
+        return;
+      }
+      var backTr=t.closest('[data-act="back-station"]');
+      if(backTr){
+        state.selectedTrainIdx=null;
+        clearEntities(PREFIX+'hl-');
+        renderPanel();
+        return;
+      }
+      var stRow=t.closest('[data-station]');
+      if(stRow){
+        var code=stRow.getAttribute('data-station');
+        if(code)selectStation(code,false);
+        return;
+      }
+      var trRow=t.closest('[data-train]');
+      if(trRow){
+        var tidx=Number(trRow.getAttribute('data-train'));
+        if(Number.isFinite(tidx)){
+          state.selectedTrainIdx=tidx;
+          syncHighlight();
+          renderPanel();
+        }
+        return;
+      }
+      var stopRow=t.closest('[data-stop-code]');
+      if(stopRow){
+        var sc=stopRow.getAttribute('data-stop-code');
+        var stObj=state.stationMap[sc];
+        if(stObj)flyTo(stObj.lng,stObj.lat,8000);
+        return;
+      }
+    });
+    el.querySelector('.dr-slot').addEventListener('input',function(ev){
+      var inp=ev.target;
+      if(inp&&inp.classList&&inp.classList.contains('dr-q')){
+        state.query=inp.value||'';
+        renderStationListOnly(el);
+      }
+    });
+  }
+  var host=document.getElementById('left-panel-stack');
+  if(host&&el.parentNode!==host){
+    host.appendChild(el);
+  }else if(!host&&!el.parentNode&&document.body){
+    el.style.position='fixed';
+    el.style.left='16px';
+    el.style.bottom='68px';
+    el.style.width='320px';
+    el.style.zIndex='105';
+    document.body.appendChild(el);
+  }else if(host&&el.style.position==='fixed'){
+    el.style.position='';el.style.left='';el.style.bottom='';el.style.width='';el.style.zIndex='';
+  }
+  return el;
+}
+function syncToggleUi(el){
+  var tog=el&&el.querySelector('.dr-toggle');
+  if(!tog)return;
+  tog.setAttribute('aria-pressed',state.layerOn?'true':'false');
+  tog.textContent=state.layerOn?'Peta: Aktif':'Peta';
+}
+function buildStationRowsHtml(){
+  var stations=Array.isArray(state.data&&state.data.stations)?state.data.stations:[];
+  var lines=Array.isArray(state.data&&state.data.lines)?state.data.lines:[];
+  var q=String(state.query||'').trim().toLowerCase();
+  var sorted=stations.slice().sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''));});
+  var html='';
+  for(var i=0;i<sorted.length;i++){
+    var st=sorted[i];
+    if(q&&st.name.toLowerCase().indexOf(q)<0&&st.code.toLowerCase().indexOf(q)<0)continue;
+    var chips='';
+    var sLines=Array.isArray(st.lines)?st.lines:[];
+    for(var j=0;j<sLines.length;j++){
+      var ln=lines[sLines[j]];
+      if(!ln)continue;
+      chips+='<span class="dr-chip" style="background:'+esc(ln.color)+'">'+esc(ln.code||ln.id)+'</span>';
+    }
+    html+='<button type="button" class="dr-row" data-station="'+esc(st.code)+'">'
+      +'<span class="dr-main"><div class="dr-name">'+esc(st.name)+'</div><div class="dr-sub">'+esc(st.code)+'</div></span>'
+      +'<span class="dr-right">'+chips+'</span>'
+      +'</button>';
+  }
+  return html||'<div class="dr-empty">Stasiun tidak ditemukan</div>';
+}
+function renderStationListOnly(el){
+  var box=el&&el.querySelector('.dr-st-list');
+  if(box)box.innerHTML=buildStationRowsHtml();
+}
+function renderPanel(){
+  var el=ensurePanel();
+  if(!el)return;
+  syncToggleUi(el);
+  var slot=el.querySelector('.dr-slot');
+  if(!slot)return;
+  if(state.loading&&!state.data){
+    slot.innerHTML='<div class="dr-empty">Memuat data jaringan kereta...</div>';
+    return;
+  }
+  if(state.err&&!state.data){
+    slot.innerHTML='<div class="dr-empty">Data kereta tidak tersedia. <button type="button" class="dr-back dr-retry" style="margin-left:6px">Muat ulang</button></div>';
+    return;
+  }
+  if(!state.data){
+    slot.innerHTML='<div class="dr-empty">Klik untuk memuat jadwal kereta.</div>';
+    return;
+  }
+  var lines=state.data.lines||[];
+  var stations=state.data.stations||[];
+  var trains=state.data.trains||[];
+
+  // View 3: Train stops detail
+  if(state.selectedTrainIdx!==null&&trains[state.selectedTrainIdx]){
+    var tr=trains[state.selectedTrainIdx];
+    var ln=lines[tr.line]||{};
+    var titleTxt=tr.name?(tr.name+' ('+tr.no+')'):('KA '+tr.no);
+    var dayTxt=DAY_LABEL[tr.days]||DAY_LABEL[0];
+    var stopsHtml='';
+    var stops=Array.isArray(tr.stops)?tr.stops:[];
+    for(var s=0;s<stops.length;s++){
+      var sp=stops[s];
+      var stObj=state.stationMap[sp.code];
+      var cur=sp.code===state.selectedStation?' dr-cur':'';
+      stopsHtml+='<button type="button" class="dr-row'+cur+'" data-stop-code="'+esc(sp.code)+'">'
+        +'<span class="dr-main"><div class="dr-name">'+esc(stObj?stObj.name:sp.code)+'</div><div class="dr-sub">'+esc(sp.code)+(sp.pass?' \u00B7 Melintas':'')+'</div></span>'
+        +'<span class="dr-right">'+esc(sp.time)+'</span>'
+        +'</button>';
+    }
+    slot.innerHTML=''
+      +'<div class="dr-back-bar"><button type="button" class="dr-back" data-act="back-station">\u2190 Keberangkatan</button><span class="dr-day">'+esc(dayTxt)+'</span></div>'
+      +'<div class="dr-detail-head">'
+      +'<div style="display:flex;align-items:center;gap:6px"><span class="dr-chip" style="background:'+esc(ln.color||'#f2c14e')+'">'+esc(ln.code||ln.id||'')+'</span><strong style="font-size:12px">'+esc(titleTxt)+'</strong></div>'
+      +'<div class="dr-sub">Tujuan '+esc(tr.to)+(tr.via?' \u00B7 via '+esc(tr.via):'')+'</div>'
+      +'</div>'
+      +'<div class="dr-content">'+stopsHtml+'</div>';
+    return;
+  }
+
+  // View 2: Station info + departures
+  if(state.selectedStation&&state.stationMap[state.selectedStation]){
+    var curSt=state.stationMap[state.selectedStation];
+    var stChips='';
+    for(var c=0;c<curSt.lines.length;c++){
+      var cl=lines[curSt.lines[c]];
+      if(cl)stChips+='<span class="dr-chip" style="background:'+esc(cl.color)+'">'+esc(cl.name)+'</span>';
+    }
+    var deps=state.departuresByStation[curSt.code]||[];
+    var depsHtml='';
+    for(var d=0;d<deps.length;d++){
+      var dep=deps[d];
+      var dtr=trains[dep.trainIdx];
+      if(!dtr)continue;
+      var dln=lines[dtr.line]||{};
+      var dNo=dtr.name?(dtr.name+' ('+dtr.no+')'):dtr.no;
+      var dDay=DAY_SHORT[dtr.days]||'';
+      depsHtml+='<button type="button" class="dr-row" data-train="'+dep.trainIdx+'">'
+        +'<span class="dr-main"><div class="dr-name"><span class="dr-chip" style="background:'+esc(dln.color||'#f2c14e')+';margin-right:5px">'+esc(dln.code||dln.id||'')+'</span>'+esc(dNo)+' \u2192 '+esc(dtr.to)+'</div>'
+        +'<div class="dr-sub">'+esc(dtr.route||dln.name||'')+(dDay?' \u00B7 '+esc(dDay):'')+'</div></span>'
+        +'<span class="dr-right">'+esc(dep.time)+'</span>'
+        +'</button>';
+    }
+    slot.innerHTML=''
+      +'<div class="dr-back-bar"><button type="button" class="dr-back" data-act="back-list">\u2190 Daftar</button><span class="dr-sub">'+deps.length+' keberangkatan</span></div>'
+      +'<div class="dr-detail-head">'
+      +'<div style="font-weight:600;font-size:12.5px;color:#fdf3d0">'+esc(curSt.name)+' <span style="color:rgba(253,243,208,.55);font-weight:400">('+esc(curSt.code)+')</span></div>'
+      +'<div class="dr-chips">'+stChips+'</div>'
+      +'</div>'
+      +'<div class="dr-content">'+(depsHtml||'<div class="dr-empty">Tidak ada keberangkatan terjadwal dari stasiun ini.</div>')+'</div>';
+    return;
+  }
+
+  // View 1: Main tabs (Jalur / Stasiun)
+  var tabsHtml='<div class="dr-tabs" role="tablist">'
+    +'<button type="button" class="dr-tab" data-tab="lines" role="tab" aria-selected="'+(state.tab==='lines'?'true':'false')+'">Jalur ('+lines.length+')</button>'
+    +'<button type="button" class="dr-tab" data-tab="stations" role="tab" aria-selected="'+(state.tab==='stations'?'true':'false')+'">Stasiun ('+stations.length+')</button>'
+    +'</div>';
+  if(state.tab==='lines'){
+    var grpHtml='';
+    for(var g=0;g<SYSTEMS.length;g++){
+      var sys=SYSTEMS[g];
+      var sysRows='';
+      for(var li=0;li<lines.length;li++){
+        var l=lines[li];
+        if(l.system!==sys.id)continue;
+        var on=Boolean(state.enabledLines[li]);
+        sysRows+='<button type="button" class="dr-line-row" data-line="'+li+'" aria-pressed="'+(on?'true':'false')+'">'
+          +'<span class="dr-line-left"><span class="dr-chip" style="background:'+esc(l.color)+'">'+esc(l.code||l.id)+'</span><span class="dr-line-name">'+esc(l.name)+'</span></span>'
+          +'<span class="dr-sw" aria-hidden="true"></span>'
+          +'</button>';
+      }
+      if(sysRows){
+        grpHtml+='<div class="dr-grp-title">'+esc(sys.name)+'</div>'+sysRows;
+      }
+    }
+    slot.innerHTML=tabsHtml+'<div class="dr-content">'+grpHtml+'</div>';
+  }else{
+    slot.innerHTML=tabsHtml
+      +'<div class="dr-search"><input type="search" class="dr-q" placeholder="Cari stasiun (nama/kode)..." value="'+esc(state.query)+'"></div>'
+      +'<div class="dr-content dr-st-list">'+buildStationRowsHtml()+'</div>';
+  }
+}
+function loadData(){
+  if(state.loading)return;
+  state.loading=true;
+  renderPanel();
+  var ctl=('AbortController' in window)?new AbortController():null;
+  var killer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},15000):null;
+  fetch('/damar-data/rail.json',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(function(res){
+      if(!res.ok)throw new Error('HTTP_'+res.status);
+      return res.json();
+    })
+    .then(function(json){
+      if(killer)clearTimeout(killer);
+      if(!json||!Array.isArray(json.lines)||!Array.isArray(json.stations)||!Array.isArray(json.trains)){
+        throw new Error('BAD_PAYLOAD');
+      }
+      state.data=json;
+      state.err=false;
+      state.loading=false;
+      indexData(json);
+      renderPanel();
+      if(state.layerOn)syncEntities();
+    })
+    .catch(function(){
+      if(killer)clearTimeout(killer);
+      state.err=true;
+      state.loading=false;
+      renderPanel();
+    });
+}
+function boot(){
+  ensurePanel();
+  new MutationObserver(function(){ensurePanel();}).observe(document.documentElement,{childList:true,subtree:true});
+  setTimeout(function(){if((state.open||state.layerOn)&&!state.data){state.loading=false;loadData();}},16000);
+  setTimeout(function(){if((state.open||state.layerOn)&&!state.data){state.loading=false;loadData();}},26000);
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -1334,7 +1961,7 @@ function createGodsEyeBridge() {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_FLOOD_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
