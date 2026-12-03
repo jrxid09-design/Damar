@@ -319,6 +319,11 @@ const DAMAR_SKIN_CSS = '<style id="damar-skin">'
   + ':root{--accent:#f2c14e!important;--accent-dim:rgba(242,193,78,.15)!important;--accent-glow:rgba(242,193,78,.4)!important;--glass-bg:rgba(15,11,5,.78)!important;--glass-border:rgba(242,193,78,.16)!important;--glass-border-hover:rgba(242,193,78,.34)!important;--scroll-thumb:rgba(242,193,78,.46)!important;--bg-dark:#0a0703!important;--menu-bg:#171106!important;--dock-label-color:rgba(247,220,160,.72)!important}'
   + '.scene-text-holdout{display:none!important}'
   + '::selection{background:rgba(242,193,78,.35)}'
+  // Owner order 2026-12-03: upstream parks the Stories button at bottom:-30px,
+  // so it renders half off-screen below the language picker. Lay the two out
+  // horizontally: Stories sits left of the locale pill (24px edge margin +
+  // 70px pill + 8px gap), bottoms aligned at the picker's 14px baseline.
+  + '#hStories{top:auto!important;bottom:14px!important;right:102px!important}'
   + '.damar-ic{display:inline-flex;align-items:center;justify-content:center;color:#f2c14e;vertical-align:-0.18em}'
   + '.damar-ic svg{width:1.15em;height:1.15em;flex:none}'
   + 'img[src*="logo.svg"]{object-fit:contain!important}'
