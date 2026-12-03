@@ -374,6 +374,428 @@ align();
 setInterval(align,2000);
 })();</script>`;
 
+// Fitur Sidebar "Banjir dan Air" untuk Mata Dewa: data sungai/hujan/pompa live
+// Indonesia dari /damar-data/river-live.json + titik Cesium di globe.
+const DAMAR_FLOOD_SCRIPT = `<script id="damar-flood">(function(){
+var PREFIX='damar-flood-';
+var POLL_MS=300000;
+var state={open:false,layerOn:false,tab:'posts',data:null,err:false,loading:false,timer:null,viewerTimer:null,inited:false};
+var STATUS_META={
+  bahaya:{label:'Bahaya',color:'#ef4444',rank:0},
+  siaga:{label:'Siaga',color:'#f97316',rank:1},
+  waspada:{label:'Waspada',color:'#eab308',rank:2},
+  normal:{label:'Normal',color:'#22c55e',rank:3},
+  stale:{label:'Stale',color:'#9ca3af',rank:4}
+};
+
+function esc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function deriveStatus(p){
+  var raw=String(p&&p.status||'').toLowerCase().trim();
+  if(raw&&raw!=='none'&&STATUS_META[raw])return raw;
+  var lv=p&&p.levels;
+  var cm=num(p&&p.cm);
+  if(lv&&cm!==null){
+    if(num(lv.bahaya)!==null&&cm>=Number(lv.bahaya))return 'bahaya';
+    if(num(lv.siaga)!==null&&cm>=Number(lv.siaga))return 'siaga';
+    if(num(lv.waspada)!==null&&cm>=Number(lv.waspada))return 'waspada';
+    return 'normal';
+  }
+  return 'normal';
+}
+function formatWib(iso){
+  if(!iso)return 'Data tidak tersedia';
+  var d=new Date(iso);
+  if(isNaN(d.getTime()))return 'Data tidak tersedia';
+  var wib=new Date(d.getTime()+7*3600000);
+  var hh=String(wib.getUTCHours()).padStart(2,'0');
+  var mm=String(wib.getUTCMinutes()).padStart(2,'0');
+  return 'Data per '+hh+':'+mm+' WIB';
+}
+function mergePosts(d){
+  var a=Array.isArray(d&&d.posts)?d.posts:[];
+  var b=Array.isArray(d&&d.outside)?d.outside:[];
+  return a.concat(b);
+}
+function getViewer(){
+  try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}
+}
+function reqRender(v){
+  try{
+    if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();
+    if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();
+  }catch(e){}
+}
+function toCartesian(v,lng,lat,h){
+  var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);
+  if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);
+  var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;
+  if(ell&&typeof ell.cartographicToCartesian==='function'){
+    return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});
+  }
+  return null;
+}
+function toColor(v,hex,alpha){
+  var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);
+  if(Col&&typeof Col.fromCssColorString==='function'){
+    var c=Col.fromCssColorString(hex);
+    if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);
+    return c;
+  }
+  var s=String(hex||'#ffffff').replace('#','');
+  return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};
+}
+function makeOffset(x,y){
+  return (window.Cesium&&window.Cesium.Cartesian2)?new window.Cesium.Cartesian2(x,y):{x:x,y:y};
+}
+function clearEntities(){
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];
+    var ids=[];
+    for(var i=0;i<vals.length;i++){
+      var id=vals[i]&&vals[i].id;
+      if(typeof id==='string'&&id.indexOf(PREFIX)===0)ids.push(id);
+    }
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function syncEntities(){
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(!state.layerOn){clearEntities();return;}
+  if(!state.data)return;
+  var v=getViewer();
+  if(!v||!v.entities){
+    state.viewerTimer=setTimeout(syncEntities,1000);
+    return;
+  }
+  clearEntities();
+  var posts=mergePosts(state.data);
+  var rain=Array.isArray(state.data.rain)?state.data.rain:[];
+  var pumps=Array.isArray(state.data.pumps)?state.data.pumps:[];
+  var outlineDark=toColor(v,'#0a0703',0.9);
+  var labelFill=toColor(v,'#fdf3d0',0.95);
+  var rainCol=toColor(v,'#38bdf8',0.95);
+  var pumpOnCol=toColor(v,'#a855f7',0.95);
+  var pumpOffCol=toColor(v,'#6b7280',0.85);
+  var pxOff=makeOffset(0,-12);
+  try{
+    v.entities.suspendEvents();
+    for(var i=0;i<posts.length;i++){
+      var p=posts[i];
+      var lat=num(p.lat),lng=num(p.lng);
+      if(lat===null||lng===null)continue;
+      var pos=toCartesian(v,lng,lat,10);
+      if(!pos)continue;
+      var st=deriveStatus(p);
+      var meta=STATUS_META[st]||STATUS_META.normal;
+      v.entities.add({
+        id:PREFIX+'post-'+(p.id||i),
+        name:String(p.name||'Pos Air'),
+        position:pos,
+        point:{pixelSize:8,color:toColor(v,meta.color,0.95),outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+        label:{text:String(p.name||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+      });
+    }
+    for(var j=0;j<rain.length;j++){
+      var r=rain[j];
+      var mm=num(r.mm_today)||0;
+      if(!r.raining&&!(mm>0))continue;
+      var rlat=num(r.lat),rlng=num(r.lng);
+      if(rlat===null||rlng===null)continue;
+      var rpos=toCartesian(v,rlng,rlat,10);
+      if(!rpos)continue;
+      v.entities.add({
+        id:PREFIX+'rain-'+(r.id||j),
+        name:String(r.name||'Pos Hujan'),
+        position:rpos,
+        point:{pixelSize:7,color:rainCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+      });
+    }
+    for(var k=0;k<pumps.length;k++){
+      var pm=pumps[k];
+      var plat=num(pm.lat),plng=num(pm.lng);
+      if(plat===null||plng===null)continue;
+      var ppos=toCartesian(v,plng,plat,10);
+      if(!ppos)continue;
+      var isOn=(num(pm.on)||0)>0;
+      v.entities.add({
+        id:PREFIX+'pump-'+(pm.id||k),
+        name:String(pm.name||'Rumah Pompa'),
+        position:ppos,
+        point:{pixelSize:isOn?7:5,color:isOn?pumpOnCol:pumpOffCol,outlineColor:outlineDark,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+      });
+    }
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function flyTo(lng,lat){
+  var v=getViewer();
+  if(!v||!v.camera||typeof v.camera.flyTo!=='function')return;
+  var dest=toCartesian(v,lng,lat,15000);
+  if(!dest)return;
+  try{
+    v.camera.flyTo({destination:dest,duration:1.3});
+    reqRender(v);
+  }catch(e){}
+}
+function injectStyle(){
+  if(document.getElementById('damar-flood-style'))return;
+  var st=document.createElement('style');
+  st.id='damar-flood-style';
+  st.textContent=''
+    +'#damar-flood-panel{width:100%;max-width:100%;pointer-events:auto;flex:0 1 auto;display:flex;flex-direction:column;background:var(--glass-bg,rgba(15,11,5,.86));border:1px solid var(--glass-border,rgba(242,193,78,.22));border-radius:10px;color:#fdf3d0;font-family:Inter,system-ui,sans-serif;font-size:12px;backdrop-filter:blur(10px);box-shadow:0 6px 22px rgba(0,0,0,.45);overflow:hidden;box-sizing:border-box}'
+    +'#damar-flood-panel:hover{border-color:var(--glass-border-hover,rgba(242,193,78,.4))}'
+    +'.df-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;cursor:pointer;user-select:none;background:rgba(242,193,78,.06)}'
+    +'.df-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;letter-spacing:.3px;color:#f2c14e;min-width:0}'
+    +'.df-title svg{width:14px;height:14px;flex:none}'
+    +'.df-head-act{display:flex;align-items:center;gap:6px;flex:none}'
+    +'.df-toggle{appearance:none;border:1px solid rgba(242,193,78,.35);background:rgba(15,11,5,.7);color:#d6c7a0;font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;cursor:pointer;line-height:1.4}'
+    +'.df-toggle[aria-pressed="true"]{background:rgba(242,193,78,.22);border-color:#f2c14e;color:#fdf3d0}'
+    +'.df-chev{color:#f2c14e;font-size:11px;transition:transform .15s ease}'
+    +'#damar-flood-panel[data-open="true"] .df-chev{transform:rotate(180deg)}'
+    +'.df-body{display:none;flex-direction:column;border-top:1px solid rgba(242,193,78,.14);max-height:44vh;min-height:0}'
+    +'#damar-flood-panel[data-open="true"] .df-body{display:flex}'
+    +'.df-meta{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;font-size:10px;color:rgba(253,243,208,.7);border-bottom:1px solid rgba(242,193,78,.1)}'
+    +'.df-refresh{background:none;border:1px solid rgba(242,193,78,.25);color:#f2c14e;border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer}'
+    +'.df-refresh:hover{background:rgba(242,193,78,.15)}'
+    +'.df-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px 8px;border-bottom:1px solid rgba(242,193,78,.1)}'
+    +'.df-tab{background:rgba(255,255,255,.03);border:1px solid rgba(242,193,78,.15);color:rgba(253,243,208,.75);border-radius:6px;padding:4px 4px;font-size:10.5px;font-weight:500;cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.df-tab[aria-selected="true"]{background:rgba(242,193,78,.18);border-color:#f2c14e;color:#fdf3d0;font-weight:600}'
+    +'.df-list{overflow-y:auto;flex:1 1 auto;padding:4px 6px 6px;display:flex;flex-direction:column;gap:3px;scrollbar-width:thin;scrollbar-color:rgba(242,193,78,.45) transparent}'
+    +'.df-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;background:rgba(255,255,255,.025);border:1px solid transparent;cursor:pointer;text-align:left;color:inherit;width:100%;box-sizing:border-box}'
+    +'.df-row:hover{background:rgba(242,193,78,.11);border-color:rgba(242,193,78,.28)}'
+    +'.df-main{min-width:0;flex:1 1 auto}'
+    +'.df-name{font-size:11.5px;font-weight:500;color:#fdf3d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.df-sub{font-size:10px;color:rgba(253,243,208,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.df-right{display:flex;align-items:center;gap:5px;flex:none;font-family:"JetBrains Mono",monospace;font-size:11px}'
+    +'.df-trend-up{color:#f97316}.df-trend-dn{color:#22c55e}.df-trend-eq{color:#9ca3af}'
+    +'.df-chip{font-family:Inter,system-ui,sans-serif;font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid currentColor;line-height:1.45}'
+    +'.df-empty{padding:14px 10px;text-align:center;color:rgba(253,243,208,.68);font-size:11px}';
+  (document.head||document.documentElement).appendChild(st);
+}
+function ensurePanel(){
+  injectStyle();
+  var el=document.getElementById('damar-flood-panel');
+  if(!el){
+    el=document.createElement('section');
+    el.id='damar-flood-panel';
+    el.setAttribute('data-open','false');
+    el.innerHTML=''
+      +'<div class="df-head" role="button" tabindex="0" aria-expanded="false">'
+      +'<span class="df-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg><span>Banjir dan Air</span></span>'
+      +'<span class="df-head-act">'
+      +'<button type="button" class="df-toggle" aria-pressed="false" title="Tampilkan titik Banjir dan Air di globe">Peta</button>'
+      +'<span class="df-chev" aria-hidden="true">\u25BC</span>'
+      +'</span></div>'
+      +'<div class="df-body">'
+      +'<div class="df-meta"><span class="df-stamp">Memuat data...</span><button type="button" class="df-refresh">Muat ulang</button></div>'
+      +'<div class="df-tabs" role="tablist">'
+      +'<button type="button" class="df-tab" data-tab="posts" role="tab" aria-selected="true">Pos Air (0)</button>'
+      +'<button type="button" class="df-tab" data-tab="rain" role="tab" aria-selected="false">Hujan (0)</button>'
+      +'<button type="button" class="df-tab" data-tab="pumps" role="tab" aria-selected="false">Pompa (0)</button>'
+      +'</div>'
+      +'<div class="df-list"></div>'
+      +'</div>';
+    var head=el.querySelector('.df-head');
+    var tog=el.querySelector('.df-toggle');
+    var ref=el.querySelector('.df-refresh');
+    head.addEventListener('click',function(ev){
+      if(ev.target&&ev.target.closest&&ev.target.closest('.df-toggle'))return;
+      state.open=!state.open;
+      el.setAttribute('data-open',state.open?'true':'false');
+      head.setAttribute('aria-expanded',state.open?'true':'false');
+      if(state.open){
+        if(!state.inited){state.inited=true;state.layerOn=true;}
+        syncToggleUi(el);
+        if(!state.data&&!state.loading)loadData();
+        else syncEntities();
+        renderPanel();
+      }
+    });
+    head.addEventListener('keydown',function(ev){
+      if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();head.click();}
+    });
+    tog.addEventListener('click',function(ev){
+      ev.stopPropagation();
+      state.inited=true;
+      state.layerOn=!state.layerOn;
+      syncToggleUi(el);
+      if(state.layerOn&&!state.data&&!state.loading)loadData();
+      else syncEntities();
+    });
+    ref.addEventListener('click',function(){loadData();});
+    var tabs=el.querySelectorAll('.df-tab');
+    for(var i=0;i<tabs.length;i++){
+      tabs[i].addEventListener('click',function(){
+        state.tab=this.getAttribute('data-tab')||'posts';
+        renderPanel();
+      });
+    }
+    el.querySelector('.df-list').addEventListener('click',function(ev){
+      var row=ev.target&&ev.target.closest?ev.target.closest('.df-row'):null;
+      if(!row)return;
+      var lat=num(row.getAttribute('data-lat'));
+      var lng=num(row.getAttribute('data-lng'));
+      if(lat!==null&&lng!==null)flyTo(lng,lat);
+    });
+  }
+  var host=document.getElementById('left-panel-stack');
+  if(host&&el.parentNode!==host){
+    host.appendChild(el);
+  }else if(!host&&!el.parentNode&&document.body){
+    el.style.position='fixed';
+    el.style.left='16px';
+    el.style.bottom='16px';
+    el.style.width='320px';
+    el.style.zIndex='105';
+    document.body.appendChild(el);
+  }else if(host&&el.style.position==='fixed'){
+    el.style.position='';el.style.left='';el.style.bottom='';el.style.width='';el.style.zIndex='';
+  }
+  return el;
+}
+function syncToggleUi(el){
+  var tog=el&&el.querySelector('.df-toggle');
+  if(!tog)return;
+  tog.setAttribute('aria-pressed',state.layerOn?'true':'false');
+  tog.textContent=state.layerOn?'Peta: Aktif':'Peta';
+}
+function renderPanel(){
+  var el=ensurePanel();
+  if(!el)return;
+  syncToggleUi(el);
+  var stamp=el.querySelector('.df-stamp');
+  var list=el.querySelector('.df-list');
+  var posts=mergePosts(state.data);
+  var rain=Array.isArray(state.data&&state.data.rain)?state.data.rain:[];
+  var pumps=Array.isArray(state.data&&state.data.pumps)?state.data.pumps:[];
+  var tabBtns=el.querySelectorAll('.df-tab');
+  var labels={posts:'Pos Air ('+posts.length+')',rain:'Hujan ('+rain.length+')',pumps:'Pompa ('+pumps.length+')'};
+  for(var t=0;t<tabBtns.length;t++){
+    var k=tabBtns[t].getAttribute('data-tab');
+    tabBtns[t].textContent=labels[k]||k;
+    tabBtns[t].setAttribute('aria-selected',k===state.tab?'true':'false');
+  }
+  if(state.loading&&!state.data){
+    stamp.textContent='Memuat data...';
+    list.innerHTML='<div class="df-empty">Memuat data sungai dan banjir...</div>';
+    return;
+  }
+  if(state.err&&!state.data){
+    stamp.textContent='Data tidak tersedia';
+    list.innerHTML='<div class="df-empty">Data tidak tersedia. Coba muat ulang beberapa saat lagi.</div>';
+    return;
+  }
+  if(!state.data){
+    stamp.textContent='Siap memuat';
+    list.innerHTML='<div class="df-empty">Klik untuk memuat data terkini.</div>';
+    return;
+  }
+  stamp.textContent=formatWib(state.data.at)+(state.err?' (cache)':'');
+  var html='';
+  if(state.tab==='posts'){
+    var sortedP=posts.slice().sort(function(a,b){
+      var ra=(STATUS_META[deriveStatus(a)]||STATUS_META.normal).rank;
+      var rb=(STATUS_META[deriveStatus(b)]||STATUS_META.normal).rank;
+      if(ra!==rb)return ra-rb;
+      return String(a.name||'').localeCompare(String(b.name||''));
+    });
+    for(var i=0;i<sortedP.length;i++){
+      var p=sortedP[i];
+      var st=deriveStatus(p);
+      var meta=STATUS_META[st]||STATUS_META.normal;
+      var cm=num(p.cm),prev=num(p.prev_cm);
+      var trCls='df-trend-eq',trTxt='\u2013';
+      if(cm!==null&&prev!==null){
+        if(cm>prev){trCls='df-trend-up';trTxt='\u25B2';}
+        else if(cm<prev){trCls='df-trend-dn';trTxt='\u25BC';}
+      }
+      var cmTxt=cm!==null?(Math.round(cm*10)/10)+' cm':'-';
+      var sub=[p.river,p.area].filter(Boolean).join(' \u00B7 ');
+      html+='<button type="button" class="df-row" data-lat="'+esc(p.lat)+'" data-lng="'+esc(p.lng)+'">'
+        +'<span class="df-main"><div class="df-name">'+esc(p.name||'Pos Air')+'</div><div class="df-sub">'+esc(sub||'Sungai')+'</div></span>'
+        +'<span class="df-right"><span>'+esc(cmTxt)+'</span><span class="'+trCls+'">'+trTxt+'</span><span class="df-chip" style="color:'+meta.color+'">'+meta.label+'</span></span>'
+        +'</button>';
+    }
+  }else if(state.tab==='rain'){
+    var sortedR=rain.slice().sort(function(a,b){
+      var ar=a.raining?1:0,br=b.raining?1:0;
+      if(ar!==br)return br-ar;
+      var am=num(a.mm_today)||0,bm=num(b.mm_today)||0;
+      if(am!==bm)return bm-am;
+      return String(a.name||'').localeCompare(String(b.name||''));
+    });
+    for(var j=0;j<sortedR.length;j++){
+      var r=sortedR[j];
+      var mm=num(r.mm_today);
+      var mmTxt=mm!==null?(Math.round(mm*10)/10)+' mm':'0 mm';
+      var wet=Boolean(r.raining)||(mm!==null&&mm>0);
+      html+='<button type="button" class="df-row" data-lat="'+esc(r.lat)+'" data-lng="'+esc(r.lng)+'">'
+        +'<span class="df-main"><div class="df-name">'+esc(r.name||'Pos Hujan')+'</div><div class="df-sub">'+(r.raining?'Sedang hujan':'Curah hujan hari ini')+'</div></span>'
+        +'<span class="df-right"><span style="color:'+(wet?'#38bdf8':'#9ca3af')+'">'+esc(mmTxt)+'</span></span>'
+        +'</button>';
+    }
+  }else{
+    var sortedM=pumps.slice().sort(function(a,b){
+      var ao=num(a.on)||0,bo=num(b.on)||0;
+      if(ao!==bo)return bo-ao;
+      return String(a.name||'').localeCompare(String(b.name||''));
+    });
+    for(var k=0;k<sortedM.length;k++){
+      var pm=sortedM[k];
+      var on=num(pm.on)||0,tot=num(pm.total)||0;
+      var col=on>0?'#a855f7':'#9ca3af';
+      html+='<button type="button" class="df-row" data-lat="'+esc(pm.lat)+'" data-lng="'+esc(pm.lng)+'">'
+        +'<span class="df-main"><div class="df-name">'+esc(pm.name||'Rumah Pompa')+'</div><div class="df-sub">Aktif '+on+' dari '+tot+' unit</div></span>'
+        +'<span class="df-right"><span class="df-chip" style="color:'+col+'">'+on+'/'+tot+'</span></span>'
+        +'</button>';
+    }
+  }
+  list.innerHTML=html||'<div class="df-empty">Data tidak tersedia</div>';
+}
+function loadData(){
+  if(state.loading)return;
+  state.loading=true;
+  renderPanel();
+  fetch('/damar-data/river-live.json',{cache:'no-store'})
+    .then(function(res){
+      if(!res.ok)throw new Error('HTTP_'+res.status);
+      return res.json();
+    })
+    .then(function(json){
+      if(!json||typeof json!=='object'||(!Array.isArray(json.posts)&&!Array.isArray(json.rain)&&!Array.isArray(json.pumps))){
+        throw new Error('BAD_PAYLOAD');
+      }
+      state.data=json;
+      state.err=false;
+      state.loading=false;
+      renderPanel();
+      if(state.layerOn)syncEntities();
+    })
+    .catch(function(){
+      state.err=true;
+      state.loading=false;
+      renderPanel();
+    });
+}
+function boot(){
+  ensurePanel();
+  new MutationObserver(function(){ensurePanel();}).observe(document.documentElement,{childList:true,subtree:true});
+  if(!state.timer)state.timer=setInterval(function(){if(state.open||state.layerOn)loadData();},POLL_MS);
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -647,7 +1069,7 @@ function createGodsEyeBridge() {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_FLOOD_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
