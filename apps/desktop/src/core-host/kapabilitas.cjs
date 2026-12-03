@@ -101,7 +101,7 @@ function packageRoot(stageDir, markerFile) {
   return null;
 }
 
-function createKapabilitasBinding({ copyRoot, settingsFile, settings }) {
+function createKapabilitasBinding({ copyRoot, settingsFile, settings, skillCatalog = null }) {
   // Canonical modules are required lazily from this session's canonical copy,
   // so the binding composes the exact singletons the canonical app uses.
   const lazy = {};
@@ -159,7 +159,8 @@ function createKapabilitasBinding({ copyRoot, settingsFile, settings }) {
       catch (e) { error = e.code === 'ENOENT' ? 'SKILL.md tidak ada.' : e.message; }
       return { name, source: 'profile', description: row?.description || '', triggers: row?.triggers || [], enabled: row ? row.enabled : !settings.view().skills.disabled.includes(name), valid, error };
     });
-    return { dir: skillsDir, items };
+    const catalog = skillCatalog && typeof skillCatalog.summary === 'function' ? skillCatalog.summary(null) : null;
+    return { dir: skillsDir, items, catalog };
   }
 
   function stageDir(root) { const d = path.join(root, '.kapabilitas-stage-' + crypto.randomBytes(6).toString('hex')); fs.mkdirSync(d, { recursive: true }); return d; }

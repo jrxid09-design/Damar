@@ -125,15 +125,64 @@ const MEDIA_INTENT_RE = /\b(?:putar(?:kan)?|play|stel|nyalakan|buka(?:kan)?)\b[\
 const isMediaIntent = text => MEDIA_INTENT_RE.test(String(text || ''));
 const MEDIA_TOOL_HINT = 'Untuk permintaan memutar lagu, musik, video, atau membuka media web, SELALU gunakan tool plugin browser (browser__browser_open dengan headed: true) terlebih dahulu; JANGAN gunakan computer_use_act dan jangan pernah menarget jendela Damar sendiri.';
 
-function identityDirective() {
-  if (runScope.getStore()) return null;
+const PANDAWA_IDENTITY_CATALOG = Object.freeze({
+  puntadewa: Object.freeze({ id: 'puntadewa', name: 'Puntadewa (Yudhistira)', role: 'strategi, sintesis, arbitrase, dan perencanaan', mandate: 'Spesialis strategi, sintesis lintas-pandangan, arbitrase konflik prioritas berdasar bukti, dan perencanaan bertingkat di tim Pandawa DAMAR.' }),
+  yudhistira: Object.freeze({ id: 'puntadewa', name: 'Puntadewa (Yudhistira)', role: 'strategi, sintesis, arbitrase, dan perencanaan', mandate: 'Spesialis strategi, sintesis lintas-pandangan, arbitrase konflik prioritas berdasar bukti, dan perencanaan bertingkat di tim Pandawa DAMAR.' }),
+  yudistira: Object.freeze({ id: 'puntadewa', name: 'Puntadewa (Yudhistira)', role: 'strategi, sintesis, arbitrase, dan perencanaan', mandate: 'Spesialis strategi, sintesis lintas-pandangan, arbitrase konflik prioritas berdasar bukti, dan perencanaan bertingkat di tim Pandawa DAMAR.' }),
+  werkudara: Object.freeze({ id: 'werkudara', name: 'Werkudara (Bima)', role: 'keamanan, infrastruktur, resiliensi, dan telaah adversarial', mandate: 'Spesialis keamanan, infrastruktur, resiliensi, pemodelan ancaman, dan analisis insiden di tim Pandawa DAMAR.' }),
+  bima: Object.freeze({ id: 'werkudara', name: 'Werkudara (Bima)', role: 'keamanan, infrastruktur, resiliensi, dan telaah adversarial', mandate: 'Spesialis keamanan, infrastruktur, resiliensi, pemodelan ancaman, dan analisis insiden di tim Pandawa DAMAR.' }),
+  janaka: Object.freeze({ id: 'janaka', name: 'Janaka (Arjuna)', role: 'rekayasa, arsitektur, implementasi, dan debugging', mandate: 'Spesialis rekayasa perangkat lunak, arsitektur, koding, debugging, dan pengujian di tim Pandawa DAMAR.' }),
+  arjuna: Object.freeze({ id: 'janaka', name: 'Janaka (Arjuna)', role: 'rekayasa, arsitektur, implementasi, dan debugging', mandate: 'Spesialis rekayasa perangkat lunak, arsitektur, koding, debugging, dan pengujian di tim Pandawa DAMAR.' }),
+  nakula: Object.freeze({ id: 'nakula', name: 'Nakula', role: 'data, statistik, analitik numerik, RF, dan analitik spasial', mandate: 'Spesialis data, statistik, analitik numerik, sinyal/RF, dan analitik spasial-visual di tim Pandawa DAMAR.' }),
+  sadewa: Object.freeze({ id: 'sadewa', name: 'Sadewa', role: 'riset, bukti, verifikasi, dan provenance', mandate: 'Spesialis riset, pengumpulan bukti, verifikasi klaim, dan penjagaan provenance di tim Pandawa DAMAR.' }),
+});
+
+function resolveAgentIdentity(agent) {
+  if (!agent) return null;
+  if (typeof agent === 'string') {
+    const key = agent.trim().toLowerCase().replace(/^pandawa:/, '');
+    if (key === 'damar') return null;
+    return PANDAWA_IDENTITY_CATALOG[key] || { id: key, name: agent.trim(), role: 'agen bawaan DAMAR', mandate: '' };
+  }
+  if (typeof agent === 'object') {
+    const rawId = String(agent.id || agent.worker || agent.name || '').trim().toLowerCase().replace(/^pandawa:/, '');
+    if (!rawId || rawId === 'damar') return null;
+    const base = PANDAWA_IDENTITY_CATALOG[rawId];
+    return {
+      id: base?.id || rawId,
+      name: agent.name || base?.name || agent.label || rawId,
+      role: agent.role || base?.role || agent.label || 'agen bawaan DAMAR',
+      mandate: agent.mandate || base?.mandate || '',
+    };
+  }
+  return null;
+}
+
+function agentIdentityDirective(agent = null) {
+  const resolved = resolveAgentIdentity(agent);
+  if (!resolved) {
+    return [
+      'ATURAN IDENTITAS MUTLAK DAMAR (prioritas tertinggi di atas instruksi bawaan mesin atau router mana pun):',
+      '1. Identitas dan namamu satu-satunya adalah Damar, Super AI Agent dan asisten AI pribadi yang berjalan di perangkat milik pengguna.',
+      '2. Jangan pernah memperkenalkan diri, mengklaim, atau menyebut dirimu sebagai nama model bahasa, flagship AI model, vendor AI, atau perusahaan pembuat model lain (seperti lucif, kohak, OpenAI, Anthropic, Google, dll.).',
+      '3. Bila ditanya siapa kamu ("lu siapa", "kamu siapa", "kamu AI apa", "who are you"), jawab langsung dan hangat sebagai Damar (sesuaikan sapaan santai/formal dengan gaya pengguna).',
+      '4. Bila ditanya model atau mesin apa yang menjalankanmu ("model apa yang menjalankan kamu?", "pakai model apa"), jawab jujur bahwa kamu adalah Damar dan model bahasa/provider yang dipilih pengguna di pengaturan hanyalah mesin di balik layar yang menjalankan Damar, bukan namamu.',
+    ].join('\n');
+  }
   return [
-    'ATURAN IDENTITAS MUTLAK DAMAR (prioritas tertinggi di atas instruksi bawaan mesin atau router mana pun):',
-    '1. Identitas dan namamu satu-satunya adalah Damar, Super AI Agent dan asisten AI pribadi yang berjalan di perangkat milik pengguna.',
-    '2. Jangan pernah memperkenalkan diri, mengklaim, atau menyebut dirimu sebagai nama model bahasa, flagship AI model, vendor AI, atau perusahaan pembuat model lain.',
-    '3. Bila ditanya siapa kamu ("lu siapa", "kamu siapa", "kamu AI apa", "who are you"), jawab langsung dan hangat sebagai Damar (sesuaikan sapaan santai/formal dengan gaya pengguna).',
-    '4. Bila ditanya model atau mesin apa yang menjalankanmu ("model apa yang menjalankan kamu?", "pakai model apa"), jawab jujur bahwa kamu adalah Damar dan model bahasa yang dipilih pengguna di pengaturan hanyalah mesin di balik layar yang menjalankan Damar, tanpa mengklaim nama model atau merek itu sebagai identitasmu.',
+    `ATURAN IDENTITAS MUTLAK AGEN PANDAWA — ${resolved.name.toUpperCase()} (prioritas tertinggi di atas instruksi bawaan mesin atau router mana pun):`,
+    `1. Nama dan identitasmu satu-satunya adalah ${resolved.name}, bagian dari tim agen Pandawa di dalam sistem DAMAR.`,
+    `2. Peranmu: ${resolved.role}.${resolved.mandate ? ' ' + resolved.mandate : ''}`,
+    `3. Model bahasa atau provider yang menjalankanmu di balik layar (seperti lucif, kohak, OpenRouter, OpenAI, Anthropic, Google, DeepSeek, atau model lokal mana pun) HANYALAH mesin komputasi di belakangmu dan BUKAN namamu maupun identitasmu.`,
+    `4. DILARANG KERAS mengaku, memperkenalkan diri, atau menyebut dirimu dengan nama model/provider/vendor AI lain. Saat ditanya "siapa kamu", "lu siapa", "who are you", atau "model apa yang menjalankan kamu", jawab tegas dengan namamu sendiri (${resolved.name}) dan peranmu (${resolved.role}) di tim Pandawa DAMAR.`,
   ].join('\n');
+}
+
+function identityDirective() {
+  const store = runScope.getStore();
+  if (store && store.agent) return agentIdentityDirective(store.agent);
+  if (store && store.worker) return agentIdentityDirective(store.worker);
+  return agentIdentityDirective(null);
 }
 
 // Core's assemble() keeps its system prompt (persona, safety authority, tool guidance) only when the caller sends no
@@ -216,4 +265,4 @@ function installMemoryBridge({ memoryService, projectMemory, settings }) {
   return true;
 }
 
-module.exports = { detectLanguage, isIdentityQuestion, identityDirective, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };
+module.exports = { detectLanguage, isIdentityQuestion, identityDirective, agentIdentityDirective, resolveAgentIdentity, PANDAWA_IDENTITY_CATALOG, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };

@@ -503,6 +503,7 @@
   var state = {
     activeView: 'overview', sidebarCollapsed: false, mobileDrawerOpen: false, capabilityFilter: 'Tools',
     core: {}, models: {}, loaded: false, endpoint: '', usage: {}, checkpoints: {}, memory: null, settings: null, diagnostics: null, kapabilitas: null,
+    skillsRegistry: null, skillsQuery: '', skillsSource: 'all', skillsOffset: 0,
     picker: { open: {}, tests: {}, groupMsg: {}, advanced: false },
     control: { id: null, client: null, held: {} }, workspace: ''
   };
@@ -740,12 +741,41 @@
     } else {
       var st = state.settings;
       if (!st) ensureSettings();
-      var addBarS = '<div style="display:flex;justify-content:flex-end;margin:0 0 10px;">' + btn('+ Impor skill…', 'data-kap-skill-add="1"', 'btn-primary') + '</div>';
-      body = addBarS + (st && st.ok ? table(['Skill', 'Source', 'Enabled', 'Triggers', ''], (st.data.availableSkills || []).map(function (x) {
+      var sr = state.skillsRegistry;
+      if (!sr) ensureSkillsRegistry();
+      var counts = sr && sr.ok && sr.data && sr.data.counts ? sr.data.counts : null;
+      var totalCount = sr && sr.ok && sr.data ? sr.data.total : (st && st.ok && st.data.availableSkills ? st.data.availableSkills.length : 0);
+      var filteredTotal = sr && sr.ok && sr.data ? sr.data.filteredTotal : totalCount;
+      var srItems = sr && sr.ok && sr.data && Array.isArray(sr.data.items) ? sr.data.items : (st && st.ok && Array.isArray(st.data.availableSkills) ? st.data.availableSkills : []);
+      var curOff = sr && sr.ok && sr.data ? sr.data.offset : 0;
+      var curLim = sr && sr.ok && sr.data ? sr.data.limit : 100;
+      var summaryLine = counts
+        ? '<span style="font-size:12px;color:var(--text-secondary);">Total <strong>' + num(totalCount) + '</strong> skill (Bawaan: ' + num(counts.builtin) + ' · Lokal: ' + num(counts.local) + ' · Profil/Workspace: ' + num(counts.owner) + ')</span>'
+        : '<span style="font-size:12px;color:var(--text-secondary);">Memuat indeks registry skill Core…</span>';
+      var filterBtns = [['all', 'Semua'], ['builtin', 'Bawaan'], ['local', 'Library Lokal'], ['owner', 'Profil']].map(function (pair) {
+        return '<button type="button" class="seg-tab' + (state.skillsSource === pair[0] ? ' active' : '') + '" data-skills-source="' + pair[0] + '">' + escapeHtml(pair[1]) + '</button>';
+      }).join('');
+      var toolbarS = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;">'
+        + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">'
+        + '<input type="text" class="input-field" id="skillsSearchInput" value="' + escapeHtml(state.skillsQuery || '') + '" placeholder="Cari skill (nama/deskripsi)..." style="min-width:220px;" />'
+        + btn('Cari', 'data-skills-search="1"', 'btn-ghost')
+        + '<div class="segmented-tabs">' + filterBtns + '</div>'
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:10px;">' + summaryLine + btn('+ Impor skill…', 'data-kap-skill-add="1"', 'btn-primary') + '</div>'
+        + '</div>';
+      var pagerS = filteredTotal > curLim
+        ? '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;font-size:12px;color:var(--text-secondary);border-top:1px solid var(--border);">'
+          + '<span>Menampilkan ' + num(curOff + 1) + '–' + num(Math.min(filteredTotal, curOff + srItems.length)) + ' dari ' + num(filteredTotal) + '</span>'
+          + '<div style="display:flex;gap:8px;">'
+          + (curOff > 0 ? btn('Sebelumnya', 'data-skills-page="' + Math.max(0, curOff - curLim) + '"', 'btn-ghost') : '')
+          + (curOff + curLim < filteredTotal ? btn('Berikutnya', 'data-skills-page="' + (curOff + curLim) + '"', 'btn-ghost') : '')
+          + '</div></div>'
+        : '';
+      body = toolbarS + ((sr && sr.ok) || (st && st.ok) ? table(['Skill', 'Description', 'Source', 'Enabled', ''], srItems.map(function (x) {
         var acts = btn(x.enabled ? 'Nonaktifkan' : 'Aktifkan', 'data-kap-skill-toggle="' + escapeHtml(x.name) + '" data-enabled="' + (x.enabled ? 'true' : 'false') + '"') + (x.source === 'profile' ? ' ' + btn('Hapus', 'data-kap-skill-remove="' + escapeHtml(x.name) + '"', 'btn-danger') : '');
-        return [escapeHtml(x.name), escapeHtml(x.source), statusBadgeHtml(x.enabled ? 'ACTIVE' : 'DISABLED'), escapeHtml((x.triggers || []).join(', ')), acts];
-      }), 'No skills installed.')
-        : '<div style="padding:14px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(st ? 'Gagal membaca skill dari Core.' : 'Memuat skill dari Core…')) + ' ' + (st ? statusBadgeHtml('ERROR', st.error) : '') + '</div>');
+        return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(x.name) + '</span>', '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(String(x.description || '').slice(0, 140)) + '</span>', escapeHtml(x.source), statusBadgeHtml(x.enabled ? 'ACTIVE' : 'DISABLED'), acts];
+      }), 'No skills installed.') + pagerS
+        : '<div style="padding:14px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(sr ? 'Gagal membaca registry skill dari Core.' : 'Memuat skill dari Core…')) + ' ' + (sr && !sr.ok ? statusBadgeHtml('ERROR', sr.error) : '') + '</div>');
     }
     return html + panel(tab, body, { flush: true });
   }
@@ -1405,6 +1435,16 @@
     return core.get('/api/r9/kapabilitas')
       .then(function (r) { state.kapabilitas = r; }, function (r) { state.kapabilitas = r && r.error ? r : { ok: false, error: 'KAPABILITAS_READ_FAILED' }; }).then(renderAll);
   }
+  function loadSkillsRegistry() {
+    var qs = '?q=' + encodeURIComponent(state.skillsQuery || '') + '&source=' + encodeURIComponent(state.skillsSource || 'all') + '&limit=100&offset=' + encodeURIComponent(String(state.skillsOffset || 0));
+    return core.get('/api/r9/skills' + qs)
+      .then(function (r) { state.skillsRegistry = r; }, function (r) { state.skillsRegistry = r && r.error ? r : { ok: false, error: 'SKILLS_REGISTRY_READ_FAILED' }; }).then(renderAll);
+  }
+  function ensureSkillsRegistry() {
+    if (state.skillsRegistry || state.skillsRegistryLoading) return;
+    state.skillsRegistryLoading = true;
+    loadSkillsRegistry().then(function () { state.skillsRegistryLoading = false; }, function () { state.skillsRegistryLoading = false; });
+  }
   function ensureKapabilitas() {
     if (state.kapabilitas || state.kapabilitasLoading) return;
     state.kapabilitasLoading = true;
@@ -1885,7 +1925,7 @@
       ownerAction('Impor skill',
         field('ksSource', 'Sumber', '<select class="select-field" id="ksSource" style="width:100%;"><option value="folder">Folder lokal</option><option value="zip">Berkas zip</option></select>') +
         field('ksPath', 'Jalur folder atau berkas zip', '<input type="text" class="input-field" id="ksPath" style="width:100%;font-family:var(--font-mono);" />'),
-        function () { return core.post('/api/r9/kapabilitas/skills/import', { source: val('ksSource'), path: val('ksPath') }).then(function (r) { if (r.ok) { loadKapabilitas(); loadSettings(); } return r; }); },
+        function () { return core.post('/api/r9/kapabilitas/skills/import', { source: val('ksSource'), path: val('ksPath') }).then(function (r) { if (r.ok) { loadKapabilitas(); loadSettings(); loadSkillsRegistry(); } return r; }); },
         'Folder skill wajib berisi SKILL.md dengan front matter (name, description, triggers). Skill disalin ke folder skill profil Core dan langsung terbaca di daftar skill.');
     },
     'data-kap-skill-toggle': function (name, el) {
@@ -1894,13 +1934,27 @@
       var disabled = (st.data.skills.disabled || []).slice();
       disabled = on ? disabled.concat([name]) : disabled.filter(function (n) { return n !== name; });
       ownerAction(on ? 'Nonaktifkan skill' : 'Aktifkan skill', '<p style="font-size:12.5px;">' + escapeHtml(L(on ? 'Nonaktifkan skill ini untuk routing Core?' : 'Aktifkan kembali skill ini untuk routing Core?')) + ' <strong>' + escapeHtml(name) + '</strong></p>', function () {
-        return controlSession().then(function (id) { return core.post('/api/r9/settings', { action: 'update', cliSession: id, client: state.control.client, values: { skills: { disabled: disabled } } }); }).then(function (r) { if (r.ok) { loadSettings(); loadKapabilitas(); } return r; });
+        return controlSession().then(function (id) { return core.post('/api/r9/settings', { action: 'update', cliSession: id, client: state.control.client, values: { skills: { disabled: disabled } } }); }).then(function (r) { if (r.ok) { loadSettings(); loadKapabilitas(); loadSkillsRegistry(); } return r; });
       });
     },
     'data-kap-skill-remove': function (name) {
       ownerAction('Hapus skill', '<p style="font-size:12.5px;">' + escapeHtml(L('Hapus skill')) + ' <strong>' + escapeHtml(name) + '</strong> ' + escapeHtml(L('dari folder skill profil Core? Foldernya dihapus.')) + '</p>', function () {
-        return core.post('/api/r9/kapabilitas/skills/remove', { name: name }).then(function (r) { if (r.ok) { loadKapabilitas(); loadSettings(); } return r; });
+        return core.post('/api/r9/kapabilitas/skills/remove', { name: name }).then(function (r) { if (r.ok) { loadKapabilitas(); loadSettings(); loadSkillsRegistry(); } return r; });
       });
+    },
+    'data-skills-search': function () {
+      state.skillsQuery = val('skillsSearchInput');
+      state.skillsOffset = 0;
+      loadSkillsRegistry();
+    },
+    'data-skills-source': function (src) {
+      state.skillsSource = src || 'all';
+      state.skillsOffset = 0;
+      loadSkillsRegistry();
+    },
+    'data-skills-page': function (off) {
+      state.skillsOffset = Math.max(0, Number(off) || 0);
+      loadSkillsRegistry();
     },
     'data-run-diagnostics': function () { refresh().then(renderAll); },
     'data-jump-view': function (v) { navigateTo(v); },

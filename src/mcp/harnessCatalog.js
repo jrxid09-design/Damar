@@ -21,13 +21,18 @@ function loadHarnessCatalog(catalogPath = CATALOG_PATH) {
     return parsed;
 }
 
-function interpolate(str, endpoint) {
+function interpolate(str, endpoint, token) {
     if (typeof str !== "string") return str;
-    return str.replace(/\{\{ENDPOINT\}\}/g, endpoint);
+    let out = str.replace(/\{\{ENDPOINT\}\}/g, endpoint);
+    if (typeof token === "string" && token.trim()) {
+        out = out.replace(/<DAMAR_TOKEN>/g, token.trim());
+    }
+    return out;
 }
 
 function resolveHarnessCatalog({
     endpoint = null,
+    token = null,
     sessions = [],
     catalogPath = CATALOG_PATH,
     iconBaseUrl = "/control/assets/harnesses/",
@@ -35,7 +40,7 @@ function resolveHarnessCatalog({
     const catalog = loadHarnessCatalog(catalogPath);
     const resolvedEndpoint = (typeof endpoint === "string" && endpoint.trim())
         ? endpoint.trim()
-        : (catalog.defaultEndpoint || "http://127.0.0.1:3000/mcp");
+        : (catalog.defaultEndpoint || "http://127.0.0.1:29623/mcp");
 
     const activeSessions = Array.isArray(sessions) ? sessions : [];
 
@@ -56,10 +61,10 @@ function resolveHarnessCatalog({
             endpoint: resolvedEndpoint,
             supportsMcpClient: entry.supportsMcpClient || "yes",
             configPath: entry.configPath || null,
-            cliCommand: interpolate(entry.cliCommand || null, resolvedEndpoint),
+            cliCommand: interpolate(entry.cliCommand || null, resolvedEndpoint, token),
             configFormat: entry.configFormat || "json",
-            configSnippet: interpolate(entry.configSnippet || "", resolvedEndpoint),
-            steps: Array.isArray(entry.steps) ? entry.steps.map((s) => interpolate(s, resolvedEndpoint)) : [],
+            configSnippet: interpolate(entry.configSnippet || "", resolvedEndpoint, token),
+            steps: Array.isArray(entry.steps) ? entry.steps.map((s) => interpolate(s, resolvedEndpoint, token)) : [],
             docSource: entry.docSource || null,
             verificationStatus: entry.verificationStatus === "verified" ? "verified" : "unverified",
             verificationNote: entry.verificationNote || null,

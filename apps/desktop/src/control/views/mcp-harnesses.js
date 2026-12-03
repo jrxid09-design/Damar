@@ -16,6 +16,7 @@
     delegateSessionId: '',
     delegateTask: '',
     delegating: false,
+    showToken: false,
   };
   var H = null;
 
@@ -256,16 +257,31 @@
     }
 
     var d = st.data;
+    var tokenRow = '';
+    if (d.mcpToken) {
+      var displayToken = st.showToken ? d.mcpToken : (d.mcpToken.slice(0, 12) + '••••••••••••••••' + d.mcpToken.slice(-4));
+      tokenRow = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">'
+        + '<div>'
+        + '<div style="font-size:12px;color:var(--text-muted);">Token MCP Persisten (tetap sama lintas restart Core)</div>'
+        + '<div style="font-size:12.5px;font-weight:600;margin-top:2px;"><code data-mh-token>' + esc(displayToken) + '</code></div>'
+        + '</div>'
+        + '<div style="display:flex;gap:8px;align-items:center;">'
+        + H.btn(st.showToken ? 'Sembunyikan token' : 'Tampilkan token', 'data-mh-action="toggle-token"', 'btn-ghost')
+        + H.btn('Salin token', 'data-mh-action="copy-token"', 'btn-primary')
+        + '</div>'
+        + '</div>';
+    }
     var endpointBanner = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">'
       + '<div>'
-      + '<div style="font-size:12px;color:var(--text-muted);">Endpoint MCP Damar (Streamable HTTP JSON-RPC 2.0)</div>'
+      + '<div style="font-size:12px;color:var(--text-muted);">Endpoint MCP Damar (Streamable HTTP JSON-RPC 2.0, Core 29623)</div>'
       + '<div style="font-size:13.5px;font-weight:600;margin-top:2px;"><code>' + esc(d.endpoint) + '</code></div>'
       + '</div>'
       + '<div style="display:flex;gap:8px;align-items:center;">'
       + H.statusBadgeHtml(d.daemonAvailable ? 'READY' : 'OFFLINE', d.daemonAvailable ? 'Server MCP aktif' : 'Server MCP belum aktif')
       + H.btn('Salin endpoint', 'data-mh-action="copy-endpoint"', 'btn-ghost')
       + '</div>'
-      + '</div>';
+      + '</div>'
+      + tokenRow;
 
     var html = head
       + '<div class="workspace-grid-12">'
@@ -288,6 +304,8 @@
   var ACTIONS = {
     reload: function () { st.message = ''; load(true); },
     'copy-endpoint': function () { if (st.data) copyText(st.data.endpoint, 'Endpoint MCP Damar'); },
+    'toggle-token': function () { st.showToken = !st.showToken; if (H) H.refresh(); },
+    'copy-token': function () { if (st.data && st.data.mcpToken) copyText(st.data.mcpToken, 'Token MCP Damar'); },
     toggle: function (b) {
       var id = b.getAttribute('data-id');
       st.expandedId = st.expandedId === id ? null : id;

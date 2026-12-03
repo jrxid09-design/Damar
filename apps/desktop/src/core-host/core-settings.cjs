@@ -214,7 +214,7 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
       if (input.skills !== undefined) {
         const s = input.skills || {};
         if (s.routing !== undefined && !['auto', 'off'].includes(s.routing)) throw fail(400, 'SKILL_ROUTING_INVALID');
-        if (s.disabled !== undefined && (!Array.isArray(s.disabled) || s.disabled.length > 64 || s.disabled.some(n => !NAME.test(n)))) throw fail(400, 'SKILLS_INVALID');
+        if (s.disabled !== undefined && (!Array.isArray(s.disabled) || s.disabled.length > 512 || s.disabled.some(n => !NAME.test(n)))) throw fail(400, 'SKILLS_INVALID');
         next.skills = { routing: s.routing ?? next.skills.routing, disabled: s.disabled ? [...new Set(s.disabled)] : next.skills.disabled };
       }
       if (input.presence !== undefined) {

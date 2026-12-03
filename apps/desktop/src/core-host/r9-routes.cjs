@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, kapabilitas = null, voiceTts = null, voiceStt = null, restoreNotice = null, parallelRuns = 3 }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3 }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -65,8 +65,8 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     const provider = registry.active(), start = provider.ledger.length;
     // A queued run whose provider was switched to a live one is refused, never dispatched.
     if (!provider.executable) return record(runId, { state: 'FAILED', provider: provider.id, model: provider.model, error: 'LIVE_INFERENCE_NOT_AUTHORIZED', attempts: 0 });
-    // Per-member model (pandawa.models.<worker>) and the session's workspace for memory: scoped to this run (cognitive.runScope).
-    const route = team?.routeFor?.(run.worker) || null, scope = { route, lang: require('./cognitive.cjs').detectLanguage(run.task), root: (() => { try { return sessions.get(run.cliSession)?.cwd || null; } catch { return null; } })() };
+    // Per-member model (pandawa.models.<worker>), agent identity, and the session's workspace for memory: scoped to this run (cognitive.runScope).
+    const route = team?.routeFor?.(run.worker) || null, scope = { route, worker: run.worker, agent: run.worker, lang: require('./cognitive.cjs').detectLanguage(run.task), root: (() => { try { return sessions.get(run.cliSession)?.cwd || null; } catch { return null; } })() };
     // The member route is applied by the provider router ONLY for a live selection (provider-router installCanonical);
     // otherwise the run uses the active selection. Record what is actually used, and the assignment it replaced.
     const applied = route && provider.kind === 'live' ? route : null;
@@ -374,6 +374,16 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
       // mcpClientManager, the plugin loader, the profile skills directory);
       // nothing here invents a second registry or bypasses those owners.
       // Owner only, like every other configuration write in this layer.
+      // Core Skill Registry (Fondasi24 WS2): exposes indexed built-in bundle + user skill-library + profile/workspace skills
+      // without duplicating SKILL.md bodies (metadata + references only; supports q/source/limit/offset pagination).
+      if (p === '/api/r9/skills' && skillCatalog) {
+        if (req.method !== 'GET') return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        const q = url.searchParams.get('q') || '';
+        const source = url.searchParams.get('source') || 'all';
+        const limit = Number(url.searchParams.get('limit') || 100);
+        const offset = Number(url.searchParams.get('offset') || 0);
+        return json(200, { success: true, data: skillCatalog.registryList(null, { query: q, source, limit, offset }) });
+      }
       if (p === '/api/r9/kapabilitas' || p.startsWith('/api/r9/kapabilitas/')) {
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
         if (!kapabilitas) return json(503, { success: false, error: 'KAPABILITAS_BINDING_UNAVAILABLE' });

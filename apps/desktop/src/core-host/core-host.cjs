@@ -273,7 +273,7 @@ async function child(directory, resume, recovered = false) {
   const runtime = await start({ directory, port: PORT, resume, recovered, scratchRoot: SCRATCH });
   // The inherited server listens before the host routes below are wired: until then DAMAR routes answer 503
   // CORE_STARTING (never the inherited app's 404, which a reconnecting CLI would read as "turn unknown").
-  const OURS = /^\/api\/(r9\/|v1\/console)/;
+  const OURS = /^\/(api\/(r9\/|v1\/console)|mcp(\/|$))/;
   const bootOriginal = runtime.server.listeners('request');
   runtime.server.removeAllListeners('request');
   runtime.server.on('request', (req, res) => {
@@ -324,13 +324,15 @@ async function child(directory, resume, recovered = false) {
       env: process.env,
     });
     process.env.DAMAR_MEMORY_DB = persistentMemoryDb;
-    migrateMemoryDbIfNeeded({
-      targetFile: persistentMemoryDb,
-      legacyCandidates: [
-        path.join(copyRoot, 'data', 'memory.db'),
-        path.resolve(CANDIDATE, '..', '..', 'data', 'memory.db'),
-      ],
-    });
+    if (!fixturesEnabled && process.env.NODE_ENV !== 'test') {
+      migrateMemoryDbIfNeeded({
+        targetFile: persistentMemoryDb,
+        legacyCandidates: [
+          path.join(copyRoot, 'data', 'memory.db'),
+          path.resolve(CANDIDATE, '..', '..', 'data', 'memory.db'),
+        ],
+      });
+    }
     process.chdir(path.join(copyRoot, 'cwd')); // dotenv reads cwd/.env: none exists here.
     const app = require(path.join(copyRoot, 'src/app.js'));
     const hub = require(path.join(copyRoot, 'src/services/agentHub.js'));
@@ -633,8 +635,15 @@ async function child(directory, resume, recovered = false) {
         };
       },
     };
+    const coreMcp = require('./core-mcp.cjs').createCoreMcpServer({
+      dataRoot: DATA_ROOT,
+      scratch: SCRATCH,
+      port: PORT,
+      installRoot: path.resolve(CANDIDATE, '..', '..'),
+      copyRoot,
+    });
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
@@ -644,14 +653,13 @@ async function child(directory, resume, recovered = false) {
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.
       otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
-      // MCP Workers binding (ADDENDUM-14 / OE-22): live MCP worker sessions,
-      // T5 notifications, and Damar -> worker delegations from the canonical
-      // daemon (single MCP server owner).
-      mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
+      // Core-owned MCP server (Fondasi24 WS1): single source of truth on port 29623 (/mcp),
+      // using persistent MCP token stored in the main data root.
+      mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: path.resolve(CANDIDATE, '..', '..'), coreMcp }),
       // Pusat Kapabilitas binding: guided Add flows over the canonical MCP
       // registry + client manager, the canonical plugin loader, and the
       // profile skills directory. Composition only; those owners stay single.
-      kapabilitas: require('./kapabilitas.cjs').createKapabilitasBinding({ copyRoot, settingsFile, settings: coreSettings }),
+      kapabilitas: require('./kapabilitas.cjs').createKapabilitasBinding({ copyRoot, settingsFile, settings: coreSettings, skillCatalog }),
       mataDewa: require('../mata-dewa/index.cjs').createMataDewa({ proactiveAutostart: true, settings: coreSettings, keyStore, cacheFile: path.join(directory, 'mata-dewa-cache.json'), profileDir: path.join(path.dirname(settingsFile), 'mata-dewa'), python, alprDir: path.join(SCRATCH, 'alpr'), // installed: %LOCALAPPDATA%\DAMAR\alpr
         dinov3Dir: path.join(SCRATCH, 'dinov3'), // installed: %LOCALAPPDATA%\DAMAR\dinov3 (DINOv3 change-detection engine, ALPR pattern)
         // VLM verification for DINOv3 change candidates: bounded vision completions through the provider router;
@@ -687,6 +695,10 @@ async function child(directory, resume, recovered = false) {
     server.on('request', (req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
       if (url.pathname === '/oauth/openrouter/callback') return oauthLogin.handleCallbackHttp(req, res, url);
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/health') {
+        coreMcp.handleHttp(req, res, url).catch(() => { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ ok: false, error: 'MCP_ERROR' })); } });
+        return;
+      }
     if (control.isControlPath(url.pathname)) return control.serveControl(req, res, url);
       if (LEGACY_UI.test(url.pathname)) return retired(res);
       const ours = url.pathname.startsWith('/api/v1/console') || url.pathname.startsWith('/api/r9/');
@@ -721,8 +733,9 @@ async function child(directory, resume, recovered = false) {
     fs.writeFileSync(path.join(directory, 'core-host.json'), JSON.stringify(info));
     console.log(JSON.stringify({ status: 'READY', ...info, directory, readRoutes: READ_ROUTES.length, supervisor: 'OFF', liveInference: false }));
     lifecycleBridge.ready();
-    // Pre-warm local Supertonic TTS service and start async provider catalog sync after READY.
+    // Pre-warm local Supertonic TTS service, skill registry index, and async provider catalog sync after READY.
     shutdownCatalogSync = () => registry.stopCatalogSync();
+    setImmediate(() => { try { skillCatalog.warmIndex(); } catch {} });
     if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
       setImmediate(() => { try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {} });
       registry.startCatalogSync();

@@ -101,11 +101,79 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
     return localCached;
   }
   const shipped = () => [...builtin().skills.map(s => ({ ...s, cls: 'builtin' })), ...local().skills.map(s => ({ ...s, cls: 'lokal' }))];
-  // Owner skills first (they override a built-in of the same name), then built-ins.
+  const disabledSet = () => {
+    try { return new Set((settings && settings.view ? settings.view().skills?.disabled : []) || []); } catch { return new Set(); }
+  };
+  // Owner skills first (they override a built-in of the same name), then built-ins and local library.
   function all(root) {
-    const own = settings ? settings.skills(root).map(s => ({ name: s.name, description: s.description, source: s.source, enabled: s.enabled })) : [];
+    const disabled = disabledSet();
+    const own = settings ? settings.skills(root).map(s => ({ name: s.name, description: s.description, source: s.source, origin: s.source === 'workspace' ? 'workspace' : 'profile', enabled: s.enabled })) : [];
     const names = new Set(own.map(s => s.name));
-    return [...own, ...shipped().filter(s => !names.has(s.name)).map(({ file, cls, ...s }) => ({ ...s, source: cls + ': ' + s.source }))];
+    return [
+      ...own,
+      ...shipped().filter(s => !names.has(s.name)).map(({ file, cls, ...s }) => ({
+        ...s,
+        source: cls + ': ' + s.source,
+        origin: cls === 'lokal' ? 'local' : 'builtin',
+        enabled: !disabled.has(s.name),
+      })),
+    ];
+  }
+  function warmIndex() {
+    const b = builtin();
+    const l = local();
+    return { builtin: b.skills.length, local: l.skills.length, total: b.skills.length + l.skills.length };
+  }
+  function summary(root) {
+    const b = builtin(), l = local();
+    const own = settings ? settings.skills(root) : [];
+    const ownNames = new Set(own.map(s => s.name));
+    const builtinCount = b.skills.filter(s => !ownNames.has(s.name)).length;
+    const localCount = l.skills.filter(s => !ownNames.has(s.name)).length;
+    return {
+      total: own.length + builtinCount + localCount,
+      counts: { owner: own.length, builtin: builtinCount, local: localCount },
+      errors: { builtin: b.errors.length, local: l.errors.length },
+    };
+  }
+  function registryList(root, { query = '', source = 'all', limit = 100, offset = 0 } = {}) {
+    const disabled = disabledSet();
+    const own = settings ? settings.skills(root).map(s => ({
+      name: s.name, description: s.description, source: s.source,
+      origin: s.source === 'workspace' ? 'workspace' : 'profile',
+      triggers: s.triggers || [], enabled: s.enabled,
+    })) : [];
+    const ownNames = new Set(own.map(s => s.name));
+    const bList = builtin().skills.filter(s => !ownNames.has(s.name)).map(s => ({
+      name: s.name, description: s.description, source: 'builtin: ' + s.source,
+      origin: 'builtin', triggers: [], enabled: !disabled.has(s.name), file: s.file,
+    }));
+    const lList = local().skills.filter(s => !ownNames.has(s.name)).map(s => ({
+      name: s.name, description: s.description, source: 'lokal: ' + s.source,
+      origin: 'local', triggers: [], enabled: !disabled.has(s.name), file: s.file,
+    }));
+    const counts = { owner: own.length, builtin: bList.length, local: lList.length };
+    const total = counts.owner + counts.builtin + counts.local;
+    let pool;
+    if (source === 'owner' || source === 'profile' || source === 'workspace') pool = own;
+    else if (source === 'builtin') pool = bList;
+    else if (source === 'local' || source === 'lokal') pool = lList;
+    else pool = [...own, ...bList, ...lList];
+
+    const q = String(query || '').trim().toLowerCase();
+    if (q) {
+      const terms = q.split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 2);
+      if (terms.length) {
+        pool = pool.filter(s => {
+          const hay = (s.name + ' ' + s.description + ' ' + s.source).toLowerCase();
+          return terms.every(t => hay.includes(t));
+        });
+      }
+    }
+    const safeLimit = Math.min(250, Math.max(1, Number(limit) || 100));
+    const safeOffset = Math.max(0, Number(offset) || 0);
+    const items = pool.slice(safeOffset, safeOffset + safeLimit).map(({ file, ...rest }) => rest);
+    return { total, filteredTotal: pool.length, counts, limit: safeLimit, offset: safeOffset, items };
   }
   function search(root, query, limit = 10) {
     const terms = String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 2);
@@ -128,7 +196,7 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
     const body = fm.body.trim();
     return { name, description: s.description, source: s.cls + ': ' + s.source, body: body.slice(0, MAX_BODY), truncated: body.length > MAX_BODY };
   }
-  return { builtin, local, all, search, load };
+  return { builtin, local, all, search, load, warmIndex, summary, registryList };
 }
 
 function createSkillTools({ AITool, catalog, broker }) {

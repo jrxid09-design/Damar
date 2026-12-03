@@ -17,15 +17,25 @@ const STOP_ENTITIES = new Set([
 const TRIVIAL_RE = /^(?:halo|hai|hei|hi|hello|yo|ok|oke|sip|siap|makasih|terima\s+kasih|thanks|thank\s+you|tes|test|ping|siapa\s+namaku\??|who\s+am\s+i\??|lu\s+siapa\??|kamu\s+siapa\??)\s*[!.?]*$/i;
 
 function resolvePersistentMemoryDb({ dataRoot = null, scratch = null, settingsFile = null, env = process.env } = {}) {
+  const isTest = env.DAMAR_CORE_TEST_FIXTURES === '1' || env.NODE_ENV === 'test';
+  const localApp = env.DAMAR_USER_LOCALAPPDATA || env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local');
+  const prodProfileDb = path.resolve(localApp, 'DAMAR', 'profile', 'memory.db').toLowerCase();
+  const safePath = (p) => {
+    const resolved = path.resolve(p);
+    if (isTest && resolved.toLowerCase() === prodProfileDb) return null;
+    return resolved;
+  };
   if (env.DAMAR_MEMORY_DB && path.isAbsolute(env.DAMAR_MEMORY_DB)) {
-    return path.resolve(env.DAMAR_MEMORY_DB);
+    const ok = safePath(env.DAMAR_MEMORY_DB);
+    if (ok) return ok;
   }
   if (settingsFile && path.isAbsolute(settingsFile)) {
-    return path.join(path.dirname(path.resolve(settingsFile)), 'memory.db');
+    const ok = safePath(path.join(path.dirname(path.resolve(settingsFile)), 'memory.db'));
+    if (ok) return ok;
   }
   const base = (dataRoot && path.isAbsolute(dataRoot)) ? path.resolve(dataRoot)
     : (scratch && path.isAbsolute(scratch)) ? path.resolve(scratch)
-    : path.join(process.cwd(), 'data');
+    : (isTest ? require('node:os').tmpdir() : path.join(process.cwd(), 'data'));
   return path.join(base, 'memory', 'memory.db');
 }
 

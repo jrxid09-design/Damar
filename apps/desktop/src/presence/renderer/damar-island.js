@@ -1269,7 +1269,7 @@
     if (!d) return;
     const last = chatMessages[chatMessages.length - 1];
     if (last.role === 'assistant') {
-      last.content = last.content === '...' ? d : last.content + d;
+      last.content = d;
       renderChatLog();
     }
   });

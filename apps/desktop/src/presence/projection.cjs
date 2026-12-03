@@ -18,7 +18,9 @@ function project(core, { notificationPrivacy = 'redacted' } = {}) {
   }
   const o = core.lifecycle?.outstanding || {};
   const n = k => (Number.isSafeInteger(o[k]) && o[k] >= 0 ? o[k] : 0);
-  const pending = n('pendingPermissions'), activeTurns = n('activeTurns'), activeRuns = n('activePandawaRuns') + n('queuedPandawaRuns');
+  const pending = Math.max(n('pendingPermissions'), Number.isSafeInteger(core.activityPendingPermissions) ? core.activityPendingPermissions : 0);
+  const activeTurns = Math.max(n('activeTurns'), Number.isSafeInteger(core.activityActiveTurns) ? core.activityActiveTurns : 0);
+  const activeRuns = n('activePandawaRuns') + n('queuedPandawaRuns');
   const lifecycleState = text(core.lifecycle?.state?.state, 40) || 'UNKNOWN';
   // Only a count is known to Presence; the decision itself happens in CLI/Control with Owner auth.
   const approvals = Array.from({ length: Math.min(pending, 32) }, () => ({ approval_id: null, state: 'PENDING', effect: 'Permission waiting in DAMAR CLI', risk: null, authority_result: 'UNKNOWN', read_only: true }));

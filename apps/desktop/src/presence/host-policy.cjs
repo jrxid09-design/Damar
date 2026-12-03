@@ -2,11 +2,16 @@
 // Pure (Electron-free) host policy for DAMAR Presence, so the security flags and the IPC allowlist are testable.
 const path = require('node:path');
 
-// Window: Owner prototype main.js:85-105 (transparent, frameless, always-on-top, isolated renderer).
+// Window: transparent, frameless, isolated renderer. Full/home Presence is a normal window
+// (alwaysOnTop: false); alwaysOnTop is enabled only while in Orb/Notch standby mode (WS6).
+function alwaysOnTopForStandby(standby) {
+  return Boolean(standby);
+}
+
 function windowOptions({ bounds, icon, show = true }) {
   return {
     ...bounds, show, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
-    resizable: true, minimizable: true, maximizable: true, alwaysOnTop: true, skipTaskbar: false,
+    resizable: true, minimizable: true, maximizable: true, alwaysOnTop: false, skipTaskbar: false,
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -52,4 +57,4 @@ function micAllowed({ voiceEnabled, permission, mediaTypes, ownWindow }) {
   return voiceEnabled === true && ownWindow === true && permission === 'media' && Array.isArray(mediaTypes) && mediaTypes.length > 0 && mediaTypes.every(t => t === 'audio');
 }
 
-module.exports = { windowOptions, CHANNELS, UI_READS, uiResponse, micAllowed };
+module.exports = { windowOptions, alwaysOnTopForStandby, CHANNELS, UI_READS, uiResponse, micAllowed };

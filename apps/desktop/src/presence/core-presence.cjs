@@ -130,6 +130,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
   let extrasCache = { at: 0, value: null };
+  let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
   return {
     endpoint,
     async snapshot() {
@@ -142,7 +143,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           for (const k of [...activityLog.keys()].sort((a, b) => a - b).slice(0, Math.max(0, activityLog.size - 200))) activityLog.delete(k);
           activityFrom = Number.isSafeInteger(fresh.next) ? fresh.next : activityFrom;
         }
-        let mataDewa = null;
+        const nowMs = Date.now();
+        let { mataDewa, cyber, otomasi } = slowPollCache;
+        if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 10000) {
+        mataDewa = null;
         try {
           const st = await get('/api/r9/mata-dewa/status');
           if (st.ok && st.body?.success === true) {
@@ -166,19 +170,23 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         // Damar Cyber (F9): Werkudara patrol record + DCD posture, an Owner
         // read like the Mata Dewa proactive view above; null when Core does
         // not serve it, and the portal then keeps its honest empty state.
-        let cyber = null;
+        cyber = null;
         try { const cy = await ownerGet('/api/r9/cyber'); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
         // Otomasi (F10): the daemon brief service's status + recent brief
         // outcomes, an Owner read like the Cyber posture above; null when
         // Core does not serve it, and the portal then keeps its honest
         // empty state.
-        let otomasi = null;
+        otomasi = null;
         try { const ot = await ownerGet('/api/r9/otomasi'); if (ot.ok && ot.body?.success === true) otomasi = ot.body.data; } catch {}
+        slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi };
+        }
         return { reachable: true, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
           sessions: sessions.ok ? sessions.body?.data?.sessions || [] : null, runs: runs.ok ? runs.body?.data?.runs || [] : null,
           media: media.ok && media.body?.success === true ? media.body.data : null,
           providers: provider.ok && provider.body?.success === true ? provider.body.data : null,
-          activity: [...activityLog.values()], activityAvailable: !!fresh };
+          activity: [...activityLog.values()], activityAvailable: !!fresh,
+          activityActiveTurns: Number.isSafeInteger(fresh?.activeTurns) ? fresh.activeTurns : 0,
+          activityPendingPermissions: Number.isSafeInteger(fresh?.pendingPermissions) ? fresh.pendingPermissions : 0 };
       } catch { return { reachable: false, status: 0 }; }
     },
     // UI language: Core's shared CLI appearance key cli.language ('en'|'id'); unset -> Core's CLI default; unavailable -> Indonesian (product default).

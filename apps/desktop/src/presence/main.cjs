@@ -43,10 +43,11 @@ const pending = () => (projection.presence?.activity.pendingPermissions ? pendin
 const message = () => {
   const p = pending(), rows = activityRows((coreState?.activity || []).filter(a => activityBaseline !== null && a.seq >= activityBaseline), config.notificationPrivacy);
   const prov = projection.providers;
+  const activeProv = prov && Array.isArray(prov.providers) ? prov.providers.find(x => x.id === prov.active) : null;
   const providerSummary = prov ? {
-    connected: Boolean(prov.active?.executable || (prov.providers || []).some(x => x.executable)),
-    label: prov.active?.label || null,
-    model: prov.active?.model || null,
+    connected: Boolean(prov.executable || activeProv?.executable || (prov.providers || []).some(x => x.executable)),
+    label: activeProv?.label || (typeof prov.active === 'string' ? prov.active : null),
+    model: prov.model || activeProv?.model || null,
   } : null;
   return { config, view: { statusLine: statusLine(projection), status: projection.status, lifecycle: projection.presence?.lifecycle || null, lang,
     activity: { ...(projection.presence?.activity || {}), events: rows },
@@ -492,7 +493,7 @@ ipcMain.handle('launch-damar-cli', async event => {
   cliFocusYielded = true; win.setAlwaysOnTop(false); // let the terminal be seen (prototype main.js behaviour)
   await new Promise((resolve, reject) => {
     const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `start "DAMAR CLI" "${DAMAR_CMD}"`], { detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true });
-    child.once('error', e => { cliFocusYielded = false; win.setAlwaysOnTop(true, 'screen-saver'); reject(e); });
+    child.once('error', e => { cliFocusYielded = false; applyWindowZOrder(isStandbySurface); reject(e); });
     child.once('spawn', () => { child.unref(); resolve(); });
   });
   return true;
@@ -509,19 +510,27 @@ async function openControl() {
   return true;
 }
 
+let isStandbySurface = false;
+function applyWindowZOrder(standby) {
+  isStandbySurface = Boolean(standby);
+  if (!win || win.isDestroyed()) return;
+  if (isStandbySurface) win.setAlwaysOnTop(true, 'screen-saver');
+  else win.setAlwaysOnTop(false);
+}
+
 function bringWindowToFront() {
   if (!win || win.isDestroyed() || SELFTEST) return;
   win.setIgnoreMouseEvents(false); win.setFocusable(true);
   if (win.isMinimized()) win.restore();
   if (savedBounds && !win.isMaximized()) win.setBounds(savedBounds);
-  win.show(); win.focus(); win.moveTop(); win.setAlwaysOnTop(true, 'screen-saver');
+  win.show(); win.focus(); win.moveTop(); applyWindowZOrder(isStandbySurface);
 }
 
 function createWindow() {
   const { x, y, width, height } = targetDisplay().workArea;
   savedBounds = { x, y, width, height };
   win = new BrowserWindow(windowOptions({ bounds: savedBounds, icon: brandIcon, show: !SELFTEST }));
-  win.setAlwaysOnTop(true, 'screen-saver');
+  applyWindowZOrder(false);
   const wc = win.webContents;
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   wc.on('will-navigate', e => e.preventDefault());
@@ -530,7 +539,7 @@ function createWindow() {
   wc.on('did-finish-load', () => { bringWindowToFront(); push(); if (SELFTEST) selfTest(); });
   screen.on('display-metrics-changed', fitToDisplay);
   win.on('restore', () => { bringWindowToFront(); wc.send('window-restored'); });
-  win.on('focus', () => { if (cliFocusYielded) { cliFocusYielded = false; win.setAlwaysOnTop(true, 'screen-saver'); } });
+  win.on('focus', () => { if (cliFocusYielded) { cliFocusYielded = false; applyWindowZOrder(isStandbySurface); } });
   win.on('close', e => { if (!isClosingConfirmed && !SELFTEST) { e.preventDefault(); win.setIgnoreMouseEvents(false); wc.send('play-outro-before-close'); } });
 }
 
@@ -729,6 +738,8 @@ ipcMain.on('dropwin-files', async (event, entries) => {
 ipcMain.on('set-standby-mode', (event, standby) => {
   if (!fromMain(event)) return;
   // Non-activating standby overlay: must not steal focus from the Owner's desktop (prototype main.js:209-215).
+  // Always-on-top applies ONLY to Orb/Notch standby mode (WS6); full/expanded/home Presence is a normal window.
+  applyWindowZOrder(standby);
   try { win.setFocusable(!standby); } catch {}
   if (!standby) win.setIgnoreMouseEvents(false);
   armDropWin(Boolean(standby));

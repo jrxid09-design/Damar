@@ -87,9 +87,10 @@
   setInterval(renderGreeting, 60000);
   function tickerText(a) {
     if (!a) return null;
-    if (a.kind === 'read') return T('read', a.file);
-    if (a.kind === 'edit') return T('edit', a.file, a.added, a.removed);
-    if (a.kind === 'run') return T('run');
+    if (a.kind === 'turn_start') return T('thinking') || 'Memproses…';
+    if (a.kind === 'read') return T('read', a.file || a.tool);
+    if (a.kind === 'edit') return T('edit', a.file || a.tool, a.added, a.removed);
+    if (a.kind === 'run') return a.tool ? (T('run') + ' · ' + a.tool) : T('run');
     if (a.kind === 'shell') return T('shell');
     if (a.kind === 'final') return a.status === 'COMPLETED' ? T('done') : T('failed') + a.status;
     if (a.kind === 'alert') return a.label ? T('alert', a.label) : T('alertCount', 1);

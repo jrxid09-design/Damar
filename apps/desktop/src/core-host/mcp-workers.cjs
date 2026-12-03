@@ -8,17 +8,27 @@
 const path = require('node:path');
 const { readDaemonToken, daemonBase, isDamarDaemon } = require('./cyber.cjs');
 
-function createMcpWorkersBinding({ installRoot, fetchImpl } = {}) {
+function createMcpWorkersBinding({ installRoot, fetchImpl, coreMcp = null } = {}) {
   if (!installRoot || !path.isAbsolute(installRoot)) throw Error('MCP_WORKERS_INSTALL_ROOT_REQUIRED');
   const transport = typeof fetchImpl === 'function' ? fetchImpl : ((...a) => fetch(...a));
 
   function resolveEndpoint() {
+    if (coreMcp && typeof coreMcp.endpoint === 'function') {
+      const endpoint = coreMcp.endpoint();
+      const healthEndpoint = typeof coreMcp.healthEndpoint === 'function' ? coreMcp.healthEndpoint() : (endpoint + '/health');
+      const base = endpoint.replace(/\/mcp$/, '');
+      return { base, endpoint, healthEndpoint };
+    }
     const base = daemonBase(installRoot, process.env.DAMAR_MCP_DAEMON_URL);
     return { base, endpoint: base + '/mcp', healthEndpoint: base + '/mcp/health' };
   }
 
   async function daemonWorkers() {
     const { base, endpoint, healthEndpoint } = resolveEndpoint();
+    if (coreMcp && coreMcp.hub && typeof coreMcp.hub.snapshot === 'function') {
+      const snap = coreMcp.hub.snapshot();
+      return { available: true, source: 'core', endpoint, healthEndpoint, ...snap };
+    }
     const token = readDaemonToken(installRoot);
     if (!token) return { available: false, endpoint, healthEndpoint, reason: 'KREDENSIAL_TIDAK_TERSEDIA', sessions: [], notifications: [], delegations: [], agentBindings: [] };
     if (!(await isDamarDaemon(base, transport))) {
@@ -94,6 +104,15 @@ function createMcpWorkersBinding({ installRoot, fetchImpl } = {}) {
       priority: typeof input?.priority === 'string' ? input.priority : 'normal',
       requestedBy: 'owner',
     };
+    if (coreMcp && coreMcp.hub && typeof coreMcp.hub.queueDelegation === 'function') {
+      const { endpoint, healthEndpoint } = resolveEndpoint();
+      try {
+        const delegation = coreMcp.hub.queueDelegation(payload);
+        return { available: true, source: 'core', endpoint, healthEndpoint, delegation };
+      } catch (e) {
+        return { available: false, source: 'core', endpoint, healthEndpoint, reason: (e && e.code) || 'VALIDASI_DITOLAK', detail: e && e.message ? e.message : null };
+      }
+    }
     return daemonPost('/api/ui/mcp/workers/delegate', payload, 6000);
   }
 
@@ -102,6 +121,11 @@ function createMcpWorkersBinding({ installRoot, fetchImpl } = {}) {
       ids: Array.isArray(input?.ids) ? input.ids : null,
       sessionId: typeof input?.sessionId === 'string' ? input.sessionId : null,
     };
+    if (coreMcp && coreMcp.hub && typeof coreMcp.hub.ackNotifications === 'function') {
+      const { endpoint, healthEndpoint } = resolveEndpoint();
+      const acked = coreMcp.hub.ackNotifications(payload);
+      return { available: true, source: 'core', endpoint, healthEndpoint, acked };
+    }
     return daemonPost('/api/ui/mcp/workers/notifications/ack', payload, 4000);
   }
 
@@ -119,15 +143,19 @@ function createMcpWorkersBinding({ installRoot, fetchImpl } = {}) {
   async function harnessCatalog() {
     const workers = await daemonWorkers();
     const { resolveHarnessCatalog } = loadCatalogModule();
+    const mcpToken = coreMcp && typeof coreMcp.token === 'function' ? coreMcp.token() : null;
     const catalog = resolveHarnessCatalog({
       endpoint: workers.endpoint,
+      token: mcpToken,
       sessions: workers.available === true && Array.isArray(workers.sessions) ? workers.sessions : [],
     });
     return {
       daemonAvailable: workers.available === true,
       daemonReason: workers.available === true ? null : (workers.reason || 'DAEMON_TIDAK_TERJANGKAU'),
+      source: coreMcp ? 'core' : 'daemon',
       endpoint: catalog.endpoint,
       healthEndpoint: workers.healthEndpoint || null,
+      mcpToken,
       schemaVersion: catalog.schemaVersion,
       totalEntries: catalog.totalEntries,
       entries: catalog.entries,

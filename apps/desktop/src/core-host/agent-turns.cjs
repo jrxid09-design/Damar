@@ -149,18 +149,30 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   // Durable approval journal (append-only, profile root): every card, every answer and every automatic decision
   // (Mandat ordinary steps, Gate Nonaktif, Baca saja) survives restarts and session pruning, unlike the activity ring.
   const recordApproval = (turn, row) => { try { if (approvalFile && appendDurable) appendDurable(approvalFile, { at: Date.now(), turnId: turn.id, cliSession: turn.cliSession, ...row, detail: typeof row.detail === 'string' ? row.detail.slice(0, 1200) : null }); } catch {} };
+  function classifyToolCallKind(name) {
+    const n = String(name || '').toLowerCase();
+    if (/shell/.test(n)) return 'shell';
+    if (/(write|edit|patch|create|update|delete|save|remove|append)/.test(n)) return 'edit';
+    if (/(read|glob|grep|list|search|load|get|status|check|view|inspect|find)/.test(n)) return 'read';
+    return 'run';
+  }
   function noteActivity(turn, e) {
     let a = null;
-    if (e.type === 'tool' && ['READ', 'GLOB', 'GREP'].includes(e.badge)) a = { kind: 'read', file: e.badge === 'READ' ? base(e.target) : null, detail: e.target };
-    else if (e.type === 'tool' && ['RUN', 'VERIFY'].includes(e.badge)) a = { kind: 'run', detail: e.target };
-    else if (e.type === 'tool' && e.badge === 'SHELL') a = { kind: 'shell', detail: e.target };
+    if (e.type === 'turn_start') a = { kind: 'turn_start', detail: e.detail || null };
+    else if (e.type === 'tool_call' && e.name) a = { kind: classifyToolCallKind(e.name), tool: String(e.name).slice(0, 80), detail: String(e.name).slice(0, 200) };
+    else if (e.type === 'tool' && ['READ', 'GLOB', 'GREP'].includes(e.badge)) a = { kind: 'read', tool: e.badge, file: e.badge === 'READ' ? base(e.target) : null, detail: e.target };
+    else if (e.type === 'tool' && ['RUN', 'VERIFY'].includes(e.badge)) a = { kind: 'run', tool: e.badge, detail: e.target };
+    else if (e.type === 'tool' && e.badge === 'SHELL') a = { kind: 'shell', tool: e.badge, detail: e.target };
+    else if (e.type === 'tool') a = { kind: 'run', tool: String(e.badge || 'TOOL').slice(0, 40), detail: e.target || e.badge };
+    else if (e.type === 'run') a = { kind: 'run', tool: 'RUN', detail: e.target };
+    else if (e.type === 'agent') a = { kind: 'run', tool: 'PANDAWA', detail: e.target || e.worker || 'pandawa' };
     else if (e.type === 'diff') a = { kind: 'edit', file: base(e.path), added: e.diff?.added ?? null, removed: e.diff?.removed ?? null, detail: e.path };
     else if (e.type === 'permission') a = { kind: 'permission', permissionId: e.id, tool: e.card?.tool || null, mode: e.mode || null, file: ['workspace_write', 'workspace_edit'].includes(e.card?.tool) ? base(e.card.run) : null, added: e.card?.diff?.added ?? null, removed: e.card?.diff?.removed ?? null, detail: e.card?.run };
     else if (e.type === 'permission_answer') a = { kind: 'permission_answer', permissionId: e.id, decision: e.decision, mode: e.mode || null, surface: e.surface || 'cli' };
     else if (e.type === 'final') a = { kind: 'final', status: e.status };
     if (!a) return;
     if (a.kind === 'permission' || a.kind === 'permission_answer') recordApproval(turn, a);
-    activityLog.push({ seq: activitySeq++, turnId: turn.id, file: null, added: null, removed: null, at: e.t, ...a, detail: typeof a.detail === 'string' ? a.detail.slice(0, a.kind === 'permission' ? 1200 : 200) : null });
+    activityLog.push({ seq: activitySeq++, turnId: turn.id, file: null, added: null, removed: null, at: e.t || Date.now(), ...a, detail: typeof a.detail === 'string' ? a.detail.slice(0, a.kind === 'permission' ? 1200 : 200) : null });
     if (activityLog.length > 1000) activityLog.shift();
   }
   function push(turn, event) {
@@ -323,7 +335,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     broker,
     activity(from, role) {
       const rows = activityLog.filter(a => a.seq >= from).slice(0, 200);
-      return { next: activitySeq, events: role === 'owner' ? rows : rows.map(({ detail, ...a }) => a) };
+      const c = api.counts();
+      return { next: activitySeq, activeTurns: c.running, pendingPermissions: c.pendingPermissions, events: role === 'owner' ? rows : rows.map(({ detail, ...a }) => a) };
     },
     // External activity rows (Pandawa discussions: kind 'discussion', ids/round/state only, never text).
     noteActivity(a) { activityLog.push({ seq: activitySeq++, turnId: null, file: null, added: null, removed: null, at: Date.now(), detail: null, ...a }); if (activityLog.length > 1000) activityLog.shift(); },
@@ -343,6 +356,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         status: 'RUNNING', events: [], listeners: new Set(), pending: new Map(), cardModes: new Map(), abort: new AbortController(), sessionEndsAt: Date.now() + 12 * 3600 * 1000, error: null };
       turns.set(turn.id, turn); bySession.set(key, turn.id);
       note({ type: 'START', turnId: turn.id, session: cliSession, text: text.slice(0, 2000) });
+      noteActivity(turn, { type: 'turn_start', t: Date.now(), detail: text.slice(0, 120) });
       setImmediate(() => run(turn));
       return { turnId: turn.id, workspace: turn.root };
     },

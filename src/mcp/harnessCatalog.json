@@ -1,6 +1,6 @@
 {
   "schemaVersion": "damar.harness-catalog.v1",
-  "defaultEndpoint": "http://127.0.0.1:3000/mcp",
+  "defaultEndpoint": "http://127.0.0.1:29623/mcp",
   "entries": [
     {
       "id": "claude-code",
