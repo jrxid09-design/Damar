@@ -1429,6 +1429,319 @@ function boot(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
+// Integrasi Xweather ramping untuk Mata Dewa: toggle Peta sambaran petir live
+// di #left-panel-stack + titik entity Cesium damar-lightning-* (memudar 2-60 mnt).
+const DAMAR_LIGHTNING_SCRIPT = `<script id="damar-lightning">(function(){
+var PREFIX='damar-lightning-';
+var POLL_MS=60000;
+var FADE_TICK_MS=15000;
+var FRESH_MS=120000;
+var MAX_AGE_MS=3600000;
+var FLY_HEIGHT_M=400000;
+var state={layerOn:false,loading:false,err:false,data:null,pollTimer:null,fadeTimer:null,viewerTimer:null,hookedViewer:null,strikeMap:{},abortCtl:null};
+
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function formatWibTime(iso){
+  if(!iso)return '';
+  var d=new Date(iso);
+  if(isNaN(d.getTime()))return '';
+  var wib=new Date(d.getTime()+7*3600000);
+  var hh=String(wib.getUTCHours()).padStart(2,'0');
+  var mm=String(wib.getUTCMinutes()).padStart(2,'0');
+  return hh+':'+mm+' WIB';
+}
+function getViewer(){
+  try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}
+}
+function reqRender(v){
+  try{
+    if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();
+    if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();
+  }catch(e){}
+}
+function toCartesian(v,lng,lat,h){
+  var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);
+  if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);
+  var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;
+  if(ell&&typeof ell.cartographicToCartesian==='function'){
+    return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});
+  }
+  return null;
+}
+function toColor(v,hex,alpha){
+  var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);
+  if(Col&&typeof Col.fromCssColorString==='function'){
+    var c=Col.fromCssColorString(hex);
+    if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);
+    return c;
+  }
+  var s=String(hex||'#ffffff').replace('#','');
+  return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};
+}
+function flyTo(lng,lat,h){
+  var v=getViewer();
+  if(!v||!v.camera||typeof v.camera.flyTo!=='function')return;
+  var dest=toCartesian(v,lng,lat,h||FLY_HEIGHT_M);
+  if(!dest)return;
+  try{
+    v.camera.flyTo({destination:dest,duration:1.2});
+    reqRender(v);
+  }catch(e){}
+}
+function hookViewerSelection(v){
+  if(!v||state.hookedViewer===v)return;
+  if(!v.selectedEntityChanged||typeof v.selectedEntityChanged.addEventListener!=='function')return;
+  state.hookedViewer=v;
+  v.selectedEntityChanged.addEventListener(function(ent){
+    if(!ent||typeof ent.id!=='string'||ent.id.indexOf(PREFIX)!==0)return;
+    var pt=state.strikeMap[ent.id];
+    if(pt)flyTo(pt.lon,pt.lat,FLY_HEIGHT_M);
+  });
+}
+function clearEntities(){
+  state.strikeMap={};
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];
+    var ids=[];
+    for(var i=0;i<vals.length;i++){
+      var id=vals[i]&&vals[i].id;
+      if(typeof id==='string'&&id.indexOf(PREFIX)===0)ids.push(id);
+    }
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function syncEntities(){
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(!state.layerOn){clearEntities();return;}
+  if(!state.data)return;
+  var v=getViewer();
+  if(!v||!v.entities){
+    state.viewerTimer=setTimeout(syncEntities,1000);
+    return;
+  }
+  hookViewerSelection(v);
+  clearEntities();
+  var strikes=Array.isArray(state.data.strikes)?state.data.strikes:[];
+  var now=Date.now();
+  try{
+    v.entities.suspendEvents();
+    for(var i=0;i<strikes.length;i++){
+      var s=strikes[i];
+      if(!s)continue;
+      var lat=num(s.lat),lon=num(s.lon);
+      var t=num(s.t);
+      if(lat===null||lon===null||t===null)continue;
+      var ageMs=now-t;
+      if(ageMs>=MAX_AGE_MS)continue;
+      if(ageMs<0)ageMs=0;
+      var pos=toCartesian(v,lon,lat,25);
+      if(!pos)continue;
+      var isFresh=ageMs<FRESH_MS;
+      var alpha=1;
+      var hex='#fff04d';
+      var outHex='#f59e0b';
+      var outAlpha=0.95;
+      var pxSize=8;
+      if(!isFresh){
+        var frac=(ageMs-FRESH_MS)/(MAX_AGE_MS-FRESH_MS);
+        if(frac<0)frac=0;
+        if(frac>1)frac=1;
+        alpha=Math.max(0.12,0.92*(1-frac));
+        hex='#fde047';
+        outHex='#0a0703';
+        outAlpha=Math.max(0.12,0.85*(1-frac));
+        pxSize=6;
+      }
+      var entId=PREFIX+String(s.id||i);
+      state.strikeMap[entId]={lat:lat,lon:lon};
+      v.entities.add({
+        id:entId,
+        name:'Sambaran Petir'+(s.center?' ('+String(s.center)+')':''),
+        position:pos,
+        point:{
+          pixelSize:pxSize,
+          color:toColor(v,hex,alpha),
+          outlineColor:toColor(v,outHex,outAlpha),
+          outlineWidth:isFresh?1.5:1,
+          disableDepthTestDistance:Number.POSITIVE_INFINITY
+        }
+      });
+    }
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function stopTimers(){
+  if(state.pollTimer){clearInterval(state.pollTimer);state.pollTimer=null;}
+  if(state.fadeTimer){clearInterval(state.fadeTimer);state.fadeTimer=null;}
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(state.abortCtl){try{state.abortCtl.abort();}catch(e){}state.abortCtl=null;}
+}
+function startTimers(){
+  stopTimers();
+  state.pollTimer=setInterval(function(){if(state.layerOn)loadData();},POLL_MS);
+  state.fadeTimer=setInterval(function(){if(state.layerOn&&state.data)syncEntities();},FADE_TICK_MS);
+}
+function injectStyle(){
+  if(document.getElementById('damar-lightning-style'))return;
+  var st=document.createElement('style');
+  st.id='damar-lightning-style';
+  st.textContent=''
+    +'#damar-lightning-panel{width:100%;max-width:100%;pointer-events:auto;flex:0 0 auto;display:flex;flex-direction:column;background:var(--glass-bg,rgba(15,11,5,.86));border:1px solid var(--glass-border,rgba(242,193,78,.22));border-radius:10px;color:#fdf3d0;font-family:Inter,system-ui,sans-serif;font-size:12px;backdrop-filter:blur(10px);box-shadow:0 6px 22px rgba(0,0,0,.45);overflow:hidden;box-sizing:border-box}'
+    +'#damar-lightning-panel:hover{border-color:var(--glass-border-hover,rgba(242,193,78,.4))}'
+    +'.dl-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;user-select:none;background:rgba(242,193,78,.06)}'
+    +'.dl-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;letter-spacing:.3px;color:#f2c14e;min-width:0}'
+    +'.dl-title svg{width:14px;height:14px;flex:none}'
+    +'.dl-toggle{appearance:none;border:1px solid rgba(242,193,78,.35);background:rgba(15,11,5,.7);color:#d6c7a0;font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;cursor:pointer;line-height:1.4;flex:none}'
+    +'.dl-toggle[aria-pressed="true"]{background:rgba(242,193,78,.22);border-color:#f2c14e;color:#fdf3d0}'
+    +'.dl-body{display:flex;flex-direction:column;gap:3px;padding:6px 10px 7px;border-top:1px solid rgba(242,193,78,.14)}'
+    +'.dl-row{display:flex;align-items:center;gap:6px;font-size:10.5px;color:rgba(253,243,208,.86);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.dl-dot{width:7px;height:7px;border-radius:999px;flex:none;background:#9ca3af}'
+    +'.dl-counts{font-family:"JetBrains Mono",monospace;font-size:10px;color:rgba(253,243,208,.78)}'
+    +'.dl-attr{font-size:9.5px;color:rgba(253,243,208,.56)}';
+  (document.head||document.documentElement).appendChild(st);
+}
+function ensurePanel(){
+  injectStyle();
+  var el=document.getElementById('damar-lightning-panel');
+  if(!el){
+    el=document.createElement('section');
+    el.id='damar-lightning-panel';
+    el.innerHTML=''
+      +'<div class="dl-head">'
+      +'<span class="dl-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Sambaran Petir</span></span>'
+      +'<button type="button" class="dl-toggle" aria-pressed="false" title="Tampilkan titik sambaran petir di globe">Peta</button>'
+      +'</div>'
+      +'<div class="dl-body">'
+      +'<div class="dl-row"><span class="dl-dot"></span><span class="dl-status">Peta mati</span></div>'
+      +'<div class="dl-row dl-counts">Bogor (10/30/60 mnt): - / - / -</div>'
+      +'<div class="dl-row dl-attr">Data petir: Xweather</div>'
+      +'</div>';
+    var tog=el.querySelector('.dl-toggle');
+    tog.addEventListener('click',function(ev){
+      ev.stopPropagation();
+      state.layerOn=!state.layerOn;
+      if(state.layerOn){
+        startTimers();
+        loadData();
+      }else{
+        stopTimers();
+        state.loading=false;
+        clearEntities();
+      }
+      renderPanel();
+    });
+  }
+  var host=document.getElementById('left-panel-stack');
+  if(host&&el.parentNode!==host){
+    host.appendChild(el);
+  }else if(!host&&!el.parentNode&&document.body){
+    el.style.position='fixed';
+    el.style.left='16px';
+    el.style.bottom='16px';
+    el.style.width='280px';
+    el.style.zIndex='40';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function renderPanel(){
+  var el=ensurePanel();
+  if(!el)return;
+  var tog=el.querySelector('.dl-toggle');
+  if(tog)tog.setAttribute('aria-pressed',state.layerOn?'true':'false');
+  var dot=el.querySelector('.dl-dot');
+  var stEl=el.querySelector('.dl-status');
+  var cntEl=el.querySelector('.dl-counts');
+  var statusText='Peta mati';
+  var dotColor='#9ca3af';
+  if(state.layerOn){
+    if(state.loading&&!state.data){
+      statusText='Memuat data...';
+      dotColor='#f2c14e';
+    }else if(state.data&&state.data.noKey){
+      statusText='Kunci belum terpasang';
+      dotColor='#ef4444';
+    }else if((state.data&&state.data.stale)||state.err){
+      var tStale=state.data&&state.data.at?formatWibTime(state.data.at):'';
+      statusText=tStale?'Data terakhir ('+tStale+')':'Data terakhir';
+      dotColor='#f59e0b';
+    }else if(state.data){
+      var tLive=state.data.at?formatWibTime(state.data.at):'';
+      statusText=tLive?'Live ('+tLive+')':'Live';
+      dotColor='#22c55e';
+    }
+  }else if(state.data){
+    if(state.data.noKey){
+      statusText='Kunci belum terpasang';
+      dotColor='#ef4444';
+    }else if(state.data.stale){
+      statusText='Data terakhir';
+      dotColor='#f59e0b';
+    }else{
+      statusText='Live (Peta mati)';
+      dotColor='#9ca3af';
+    }
+  }
+  if(dot)dot.style.background=dotColor;
+  if(stEl)stEl.textContent=statusText;
+  if(cntEl){
+    var c=state.data&&state.data.counts;
+    if(c){
+      var m10=num(c.m10);
+      var m30=num(c.m30);
+      var m60=num(c.m60);
+      cntEl.textContent='Bogor (10/30/60 mnt): '+(m10!==null?m10:0)+' / '+(m30!==null?m30:0)+' / '+(m60!==null?m60:0);
+    }else{
+      cntEl.textContent='Bogor (10/30/60 mnt): - / - / -';
+    }
+  }
+}
+function loadData(){
+  if(!state.layerOn||state.loading)return;
+  state.loading=true;
+  renderPanel();
+  var ctl=('AbortController' in window)?new AbortController():null;
+  state.abortCtl=ctl;
+  var killer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},15000):null;
+  fetch('/damar-data/lightning.json',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(function(res){
+      if(!res.ok)throw new Error('HTTP_'+res.status);
+      return res.json();
+    })
+    .then(function(json){
+      if(killer)clearTimeout(killer);
+      if(state.abortCtl===ctl)state.abortCtl=null;
+      if(!json||typeof json!=='object'||!Array.isArray(json.strikes))throw new Error('BAD_PAYLOAD');
+      state.data=json;
+      state.err=false;
+      state.loading=false;
+      renderPanel();
+      if(state.layerOn)syncEntities();
+    })
+    .catch(function(){
+      if(killer)clearTimeout(killer);
+      if(state.abortCtl===ctl)state.abortCtl=null;
+      state.err=true;
+      state.loading=false;
+      renderPanel();
+    });
+}
+function boot(){
+  ensurePanel();
+  renderPanel();
+  new MutationObserver(function(){ensurePanel();}).observe(document.documentElement,{childList:true,subtree:true});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -2254,7 +2567,7 @@ function createGodsEyeBridge() {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_LIGHTNING_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
