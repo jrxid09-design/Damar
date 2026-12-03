@@ -508,11 +508,66 @@ function loadDamarIcon() {
   return null;
 }
 
+const RIVER_DATA_URL = 'https://trafik.live/river-data/live.json';
+const RIVER_CACHE_TTL_MS = 60 * 1000;
+const RIVER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function createRiverDataFetcher(opts = {}) {
+  const url = opts.url || RIVER_DATA_URL;
+  const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : RIVER_CACHE_TTL_MS;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  let cachedBuf = null;
+  let cachedAt = 0;
+  let inflight = null;
+
+  async function get() {
+    const now = Date.now();
+    if (cachedBuf && (now - cachedAt) < ttlMs) {
+      return { ok: true, status: 200, body: cachedBuf, cache: 'hit' };
+    }
+    if (!inflight) {
+      inflight = (async () => {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000) : null;
+        try {
+          const up = await fetchFn(url, {
+            headers: {
+              'User-Agent': RIVER_USER_AGENT,
+              'Accept': 'application/json, text/plain, */*',
+            },
+            signal: ctrl ? ctrl.signal : undefined,
+          });
+          if (!up || !up.ok) throw new Error('UPSTREAM_HTTP_' + (up ? up.status : 0));
+          const text = await up.text();
+          JSON.parse(text);
+          const buf = Buffer.from(text, 'utf8');
+          cachedBuf = buf;
+          cachedAt = Date.now();
+          return { ok: true, status: 200, body: buf, cache: 'miss' };
+        } catch {
+          if (cachedBuf) {
+            return { ok: true, status: 200, body: cachedBuf, cache: 'stale' };
+          }
+          const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RIVER_DATA_UNAVAILABLE' }), 'utf8');
+          return { ok: false, status: 502, body: errBuf, cache: 'error' };
+        } finally {
+          if (timer) clearTimeout(timer);
+          inflight = null;
+        }
+      })();
+    }
+    return inflight;
+  }
+
+  return { get };
+}
+
 function createGodsEyeBridge() {
   let child = null;
   let childUrl = null;
   let proxy = null;
   let proxyTargetPort = null;
+  const riverData = createRiverDataFetcher();
 
   function ensureProxy(targetPort) {
     if (proxy && proxyTargetPort === targetPort) return;
@@ -547,6 +602,26 @@ function createGodsEyeBridge() {
             res.end(buf);
           })
           .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/river-live.json') {
+        riverData.get()
+          .then(result => {
+            res.writeHead(result.status, {
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': result.body.length,
+              'cache-control': 'no-cache',
+              'x-damar-cache': result.cache,
+            });
+            res.end(result.body);
+          })
+          .catch(() => {
+            const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RIVER_DATA_UNAVAILABLE' }), 'utf8');
+            try {
+              res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
+              res.end(errBuf);
+            } catch {}
+          });
         return;
       }
       if (req.method === 'GET' && reqPath === '/logo.svg') {
@@ -709,4 +784,4 @@ function createGodsEyeBridge() {
   return { status, start, stop };
 }
 
-module.exports = { createGodsEyeBridge, findRepoDir };
+module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher };
