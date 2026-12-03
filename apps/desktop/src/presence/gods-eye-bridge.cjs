@@ -2882,7 +2882,7 @@ function renderPanel(){
   }
   if(list){
     if(!state.points.length){
-      list.innerHTML='<div class="dw-empty">Belum ada titik. Tempel tautan lokasi towermu, lalu tekan Tambah Titik.</div>';
+      list.innerHTML='<div class="dw-empty">Belum ada titik</div>';
     }else{
       var html='';
       for(var i=0;i<state.points.length;i++){
