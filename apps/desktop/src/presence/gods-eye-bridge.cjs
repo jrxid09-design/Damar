@@ -320,9 +320,10 @@ const DAMAR_SKIN_CSS = '<style id="damar-skin">'
   + '.scene-text-holdout{display:none!important}'
   + '::selection{background:rgba(242,193,78,.35)}'
   // Owner order 2026-12-03: upstream parks the Stories button at bottom:-30px,
-  // so it renders half off-screen below the language picker. Lay the two out
-  // horizontally: Stories sits left of the locale pill (24px edge margin +
-  // 70px pill + 8px gap), bottoms aligned at the picker's 14px baseline.
+  // so it renders half off-screen below the language picker. Static fallback:
+  // horizontal row left of the locale pill; the layout script injected with
+  // the shell then measures the pill (its width changes with window size) and
+  // pins the Stories button exactly 8px to its left, bottoms aligned.
   + '#hStories{top:auto!important;bottom:14px!important;right:102px!important}'
   + '.damar-ic{display:inline-flex;align-items:center;justify-content:center;color:#f2c14e;vertical-align:-0.18em}'
   + '.damar-ic svg{width:1.15em;height:1.15em;flex:none}'
@@ -332,6 +333,29 @@ const DAMAR_SKIN_CSS = '<style id="damar-skin">'
 // OE-25: emoji used as icons are swapped for Damar-style gold SVG icons by a
 // small observer injected with the shell. Text glyphs (check marks, arrows)
 // are not emoji and are left alone.
+// Owner order 2026-12-03: keep the Stories button glued 8px left of the
+// language pill at any window size (the pill shrinks to an icon on narrow
+// windows, so a fixed pixel offset leaves a wide gap). Measures the pill and
+// rewrites the Stories button's right/bottom; the CSS rule in DAMAR_SKIN_CSS
+// is the pre-script fallback.
+const DAMAR_LAYOUT_SCRIPT = `<script id="damar-layout">(function(){
+function align(){
+  var b=document.querySelector('.locale-picker-button');
+  var s=document.getElementById('hStories');
+  if(!b||!s) return;
+  var r=b.getBoundingClientRect();
+  if(!r.width) return;
+  s.style.setProperty('right',(window.innerWidth-r.left+8)+'px','important');
+  s.style.setProperty('bottom',(window.innerHeight-r.bottom)+'px','important');
+  s.style.setProperty('top','auto','important');
+}
+new MutationObserver(align).observe(document.documentElement,{childList:true,subtree:true});
+window.addEventListener('resize',align);
+document.addEventListener('DOMContentLoaded',align);
+align();
+setInterval(align,2000);
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -510,7 +534,7 @@ function createGodsEyeBridge() {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
