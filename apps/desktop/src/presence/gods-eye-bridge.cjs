@@ -2765,7 +2765,7 @@ function ensureRow(){
       +'<div class="dw-box">'
       +'<div class="dw-form">'
       +'<input class="dw-in dw-link" type="text" placeholder="Tempel tautan peta (Google Maps, dll) atau koordinat">'
-      +'<input class="dw-in dw-name" type="text" placeholder="Nama titik (opsional, mis. Tower Bogor 1)">'
+      +'<input class="dw-in dw-name" type="text" placeholder="Nama titik">'
       +'<button type="button" class="dw-add">Tambah Titik</button>'
       +'</div>'
       +'<div class="dw-row"><span class="dw-dot"></span><span class="dw-status">Belum ada titik pantau</span></div>'
