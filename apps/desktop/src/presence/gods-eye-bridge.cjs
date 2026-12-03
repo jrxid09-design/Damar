@@ -325,6 +325,20 @@ const DAMAR_SKIN_CSS = '<style id="damar-skin">'
   // the shell then measures the pill (its width changes with window size) and
   // pins the Stories button exactly 8px to its left, bottoms aligned.
   + '#hStories{top:auto!important;bottom:14px!important;right:102px!important}'
+  // Owner order 2026-12-03: in a small (non-maximized) window the upstream
+  // fixed-size HUD collides with itself: the 360px left stack and the 330px
+  // context rail meet over the globe, and the decorative telemetry corners
+  // (classification block, MGRS and GSD readouts, vertical edge texts) run
+  // under the panels and buttons. Below 1200px the skin hides the decorative
+  // HUD pieces (mirroring upstream's own mobile-shell treatment) and narrows
+  // both rails. Maximized layout is untouched.
+  + '@media (max-width:1200px){'
+  + '#intel-hud .hud-edge,#intel-hud .hud-top-left,#intel-hud .hud-bottom-left,#intel-hud .hud-bottom-right{display:none!important}'
+  + '#left-panel-stack{width:250px!important;max-width:36vw!important}'
+  + '#data-panel{--panel-expanded-width:234px!important}'
+  + '#right-context-rail{width:250px!important;max-width:36vw!important}'
+  + '#data-panel,#global-context-panel{width:100%!important;min-width:0!important}'
+  + '}'
   + '.damar-ic{display:inline-flex;align-items:center;justify-content:center;color:#f2c14e;vertical-align:-0.18em}'
   + '.damar-ic svg{width:1.15em;height:1.15em;flex:none}'
   + 'img[src*="logo.svg"]{object-fit:contain!important}'
