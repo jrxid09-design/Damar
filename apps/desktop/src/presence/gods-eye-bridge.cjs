@@ -60,6 +60,10 @@ function probeUrl(url, timeoutMs = 1000) {
 function rewriteFramingHeaders(headers) {
   const out = { ...headers };
   delete out['x-frame-options'];
+  // The buffered rewrite path sets its own content-length; forwarding the
+  // upstream transfer-encoding as well produces an invalid response that
+  // strict HTTP clients (undici fetch) reject outright.
+  delete out['transfer-encoding'];
   let csp = out['content-security-policy'];
   if (typeof csp === 'string') {
     if (/frame-ancestors/.test(csp)) {
@@ -524,6 +528,26 @@ function createGodsEyeBridge() {
           res.end(branded);
           return;
         }
+      }
+      // DJKA station platform cameras (owner data 2026-12-03): trafik.live
+      // relays the public DJKA Kemenhub streams but rejects hotlinking (403
+      // without Referer https://trafik.live/kereta), and the app server
+      // fetches camera media with no Referer. The pack therefore points those
+      // cameras at this relay: /damar-relay/djka/<slug>/<file> fetches the
+      // matching trafik.live path with the required Referer. Playlist
+      // segment lines are relative, so they resolve back through the relay
+      // and inherit the same treatment.
+      const relayMatch = req.method === 'GET' && reqPath.match(/^\/damar-relay\/djka\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)$/);
+      if (relayMatch) {
+        const upstreamUrl = 'https://trafik.live/api/djka/' + relayMatch[1] + '/' + relayMatch[2];
+        fetch(upstreamUrl, { headers: { 'Referer': 'https://trafik.live/kereta', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } })
+          .then(async up => {
+            const buf = Buffer.from(await up.arrayBuffer());
+            res.writeHead(up.status, { 'content-type': up.headers.get('content-type') || 'application/octet-stream', 'content-length': buf.length, 'cache-control': 'no-cache' });
+            res.end(buf);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
       }
       if (req.method === 'GET' && reqPath === '/logo.svg') {
         const icon = loadDamarIcon();
