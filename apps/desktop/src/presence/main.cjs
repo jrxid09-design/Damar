@@ -14,6 +14,7 @@ const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
 const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
+const { probeCorePort, isFixturesBlockedOnProdRoot } = require('../core-host/core-watchdog.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
 const { project, statusLine, pendingPermission, activityRows, projectWorkers, projectWorkerNotifications } = require('./projection.cjs');
@@ -31,7 +32,7 @@ let notch3dModelCache = null;
 protocol.registerSchemesAsPrivileged([{ scheme: files.SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: false } }]);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-let win = null, tray = null, savedBounds = null, isClosingConfirmed = false, cliFocusYielded = false, brandIcon = null;
+let win = null, tray = null, savedBounds = null, isClosingConfirmed = false, appQuitting = false, cliFocusYielded = false, brandIcon = null;
 let sessionDirectory = null, config = { source: 'defaults-not-loaded', ...DEFAULTS }, core = null, coreState = null, projection = project(null), lang = 'id', watcher = null;
 let activityBaseline = null; // feed rows older than the first poll are history: not replayed as live ticker/emotes
 let permDetail = { id: null, detail: null }; // owner-credential command detail for the pending permission (renderer feed redacts it)
@@ -114,10 +115,74 @@ function logBridgeFailure(entry) {
     fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', 'utf8');
   } catch {}
 }
+// Core wake-up helper: asks the product supervisor (release/damar.cjs) to ensure Core is running
+// when Presence cannot reach it. Never spawns during shutdown, never duplicates an already-serving
+// Core on the target port, and respects AUDIT5-001 fixture isolation.
+let ensureCoreInFlight = null, ensureCoreLastSpawnAt = 0;
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+async function ensureCoreRunning(reason = 'presence') {
+  if (appQuitting || isClosingConfirmed || SELFTEST) return { ok: false, skipped: 'SHUTTING_DOWN' };
+  if (isFixturesBlockedOnProdRoot(process.env)) return { ok: false, error: 'FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT' };
+  if (ensureCoreInFlight) return ensureCoreInFlight;
+  ensureCoreInFlight = (async () => {
+    let port = 29623;
+    try { const parsed = Number(new URL(coreEndpoint()).port); if (Number.isInteger(parsed) && parsed >= 1024 && parsed <= 65535) port = parsed; } catch {}
+    const probe = await probeCorePort({ port });
+    if (probe.ok) {
+      bindCore(true);
+      return { ok: true, status: 'ALREADY_RUNNING', port };
+    }
+    const root = dataRoot();
+    if (fs.existsSync(path.join(root, 'run', 'stop.request'))) return { ok: false, skipped: 'STOP_REQUESTED' };
+    try {
+      const runState = JSON.parse(fs.readFileSync(path.join(root, 'run', 'core.json'), 'utf8'));
+      if (runState && pidAlive(runState.pid)) {
+        scheduleRebind();
+        return { ok: true, status: 'SUPERVISOR_RUNNING', pid: runState.pid };
+      }
+    } catch {}
+    const nowMs = Date.now();
+    if (nowMs - ensureCoreLastSpawnAt < 15000) return { ok: true, status: 'COOLDOWN' };
+    ensureCoreLastSpawnAt = nowMs;
+    const desktopRoot = path.join(__dirname, '..', '..');
+    const launcher = path.join(desktopRoot, 'release', 'damar.cjs');
+    if (!fs.existsSync(launcher)) return { ok: false, error: 'LAUNCHER_MISSING' };
+    const bundledNode = path.join(desktopRoot, 'inherited-v53', 'node.exe');
+    const nodeExe = fs.existsSync(bundledNode) ? bundledNode : (process.env.DAMAR_NODE || 'node');
+    const spawnEnv = { ...process.env };
+    delete spawnEnv.ELECTRON_RUN_AS_NODE;
+    delete spawnEnv.NODE_OPTIONS;
+    try {
+      const child = spawn(nodeExe, [launcher, 'core', 'start'], { cwd: desktopRoot, env: spawnEnv, detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      logBridgeFailure({ route: 'damar-ensure-core', method: 'IPC', status: 202, code: 'CORE_WAKE_TRIGGERED', message: `reason=${reason} port=${port}` });
+      for (const delay of [1500, 3500, 6500]) {
+        const t = setTimeout(() => { if (!appQuitting && !isClosingConfirmed) bindCore(true); }, delay);
+        t.unref?.();
+      }
+      return { ok: true, status: 'STARTING', port };
+    } catch (e) {
+      const msg = String(e?.code || e?.message || 'SPAWN_FAILED');
+      logBridgeFailure({ route: 'damar-ensure-core', method: 'IPC', status: 500, code: 'CORE_WAKE_FAILED', message: msg });
+      return { ok: false, error: msg };
+    }
+  })().finally(() => { ensureCoreInFlight = null; });
+  return ensureCoreInFlight;
+}
+
 function bindCore(force = false) {
   const directory = resolveSessionDirectory({ session: arg('--session'), profile: arg('--profile') });
   if (!directory) { scheduleRebind(); return false; }
-  if (!force && core && directory === sessionDirectory) { if (rebind.unreachableSince !== null) scheduleRebind(); return true; }
+  if (!force && core && directory === sessionDirectory) {
+    if (rebind.unreachableSince !== null) {
+      if (Date.now() - rebind.unreachableSince > 10000) ensureCoreRunning('rebind-unreachable').catch(() => {});
+      scheduleRebind();
+    }
+    return true;
+  }
   let next;
   try { next = createCorePresence({ sessionDirectory: directory }); } catch { scheduleRebind(); return false; }
   // Replace the stale binding: stop its pollers and its raise-signal watch, reset per-session caches.
@@ -128,10 +193,10 @@ function bindCore(force = false) {
   core = next; sessionDirectory = directory; rebind.unreachableSince = null;
   watcher = watchCore(core, {
     onState: s => {
-      // Unreachable for 10 s: look for a newer Core session (bounded backoff); reachable again: reset the backoff.
+      // Unreachable for 10 s: look for a newer Core session (bounded backoff) and ask supervisor to ensure Core is up.
       if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
-      else if (rebind.unreachableSince === null) rebind.unreachableSince = Date.now();
-      else if (Date.now() - rebind.unreachableSince > 10000) scheduleRebind();
+      else if (rebind.unreachableSince === null) { rebind.unreachableSince = Date.now(); scheduleRebind(); }
+      else if (Date.now() - rebind.unreachableSince > 10000) { scheduleRebind(); ensureCoreRunning('watcher-unreachable').catch(() => {}); }
       coreState = s; projection = project(s, config);
       if (activityBaseline === null && s.reachable) activityBaseline = (s.activity || []).reduce((m, a) => Math.max(m, a.seq + 1), 0);
       push();
@@ -244,7 +309,7 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     catch { return { ok: false, status: 500, error: { kind: 'CANCEL_FAILED', status: 500, message: 'Gagal membatalkan giliran aktif.' } }; }
   }
   if (method === 'POST' && route === '/api/ui/conversations/messages') {
-    if (!core || !coreState?.reachable) bindCore(true);
+    if (!core || !coreState?.reachable) { bindCore(true); ensureCoreRunning('chat-disconnected').catch(() => {}); }
     if (!core) {
       logBridgeFailure({ route, method, status: 503, code: 'CORE_CONNECTING', message: 'DAMAR Core belum terhubung.' });
       return { ok: false, error: { kind: 'CONNECTING', status: 503, code: 'CORE_CONNECTING', message: 'Menghubungkan ke DAMAR Core.' } };
@@ -293,6 +358,10 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
   return resp;
 });
 ipcMain.handle('damar-presence-get', event => (fromMain(event) ? message() : null));
+ipcMain.handle('damar-ensure-core', async event => {
+  if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED' };
+  return ensureCoreRunning('renderer-ipc');
+});
 ipcMain.handle('damar-notch-model', event => {
   if (!fromMain(event)) return null;
   try { return notch3dModelCache || (notch3dModelCache = fs.readFileSync(NOTCH3D_MODEL_PATH)); } catch { return null; }
@@ -677,6 +746,7 @@ ipcMain.on('set-focusable', (event, focusable) => {
   else if (action === 'force-close') { isClosingConfirmed = true; app.quit(); }
 });
 app.on('web-contents-created', (_e, contents) => contents.on('will-navigate', e => e.preventDefault()));
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('before-quit', () => { appQuitting = true; });
+app.on('will-quit', () => { appQuitting = true; globalShortcut.unregisterAll(); });
 app.on('will-quit', () => { godsEye.stop(); });
 app.on('window-all-closed', () => { godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });

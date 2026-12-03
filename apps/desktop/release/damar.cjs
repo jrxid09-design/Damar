@@ -10,6 +10,7 @@
 // User data lives in DAMAR_DATA_ROOT (default %LOCALAPPDATA%\DAMAR); the install folder is never written.
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net'), os = require('node:os'), crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
+const { createCoreWatchdog, probeCorePort, isFixturesBlockedOnProdRoot } = require('../src/core-host/core-watchdog.cjs');
 
 const HOME = path.resolve(__dirname, '..');
 const NODE = process.execPath;
@@ -46,35 +47,118 @@ function portFree(port) {
   return new Promise(resolve => { const s = net.createServer().once('error', () => resolve(false)).once('listening', () => s.close(() => resolve(true))).listen(port, '127.0.0.1'); });
 }
 
-// Long-lived supervisor (hidden): owns one Core host, forwards a stop request, records state for the other commands.
+// Long-lived supervisor (hidden): owns one Core host with self-healing watchdog (tiered backoff,
+// 5-in-5m circuit breaker, 15s health probe, port-conflict safety, and intentional-stop guard).
 async function coreRun() {
   if (running()) return;
+  if (isFixturesBlockedOnProdRoot(process.env)) {
+    console.error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
+    process.exit(1);
+  }
   for (const d of [P.sessions, P.profile, path.dirname(P.run), path.dirname(P.last)]) fs.mkdirSync(d, { recursive: true });
   try { fs.unlinkSync(P.stop); } catch {}
-  const last = readJson(P.last)?.session;
-  const args = [path.join(HOME, 'src', 'core-host', 'core-host.cjs')];
-  let session;
-  if (last && fs.existsSync(path.join(last, 'FINISHED.json'))) { session = last; args.push(session, '--resume'); }
-  else {
-    session = path.join(P.sessions, 'core-' + stamp());
-    args.push(session);
-    // Previous Core ended without a clean stop: recover into a new identity (ledgers kept, no grants replayed).
-    if (last && fs.existsSync(path.join(last, 'STARTED.json'))) args.push('--recover-from', last);
-  }
-  writeJson(P.last, { session, port: PORT, t: new Date().toISOString() });
-  const child = spawn(NODE, args, { cwd: HOME, env: env({ DAMAR_CORE_SETTINGS_FILE: path.join(P.profile, 'core-settings.json') }),
-    stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
-  const state = { pid: process.pid, corePid: child.pid, session, port: PORT, ready: false, startedUtc: new Date().toISOString(), version: readJson(path.join(HOME, 'VERSION.json'))?.version || null };
+  const version = readJson(path.join(HOME, 'VERSION.json'))?.version || null;
+  const state = { pid: process.pid, corePid: null, session: null, port: PORT, ready: false, startedUtc: new Date().toISOString(), version };
   writeJson(P.run, state);
-  // Retention runs before READY is published, so a returning `damar core start` sees the pruned state.
-  child.on('message', m => { if (m?.type === 'R7R3_READY') { console.log('READY ' + session); pruneSessions(session, args.includes('--recover-from') ? last : null); state.ready = true; writeJson(P.run, state); } });
-  const poll = setInterval(() => { if (fs.existsSync(P.stop)) { try { fs.unlinkSync(P.stop); } catch {} if (child.connected) child.send({ type: 'R7R3_STOP' }); } }, 500);
-  child.on('exit', code => {
-    clearInterval(poll); try { fs.unlinkSync(P.run); } catch {}
-    // A recovery that never reached READY must not block every later start: next start begins a fresh Core.
-    if (!state.ready && args.includes('--recover-from')) writeJson(P.last, { session: null, abandonedRecovery: last, t: new Date().toISOString() });
-    console.log('EXIT ' + code); process.exit(code ?? 1);
+  let currentChild = null;
+  let poll = null;
+
+  const cleanupAndExit = code => {
+    if (poll) { clearInterval(poll); poll = null; }
+    try { fs.unlinkSync(P.run); } catch {}
+    process.exit(code ?? 0);
+  };
+
+  const watchdog = createCoreWatchdog({
+    port: PORT,
+    env: process.env,
+    isStopRequested: () => fs.existsSync(P.stop),
+    onLog: line => console.log(line),
+    spawnCore: () => {
+      const last = readJson(P.last)?.session;
+      const args = [path.join(HOME, 'src', 'core-host', 'core-host.cjs')];
+      let session;
+      if (last && fs.existsSync(path.join(last, 'FINISHED.json'))) { session = last; args.push(session, '--resume'); }
+      else {
+        session = path.join(P.sessions, 'core-' + stamp());
+        args.push(session);
+        // Previous Core ended without a clean stop: recover into a new identity (ledgers kept, no grants replayed).
+        if (last && fs.existsSync(path.join(last, 'STARTED.json'))) args.push('--recover-from', last);
+      }
+      writeJson(P.last, { session, port: PORT, t: new Date().toISOString() });
+      const child = spawn(NODE, args, { cwd: HOME, env: env({ DAMAR_CORE_SETTINGS_FILE: path.join(P.profile, 'core-settings.json') }),
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
+      currentChild = child;
+      state.corePid = child.pid;
+      state.session = session;
+      state.ready = false;
+      state.startedUtc = new Date().toISOString();
+      writeJson(P.run, state);
+      const isRecovery = args.includes('--recover-from');
+      // Retention runs before READY is published, so a returning `damar core start` sees the pruned state.
+      child.on('message', m => {
+        if (m?.type === 'R7R3_CHILD_PID' && Number.isInteger(m.pid)) { watchdog.registerOwnedPid(m.pid); return; }
+        if (m?.type === 'R7R3_READY') {
+          console.log('READY ' + session);
+          pruneSessions(session, isRecovery ? last : null);
+          state.ready = true;
+          writeJson(P.run, state);
+          watchdog.onReady();
+        }
+      });
+      child.on('error', err => {
+        if (currentChild !== child) return;
+        currentChild = null;
+        state.corePid = null;
+        state.ready = false;
+        writeJson(P.run, state);
+        const res = watchdog.onChildExit({ code: 1, error: err?.code || err?.message || 'SPAWN_ERROR' });
+        if (!res.restarted) cleanupAndExit(1);
+      });
+      child.on('exit', (code, signal) => {
+        if (currentChild !== child) return;
+        currentChild = null;
+        const wasReady = state.ready;
+        state.corePid = null;
+        state.ready = false;
+        // A recovery that never reached READY must not block every later start: next start begins a fresh Core.
+        if (!wasReady && isRecovery) writeJson(P.last, { session: null, abandonedRecovery: last, t: new Date().toISOString() });
+        console.log('EXIT ' + code);
+        const res = watchdog.onChildExit({ code, signal });
+        if (!res.restarted) { cleanupAndExit(code ?? 0); return; }
+        writeJson(P.run, state);
+      });
+      return child;
+    },
+    killOwnedPids: async (pids, targetChild) => {
+      if (targetChild?.connected) {
+        try { targetChild.send({ type: 'R7R3_FORCE_KILL' }); } catch {}
+        await sleep(300);
+      }
+      for (const pid of pids) {
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+        if (alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+      }
+    },
   });
+
+  const handleIntentionalStop = () => {
+    try { fs.unlinkSync(P.stop); } catch {}
+    watchdog.requestShutdown();
+    if (currentChild && currentChild.exitCode === null) {
+      if (currentChild.connected) { try { currentChild.send({ type: 'R7R3_STOP' }); } catch {} }
+    } else {
+      cleanupAndExit(0);
+    }
+  };
+  process.once('SIGINT', handleIntentionalStop);
+  process.once('SIGTERM', handleIntentionalStop);
+  poll = setInterval(() => { if (fs.existsSync(P.stop)) handleIntentionalStop(); }, 500);
+  const startRes = await watchdog.start();
+  if (startRes?.action === 'external-healthy') {
+    state.ready = true;
+    writeJson(P.run, state);
+  }
 }
 
 // Retention: keep the newest DAMAR_KEEP_SESSIONS (default 5) Core session folders, including the active one. Only folders
@@ -97,9 +181,17 @@ function pruneSessions(active, recoveredFrom) {
 }
 
 async function coreStart({ quiet = false, retried = false } = {}) {
+  if (isFixturesBlockedOnProdRoot(process.env)) fail('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   let s = running();
   if (!s) {
-    if (!(await portFree(PORT))) fail(`port 127.0.0.1:${PORT} is in use by another program. Set DAMAR_CORE_PORT to a free port.`);
+    if (!(await portFree(PORT))) {
+      const probe = await probeCorePort({ port: PORT });
+      if (probe.ok) {
+        if (!quiet) console.log(`DAMAR Core already responding on 127.0.0.1:${PORT}`);
+        return { external: true, port: PORT, ready: true, session: readJson(P.last)?.session || null };
+      }
+      fail(`port 127.0.0.1:${PORT} is in use by another program. Set DAMAR_CORE_PORT to a free port.`);
+    }
     if (DATA === DATA_RAW && !fs.existsSync(DATA_RAW)) { fs.mkdirSync(DATA_RAW, { recursive: true }); if (fs.realpathSync.native(DATA_RAW) !== DATA_RAW) return relaunch(); }
     fs.mkdirSync(path.dirname(P.log), { recursive: true });
     const log = fs.openSync(P.log, 'a');

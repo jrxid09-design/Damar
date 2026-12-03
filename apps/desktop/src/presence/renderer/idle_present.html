@@ -1017,6 +1017,7 @@
         if (presenceTruth.host?.host) { const hg = window.__hostHist || (window.__hostHist = []); hg.push({ cpu: presenceTruth.host.host.cpuLoadPct ?? null, ram: presenceTruth.host.host.ramUsedPct ?? null }); if (hg.length > 24) hg.shift(); }
         presenceTruth.approvals = approvals.data?.data || []; presenceTruth.missions = missions.data?.data || []; presenceTruth.notifications = notifications.data?.data || [];
         document.getElementById('promptInput').placeholder = 'Ketik pesan untuk DAMAR';
+        if (window.__damarReconnectBannerActive && typeof clearReconnectBanner === 'function') clearReconnectBanner();
         // An open portal re-renders from the fresh snapshot (Owner
         // 2026-11-28): a portal must never sit on a stale first paint
         // (e.g. the Mata Dewa weather widget) while new data has arrived.
@@ -2578,9 +2579,12 @@
       if (!result.ok) {
         const err = result.error || {};
         if (err.kind === 'CONNECTING' || err.code === 'CORE_CONNECTING') {
+          window.__damarReconnectBannerActive = true;
           setDamarState('PLANNING', 'Menghubungkan');
           streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
-          capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer(); return;
+          capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer();
+          try { window.damarDesktop?.ensureCore?.().catch(() => {}); } catch {}
+          return;
         }
         const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
         setDamarState('ERROR', err.code || 'Tidak tersedia');
@@ -3131,6 +3135,21 @@
     document.getElementById('btnMin').addEventListener('click', () => winCtrl('minimize'));
     document.getElementById('btnClose').addEventListener('click', () => winCtrl('close'));
     document.getElementById('micBtn').addEventListener('click', () => toggleLiveVoicePresence());
+
+    function clearReconnectBanner() {
+      const streamEl = document.getElementById('aiStreamText');
+      const isReconnectMsg = window.__damarReconnectBannerActive === true || (streamEl && /Sedang menghubungkan kembali ke DAMAR Core/i.test(streamEl.textContent || ''));
+      window.__damarReconnectBannerActive = false;
+      if (!isReconnectMsg) return;
+      if (typeof dismissDialogueCapsule === 'function') dismissDialogueCapsule(true);
+      if (typeof damarState !== 'undefined' && (damarState === 'PLANNING' || damarState === 'ERROR') && typeof setDamarState === 'function') setDamarState('IDLE');
+      const promptEl = document.getElementById('promptInput');
+      if (promptEl) promptEl.placeholder = 'Ketik pesan untuk DAMAR';
+    }
+    window.addEventListener('damar-core-reconnected', () => {
+      clearReconnectBanner();
+      canonicalAdapter.refresh();
+    });
 
     window.addEventListener('DOMContentLoaded', () => {
       canonicalAdapter.refresh();

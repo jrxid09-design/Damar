@@ -200,6 +200,7 @@ function parent(directory, resume, recoverFrom) {
     mark(currentResume ? 'RESUMING' : 'STARTING');
     const child = spawn(process.execPath, args, { env: childEnv, cwd: CANDIDATE, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
     activeChild = child; restartRequested = false; reserved = null; stopTimedOut = false;
+    if (process.send && Number.isInteger(child.pid)) { try { process.send({ type: 'R7R3_CHILD_PID', pid: child.pid }); } catch {} }
     child.on('message', message => {
       if (message?.type === 'R7R3_READY') { mark('READY'); if (process.send) process.send({ type: 'R7R3_READY' }); return; }
       if (message?.type === 'R7R3_RESTART_RESERVE' && typeof message.requestId === 'string') {
@@ -237,7 +238,12 @@ function parent(directory, resume, recoverFrom) {
     });
   }
   process.once('SIGINT', requestStop); process.once('SIGTERM', requestStop);
-  process.on('message', message => { if (message?.type === 'R7R3_STOP') requestStop(); });
+  process.on('message', message => {
+    if (message?.type === 'R7R3_STOP') requestStop();
+    else if (message?.type === 'R7R3_FORCE_KILL' && activeChild && activeChild.exitCode === null && Number.isInteger(activeChild.pid)) {
+      try { process.kill(activeChild.pid, 'SIGKILL'); } catch {}
+    }
+  });
   startChild();
 }
 

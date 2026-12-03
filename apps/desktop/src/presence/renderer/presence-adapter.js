@@ -86,10 +86,41 @@
     const recent = ticker && Date.now() - ticker.shownAt < 15000 ? ticker.text : null;
     return recent ? recent + ' · ' + parts.join(' · ') : parts.join(' · ');
   }
-  let lastView = null;
+  let lastView = null, disconnectedCount = 0, lastEnsureCoreAt = 0, disconnectWatchTimer = null;
+  function maybeWakeCore() {
+    if (typeof desktop.ensureCore !== 'function') return;
+    const nowMs = Date.now();
+    if (disconnectedCount >= 3 && nowMs - lastEnsureCoreAt >= 15000) {
+      lastEnsureCoreAt = nowMs;
+      desktop.ensureCore().catch(() => {});
+    }
+  }
+  function syncDisconnectWatch(connected) {
+    if (connected) {
+      if (disconnectWatchTimer) { clearInterval(disconnectWatchTimer); disconnectWatchTimer = null; }
+      return;
+    }
+    if (!disconnectWatchTimer) {
+      disconnectWatchTimer = setInterval(() => {
+        if (lastView?.status === 'CONNECTED') { syncDisconnectWatch(true); return; }
+        disconnectedCount += 1;
+        maybeWakeCore();
+      }, 5000);
+    }
+  }
   function applyState(view) {
     if (!view) return;
+    const wasDisconnected = lastView ? lastView.status !== 'CONNECTED' : disconnectedCount > 0;
     lastView = view;
+    if (view.status !== 'CONNECTED') {
+      disconnectedCount += 1;
+      maybeWakeCore();
+      syncDisconnectWatch(false);
+    } else {
+      disconnectedCount = 0;
+      syncDisconnectWatch(true);
+      if (wasDisconnected) window.dispatchEvent(new CustomEvent('damar-core-reconnected'));
+    }
     for (const a of view.activity?.events || []) {
       if (a.seq <= lastSeq) continue;
       lastSeq = a.seq;

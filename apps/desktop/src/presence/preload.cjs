@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     } : undefined,
   }),
   getPresence: () => ipcRenderer.invoke('damar-presence-get'),
+  // Ask main to ensure DAMAR Core is running via the supervisor when Presence cannot reconnect.
+  ensureCore: () => ipcRenderer.invoke('damar-ensure-core'),
   // The Notch 3D stage's model bytes: one fixed asset read in main; the renderer cannot fetch (by design).
   getNotchModel: () => ipcRenderer.invoke('damar-notch-model'),
   // Names the currently pending permission + a decision; main validates it and authenticates as Owner.
