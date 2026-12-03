@@ -767,12 +767,15 @@ function loadData(){
   if(state.loading)return;
   state.loading=true;
   renderPanel();
-  fetch('/damar-data/river-live.json',{cache:'no-store'})
+  var ctl=('AbortController' in window)?new AbortController():null;
+  var killer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},15000):null;
+  fetch('/damar-data/river-live.json',{cache:'no-store',signal:ctl?ctl.signal:undefined})
     .then(function(res){
       if(!res.ok)throw new Error('HTTP_'+res.status);
       return res.json();
     })
     .then(function(json){
+      if(killer)clearTimeout(killer);
       if(!json||typeof json!=='object'||(!Array.isArray(json.posts)&&!Array.isArray(json.rain)&&!Array.isArray(json.pumps))){
         throw new Error('BAD_PAYLOAD');
       }
@@ -783,6 +786,7 @@ function loadData(){
       if(state.layerOn)syncEntities();
     })
     .catch(function(){
+      if(killer)clearTimeout(killer);
       state.err=true;
       state.loading=false;
       renderPanel();
@@ -792,6 +796,8 @@ function boot(){
   ensurePanel();
   new MutationObserver(function(){ensurePanel();}).observe(document.documentElement,{childList:true,subtree:true});
   if(!state.timer)state.timer=setInterval(function(){if(state.open||state.layerOn)loadData();},POLL_MS);
+  setTimeout(function(){if(!state.data){state.loading=false;loadData();}},16000);
+  setTimeout(function(){if(!state.data){state.loading=false;loadData();}},26000);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
