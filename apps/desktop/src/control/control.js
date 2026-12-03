@@ -62,17 +62,66 @@
   }
 
   // Core client. Every call: same origin, bearer auth, JSON envelopes {success,data}|{success:false,error}.
+  // On 401 (e.g. after Core rotated to a new session), recovers fresh in-memory credentials via same-origin
+  // loopback POST /api/r9/control/session-recover and retries once automatically.
   function createCore(opts) {
     var base = opts.base || '', doFetch = opts.fetch || (typeof fetch === 'function' ? fetch.bind(root) : null);
-    var known = [opts.owner, opts.console];
-    function call(method, route, body) {
-      var cred = route.indexOf('/api/v1/console/') === 0 ? opts.console : opts.owner;
-      if (!cred) return Promise.resolve({ ok: false, status: 401, error: 'OWNER_CREDENTIAL_MISSING', data: null });
+    var ownerCred = opts.owner || '', consoleCred = opts.console || '';
+    var known = [ownerCred, consoleCred];
+    var recovering = null;
+    var TOKEN_SHAPE = /^[A-Za-z0-9._~+\/=-]{16,4096}$/;
+    function syncKnown() { known = [ownerCred, consoleCred]; }
+    function recoverCredentials() {
+      if (opts.autoRecover === false || !doFetch) return Promise.resolve(false);
+      if (recovering) return recovering;
+      recovering = doFetch(base + '/api/r9/control/session-recover', {
+        method: 'POST',
+        headers: { accept: 'application/json', 'x-damar-control-recover': '1' },
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+      }).then(function (r) {
+        if (!r.ok) return false;
+        return r.text().then(function (text) {
+          var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+          var d = j && j.success !== false && j.data;
+          if (!d || typeof d.owner !== 'string' || !TOKEN_SHAPE.test(d.owner)) return false;
+          ownerCred = d.owner;
+          if (typeof d.console === 'string' && TOKEN_SHAPE.test(d.console)) consoleCred = d.console;
+          syncKnown();
+          if (typeof opts.onCredentialsRefreshed === 'function') {
+            try { opts.onCredentialsRefreshed({ owner: ownerCred, console: consoleCred }); } catch (e) {}
+          }
+          return true;
+        });
+      }, function () { return false; }).then(function (ok) { recovering = null; return ok; });
+      return recovering;
+    }
+    function call(method, route, body, retried) {
+      var cred = route.indexOf('/api/v1/console/') === 0 ? consoleCred : ownerCred;
+      if (!cred) {
+        if (!retried && opts.autoRecover !== false) {
+          return recoverCredentials().then(function (ok) {
+            return ok ? call(method, route, body, true) : { ok: false, status: 401, error: 'OWNER_CREDENTIAL_MISSING', data: null };
+          });
+        }
+        return Promise.resolve({ ok: false, status: 401, error: 'OWNER_CREDENTIAL_MISSING', data: null });
+      }
       var headers = { accept: 'application/json', authorization: 'Bearer ' + cred };
       if (body !== undefined) headers['content-type'] = 'application/json';
       var started = Date.now();
       return doFetch(base + route, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'omit', redirect: 'error' })
         .then(function (r) {
+          if (r.status === 401 && !retried && opts.autoRecover !== false) {
+            return recoverCredentials().then(function (ok) {
+              if (ok) return call(method, route, body, true);
+              return r.text().then(function (text) {
+                var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+                var error = j && typeof j.error === 'string' ? j.error.replace(/[^A-Za-z0-9_:. -]/g, '').slice(0, 120) : 'HTTP_401';
+                return { ok: false, status: 401, error: error, data: j && j.data ? redact(j.data, known) : null, ms: Date.now() - started };
+              });
+            });
+          }
           return r.text().then(function (text) {
             var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
             var ms = Date.now() - started;
@@ -83,10 +132,16 @@
         }, function () { return { ok: false, status: 0, error: 'CORE_UNREACHABLE', data: null, ms: Date.now() - started }; });
     }
     // Server-sent events with the Owner credential. Calls onEvent per event (secrets redacted); returns an abort function.
-    function stream(route, onEvent, onEnd) {
+    function stream(route, onEvent, onEnd, retried) {
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      doFetch(base + route, { headers: { accept: 'text/event-stream', authorization: 'Bearer ' + opts.owner }, cache: 'no-store', credentials: 'omit', signal: ctl && ctl.signal })
+      doFetch(base + route, { headers: { accept: 'text/event-stream', authorization: 'Bearer ' + ownerCred }, cache: 'no-store', credentials: 'omit', signal: ctl && ctl.signal })
         .then(function (r) {
+          if (r.status === 401 && !retried && opts.autoRecover !== false) {
+            return recoverCredentials().then(function (ok) {
+              if (ok) return stream(route, onEvent, onEnd, true);
+              throw Error('STREAM_UNAVAILABLE');
+            });
+          }
           if (!r.ok || !r.body || !r.body.getReader) throw Error('STREAM_UNAVAILABLE');
           var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';
           return (function pump() {
@@ -2055,17 +2110,30 @@
     state.onboardingHidden = load('damar.control.onboarding') === 'hidden';
     state.control.client = load('damar.control.client') || newClientId(); store('damar.control.client', state.control.client);
     state.control.id = load('damar.control.session');
-    core = createCore({ owner: creds.owner, console: creds.console });
+    core = createCore({
+      owner: creds.owner,
+      console: creds.console,
+      onCredentialsRefreshed: function (fresh) {
+        state.credentialsPresent = !!fresh.owner;
+        try { root.sessionStorage.setItem('damar.control.creds', JSON.stringify({ owner: fresh.owner, console: fresh.console })); } catch (e) {}
+      },
+    });
     initGlobalEvents(); renderAll(); updateMobileSidebarInert();
-    if (!state.credentialsPresent) return;
-    refresh().then(renderAll);
-    setInterval(heartbeat, 5000);
-    // Live refresh; skipped while the Owner is typing or a dialog is open, so input is never clobbered.
-    setInterval(function () {
-      var a = document.activeElement;
-      if (activeCc2Dialog || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
-      refresh().then(function () { if (!state.formDirty) renderAll(); });
-    }, 5000);
+    function startLivePolling() {
+      refresh().then(renderAll);
+      setInterval(heartbeat, 5000);
+      // Live refresh; skipped while the Owner is typing or a dialog is open, so input is never clobbered.
+      setInterval(function () {
+        var a = document.activeElement;
+        if (activeCc2Dialog || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+        refresh().then(function () { if (!state.formDirty) renderAll(); });
+      }, 5000);
+    }
+    if (!state.credentialsPresent) {
+      core.get('/api/r9/lifecycle').then(function (r) { if (r && r.ok) startLivePolling(); else renderAll(); });
+      return;
+    }
+    startLivePolling();
   }
 
   // Extension point for separately shipped views (src/control/views/*.js, injected by serve.cjs after control.js):

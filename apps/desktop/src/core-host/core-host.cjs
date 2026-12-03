@@ -107,6 +107,15 @@ function cleanEnvironment(directory) {
   // approved scratch root; test hosts can select an isolated profile file the same way.
   if (process.env.DAMAR_CORE_SETTINGS_FILE && path.isAbsolute(process.env.DAMAR_CORE_SETTINGS_FILE) && insideScratch(process.env.DAMAR_CORE_SETTINGS_FILE))
     env.DAMAR_CORE_SETTINGS_FILE = process.env.DAMAR_CORE_SETTINGS_FILE;
+  // Persistent memory store lives outside per-session directories (under DAMAR data root / profile dir)
+  // so memories & entities survive across Core sessions and restarts; authority capabilities stay per-session.
+  const { resolvePersistentMemoryDb } = require('./memory-consolidator.cjs');
+  env.DAMAR_MEMORY_DB = resolvePersistentMemoryDb({
+    dataRoot: DATA_ROOT,
+    scratch: SCRATCH,
+    settingsFile: env.DAMAR_CORE_SETTINGS_FILE || null,
+    env: process.env,
+  });
   if (process.env.DAMAR_PROVIDER_DEADLINES_FILE && insideScratch(process.env.DAMAR_PROVIDER_DEADLINES_FILE)) env.DAMAR_PROVIDER_DEADLINES_FILE = process.env.DAMAR_PROVIDER_DEADLINES_FILE;
   // Builder-only trace mode (scripts/build-core-snapshot.cjs) records which packages Core actually loads.
   if (process.env.DAMAR_REQUIRE_TRACE) env.DAMAR_REQUIRE_TRACE = process.env.DAMAR_REQUIRE_TRACE;
@@ -306,6 +315,22 @@ async function child(directory, resume, recovered = false) {
     const credFile = path.join(directory, 'console-credentials.json');
     if (!fs.existsSync(credFile)) fs.writeFileSync(credFile, JSON.stringify({ console: crypto.randomBytes(32).toString('hex') }), { flag: 'wx', mode: 0o600 });
     process.env.DAMAR_TOKEN = JSON.parse(fs.readFileSync(credFile, 'utf8')).console;
+    // Safe one-time migration for persistent memory.db: never overwrite an existing persistent DB with an empty per-session stub.
+    const { resolvePersistentMemoryDb, migrateMemoryDbIfNeeded } = require('./memory-consolidator.cjs');
+    const persistentMemoryDb = resolvePersistentMemoryDb({
+      dataRoot: DATA_ROOT,
+      scratch: SCRATCH,
+      settingsFile: process.env.DAMAR_CORE_SETTINGS_FILE || null,
+      env: process.env,
+    });
+    process.env.DAMAR_MEMORY_DB = persistentMemoryDb;
+    migrateMemoryDbIfNeeded({
+      targetFile: persistentMemoryDb,
+      legacyCandidates: [
+        path.join(copyRoot, 'data', 'memory.db'),
+        path.resolve(CANDIDATE, '..', '..', 'data', 'memory.db'),
+      ],
+    });
     process.chdir(path.join(copyRoot, 'cwd')); // dotenv reads cwd/.env: none exists here.
     const app = require(path.join(copyRoot, 'src/app.js'));
     const hub = require(path.join(copyRoot, 'src/services/agentHub.js'));
@@ -488,6 +513,12 @@ async function child(directory, resume, recovered = false) {
     let r9 = null;
     shutdownTurns = () => Promise.all([turns.shutdown(), team.shutdown()]);
     require('./agent-turns.cjs').installTurnFetch(u => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(u));
+    // Persistent SQLite MemoryService + live conversation consolidator (outside per-session directory).
+    const memoryService = require(path.join(copyRoot, 'src/memory/services/MemoryService.js'));
+    const memoryEngine = require(path.join(copyRoot, 'src/memory/core/MemoryEngine.js'));
+    try { await memoryService.start(); } catch (e) { console.warn('DAMAR memoryService start warning:', e.message); }
+    const memoryConsolidator = require('./memory-consolidator.cjs').createMemoryConsolidator({ memoryEngine, memoryService, settings: coreSettings });
+    await memoryConsolidator.syncOwnerProfile().catch(() => {});
     const turns = require('./agent-turns.cjs').createAgentTurns({ aiRuntime, isProtectedRoot: p => isProtected(p, PROTECTED),
       recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(),
       // AUDIT3-011: a CLI turn offers the same governed surface the chat path composes: workspace tools, computer use,
@@ -498,12 +529,12 @@ async function child(directory, resume, recovered = false) {
       holds: (session, client) => r9.sessions.holds(session, client),
       historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'),
       // Approval record is profile-scoped (append-only) so it survives restarts and session pruning.
-      approvalFile: path.join(path.dirname(settingsFile), 'approvals.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
+      approvalFile: path.join(path.dirname(settingsFile), 'approvals.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, memoryConsolidator, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
     // Project memory is profile-scoped (next to the Owner settings) so it survives crash recovery; the session file is imported once.
     const projectMemory = require('./project-memory.cjs').createProjectMemory({ file: path.join(path.dirname(settingsFile), 'project-memory.jsonl'), legacyFile: path.join(directory, 'project-memory.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
-    // Host context joins Core's system prompt (never replaces it) + reply-language directive; Core's MemoryService reads project memory.
+    // Host context joins Core's system prompt (never replaces it) + reply-language directive; Core's MemoryService reads persistent + project memory.
     require('./cognitive.cjs').installAssemble({ aiRuntime, settings: coreSettings });
-    require('./cognitive.cjs').installMemoryBridge({ memoryService: require(path.join(copyRoot, 'src/memory/services/MemoryService.js')), projectMemory, settings: coreSettings });
+    require('./cognitive.cjs').installMemoryBridge({ memoryService, projectMemory, settings: coreSettings });
     // Core's consciousness singleton: scoped per CLI session and switchable (cognitive.mind).
     require('./cognitive.cjs').installMind({ mind: require(path.join(copyRoot, 'src/consciousness')), settings: coreSettings,
       sessionOf: () => { const t = require('./agent-turns.cjs').turnContext.getStore(); return t ? turns.get(t.id)?.cliSession ?? null : null; } });
@@ -663,6 +694,21 @@ async function child(directory, resume, recovered = false) {
       const host = `127.0.0.1:${req.socket.localPort}`;
       const send = (status, error) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ success: false, error })); };
       if (req.socket.localAddress !== '127.0.0.1' || req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`) || req.headers['sec-fetch-site'] === 'cross-site') return send(403, 'ORIGIN_DENIED');
+      // Same-origin loopback Control session recovery (Workstream 3): allows an already-open DAMAR Control tab
+      // whose in-memory token was rejected with 401 after a Core session rotation to recover fresh in-memory
+      // credentials without writing tokens to disk. Guards are at least as strict as launch.cjs: loopback only,
+      // exact Host & Origin match, custom header, Sec-Fetch-Site same-origin when present, POST only, no-store.
+      if (url.pathname === '/api/r9/control/session-recover') {
+        if (req.method !== 'POST') return send(405, 'METHOD_NOT_ALLOWED');
+        const remote = req.socket.remoteAddress;
+        const loopbackPeer = remote === '127.0.0.1' || remote === '::ffff:127.0.0.1';
+        const secFetch = req.headers['sec-fetch-site'];
+        if (!loopbackPeer || req.headers.origin !== `http://${host}` || req.headers['x-damar-control-recover'] !== '1' || (secFetch && secFetch !== 'same-origin')) {
+          return send(403, 'CONTROL_RECOVER_ORIGIN_DENIED');
+        }
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, data: { owner: runtime.credentials.owner, console: process.env.DAMAR_TOKEN } }));
+      }
       if (url.pathname.startsWith('/api/r9/')) { r9(req, res, url).catch(() => { if (!res.headersSent) send(503, 'R9_UNAVAILABLE'); }); return; }
       const pathMounts = MOUNT_PATTERNS.filter(m => m.pattern.test(url.pathname));
       const patternMount = pathMounts.find(m => m.method === req.method);

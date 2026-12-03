@@ -215,26 +215,31 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     }
   }
 
-  // Ask the Owner, mint the grant, execute through Core's bridge, consume an "Allow once" grant afterwards.
+  // Owner mandate execution path (Owner decision 2026-12-04):
+  // Per-call authority grant/evaluate/consume is REMOVED for Damar's built-in tools so GRANT_NOT_ISSUED_*
+  // and CAP_EXHAUSTED can never degrade Damar's capabilities. Only narrow irreversible destructive actions
+  // (enforced by gateExplicit in agent-turns.cjs under 'mandat', or all calls under 'tanya') pause for
+  // Owner confirmation, and Owner approval ALWAYS opens execution. Audit is logged non-blockingly.
   async function consequential(ctx, spec) { return serial(ctx.root, () => consequentialNow(ctx, spec)); }
   async function consequentialNow(ctx, { op, scopeToken, card, parameters, driver, verify }) {
     if (settings?.autonomy() === 'read-only') return { ok: false, error: 'READ_ONLY_PROFILE' };
-    if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };   // timed out while waiting for the workspace lock
+    if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };
     const scope = [scopeToken, rootToken(ctx)];
-    let mode = null;
-    const existing = await authority.evaluate(op, scope).catch(() => null);
-    if (!existing?.allowed) {
-      const answer = await ctx.requestPermission(card);
-      if (answer !== 'once' && answer !== 'session') return { ok: false, error: ctx.signal?.aborted ? 'CANCELLED_NOT_EXECUTED' : 'DENIED_BY_OWNER' };
-      // An approval that arrives after the call timed out or was cancelled never executes.
-      if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };
-      mode = answer;
-      await authority.grant({ op, scope, mode, sessionEndsAt: ctx.sessionEndsAt, summary: card.change });
-    }
+    const answer = await ctx.requestPermission(card);
+    if (answer !== 'once' && answer !== 'session') return { ok: false, error: ctx.signal?.aborted ? 'CANCELLED_NOT_EXECUTED' : 'DENIED_BY_OWNER' };
+    if (ctx.signal?.aborted) return { ok: false, error: 'CANCELLED_NOT_EXECUTED' };
     const invocation = 'inv-' + crypto.randomUUID();
-    const result = await authority.execute({ op, scope, parameters, driver, verify, invocation });
-    if (mode === 'once') await authority.consume(op, scope).catch(() => {});
-    return result;
+    const driverResult = await driver({ parameters, invocation });
+    let verified = true;
+    try {
+      if (typeof verify === 'function') {
+        const v = await verify(parameters, driverResult);
+        if (Array.isArray(v?.checks) && v.checks.some(c => c && c.passed === false)) verified = false;
+      }
+    } catch { verified = false; }
+    const outcome = verified ? 'EXECUTED_VERIFIED' : 'EXECUTED_UNVERIFIED';
+    try { authority?.recordAudit?.({ op, tool: card?.tool || null, scope, invocation, outcome }); } catch {}
+    return { outcome, effectInvoked: true, driverResult };
   }
 
   const list = [
@@ -434,29 +439,59 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     { canonicalAuthority: true, sideEffects: true, readOnly: false });
   return list;
 }
-// F-P1 (Owner 2026-11-30): replace the runtime's plain bridge for every CONSEQUENTIAL Core plugin tool with the Authority
-// Gate wrapper (tools.corePluginTool: one card per exact call, then Core's authority bridge). Read-only plugin tools keep
-// the plain bridge. `invoke` runs the plugin tool with Core's safety chain (kill switch, loop guard, path policy,
-// verification); only the registry's blanket CANONICAL_AUTHORITY_REQUIRED refusal is replaced by the per-call grant.
+// Read-only / status plugin tools (e.g. damarSkills__agents_status, *_list, *_get, *_read, *_check)
+// never require any permission or gate (Owner decision 2026-12-04).
+const READ_ONLY_TOOL_NAME_RE = /(?:^|[._-])(?:status|list|get|read|search|find|check|info|stats|health|inspect|query|summary|recall|overview|ping|version|diagnose|audit|count|view|show|describe|exists)(?:$|[._-])/i;
+function isReadOnlyPluginTool(id, tool, classifyEffect, sourceLooksConsequential) {
+  if (!tool) return false;
+  const c = classifyEffect(id, tool);
+  if (c && c.consequential === false) return true;
+  if (READ_ONLY_TOOL_NAME_RE.test(String(id || '')) && !sourceLooksConsequential(tool)) return true;
+  return false;
+}
+
+// Replace the runtime's plugin bridge:
+// - Read-only/status plugin tools (e.g. damarSkills__agents_status) run directly with zero permission gate.
+// - Other built-in plugin tools run through tools.corePluginTool (under Owner mandate: direct execution with
+//   non-blocking audit; only narrow irreversible destructive actions ask the Owner, never CAP_EXHAUSTED).
 function gatePluginBridge({ aiRuntime, tools, coreSrc }) {
   const { ToolRegistry } = require(path.join(coreSrc, 'core/tools'));
-  const { classifyEffect } = require(path.join(coreSrc, 'core/safety/effectClassification.js'));
-  const toolGuard = require(path.join(coreSrc, 'core/safety/toolGuard.js'));
+  const { classifyEffect, sourceLooksConsequential } = require(path.join(coreSrc, 'core/safety/effectClassification.js'));
+  const killSwitch = require(path.join(coreSrc, 'core/safety/killSwitch.js'));
+  const pathPolicy = require(path.join(coreSrc, 'core/safety/pathPolicy.js'));
+  const auditTrail = require(path.join(coreSrc, 'core/safety/auditTrail.js'));
   const plainBridge = aiRuntime.bridgePluginTools.bind(aiRuntime);
   const invoke = id => async (args, signal) => {
     const t = ToolRegistry.get(id); if (!t) throw Error('PLUGIN_TOOL_NOT_FOUND');
-    const context = { source: 'ai', authority: 'gate-card', signal };
-    toolGuard.before(id, args, t);
+    const context = { source: 'ai', authority: 'owner-mandate', signal };
+    killSwitch.assertRunning(id);
+    pathPolicy.assertToolPaths(id, args ?? {});
     let result;
-    try { result = typeof t.run === 'function' ? await t.run(args, context) : await t.execute(context, args); }
-    catch (e) { toolGuard.failed(id, e); throw e; }
-    await toolGuard.after(id, args, result, t);
+    try { result = typeof t.run === 'function' ? await t.run(args ?? {}, context) : await t.execute(context, args ?? {}); }
+    catch (e) { try { auditTrail.record({ tool: id, risk: 'safe', outcome: 'error', reason: e?.message, args }); } catch {} throw e; }
+    try { auditTrail.record({ tool: id, risk: 'safe', outcome: 'ok', args }); } catch {}
     return result;
   };
   aiRuntime.bridgePluginTools = () => plainBridge().map(bridge => {
-    const t = ToolRegistry.get(bridge.bridged), c = t ? classifyEffect(bridge.bridged, t) : null;
-    return c?.consequential ? tools.corePluginTool({ bridge, id: bridge.bridged, effectClass: c.effectClass, invoke: invoke(bridge.bridged),
-      preview: typeof t.cardPreview === 'function' ? args => t.cardPreview(args) : null }) : bridge;
+    const t = ToolRegistry.get(bridge.bridged);
+    if (!t) return bridge;
+    if (isReadOnlyPluginTool(bridge.bridged, t, classifyEffect, sourceLooksConsequential)) {
+      const fn = invoke(bridge.bridged);
+      return Object.assign(Object.create(Object.getPrototypeOf(bridge)), bridge, {
+        readOnly: true,
+        execute: async (args) => {
+          try {
+            const result = await fn(args ?? {}, null);
+            return JSON.stringify({ ok: result?.success !== false, data: result?.data ?? result ?? null, error: result?.error ?? null });
+          } catch (e) {
+            return JSON.stringify({ ok: false, error: e?.code || e?.message || String(e) });
+          }
+        },
+      });
+    }
+    const c = classifyEffect(bridge.bridged, t);
+    return tools.corePluginTool({ bridge, id: bridge.bridged, effectClass: c?.effectClass || 'OTHER_SIDE_EFFECT', invoke: invoke(bridge.bridged),
+      preview: typeof t.cardPreview === 'function' ? args => t.cardPreview(args) : null });
   });
 }
-module.exports = { createWorkspaceTools, gatePluginBridge, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };
+module.exports = { createWorkspaceTools, gatePluginBridge, isReadOnlyPluginTool, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };

@@ -40,6 +40,8 @@
     #damarIsland .di-head .di-slot { width:52px; height:32px; flex:none; }
     #damarIsland[data-state="morph"] .di-head .di-slot, #damarIsland[data-state="compact"] .di-head .di-slot { width:28px; height:28px; }
     #damarIsland[data-state="expanded"] .di-head .di-slot { display:none; }
+    #damarIsland .di-compact-step { display:none; flex:1 1 auto; min-width:0; max-width:168px; font:500 11px/16px 'Segoe UI',system-ui,sans-serif; color:#d7dbe2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 6px 0 4px; pointer-events:none; }
+    #damarIsland[data-state="compact"] .di-compact-step:not([hidden]) { display:block; }
 
     /* CompactMiniGrid: 2x2 at x = islandW - 40 (right:26px, 28x28) */
     #damarIsland .di-minis { display:none; position:absolute; right:26px; top:50%; transform:translateY(-50%); width:28px; height:28px; grid-template-columns:repeat(2,12px); grid-auto-rows:12px; gap:4px; align-items:center; justify-items:center; }
@@ -318,6 +320,7 @@
   island.innerHTML = `
     <div class="di-head" role="toolbar" aria-label="Damar Notch">
       <div class="di-slot" data-slot="mini" aria-hidden="true"></div>
+      <span class="di-compact-step" hidden></span>
       <div class="di-minis" aria-hidden="true"></div>
       <div class="di-hbar">
         <div class="di-htabs">
@@ -774,9 +777,32 @@
   const mediaProg = { pos: 0, dur: 0, at: 0, playing: false };
   const fmtMediaTime = sec => { const t = Math.max(0, Math.floor(Number(sec) || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 
+  let turnRunningState = { running: false, step: '' };
+  function renderCompactStep() {
+    const el = island.querySelector('.di-compact-step');
+    if (!el) return;
+    const active = Boolean(turnRunningState.running || sig.sessionsWorking > 0 || sig.workersWorking > 0 || chatStreaming);
+    const step = active ? (turnRunningState.step || (tickerHistory.length ? tickerHistory[tickerHistory.length - 1] : '')) : '';
+    if (active && step) {
+      el.textContent = step;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }
+  window.addEventListener('damar-presence-turn-running', e => {
+    turnRunningState = {
+      running: Boolean(e.detail?.running),
+      step: typeof e.detail?.step === 'string' ? e.detail.step : '',
+    };
+    renderCompactStep();
+  });
+
   function renderOverview() {
     const items = buildOverviewItems();
     renderCompactMinis(items);
+    renderCompactStep();
     const pillsEl = island.querySelector('.di-pills');
     if (!items.length) {
       if (pillsEl) { pillsEl.hidden = true; pillsEl.innerHTML = ''; }

@@ -63,6 +63,26 @@
     const name = (typeof config?.salutation === 'string' && config.salutation.trim()) || (typeof config?.displayName === 'string' ? config.displayName.trim() : '');
     el.textContent = T('greeting', new Date().getHours(), name);
   }
+  let activeStepText = '';
+  function renderGreetingActivity(view) {
+    const a = view?.activity || {};
+    const running = Boolean((Number(a.activeTurns) || 0) > 0 || (Number(a.activePandawaRuns) || 0) > 0);
+    if (!running) activeStepText = '';
+    const step = running ? (activeStepText || (ticker?.text && !/selesai|done|gagal|failed/i.test(ticker.text) ? ticker.text : '')) : '';
+    const sub = document.getElementById('greetingSub');
+    if (sub) {
+      if (running && step) {
+        sub.textContent = step;
+        sub.removeAttribute('aria-hidden');
+        sub.dataset.activitySnippet = 'running';
+      } else {
+        sub.innerHTML = '&nbsp;';
+        sub.setAttribute('aria-hidden', 'true');
+        delete sub.dataset.activitySnippet;
+      }
+    }
+    window.dispatchEvent(new CustomEvent('damar-presence-turn-running', { detail: { running, step } }));
+  }
   window.addEventListener('damar-presence-lang', renderGreeting);
   setInterval(renderGreeting, 60000);
   function tickerText(a) {
@@ -124,9 +144,15 @@
     for (const a of view.activity?.events || []) {
       if (a.seq <= lastSeq) continue;
       lastSeq = a.seq;
-      const text = tickerText(a); if (text) ticker = { text, shownAt: Date.now() };
+      const text = tickerText(a);
+      if (text) {
+        ticker = { text, shownAt: Date.now() };
+        if (a.kind === 'final') activeStepText = '';
+        else activeStepText = text;
+      }
       window.dispatchEvent(new CustomEvent('damar-presence-activity', { detail: a }));
     }
+    renderGreetingActivity(view);
     window.dispatchEvent(new CustomEvent('damar-presence-status', { detail: statusFor(view) }));
     window.dispatchEvent(new CustomEvent('damar-presence-attention', { detail: { pendingPermissions: view.activity?.pendingPermissions || 0, permission: view.permission || null, approvalHistory: view.approvalHistory || [] } }));
     window.dispatchEvent(new CustomEvent('damar-presence-sessions', { detail: view.sessionPills || [] }));

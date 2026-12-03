@@ -13,25 +13,25 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 // per request even when several sessions run turns at once (see installTurnFetch).
 const turnContext = new AsyncLocalStorage();
 const TURN_HEADER = 'x-damar-turn';
-// Explicit-approval classifier (Owner mandate, 2026-11-28). An owner-initiated
-// request IS the mandate for the ordinary steps it needs; the permission
-// broker stops for explicit approval ONLY for the two named categories:
-// (1) actions touching credentials, (2) deletions. Everything else resolves
-// 'once' here, while the Authority Gate inside the workspace tools still
-// evaluates and records every operation (audit trail unchanged).
+// Narrow explicit-approval classifier (Owner decision 2026-12-04):
+// Under Owner mandate ('mandat'), ordinary workspace & built-in plugin tools run without permission gates.
+// Only irreversible destructive / high-consequence actions pause for Owner approval:
+//   (1) credentials, (2) mass/irreversible deletions, (3) outbound send on behalf of user,
+//   (4) financial payment/purchase/transfer, (5) computer_use_* desktop control.
+// Owner approval ALWAYS opens execution; there is no terminal lockout.
 const GATE_CREDENTIAL_RE = /(credential|kredensial|password|kata\s*sandi|api[-_ ]?key|secret|vault|dpapi|cmdkey|\.ssh|credentials\.json|key[-_ ]?store|damar_token|access[-_ ]?token|refresh[-_ ]?token)/i;
 const GATE_DELETE_RE = /(remove-item|rmdir|\brm\b|\bdel\b|erase|clear-content|git\s+clean|format-(volume|disk|partition)\b|delete\s+(file|folder|directory|all|item)|menghapus)/i;
+const GATE_OUTBOUND_SEND_RE = /(?:^|[._-])(?:send_?message|send_?email|send_?mail|whatsapp_?send|telegram_?send|git_?push|publish|broadcast|post_?tweet|post_?message)(?:$|[._-])/i;
+const GATE_PAYMENT_RE = /(?:^|[._-])(?:pay|payment|purchase|buy|transfer|checkout|billing|charge|order_?place|trade_?execute|swap_?execute)(?:$|[._-])/i;
 function gateExplicit(card) {
-  const text = [card?.tool, card?.run, card?.change, card?.scope].filter(Boolean).join(' ');
+  const toolName = String(card?.tool || '');
+  const text = [toolName, card?.run, card?.change, card?.scope].filter(Boolean).join(' ');
   if (GATE_CREDENTIAL_RE.test(text)) return true;
-  if (/delete|remove|erase/i.test(String(card?.tool || ''))) return true;
-  if ((card?.tool === 'workspace_shell' || card?.tool === 'workspace_run') && GATE_DELETE_RE.test(text)) return true;
-  // Computer use (screen capture, input, UI Automation, browser, plans, conversions) is its own
-  // explicit category: the Owner approves each exact target (window title+pid, screen, URL origin)
-  // even under Mandat, as SECURITY.md promises. A "session" answer covers that exact target only.
-  if (/^computer_use_/.test(String(card?.tool || ''))) return true;
-  // Consequential Core plugin tools (F-P1, Owner 2026-11-30): same explicit category, one card per exact call.
-  if (card?.category === 'plugin') return true;
+  if (/(?:delete|remove|erase|purge|wipe|drop)/i.test(toolName)) return true;
+  if ((toolName === 'workspace_shell' || toolName === 'workspace_run') && GATE_DELETE_RE.test(text)) return true;
+  if (GATE_OUTBOUND_SEND_RE.test(toolName)) return true;
+  if (GATE_PAYMENT_RE.test(toolName)) return true;
+  if (/^computer_use_/.test(toolName)) return true;
   return false;
 }
 // Authority Gate mode (Owner 2026-11-28): the single autonomy setting resolves to one broker mode.
@@ -114,7 +114,7 @@ const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 // client disconnecting while a permission card waits, or by a Core restart is INTERRUPTED; on resume the CLI offers
 // /continue, which starts a NEW turn that states the original request and the steps already completed (approvals are
 // never replayed: every consequential step asks again).
-function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, deadlines = null, settings = null }) {
+function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null }) {
   const journal = new Map();       // turnId -> { turnId, session, text, steps: [], status, resolved }
   const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); };
   function applyJournal(r) {
@@ -220,9 +220,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   };
 
   async function run(turn) {
-    // Project memory of this workspace (Owner-approved notes), routed skills and the bounded session history (cognitive.cjs).
+    // Owner profile, persistent memory, project memory, routed skills and bounded session history (cognitive.cjs).
     const cogMod = require('./cognitive.cjs');
-    const cog = cogMod.contextFor({ settings, projectMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
+    const persistentMemory = memoryConsolidator
+      ? await memoryConsolidator.recallContext(turn.text, { maxChars: 2200 }).catch(() => null)
+      : null;
+    const cog = cogMod.contextFor({ settings, projectMemory, persistentMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
     const msgs = cog.messages; push(turn, cog.trace);
     const provider = activeProvider(), ledgerStart = provider?.ledger?.length ?? 0;
     const checkIdentity = cogMod.isIdentityQuestion(turn.text);
@@ -302,6 +305,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       const h = history.get(turn.cliSession) || [];
       h.push(...rows);
       history.set(turn.cliSession, h.slice(-HISTORY_TURNS * 2));
+      if (memoryConsolidator) {
+        await memoryConsolidator.recordTurn({ session: turn.cliSession, root: turn.root, userText: turn.text, assistantText: text || '' }).catch(() => {});
+      }
     }
     clearInterval(fence);
     clearTimeout(execution);

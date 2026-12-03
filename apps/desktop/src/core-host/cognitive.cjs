@@ -39,15 +39,44 @@ function boundHistory(history, { turns, chars }) {
   return { rows: rows.slice(i), chars: total, dropped: history.length - (rows.length - i) };
 }
 
-function contextFor({ settings, projectMemory, root, text, history = [], skills = [] }) {
+function ownerProfileBlock(settings) {
+  const raw = settings?.presence?.();
+  const p = raw && typeof raw === 'object' && raw.presence && typeof raw.presence === 'object' ? raw.presence : raw;
+  if (!p || typeof p !== 'object') return null;
+  const salutation = typeof p.salutation === 'string' ? p.salutation.trim() : '';
+  const displayName = typeof p.displayName === 'string' ? p.displayName.trim() : '';
+  const preferred = salutation || displayName;
+  if (!preferred) return null;
+  const lines = [];
+  if (salutation) lines.push(`Nama sapaan pemilik: ${salutation}`);
+  if (displayName && displayName !== salutation) lines.push(`Nama lengkap/tampilan pemilik: ${displayName}`);
+  const lang = settings?.cli?.()?.cli?.language;
+  if (lang) lines.push(`Bahasa antarmuka pemilik: ${lang === 'id' ? 'Indonesia' : 'English'}`);
+  return 'Identitas pemilik dari pengaturan Control (sudah diketahui sejak giliran pertama; gunakan untuk menyapa dan menjawab pertanyaan tentang siapa pemilik/namanya):\n<owner-profile>\n'
+    + lines.join('\n')
+    + '\n</owner-profile>';
+}
+
+function contextFor({ settings, projectMemory, persistentMemory = null, root, text, history = [], skills = [] }) {
   const c = sanitize(settings?.cognitive?.());
+  const ownerProfile = ownerProfileBlock(settings);
   const memory = !c.memoryEnabled || !projectMemory ? null : projectMemory.select ? projectMemory.select(root, text, { maxChars: c.memoryContextChars, retentionDays: c.memoryRetentionDays })
     : { text: projectMemory.context(root), used: null, of: null };
   const memoryNote = memory?.text || null;
+  const persistentNote = c.memoryEnabled && persistentMemory?.text ? persistentMemory.text : null;
   const skillNote = skills.length ? skills.map(s => `Skill ${s.name}: ${s.body}`).join('\n\n').slice(0, 8000) : null;
   const h = boundHistory(history, { turns: c.historyTurns, chars: c.historyChars });
-  const messages = [...(memoryNote ? [{ role: 'system', content: memoryNote }] : []), ...(skillNote ? [{ role: 'system', content: skillNote }] : []), ...h.rows, { role: 'user', content: text }];
-  return { messages, trace: { type: 'cognitive', memory: c.memoryEnabled ? { notes: memory?.used ?? 0, of: memory?.of ?? 0, chars: memoryNote?.length ?? 0 } : 'off',
+  const messages = [
+    ...(ownerProfile ? [{ role: 'system', content: ownerProfile }] : []),
+    ...(persistentNote ? [{ role: 'system', content: persistentNote }] : []),
+    ...(memoryNote ? [{ role: 'system', content: memoryNote }] : []),
+    ...(skillNote ? [{ role: 'system', content: skillNote }] : []),
+    ...h.rows,
+    { role: 'user', content: text },
+  ];
+  return { messages, trace: { type: 'cognitive', ownerProfile: !!ownerProfile,
+    persistentMemory: c.memoryEnabled ? { used: persistentMemory?.used ?? 0, chars: persistentNote?.length ?? 0 } : 'off',
+    memory: c.memoryEnabled ? { notes: memory?.used ?? 0, of: memory?.of ?? 0, chars: memoryNote?.length ?? 0 } : 'off',
     skills: skills.map(s => s.name), history: { messages: h.rows.length, chars: h.chars, dropped: h.dropped }, mind: c.mind } };
 }
 
@@ -120,7 +149,9 @@ function installAssemble({ aiRuntime, settings }) {
     const extra = all.filter(m => m.role === 'system' && typeof m.content === 'string').map(m => m.content);
     const r = await original({ ...args, messages: all.filter(m => m.role !== 'system') });
     const idRule = identityDirective();
-    const add = [...extra, ...(idRule ? [idRule] : []), languageDirective(settings)].join('\n\n');
+    const hasOwnerProfile = extra.some(s => s.includes('<owner-profile>'));
+    const ownerProfile = hasOwnerProfile ? null : ownerProfileBlock(settings);
+    const add = [...(ownerProfile ? [ownerProfile] : []), ...extra, ...(idRule ? [idRule] : []), languageDirective(settings)].join('\n\n');
     const i = r.messages.findIndex(m => m.role === 'system');
     let messages = i < 0 ? [{ role: 'system', content: add }, ...r.messages] : r.messages.map((m, j) => (j === i ? { ...m, content: `${m.content}\n\n${add}` } : m));
     if (idRule) {
@@ -147,20 +178,42 @@ function installAssemble({ aiRuntime, settings }) {
   return true;
 }
 
-// One memory system: Core's MemoryService (an always-empty SQLite store in the R product path) reads the profile project
-// memory instead. Outside a Pandawa run scope it returns nothing (an agent turn already carries project memory); inside a Pandawa
-// run it returns the run's workspace notes as the same fenced data block.
+// Unified memory bridge: preserves Core's persistent SQLite MemoryService recall and merges workspace project memory
+// during Pandawa runs (respecting cognitive.memoryEnabled).
 function installMemoryBridge({ memoryService, projectMemory, settings }) {
   if (!memoryService || memoryService.__damarCognitive) return false;
+  const origBuildContext = typeof memoryService.buildContext === 'function' ? memoryService.buildContext.bind(memoryService) : null;
   const empty = { text: '', memoryCount: 0, documentCount: 0, strategies: [] };
   memoryService.buildContext = async (query, { maxChars = 2400 } = {}) => {
-    const c = sanitize(settings?.cognitive?.()), root = runScope.getStore()?.root;
-    if (!root || !c.memoryEnabled) return empty;   // a turn (no run scope) already carries project memory itself
-    const s = projectMemory.select(root, String(query || ''), { maxChars: Math.min(maxChars, c.memoryContextChars), retentionDays: c.memoryRetentionDays });
-    return s.text ? { text: s.text, memoryCount: s.used, documentCount: 0, strategies: ['project-memory'] } : empty;
+    const c = sanitize(settings?.cognitive?.());
+    if (!c.memoryEnabled) return empty;
+    const root = runScope.getStore()?.root;
+    const sections = [];
+    let memoryCount = 0, documentCount = 0;
+    const strategies = [];
+    if (origBuildContext) {
+      try {
+        const persistent = await origBuildContext(String(query || ''), { maxChars: Math.min(maxChars, c.memoryContextChars) });
+        if (persistent?.text) {
+          sections.push(persistent.text);
+          memoryCount += Number(persistent.memoryCount || 0);
+          documentCount += Number(persistent.documentCount || 0);
+          if (Array.isArray(persistent.strategies)) strategies.push(...persistent.strategies);
+        }
+      } catch {}
+    }
+    if (root && projectMemory) {
+      const s = projectMemory.select(root, String(query || ''), { maxChars: Math.min(maxChars, c.memoryContextChars), retentionDays: c.memoryRetentionDays });
+      if (s.text) {
+        sections.push(s.text);
+        memoryCount += Number(s.used || 0);
+        strategies.push('project-memory');
+      }
+    }
+    return sections.length ? { text: sections.join('\n\n'), memoryCount, documentCount, strategies } : empty;
   };
   memoryService.__damarCognitive = true;
   return true;
 }
 
-module.exports = { detectLanguage, isIdentityQuestion, identityDirective, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };
+module.exports = { detectLanguage, isIdentityQuestion, identityDirective, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };

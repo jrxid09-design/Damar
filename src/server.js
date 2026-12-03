@@ -29,6 +29,9 @@ const whatsapp = require("./services/whatsappService");
 const automation = require("./services/automationService");
 const terminals = require("./runtime/terminal/TerminalRuntime");
 const { manager: integrations } = require("./integrations");
+const { createCoreSessionClient } = require("./integration/coreSessionClient");
+const coreClient = createCoreSessionClient();
+if (app && app.locals) app.locals.coreClient = coreClient;
 
 const host = process.env.HOST ?? "0.0.0.0";
 
@@ -744,6 +747,8 @@ if (require.main === module) {
 
 module.exports = {
     app,
+    coreClient,
+    createCoreSessionClient,
     get server() { return server; },
     bootSubsystems,
     shutdown,
