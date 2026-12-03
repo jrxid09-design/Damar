@@ -805,12 +805,7 @@
   // Bindings only: the existing registry routes (/api/r9/connect, /api/r9/provider,
   // /api/r9/models), provider-admin test, the model-grant route and the OAuth routes. Nothing is
   // built in and nothing is a default: rows come from Core's own preset list and live connections.
-  var PP_OAUTH_STATIC = [
-    { id: 'openai', label: 'OpenAI', preset: 'openai', note: 'OpenAI tidak menerbitkan login langganan untuk aplikasi pihak ketiga. Jalur resmi di Damar adalah kunci API OpenAI.' },
-    { id: 'anthropic', label: 'Anthropic', preset: 'anthropic', note: 'Anthropic melarang login Claude.ai lewat aplikasi pihak ketiga. Jalur resmi di Damar adalah kunci API Anthropic.' },
-    { id: 'antigravity', label: 'Antigravity', preset: null, note: 'Tidak ada login pihak ketiga dan tidak ada endpoint kunci API resmi untuk Antigravity, jadi Damar belum bisa menghubungkannya.' }
-  ];
-  var PP_RISK = 'Menghubungkan akun lewat login berlangganan bisa membahayakan langgananmu: penyedia dapat membatasi atau menghentikan akun yang dipakai di luar aplikasi resminya. Pastikan kamu memahami risikonya sebelum menghubungkan akun; risiko itu sepenuhnya tanggung jawabmu.';
+  var PP_RISK = 'Menghubungkan akun lewat login berlangganan adalah keputusan masing-masing pengguna. Token hasil login disimpan terenkripsi di vault DPAPI Core (bukan berkas teks biasa) dan disegarkan otomatis sebelum kedaluwarsa.';
   function ppTile(id, label) {
     var h = 0; for (var i = 0; i < String(id).length; i++) h = (h * 31 + String(id).charCodeAt(i)) % 360;
     var words = String(label || id).split(/\s+/).filter(Boolean);
@@ -890,6 +885,9 @@
       var rn = pv.restoreNotice, rnWhy = {
         PROVIDER_NOT_IN_REGISTRY: 'provider tersimpan sudah tidak ada lagi di daftar koneksi',
         MODEL_NOT_OFFERED_BY_PROVIDER: 'model tersimpan tidak lagi ditawarkan oleh providernya',
+        PROVIDER_AUTH_REQUIRED: 'kredensial provider tersimpan ditolak atau kedaluwarsa',
+        PROVIDER_UNREACHABLE: 'provider tersimpan tidak terjangkau saat Core menyala',
+        PROVIDER_METADATA_TIMEOUT: 'permintaan daftar model ke provider tersimpan melewati batas waktu',
         NO_GRANTED_CONNECTION: 'tidak ada koneksi terhubung yang modelnya sudah diizinkan',
         AMBIGUOUS_GRANTED_CONNECTIONS: 'ada beberapa koneksi yang sudah diizinkan dan tidak satu pun cocok dengan provider tersimpan',
         MODEL_LIST_UNAVAILABLE: 'daftar model koneksi pengganti tidak bisa dibaca',
@@ -904,22 +902,27 @@
     }
     html += panel('Tersambung (' + live.length + ')', ppGroupBar('connected', 'Koneksi yang sudah tersimpan di Core. Pilih model dari daftar hasil penemuan, lalu jadikan aktif.') +
       (live.length ? live.map(function (p) { return ppRowConn(p, pv); }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Belum ada koneksi. Pilih provider di grup di bawah untuk menghubungkan.')) + '</div>'));
-    var oa = LIVE.d('oauth'), oc = oa && oa.connections ? oa.connections[0] : null;
-    var orow = '<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile('openrouter', 'OpenRouter') +
-      '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">OpenRouter</div>' +
-      '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L('Login OAuth (PKCE) resmi untuk aplikasi pihak ketiga. Kunci hasil login tersimpan di vault Core (DPAPI) dan tersambung ke koneksi OpenRouter.')) +
-      (oc && oc.identity && oc.identity.label ? ' ' + escapeHtml(L('Akun')) + ': ' + escapeHtml(oc.identity.label) + '.' : '') +
-      (oc && oc.status === 'connected' && oc.sync !== 'synced' ? ' ' + escapeHtml(L('Koneksi OpenRouter belum ada: sambungkan dari grup Kunci API atau Lanjutan agar bisa dipilih.')) : '') + '</div></div>' +
-      (oc && oc.status === 'connected' ? statusBadgeHtml('READY', 'Terhubung') : oc && oc.status === 'invalid' ? statusBadgeHtml('BLOCKED', 'Kunci tidak berlaku, login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum terhubung')) +
-      '<span style="display:flex;gap:6px;flex-wrap:wrap;">' + (oc && oc.status === 'connected' ? btn('Uji', 'data-pp-oauth-check="1"') + btn('Putuskan koneksi', 'data-oauth-disconnect="openrouter"') : btn('Login dengan OpenRouter', 'data-oauth-login="openrouter"', 'btn-primary')) + '</span></div>';
-    PP_OAUTH_STATIC.forEach(function (x) {
-      orow += '<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile(x.id, x.label) +
-        '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(x.label) + '</div>' +
-        '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L(x.note)) + '</div></div>' +
-        statusBadgeHtml('NOT_CONFIGURED', 'Login tidak tersedia') +
-        (x.preset ? btn('Gunakan kunci API', 'data-pp-apikey="' + escapeHtml(x.preset) + '"') : '') + '</div>';
-    });
-    html += panel('Login akun (OAuth)', ppGroupBar('oauth', 'Hubungkan akun tanpa menempel API key, hanya lewat jalur yang benar-benar diterbitkan penyedia.') +
+    var oa = LIVE.d('oauth'), olist = (oa && Array.isArray(oa.connections) && oa.connections.length) ? oa.connections : [];
+    var orow = olist.length ? olist.map(function (oc) {
+      var isConn = oc.status === 'connected';
+      var isExp = oc.status === 'expired';
+      var isInv = oc.status === 'invalid';
+      var flowTag = oc.flow === 'device-code' ? 'Device Code' : (oc.pkce ? 'OAuth PKCE' : 'OAuth');
+      var desc = flowTag + (oc.alias ? ' · alias ' + oc.alias : '') + (Array.isArray(oc.models) && oc.models.length ? ' · ' + oc.models.length + ' model' : '');
+      if (oc.identity && oc.identity.label) desc += ' · ' + L('Akun') + ': ' + oc.identity.label;
+      if (oc.expiresAt) desc += ' · ' + (isExp ? 'Kedaluwarsa ' : 'Berlaku s.d. ') + new Date(oc.expiresAt).toLocaleString();
+      var badge = isConn ? statusBadgeHtml('READY', 'Terhubung') : isExp ? statusBadgeHtml('PENDING', 'Kedaluwarsa') : isInv ? statusBadgeHtml('BLOCKED', 'Token ditolak, login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum terhubung');
+      var acts = isConn || isExp
+        ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"') +
+          (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"') : '') +
+          btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
+        : btn('Login', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
+      return '<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile(oc.id, oc.label) +
+        '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(oc.label) + '</div>' +
+        '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(desc) + '</div></div>' +
+        badge + '<span style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</span></div>';
+    }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Memuat daftar provider OAuth dari Core…')) + '</div>';
+    html += panel('Login akun & langganan (OAuth · paritas 9router)', ppGroupBar('oauth', 'Hubungkan akun langganan tanpa menempel API key manual. Token disimpan di vault DPAPI Core dan model otomatis disinkronkan.') +
       '<div style="margin-top:8px;padding:9px 11px;border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(PP_RISK)) + '</div>' + orow);
     html += panel('Kunci API (' + keyPresets.length + ')', ppGroupBar('apikey', 'Ketuk provider untuk menghubungkannya dengan kunci API.') +
       (keyPresets.length ? keyPresets.map(function (x) { return ppRowPreset(x, 'apikey'); }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua provider kunci API sudah terhubung.')) + '</div>'));
@@ -1328,7 +1331,23 @@
       num1('pdTimeout', 'Time limit per member reply (seconds, 30-1800)', 30, 1800, (tm.discussion || {}).callTimeoutSec) +
       '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Model options come from your connected providers. Empty = DAMAR\'s model (or the active provider for DAMAR).')) + '</span>' + btn('Save team…', 'data-save-team="1"', 'btn-primary') + '</div>', { span: 12 });
     var vx = d.voice || {}, vnum = function (id, label, min, max, step, v) { return field(id, label, '<input type="number" class="input-field" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" style="width:100%;" value="' + escapeHtml(v) + '" />'); };
+    var pvForVoice = LIVE.d('provider');
+    var voiceProvIds = [''].concat((pvForVoice && pvForVoice.providers || []).filter(function (p) { return p.kind === 'live' && !p.virtual; }).map(function (p) { return p.id; }));
+    var voiceProvSel = '<select class="select-field" id="vcProviderId" style="width:100%;">' + voiceProvIds.map(function (pid) {
+      return '<option value="' + escapeHtml(pid) + '"' + ((vx.providerId || '') === pid ? ' selected' : '') + '>' + escapeHtml(pid || 'Otomatis (provider aktif)') + '</option>';
+    }).join('') + '</select>';
+    var voiceModeSel = '<select class="select-field" id="vcMode" style="width:100%;">' +
+      [['local', 'Lokal (Supertonic TTS + Whisper STT)'], ['provider', 'Provider (OpenAI-compatible TTS/STT)'], ['auto', 'Otomatis (Provider dulu, fallback Lokal)']].map(function (pair) {
+        return '<option value="' + pair[0] + '"' + ((vx.mode || 'local') === pair[0] ? ' selected' : '') + '>' + escapeHtml(pair[1]) + '</option>';
+      }).join('') + '</select>';
     html += panel('Voice', '<div style="display:flex;flex-direction:column;gap:6px;">' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:6px;">' +
+      field('vcMode', 'Mode suara (TTS & STT)', voiceModeSel) +
+      field('vcProviderId', 'Provider suara', voiceProvSel) +
+      field('vcProvTtsModel', 'Model TTS provider', '<input type="text" class="input-field" id="vcProvTtsModel" style="width:100%;" value="' + escapeHtml(vx.providerTtsModel || 'tts-1') + '" />') +
+      field('vcProvTtsVoice', 'Suara TTS provider', '<input type="text" class="input-field" id="vcProvTtsVoice" style="width:100%;" value="' + escapeHtml(vx.providerTtsVoice || 'alloy') + '" />') +
+      field('vcProvSttModel', 'Model STT provider', '<input type="text" class="input-field" id="vcProvSttModel" style="width:100%;" value="' + escapeHtml(vx.providerSttModel || 'whisper-1') + '" />') +
+      '</div>' +
       '<label for="vcPitch" style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Voice pitch (semitones, -12 to +12)')) + ': <span id="vcPitchVal" style="color:var(--text-primary);font-family:var(--font-mono);">' + escapeHtml(vx.pitchSemitones) + '</span></label>' +
       '<input type="range" class="input-field" id="vcPitch" min="-12" max="12" step="0.5" style="width:100%;" value="' + escapeHtml(vx.pitchSemitones) + '" oninput="document.getElementById(\'vcPitchVal\').textContent=this.value" />' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:6px;">' +
@@ -1581,15 +1600,69 @@
       };
       if (preset) { preset.onchange = fill; fill(); }
     },
-    'data-oauth-login': function () {
-      return core.post('/api/r9/oauth/openrouter/start', {}).then(function (r) {
-        if (r && r.ok !== false && r.data && r.data.authorizeUrl) { window.open(r.data.authorizeUrl, '_blank'); showToast(L('Selesaikan login di browser, lalu kembali ke Dashboard.')); }
-        else showToast(L('Gagal memulai login OAuth.'));
+    'data-oauth-login': function (providerId) {
+      var pid = providerId || 'openrouter';
+      return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/start', {}).then(function (r) {
+        if (!r || r.ok === false || !r.data) { showToast(describeFailure(r) || L('Gagal memulai login OAuth.')); return; }
+        var d = r.data;
+        if (d.flow === 'device-code') {
+          var url = d.verificationUriComplete || d.verificationUri || '';
+          if (url) window.open(url, '_blank');
+          var pollTimer = null;
+          var bodyHtml = '<p style="font-size:12.5px;">Buka tautan berikut di browser dan selesaikan otorisasi akun:</p>' +
+            '<p style="font-family:var(--font-mono);font-size:12px;word-break:break-all;color:var(--text-ivory);">' + escapeHtml(url) + '</p>' +
+            (d.userCode ? '<p style="font-size:13px;">Kode perangkat: <strong style="font-family:var(--font-mono);font-size:16px;letter-spacing:2px;color:var(--damar-accent);">' + escapeHtml(d.userCode) + '</strong></p>' : '') +
+            '<p id="oauthDeviceStatus" style="font-size:12px;color:var(--text-secondary);">Menunggu otorisasi dari browser…</p>';
+          ownerAction('Login ' + pid + ' (Device Code)', bodyHtml, function () {
+            if (pollTimer) clearInterval(pollTimer);
+            return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/poll', { deviceCode: d.deviceCode });
+          }, 'Periksa sekarang');
+          pollTimer = setInterval(function () {
+            var stEl = document.getElementById('oauthDeviceStatus');
+            if (!stEl) { clearInterval(pollTimer); return; }
+            core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/poll', { deviceCode: d.deviceCode }).then(function (pr) {
+              if (pr && pr.ok && pr.data && pr.data.ok) {
+                clearInterval(pollTimer);
+                stEl.textContent = 'Terhubung! Menyinkronkan katalog model…';
+                showToast('Terhubung ke ' + pid + '.');
+                refresh().then(renderAll);
+              } else if (pr && pr.data && pr.data.pending) {
+                stEl.textContent = 'Masih menunggu otorisasi di browser…';
+              } else if (pr && pr.data && pr.data.error && !pr.data.pending) {
+                clearInterval(pollTimer);
+                stEl.textContent = 'Gagal: ' + pr.data.error;
+              }
+            }).catch(function () {});
+          }, Math.max(3, Number(d.intervalSec) || 5) * 1000);
+          return;
+        }
+        if (d.authorizeUrl) {
+          window.open(d.authorizeUrl, '_blank');
+          var cbHtml = '<p style="font-size:12.5px;">Browser sudah dibuka untuk otorisasi <strong>' + escapeHtml(pid) + '</strong>. Jika callback localhost tidak otomatis menyelesaikan login, tempel URL callback lengkap di bawah ini:</p>' +
+            field('oauthCbUrl', 'URL Callback (opsional, untuk tempel manual)', '<input type="text" class="input-field" id="oauthCbUrl" style="width:100%;" placeholder="http://127.0.0.1:29623/oauth/' + escapeHtml(pid) + '/callback?code=..." />');
+          ownerAction('Selesaikan Login ' + pid, cbHtml, function () {
+            var cb = (document.getElementById('oauthCbUrl') || {}).value || '';
+            if (!cb.trim()) return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/check', {});
+            return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/exchange', { callbackUrl: cb.trim() });
+          }, 'Tukar Token / Cek Status');
+          showToast(L('Selesaikan login di browser, lalu kembali ke Dashboard.'));
+        } else {
+          showToast(L('Gagal memulai login OAuth.'));
+        }
       });
     },
-    'data-oauth-disconnect': function () {
-      ownerAction('Putuskan koneksi OpenRouter', '<p style="font-size:12.5px;">' + escapeHtml(L('Kunci hasil login OAuth dihapus dari vault Core dan dicabut dari koneksi provider.')) + '</p>',
-        function () { return core.post('/api/r9/oauth/openrouter/disconnect', {}); });
+    'data-oauth-refresh': function (providerId) {
+      var pid = providerId || 'openrouter';
+      core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/refresh', {}).then(function (r) {
+        state.picker.groupMsg.oauth = r.ok ? (pid + ': token berhasil disegarkan dan disimpan ke vault DPAPI.') : (pid + ': ' + ppHumanError(r.error));
+        showToast(state.picker.groupMsg.oauth);
+        refresh().then(renderAll);
+      });
+    },
+    'data-oauth-disconnect': function (providerId) {
+      var pid = providerId || 'openrouter';
+      ownerAction('Putuskan koneksi ' + pid, '<p style="font-size:12.5px;">' + escapeHtml(L('Token hasil login OAuth dihapus dari vault DPAPI Core dan dicabut dari koneksi provider.')) + '</p>',
+        function () { return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/disconnect', {}); });
     },
     // ---- Provider picker actions (bind to the same routes as the detail panels) ----
     'data-pp-toggle': function (id) { state.picker.open[id] = !state.picker.open[id]; renderAll(); },
@@ -1616,9 +1689,10 @@
       });
     },
     'data-pp-test': function (id) { ppTestIds([id], null); },
-    'data-pp-oauth-check': function () {
-      core.post('/api/r9/oauth/openrouter/check', {}).then(function (r) {
-        state.picker.groupMsg.oauth = r.ok ? 'OpenRouter: status login diperiksa ulang dari Core.' : ppHumanError(r.error);
+    'data-pp-oauth-check': function (providerId) {
+      var pid = (providerId && providerId !== '1') ? providerId : 'openrouter';
+      core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/check', {}).then(function (r) {
+        state.picker.groupMsg.oauth = r.ok ? (pid + ': status login diperiksa ulang dari Core.') : ppHumanError(r.error);
         refresh().then(renderAll);
       });
     },
@@ -1819,7 +1893,9 @@
       });
     },
     'data-save-voice': function () {
-      var voice = { pitchSemitones: Number(val('vcPitch')), style: val('vcStyle'), preset: val('vcPreset'), jarvisPitchSemitones: Number(val('vcJarvisPitch')), jarvisRingModHz: Number(val('vcRingHz')),
+      var voice = { mode: val('vcMode') || 'local', providerId: val('vcProviderId') || '', providerTtsModel: (val('vcProvTtsModel') || 'tts-1').trim(),
+        providerTtsVoice: (val('vcProvTtsVoice') || 'alloy').trim(), providerSttModel: (val('vcProvSttModel') || 'whisper-1').trim(),
+        pitchSemitones: Number(val('vcPitch')), style: val('vcStyle'), preset: val('vcPreset'), jarvisPitchSemitones: Number(val('vcJarvisPitch')), jarvisRingModHz: Number(val('vcRingHz')),
         jarvisRingModDepth: Number(val('vcRingDepth')), jarvisReverbWet: Number(val('vcReverbWet')), jarvisReverbDecayMs: Number(val('vcReverbDecay')),
         jarvisEqLowDb: Number(val('vcEqLow')), jarvisEqPresenceDb: Number(val('vcEqPresence')), jarvisEqHighDb: Number(val('vcEqHigh')) };
       ownerAction('Save voice settings', '<pre style="font-size:11px;white-space:pre-wrap;">' + escapeHtml(JSON.stringify(voice, null, 1)) + '</pre>', function () {

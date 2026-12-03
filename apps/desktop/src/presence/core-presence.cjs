@@ -131,6 +131,38 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   }
   let extrasCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
+  let slowPollInFlight = false;
+  // Temuan 8: decouple heavy Mata Dewa / Cyber / Otomasi polling from the 1s snapshot() loop.
+  function triggerSlowPoll() {
+    if (slowPollInFlight) return;
+    slowPollInFlight = true;
+    (async () => {
+      let mataDewa = slowPollCache.mataDewa;
+      try {
+        const st = await get('/api/r9/mata-dewa/status');
+        if (st.ok && st.body?.success === true) {
+          mataDewa = { status: st.body.data, feeds: {} };
+          const enabledFeeds = new Set((mataDewa.status.feeds || []).filter(f => f.enabled).map(f => f.id));
+          const want = mataDewa.status.consent ? ['weather', 'bmkgEarthquakes', 'earthquakes', 'disasters', 'cyclones', 'airQuality', 'launches', 'satellites', 'flights', 'imagery'].filter(id => enabledFeeds.has(id)) : [];
+          await Promise.all(want.map(async fid => {
+            try { const fr = await get('/api/r9/mata-dewa/feeds/' + fid); if (fr.ok && fr.body?.success === true) mataDewa.feeds[fid] = fr.body.data; } catch {}
+          }));
+          try { const pv = await ownerGet('/api/r9/mata-dewa/proactive'); if (pv.ok && pv.body?.success === true) mataDewa.proactive = { status: pv.body.data.status, recent: pv.body.data.deliveries || [] }; } catch {}
+          const img0 = mataDewa.feeds.imagery?.results?.[0]?.items?.[0];
+          if (img0) {
+            const point = String(img0.locationId || '').replace(/^(area|wp):/, '');
+            try { const chip = await getBinary('/api/r9/mata-dewa/imagery/chip?point=' + point + '&day=' + img0.day + '&product=' + img0.product);
+              if (chip) mataDewa.chip = { sceneKey: point + '|' + img0.day + '|' + img0.product, jpeg: chip.toString('base64') }; } catch {}
+          }
+        }
+      } catch {}
+      let cyber = null;
+      try { const cy = await ownerGet('/api/r9/cyber'); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
+      let otomasi = null;
+      try { const ot = await ownerGet('/api/r9/otomasi'); if (ot.ok && ot.body?.success === true) otomasi = ot.body.data; } catch {}
+      slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi };
+    })().catch(() => {}).finally(() => { slowPollInFlight = false; });
+  }
   return {
     endpoint,
     async snapshot() {
@@ -144,42 +176,8 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           activityFrom = Number.isSafeInteger(fresh.next) ? fresh.next : activityFrom;
         }
         const nowMs = Date.now();
-        let { mataDewa, cyber, otomasi } = slowPollCache;
-        if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 10000) {
-        mataDewa = null;
-        try {
-          const st = await get('/api/r9/mata-dewa/status');
-          if (st.ok && st.body?.success === true) {
-            mataDewa = { status: st.body.data, feeds: {} };
-            const enabledFeeds = new Set((mataDewa.status.feeds || []).filter(f => f.enabled).map(f => f.id));
-            const want = mataDewa.status.consent ? ['weather', 'bmkgEarthquakes', 'earthquakes', 'disasters', 'cyclones', 'airQuality', 'launches', 'satellites', 'flights', 'imagery'].filter(id => enabledFeeds.has(id)) : [];
-            await Promise.all(want.map(async fid => {
-              try { const fr = await get('/api/r9/mata-dewa/feeds/' + fid); if (fr.ok && fr.body?.success === true) mataDewa.feeds[fid] = fr.body.data; } catch {}
-            }));
-            try { const pv = await ownerGet('/api/r9/mata-dewa/proactive'); if (pv.ok && pv.body?.success === true) mataDewa.proactive = { status: pv.body.data.status, recent: pv.body.data.deliveries || [] }; } catch {}
-            // Dated chip for the first location with a scene; the projection
-            // re-ships the pixels only when the scene key changes.
-            const img0 = mataDewa.feeds.imagery?.results?.[0]?.items?.[0];
-            if (img0) {
-              const point = String(img0.locationId || '').replace(/^(area|wp):/, '');
-              try { const chip = await getBinary('/api/r9/mata-dewa/imagery/chip?point=' + point + '&day=' + img0.day + '&product=' + img0.product);
-                if (chip) mataDewa.chip = { sceneKey: point + '|' + img0.day + '|' + img0.product, jpeg: chip.toString('base64') }; } catch {}
-            }
-          }
-        } catch {}
-        // Damar Cyber (F9): Werkudara patrol record + DCD posture, an Owner
-        // read like the Mata Dewa proactive view above; null when Core does
-        // not serve it, and the portal then keeps its honest empty state.
-        cyber = null;
-        try { const cy = await ownerGet('/api/r9/cyber'); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
-        // Otomasi (F10): the daemon brief service's status + recent brief
-        // outcomes, an Owner read like the Cyber posture above; null when
-        // Core does not serve it, and the portal then keeps its honest
-        // empty state.
-        otomasi = null;
-        try { const ot = await ownerGet('/api/r9/otomasi'); if (ot.ok && ot.body?.success === true) otomasi = ot.body.data; } catch {}
-        slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi };
-        }
+        if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 15000) triggerSlowPoll();
+        const { mataDewa, cyber, otomasi } = slowPollCache;
         return { reachable: true, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
           sessions: sessions.ok ? sessions.body?.data?.sessions || [] : null, runs: runs.ok ? runs.body?.data?.runs || [] : null,
           media: media.ok && media.body?.success === true ? media.body.data : null,

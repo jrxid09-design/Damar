@@ -642,6 +642,24 @@
 
     .toast-banner { position: fixed; bottom: 22px; right: 26px; background: #121016; border: 1px solid var(--gold-metallic); color: var(--text-ivory); font-family: var(--font-body); font-weight: 600; font-size: 10.5px; letter-spacing: 0.02em; padding: 8px 14px; border-radius: 8px; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.92); opacity: 0; transform: translateY(10px); transition: all 0.22s ease; pointer-events: none; z-index: 500; }
     .toast-banner.show { opacity: 1; transform: translateY(0); }
+    /* WS5: Smooth looping card icon animations (owner-requested; gold-on-dark theme) */
+    @keyframes wsSonarPulse { 0%, 100% { opacity: 0.35; transform: scale(0.92); } 50% { opacity: 1; transform: scale(1.08); } }
+    @keyframes wsEyeScan { 0%, 100% { transform: translateX(0px); } 25% { transform: translateX(1.6px); } 75% { transform: translateX(-1.6px); } }
+    @keyframes wsSpinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes wsSpinRev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+    @keyframes wsShieldScan { 0%, 100% { transform: translateY(-4px); opacity: 0.3; } 50% { transform: translateY(4px); opacity: 0.95; } }
+    @keyframes wsBarWave { 0%, 100% { transform: scaleY(0.75); } 50% { transform: scaleY(1.12); } }
+    @keyframes wsBlink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.2; } }
+    .ws-anim-sonar { transform-origin: 12px 12px; animation: wsSonarPulse 2.6s ease-in-out infinite; }
+    .ws-anim-eye-pupil { animation: wsEyeScan 3.4s ease-in-out infinite; }
+    .ws-anim-ring-spin { transform-origin: 12px 12px; animation: wsSpinSlow 9s linear infinite; }
+    .ws-anim-gear-cw { transform-origin: 9.5px 14.5px; animation: wsSpinSlow 7s linear infinite; }
+    .ws-anim-gear-ccw { transform-origin: 16.5px 7.5px; animation: wsSpinRev 5.5s linear infinite; }
+    .ws-anim-shield-scan { animation: wsShieldScan 2.8s ease-in-out infinite; }
+    .ws-anim-bar-1 { transform-origin: 7px 19px; animation: wsBarWave 2.4s ease-in-out infinite; }
+    .ws-anim-bar-2 { transform-origin: 12px 19px; animation: wsBarWave 2.4s ease-in-out 0.35s infinite; }
+    .ws-anim-bar-3 { transform-origin: 17px 19px; animation: wsBarWave 2.4s ease-in-out 0.7s infinite; }
+    .ws-anim-cursor { animation: wsBlink 1.3s steps(2, end) infinite; }
   </style>
 </head>
 <body class="startup-pending orb-shell-collapsed" data-startup-state="BOOT">
@@ -673,7 +691,7 @@
         <div class="solid-card widget-card interactive-card" data-card="presence">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.8"><rect x="9" y="2" width="6" height="11" rx="3" fill="rgba(212,175,55,0.28)"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="10" rx="3" fill="rgba(212,175,55,0.28)"/><path d="M6.5 10.5a5.5 5.5 0 0 0 11 0M12 16v4M9 20h6"/><path class="ws-anim-sonar" d="M4 8.5a9 9 0 0 0 0 5M20 8.5a9 9 0 0 1 0 5" stroke="#d4af37" stroke-width="1.3"/></svg>
             </div>
             <div class="widget-info">
               <h4>Presence <span class="badge-pill" id="cardPresMode">Balanced</span></h4>
@@ -685,7 +703,7 @@
         <div class="solid-card widget-card interactive-card" data-card="matadewa">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.7"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" fill="rgba(212,175,55,0.14)"/><circle cx="12" cy="12" r="3" fill="#f9e498"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.6"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z" fill="rgba(212,175,55,0.14)"/><circle class="ws-anim-ring-spin" cx="12" cy="12" r="4.6" stroke="#d4af37" stroke-width="1.1" stroke-dasharray="3 2.5"/><g class="ws-anim-eye-pupil"><circle cx="12" cy="12" r="2.4" fill="#fff6d6"/><circle cx="12" cy="12" r="1" fill="#1a1408"/></g></svg>
             </div>
             <div class="widget-info">
               <h4>Mata Dewa</h4>
@@ -696,7 +714,7 @@
         <div class="solid-card widget-card interactive-card" data-card="missions">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.7"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" fill="rgba(212,175,55,0.14)"/><path d="M12 8v8M8 10l4 2 4-2"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.6" stroke-linecap="round"><circle class="ws-anim-ring-spin" cx="12" cy="12" r="9" stroke="#d4af37" stroke-dasharray="5 3"/><circle cx="12" cy="12" r="5" fill="rgba(212,175,55,0.16)"/><circle class="ws-anim-sonar" cx="12" cy="12" r="2" fill="#fff6d6"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
             </div>
             <div class="widget-info">
               <h4>Missions</h4>
@@ -707,7 +725,7 @@
         <div class="solid-card widget-card interactive-card" data-card="dcd">
           <div class="widget-left-inner">
             <div class="icon-tile crimson">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" stroke-width="1.7"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="rgba(239,68,68,0.16)"/><path d="M12 8v4M12 16h.01"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2.5L4 6v5.8c0 5 3.4 8.6 8 9.7 4.6-1.1 8-4.7 8-9.7V6l-8-3.5z" fill="rgba(239,68,68,0.18)"/><line class="ws-anim-shield-scan" x1="6.5" y1="12" x2="17.5" y2="12" stroke="#fde68a" stroke-width="1.4"/><path d="M9.5 11.5l1.7 1.7 3.4-3.6" stroke="#fff6d6" stroke-width="1.6" stroke-linecap="round"/></svg>
             </div>
             <div class="widget-info">
               <h4>Cyber Defense</h4>
@@ -718,7 +736,7 @@
         <div class="solid-card widget-card interactive-card" data-card="otomasi">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12 2.12"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.5" stroke-linecap="round"><g class="ws-anim-gear-cw"><circle cx="9.5" cy="14.5" r="3.6" fill="rgba(212,175,55,0.2)"/><path d="M9.5 9.2v1.6M9.5 18.2v1.6M4.2 14.5h1.6M13.2 14.5h1.6M5.8 10.8l1.1 1.1M12.1 17.1l1.1 1.1M5.8 18.2l1.1-1.1M12.1 11.9l1.1-1.1"/></g><g class="ws-anim-gear-ccw"><circle cx="16.5" cy="7.5" r="2.4" fill="rgba(249,228,152,0.25)"/><path d="M16.5 3.8v1.2M16.5 10v1.2M12.8 7.5H14M19 7.5h1.2"/></g></svg>
             </div>
             <div class="widget-info">
               <h4>Otomasi</h4>
@@ -729,7 +747,7 @@
         <div class="solid-card widget-card interactive-card" data-card="money">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.7"><rect x="2" y="5" width="20" height="14" rx="2" fill="rgba(212,175,55,0.12)"/><line x1="2" y1="10" x2="22" y2="10"/><circle cx="16" cy="15" r="1.5" fill="#fff6d6"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.6" stroke-linecap="round"><rect class="ws-anim-bar-1" x="5" y="13" width="3.5" height="6" rx="1" fill="rgba(212,175,55,0.3)"/><rect class="ws-anim-bar-2" x="10.25" y="9" width="3.5" height="10" rx="1" fill="rgba(212,175,55,0.42)"/><rect class="ws-anim-bar-3" x="15.5" y="5" width="3.5" height="14" rx="1" fill="rgba(249,228,152,0.55)"/><path d="M3.5 19.5h17" stroke="#d4af37"/></svg>
             </div>
             <div class="widget-info">
               <h4>Finance</h4>
@@ -740,7 +758,7 @@
         <div class="solid-card widget-card interactive-card" data-card="developer">
           <div class="widget-left-inner">
             <div class="icon-tile">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M17.5 2L7.2 11.4 3.2 8.3 1.5 9.2v5.6l1.7.9 4-3.1L17.5 22l4.5-2.2V4.2L17.5 2z" fill="#d4af37"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f9e498" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="rgba(212,175,55,0.14)"/><path d="M8.5 10l-2.5 2.5L8.5 15M15.5 10l2.5 2.5-2.5 2.5M12.8 9.2l-1.6 6.6"/><line class="ws-anim-cursor" x1="10.5" y1="17.5" x2="13.5" y2="17.5" stroke="#fff6d6" stroke-width="1.8"/></svg>
             </div>
             <div class="widget-info">
               <h4>Projects</h4>
@@ -927,9 +945,7 @@
             <h4>Devices</h4>
             <p aria-hidden="true" style="visibility:hidden">Windows utama, Linux, server, Android<br>Perangkat luring belum tentu berhasil</p>
           </div>
-          <div class="hologram-box">
-            <svg width="74" height="58" viewBox="0 0 78 62" fill="none"><path d="M8 29L39 7L70 29" stroke="#f9e498" stroke-width="1.6"/><path d="M16 25V53H62V25" fill="rgba(212, 175, 55, 0.1)" stroke="#d4af37" stroke-width="1.4"/><line x1="10" y1="53" x2="68" y2="53" stroke="#f9e498" stroke-width="1.4"/><rect x="23" y="27" width="8" height="6" stroke="#f9e498" stroke-width="1.1" fill="rgba(212,175,55,0.16)"/><rect x="47" y="27" width="8" height="6" stroke="#f9e498" stroke-width="1.1" fill="rgba(212,175,55,0.16)"/><rect x="25" y="40" width="8" height="13" stroke="#f9e498" stroke-width="1.2" fill="rgba(212,175,55,0.2)"/><circle cx="39" cy="18" r="2" fill="#fff6d6"/></svg>
-          </div>
+          <div class="hologram-box"><canvas id="devicesCanvas" width="94" height="62"></canvas></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="diagnostics">
@@ -1318,26 +1334,100 @@
     });
 
     // ============================================================================
-    // 2. STANDBY ORB & WAKE WORD ("DAMAR") DENGAN TRANSISI STAGGERED 3D
+    // 2. STANDBY ORB & WAKE WORD ("DAMAR") DENGAN VAD + LOCAL WHISPER-CLI (Temuan 12)
     // ============================================================================
-    let wakeRecognition = null;
-    function initWakeWordRecognition() {
-      if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) return;
+    let wakeVadState = null;
+    function encodeWakePcm16WavBase64(chunks, srcRate) {
+      let total = 0;
+      for (const c of chunks) total += c.length;
+      if (!total) return '';
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { merged.set(c, off); off += c.length; }
+      const targetRate = 16000;
+      const ratio = srcRate / targetRate;
+      const outLen = Math.max(1, Math.round(merged.length / ratio));
+      const buf = new ArrayBuffer(44 + outLen * 2);
+      const view = new DataView(buf);
+      const ws = (o, str) => { for (let i = 0; i < str.length; i++) view.setUint8(o + i, str.charCodeAt(i)); };
+      ws(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); ws(8, 'WAVE');
+      ws(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      ws(36, 'data'); view.setUint32(40, outLen * 2, true);
+      for (let i = 0; i < outLen; i++) {
+        const sample = Math.max(-1, Math.min(1, merged[Math.min(merged.length - 1, Math.floor(i * ratio))]));
+        view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      }
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    }
+    function stopWakeWordRecognition() {
+      const st = wakeVadState;
+      wakeVadState = null;
+      if (!st) return;
+      try { st.proc.disconnect(); } catch {}
+      try { st.src.disconnect(); } catch {}
+      try { st.stream.getTracks().forEach(t => t.stop()); } catch {}
+      try { st.ctx.close(); } catch {}
+    }
+    async function initWakeWordRecognition() {
+      stopWakeWordRecognition();
+      if (typeof window.damarDesktop?.transcribeVoice !== 'function') return;
+      if (!navigator.mediaDevices?.getUserMedia) return;
       try {
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        wakeRecognition = new SR();
-        wakeRecognition.continuous = true;
-        wakeRecognition.interimResults = true;
-        wakeRecognition.lang = 'id-ID';
-        wakeRecognition.onresult = (ev) => {
-          const transcript = Array.from(ev.results).map(r => r[0].transcript).join(' ').toLowerCase();
-          if (transcript.includes('damar')) {
-            const isFinal = ev.results[ev.results.length - 1].isFinal;
-            if (isFinal) triggerWakeWordResponse(transcript);
-            else { targetSiriSpectrumAmp = 0.65; }
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+        if (uiSurfaceMode !== 'STANDBY_ORB') { stream.getTracks().forEach(t => t.stop()); return; }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        const st = { stream, ctx, src, proc, speechChunks: [], speaking: false, silenceFrames: 0, busy: false };
+        wakeVadState = st;
+        const VAD_THRESHOLD = 0.022;
+        const SILENCE_LIMIT = 8;
+        const MAX_CHUNKS = 45;
+        proc.onaudioprocess = (ev) => {
+          if (wakeVadState !== st || uiSurfaceMode !== 'STANDBY_ORB' || liveMicActive || voiceTranscribing || st.busy) return;
+          const data = ev.inputBuffer.getChannelData(0);
+          let sumSq = 0;
+          for (let i = 0; i < data.length; i++) sumSq += data[i] * data[i];
+          const rms = Math.sqrt(sumSq / data.length);
+          if (rms >= VAD_THRESHOLD) {
+            st.speaking = true;
+            st.silenceFrames = 0;
+            targetSiriSpectrumAmp = Math.min(0.75, 0.25 + rms * 8);
+            st.speechChunks.push(new Float32Array(data));
+            if (st.speechChunks.length >= MAX_CHUNKS) st.silenceFrames = SILENCE_LIMIT;
+          } else if (st.speaking) {
+            st.speechChunks.push(new Float32Array(data));
+            st.silenceFrames++;
+          }
+          if (st.speaking && st.silenceFrames >= SILENCE_LIMIT) {
+            const chunks = st.speechChunks;
+            st.speechChunks = [];
+            st.speaking = false;
+            st.silenceFrames = 0;
+            targetSiriSpectrumAmp = 0;
+            if (chunks.length < 3) return;
+            const wavBase64 = encodeWakePcm16WavBase64(chunks, ctx.sampleRate || 48000);
+            if (!wavBase64) return;
+            st.busy = true;
+            const lang = window.DAMAR_I18N?.lang?.() === 'en' ? 'en' : 'id';
+            window.damarDesktop.transcribeVoice({ wavBase64, language: lang }).then((res) => {
+              st.busy = false;
+              const transcript = String(res?.data?.text || res?.text || '').trim().toLowerCase();
+              if (transcript && /\bdamar\b/.test(transcript) && uiSurfaceMode === 'STANDBY_ORB') {
+                stopWakeWordRecognition();
+                triggerWakeWordResponse(transcript);
+              }
+            }).catch(() => { st.busy = false; });
           }
         };
-        wakeRecognition.start();
+        src.connect(proc);
+        proc.connect(ctx.destination);
       } catch (e) {}
     }
 
@@ -1362,6 +1452,7 @@
     function wakeFromMiniOrb() {
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
       if (uiSurfaceMode === 'DASHBOARD') return;
+      stopWakeWordRecognition();
       playOrbIntroSound();
       uiSurfaceMode = 'DASHBOARD';
       cuActive = false;
@@ -3201,112 +3292,175 @@
       micTick += 0.11;
     }
 
+    // WS5: Redesigned Control Plane animated gold-on-dark icons (Authority, Memory, Models, Capabilities, Devices, Diagnostics)
     const brainCanvas = document.getElementById('brainCanvas'), bCtx = brainCanvas.getContext('2d');
-    // Motif cincin partikel hidup kartu Memory sesuai referensi-partikel.jpg (titik-titik emas/putih membentuk cincin elips hidup)
-    const brainRingPts = [
-      ...Array.from({ length: 24 }, (_, i) => {
-        const a = (i / 24) * Math.PI * 2;
-        return { angle: a, rx: 32, ry: 18.5, ring: 0, phase: i * 0.42, size: 1.7 + (i % 3) * 0.35, white: i < 11 };
-      }),
-      ...Array.from({ length: 14 }, (_, i) => {
-        const a = (i / 14) * Math.PI * 2 + 0.2;
-        return { angle: a, rx: 21, ry: 11.5, ring: 1, phase: i * 0.55, size: 1.25 + (i % 2) * 0.3, white: i < 5 };
-      })
+    const brainNodes = [
+      { x: -16, y: -10 }, { x: -22, y: 0 }, { x: -15, y: 11 }, { x: -7, y: -14 }, { x: -6, y: 2 }, { x: -6, y: 14 },
+      { x: 16, y: -10 }, { x: 22, y: 0 }, { x: 15, y: 11 }, { x: 7, y: -14 }, { x: 6, y: 2 }, { x: 6, y: 14 },
     ];
+    const brainEdges = [[0,1],[1,2],[0,3],[3,4],[4,5],[1,4],[2,5],[6,7],[7,8],[6,9],[9,10],[10,11],[7,10],[8,11],[3,9],[4,10],[5,11]];
     function renderBrain() {
       bCtx.clearRect(0, 0, brainCanvas.width, brainCanvas.height);
-      const now = performance.now() * 0.0026;
+      const t = performance.now() * 0.0024;
       const cx = brainCanvas.width / 2, cy = brainCanvas.height / 2;
-      const pts = brainRingPts.map((n, idx) => {
-        const a = n.angle + now * (n.ring === 0 ? 0.35 : -0.45);
-        const wobble = Math.sin(now * 2.2 + n.phase) * 1.4;
-        return {
-          x: cx + Math.cos(a) * (n.rx + wobble),
-          y: cy + Math.sin(a) * (n.ry + wobble * 0.6),
-          p: 0.5 + 0.5 * Math.sin(now * 2.6 + n.phase),
-          size: n.size,
-          white: n.white,
-          ring: n.ring
-        };
-      });
-      bCtx.lineWidth = 0.6;
-      for (let i = 0; i < pts.length; i++) {
-        for (let j = i + 1; j < pts.length; j++) {
-          const dist = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
-          if (dist < 13.5) {
-            bCtx.strokeStyle = `rgba(212, 175, 55, ${(1 - dist / 13.5) * 0.42})`;
-            bCtx.beginPath(); bCtx.moveTo(pts[i].x, pts[i].y); bCtx.lineTo(pts[j].x, pts[j].y); bCtx.stroke();
-          }
-        }
-      }
-      pts.forEach(pt => {
+      bCtx.fillStyle = "rgba(212, 175, 55, 0.11)";
+      bCtx.strokeStyle = "#f9e498"; bCtx.lineWidth = 1.45;
+      for (const dir of [-1, 1]) {
         bCtx.beginPath();
-        bCtx.arc(pt.x, pt.y, pt.size + pt.p * 0.45, 0, Math.PI * 2);
-        const isIvory = pt.white || pt.p > 0.78;
-        bCtx.fillStyle = isIvory ? '#fffdf5' : (pt.p > 0.45 ? '#f9e498' : '#d4af37');
-        bCtx.shadowColor = isIvory ? '#fff6d6' : '#d4af37';
-        bCtx.shadowBlur = isIvory ? 5 : 3;
-        bCtx.fill();
+        bCtx.moveTo(cx + dir * 2, cy - 17);
+        bCtx.bezierCurveTo(cx + dir * 18, cy - 22, cx + dir * 29, cy - 10, cx + dir * 26, cy + 2);
+        bCtx.bezierCurveTo(cx + dir * 29, cy + 14, cx + dir * 16, cy + 22, cx + dir * 2, cy + 17);
+        bCtx.closePath(); bCtx.fill(); bCtx.stroke();
+      }
+      brainEdges.forEach(([a, b], idx) => {
+        const na = brainNodes[a], nb = brainNodes[b];
+        bCtx.strokeStyle = "rgba(212, 175, 55, 0.35)"; bCtx.lineWidth = 0.9;
+        bCtx.beginPath(); bCtx.moveTo(cx + na.x, cy + na.y); bCtx.lineTo(cx + nb.x, cy + nb.y); bCtx.stroke();
+        const prog = (t * 0.65 + idx * 0.19) % 1;
+        const px = cx + na.x + (nb.x - na.x) * prog, py = cy + na.y + (nb.y - na.y) * prog;
+        bCtx.beginPath(); bCtx.arc(px, py, 1.35, 0, Math.PI * 2);
+        bCtx.fillStyle = "#fffdf5"; bCtx.fill();
+      });
+      brainNodes.forEach((n, i) => {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + i * 0.7);
+        bCtx.beginPath(); bCtx.arc(cx + n.x, cy + n.y, 1.7 + pulse * 0.8, 0, Math.PI * 2);
+        bCtx.fillStyle = pulse > 0.7 ? "#fffdf5" : "#f9e498";
+        bCtx.shadowColor = "#d4af37"; bCtx.shadowBlur = 4; bCtx.fill();
       });
       bCtx.shadowBlur = 0;
     }
 
+    // Diagnostics: Live ECG Heartbeat / Telemetry Oscilloscope
     const evoCanvas = document.getElementById('evoCanvas'), eCtx = evoCanvas.getContext('2d');
     let evoT = 0;
+    function ecgSample(u) {
+      const p = ((u % 1) + 1) % 1;
+      if (p > 0.18 && p < 0.28) return Math.sin(((p - 0.18) / 0.10) * Math.PI) * 4.5;
+      if (p >= 0.36 && p < 0.40) return -((p - 0.36) / 0.04) * 5;
+      if (p >= 0.40 && p < 0.46) return -5 + ((p - 0.40) / 0.06) * 26;
+      if (p >= 0.46 && p < 0.52) return 21 - ((p - 0.46) / 0.06) * 29;
+      if (p >= 0.52 && p < 0.56) return -8 + ((p - 0.52) / 0.04) * 8;
+      if (p > 0.64 && p < 0.78) return Math.sin(((p - 0.64) / 0.14) * Math.PI) * 6.5;
+      return 0;
+    }
     function renderEvo() {
       eCtx.clearRect(0, 0, evoCanvas.width, evoCanvas.height);
-      const w = evoCanvas.width, h = evoCanvas.height, baseY = h - 12;
-      eCtx.strokeStyle = 'rgba(212, 175, 55, 0.35)'; eCtx.beginPath(); eCtx.moveTo(4, baseY); eCtx.lineTo(w - 4, baseY); eCtx.stroke();
+      const w = evoCanvas.width, h = evoCanvas.height, midY = h * 0.56;
+      eCtx.strokeStyle = "rgba(212, 175, 55, 0.16)"; eCtx.lineWidth = 0.8;
+      for (let gx = 16; gx < w; gx += 16) { eCtx.beginPath(); eCtx.moveTo(gx, 6); eCtx.lineTo(gx, h - 6); eCtx.stroke(); }
+      eCtx.beginPath(); eCtx.moveTo(6, midY); eCtx.lineTo(w - 6, midY); eCtx.stroke();
       eCtx.beginPath();
-      for (let x = 4; x <= w - 4; x += 1.5) {
-        const nx = (x - 4) / (w - 8);
-        const y = baseY - 3 - Math.exp(-Math.pow((nx - 0.25) * 7, 2)) * (13 + Math.sin(evoT) * 3) - Math.exp(-Math.pow((nx - 0.58) * 6.5, 2)) * (25 + Math.cos(evoT * 1.1) * 4) - Math.exp(-Math.pow((nx - 0.84) * 8, 2)) * (15 + Math.sin(evoT * 0.9 + 1) * 3);
-        if (x === 4) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
+      let headX = w - 8, headY = midY;
+      for (let x = 6; x <= w - 6; x += 1.5) {
+        const nx = (x - 6) / (w - 12);
+        const y = midY - ecgSample(nx * 1.35 - evoT * 0.42);
+        if (x === 6) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
+        if (x >= w - 8) { headX = x; headY = y; }
       }
-      eCtx.strokeStyle = '#f9e498'; eCtx.lineWidth = 2; eCtx.stroke();
-      eCtx.lineTo(w - 4, baseY); eCtx.lineTo(4, baseY); eCtx.closePath();
-      const areaGrad = eCtx.createLinearGradient(0, 8, 0, baseY); areaGrad.addColorStop(0, 'rgba(212, 175, 55, 0.4)'); areaGrad.addColorStop(1, 'rgba(212, 175, 55, 0.02)');
-      eCtx.fillStyle = areaGrad; eCtx.fill(); evoT += 0.035;
+      eCtx.strokeStyle = "#f9e498"; eCtx.lineWidth = 1.9; eCtx.shadowColor = "#d4af37"; eCtx.shadowBlur = 5; eCtx.stroke();
+      eCtx.beginPath(); eCtx.arc(headX, headY, 2.5, 0, Math.PI * 2); eCtx.fillStyle = "#fffdf5"; eCtx.fill();
+      eCtx.shadowBlur = 0; evoT += 0.032;
     }
 
+    // Models: Animated AI Neural Processor Chip with pulsing inference pins
     const layersCanvas = document.getElementById('layersCanvas'), lCtx = layersCanvas.getContext('2d');
     let layerT = 0;
     function renderLayers() {
       lCtx.clearRect(0, 0, layersCanvas.width, layersCanvas.height);
-      const cx = layersCanvas.width / 2, rx = 32, ry = 9.5;
-      for (let i = 3; i >= 0; i--) {
-        const cy = 15 + i * 10.5 + Math.sin(layerT + i * 0.65) * 1.3;
-        lCtx.beginPath(); lCtx.moveTo(cx, cy - ry); lCtx.lineTo(cx + rx, cy); lCtx.lineTo(cx, cy + ry); lCtx.lineTo(cx - rx, cy); lCtx.closePath();
-        lCtx.fillStyle = `rgba(212, 175, 55, ${0.12 + (3 - i) * 0.07})`; lCtx.fill();
-        lCtx.strokeStyle = i === 0 ? '#fff6d6' : '#d4af37'; lCtx.lineWidth = i === 0 ? 1.5 : 1.1; lCtx.stroke();
+      const cx = layersCanvas.width / 2, cy = layersCanvas.height / 2, s = 17;
+      for (let i = -1; i <= 1; i++) {
+        const off = i * 8;
+        const active = 0.45 + 0.55 * Math.sin(layerT * 2.2 + i * 1.4);
+        lCtx.strokeStyle = `rgba(249, 228, 152, ${0.35 + active * 0.55})`; lCtx.lineWidth = 1.6;
+        lCtx.beginPath(); lCtx.moveTo(cx + off, cy - s); lCtx.lineTo(cx + off, cy - s - 7); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx + off, cy + s); lCtx.lineTo(cx + off, cy + s + 7); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx - s, cy + off); lCtx.lineTo(cx - s - 8, cy + off); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx + s, cy + off); lCtx.lineTo(cx + s + 8, cy + off); lCtx.stroke();
       }
-      layerT += 0.032;
+      lCtx.fillStyle = "rgba(212, 175, 55, 0.14)"; lCtx.strokeStyle = "#f9e498"; lCtx.lineWidth = 1.6;
+      lCtx.beginPath(); lCtx.roundRect(cx - s, cy - s, s * 2, s * 2, 5); lCtx.fill(); lCtx.stroke();
+      const rot = layerT * 0.55, r = 8.5 + Math.sin(layerT * 2) * 1.1;
+      lCtx.save(); lCtx.translate(cx, cy); lCtx.rotate(rot);
+      lCtx.beginPath(); lCtx.moveTo(0, -r); lCtx.lineTo(r, 0); lCtx.lineTo(0, r); lCtx.lineTo(-r, 0); lCtx.closePath();
+      lCtx.fillStyle = "rgba(255, 246, 214, 0.28)"; lCtx.strokeStyle = "#fff6d6"; lCtx.lineWidth = 1.3; lCtx.fill(); lCtx.stroke();
+      lCtx.restore();
+      lCtx.beginPath(); lCtx.arc(cx, cy, 2.3, 0, Math.PI * 2); lCtx.fillStyle = "#fffdf5"; lCtx.shadowColor = "#d4af37"; lCtx.shadowBlur = 6; lCtx.fill(); lCtx.shadowBlur = 0;
+      layerT += 0.036;
     }
 
+    // Capabilities: Interlocking Counter-Rotating Precision Gears
     const cubeCanvas = document.getElementById('cubeCanvas'), cCtx = cubeCanvas.getContext('2d');
     let cubeT = 0;
+    function drawGoldGear(ctx, x, y, rOuter, rInner, teeth, angle, bright) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const a = (i * Math.PI) / teeth;
+        const r = i % 2 === 0 ? rOuter : rInner;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = bright ? "rgba(249, 228, 152, 0.2)" : "rgba(212, 175, 55, 0.14)";
+      ctx.strokeStyle = bright ? "#fff6d6" : "#d4af37"; ctx.lineWidth = 1.35;
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, rInner * 0.42, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
     function renderCube() {
       cCtx.clearRect(0, 0, cubeCanvas.width, cubeCanvas.height);
-      const cx = cubeCanvas.width / 2, cy = cubeCanvas.height / 2, R = 22, hex = [];
-      for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3 - Math.PI / 2; hex.push({ x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R }); }
-      cCtx.fillStyle = 'rgba(212, 175, 55, 0.14)'; cCtx.beginPath(); hex.forEach((p, i) => (i === 0 ? cCtx.moveTo(p.x, p.y) : cCtx.lineTo(p.x, p.y))); cCtx.closePath(); cCtx.fill();
-      cCtx.strokeStyle = '#f9e498'; cCtx.lineWidth = 1.4; cCtx.stroke();
-      [1, 3, 5].forEach(idx => { cCtx.beginPath(); cCtx.moveTo(cx, cy); cCtx.lineTo(hex[idx].x, hex[idx].y); cCtx.stroke(); });
-      cCtx.beginPath(); cCtx.arc(cx, cy, 2.5 + Math.sin(cubeT) * 0.8, 0, Math.PI * 2); cCtx.fillStyle = '#fffdf5'; cCtx.fill();
-      cubeT += 0.04;
+      const cx = cubeCanvas.width / 2, cy = cubeCanvas.height / 2;
+      drawGoldGear(cCtx, cx - 10, cy + 5, 16, 12.2, 8, cubeT * 0.65, true);
+      drawGoldGear(cCtx, cx + 14, cy - 8, 11.5, 8.6, 6, -cubeT * 0.87 + 0.3, false);
+      cCtx.beginPath(); cCtx.arc(cx - 10, cy + 5, 2, 0, Math.PI * 2); cCtx.fillStyle = "#fffdf5"; cCtx.fill();
+      cubeT += 0.032;
     }
 
+    // Authority: Animated Heraldic Shield + Keyhole / Verification Seal
     const presenceCanvas = document.getElementById('presenceCanvas'), pRingCtx = presenceCanvas.getContext('2d');
     let presT = 0;
     function renderPresence() {
       pRingCtx.clearRect(0, 0, presenceCanvas.width, presenceCanvas.height);
       const cx = presenceCanvas.width / 2, cy = presenceCanvas.height / 2;
-      const halo = pRingCtx.createRadialGradient(cx, cy, 12, cx, cy, 26);
-      halo.addColorStop(0, 'transparent'); halo.addColorStop(0.5, 'rgba(212, 175, 55, 0.38)'); halo.addColorStop(1, 'transparent');
-      pRingCtx.fillStyle = halo; pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 26, 0, Math.PI * 2); pRingCtx.fill();
-      pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 17.5, 0, Math.PI * 2); pRingCtx.strokeStyle = '#fff6d6'; pRingCtx.lineWidth = 2.2; pRingCtx.stroke();
-      const a = presT * 0.65; pRingCtx.beginPath(); pRingCtx.arc(cx + Math.cos(a) * 21.5, cy + Math.sin(a) * 21.5, 1.4, 0, Math.PI * 2); pRingCtx.fillStyle = '#fff6d6'; pRingCtx.fill();
-      presT += 0.026;
+      const pulse = 0.5 + 0.5 * Math.sin(presT * 2.1);
+      const halo = pRingCtx.createRadialGradient(cx, cy, 6, cx, cy, 27);
+      halo.addColorStop(0, `rgba(249, 228, 152, ${0.18 + pulse * 0.16})`); halo.addColorStop(1, "transparent");
+      pRingCtx.fillStyle = halo; pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 27, 0, Math.PI * 2); pRingCtx.fill();
+      pRingCtx.beginPath();
+      pRingCtx.moveTo(cx, cy - 21); pRingCtx.lineTo(cx + 18, cy - 13); pRingCtx.lineTo(cx + 18, cy + 2);
+      pRingCtx.quadraticCurveTo(cx + 18, cy + 16, cx, cy + 23);
+      pRingCtx.quadraticCurveTo(cx - 18, cy + 16, cx - 18, cy + 2);
+      pRingCtx.lineTo(cx - 18, cy - 13); pRingCtx.closePath();
+      pRingCtx.fillStyle = "rgba(212, 175, 55, 0.16)"; pRingCtx.strokeStyle = "#f9e498"; pRingCtx.lineWidth = 1.7; pRingCtx.fill(); pRingCtx.stroke();
+      pRingCtx.beginPath(); pRingCtx.arc(cx, cy - 3, 4.2, 0, Math.PI * 2); pRingCtx.fillStyle = "#fff6d6"; pRingCtx.fill();
+      pRingCtx.beginPath(); pRingCtx.moveTo(cx - 2.4, cy + 1); pRingCtx.lineTo(cx + 2.4, cy + 1); pRingCtx.lineTo(cx + 3.6, cy + 11); pRingCtx.lineTo(cx - 3.6, cy + 11); pRingCtx.closePath(); pRingCtx.fill();
+      const a = presT * 0.9;
+      pRingCtx.beginPath(); pRingCtx.arc(cx + Math.cos(a) * 23, cy + Math.sin(a) * 23, 1.8, 0, Math.PI * 2); pRingCtx.fillStyle = "#fffdf5"; pRingCtx.fill();
+      presT += 0.032;
+    }
+
+    // Devices: Animated Multi-Device Mesh (Desktop Monitor + Smartphone + Server Node)
+    const devicesCanvas = document.getElementById('devicesCanvas'), dCtx = devicesCanvas ? devicesCanvas.getContext('2d') : null;
+    let devT = 0;
+    function renderDevices() {
+      if (!dCtx) return;
+      dCtx.clearRect(0, 0, devicesCanvas.width, devicesCanvas.height);
+      dCtx.fillStyle = "rgba(212, 175, 55, 0.16)"; dCtx.strokeStyle = "#f9e498"; dCtx.lineWidth = 1.45;
+      dCtx.beginPath(); dCtx.roundRect(10, 22, 32, 22, 3); dCtx.fill(); dCtx.stroke();
+      dCtx.beginPath(); dCtx.moveTo(21, 44); dCtx.lineTo(31, 44); dCtx.moveTo(26, 44); dCtx.lineTo(26, 49); dCtx.moveTo(18, 49); dCtx.lineTo(34, 49); dCtx.stroke();
+      dCtx.beginPath(); dCtx.roundRect(64, 24, 17, 26, 3); dCtx.fill(); dCtx.stroke();
+      dCtx.beginPath(); dCtx.arc(72.5, 46.5, 1.2, 0, Math.PI * 2); dCtx.fillStyle = "#fff6d6"; dCtx.fill();
+      dCtx.fillStyle = "rgba(249, 228, 152, 0.2)";
+      dCtx.beginPath(); dCtx.roundRect(38, 6, 20, 10, 3); dCtx.fill(); dCtx.stroke();
+      const links = [[26, 22, 46, 16], [50, 16, 72, 24], [42, 34, 64, 34]];
+      links.forEach(([x1, y1, x2, y2], idx) => {
+        dCtx.strokeStyle = "rgba(212, 175, 55, 0.45)"; dCtx.lineWidth = 1.1; dCtx.setLineDash([2.5, 2.5]);
+        dCtx.beginPath(); dCtx.moveTo(x1, y1); dCtx.lineTo(x2, y2); dCtx.stroke(); dCtx.setLineDash([]);
+        const p = (devT * 0.5 + idx * 0.33) % 1;
+        dCtx.beginPath(); dCtx.arc(x1 + (x2 - x1) * p, y1 + (y2 - y1) * p, 2, 0, Math.PI * 2);
+        dCtx.fillStyle = "#fffdf5"; dCtx.shadowColor = "#d4af37"; dCtx.shadowBlur = 4; dCtx.fill(); dCtx.shadowBlur = 0;
+      });
+      devT += 0.036;
     }
     // One demand-driven RAF owner. Draw routines retain their original pixels and math.
     const visualAnimations = (() => {
@@ -3324,7 +3478,7 @@
         gossamer: renderGossamerFilaments,
         orb: animateOrb,
         voice: renderPresenceVoiceWave,
-        decorative: () => { renderMicWave(); renderBrain(); renderEvo(); renderLayers(); renderCube(); renderPresence(); }
+        decorative: () => { renderMicWave(); renderBrain(); renderEvo(); renderLayers(); renderCube(); renderPresence(); renderDevices(); }
       };
       function visualFrame(timestamp) {
         rafId = null;

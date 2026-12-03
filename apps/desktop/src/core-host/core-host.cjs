@@ -404,6 +404,40 @@ async function child(directory, resume, recovered = false) {
       disconnect: async () => {
         try { const kid = keyStore.load('oauth-openrouter-kid'); if (kid) registry.deleteKey('openrouter', kid); keyStore.forget('oauth-openrouter-kid'); } catch {}
       },
+      connectProvider: async (providerId, bundle, spec) => {
+        try {
+          if (providerId === 'openrouter') {
+            if (!registry?.list().providers.some(p => p.id === 'openrouter' && p.kind === 'live')) {
+              registry.syncOAuthConnection('openrouter', { label: spec.label, baseUrl: spec.baseUrl, accessToken: bundle.accessToken, models: spec.models || [] });
+              return { synced: true };
+            }
+            const added = registry.addKeys('openrouter', bundle.accessToken);
+            const kid = added?.added?.[0]?.kid;
+            if (kid) keyStore.save('oauth-openrouter-kid', kid);
+            return { synced: !!kid, note: kid ? undefined : 'duplicate-or-invalid' };
+          }
+          registry.syncOAuthConnection(providerId, {
+            label: spec.label + ' (OAuth)',
+            baseUrl: spec.baseUrl,
+            accessToken: bundle.accessToken,
+            models: spec.models || [],
+          });
+          return { synced: true };
+        } catch { return { synced: false, note: 'sync-failed' }; }
+      },
+      disconnectProvider: async (providerId) => {
+        try {
+          if (providerId === 'openrouter') {
+            const kid = keyStore.load('oauth-openrouter-kid');
+            if (kid) registry.deleteKey('openrouter', kid);
+            keyStore.forget('oauth-openrouter-kid');
+            return;
+          }
+          if (registry?.list().providers.some(p => p.id === providerId && p.kind === 'live')) {
+            await registry.revoke(providerId);
+          }
+        } catch {}
+      },
     } });
     const providerAdmin = require('./provider-admin-routes.cjs').createProviderAdminRoutes({ registry, router: providerRouter, gateway, budget: liveBudget });
     // Agent turns: Core's real agent loop with host workspace tools under real Core authority grants (see workspace-*.cjs).
@@ -441,11 +475,13 @@ async function child(directory, resume, recovered = false) {
         const stale = now => !!now && now.provider === sel.provider && now.model === sel.model;
         try {
           const candidates = registry.list().providers.filter(p => p.kind === 'live' && !p.virtual && p.configured && p.grantStatus === 'granted');
-          let chosen = null;
-          if (candidates.length === 1) chosen = candidates[0];
-          else if (candidates.length > 1) chosen = candidates.find(p => p.id === sel.provider) || null;
+          let usageRows = [];
+          try { usageRows = require('./r9-routes.cjs').readJsonl(usageLedgerFile); } catch {}
+          const fallbackOrder = Array.isArray(coreSettings.view().providerFallbackOrder) ? coreSettings.view().providerFallbackOrder : [];
+          const preferOther = trigger === 'PROVIDER_AUTH_REQUIRED' || trigger === 'PROVIDER_UNREACHABLE' || trigger === 'PROVIDER_METADATA_TIMEOUT';
+          const chosen = selectRestoreFallbackCandidate(candidates, { ...sel, preferOther }, { fallbackOrder, usageRows });
           if (!chosen) {
-            const reason = candidates.length === 0 ? 'NO_GRANTED_CONNECTION' : 'AMBIGUOUS_GRANTED_CONNECTIONS';
+            const reason = 'NO_GRANTED_CONNECTION';
             console.warn('DAMAR provider selection restore fallback impossible:', reason, '(stored ' + sel.provider + '/' + sel.model + ')');
             note(null, reason); return;
           }
@@ -500,8 +536,13 @@ async function child(directory, resume, recovered = false) {
             if (a && a.id === sel.provider && a.model === sel.model && a.executable) { console.log('DAMAR provider selection restored:', sel.provider + '/' + sel.model); return; }
             try { await registry.select(sel.provider, sel.model); console.log('DAMAR provider selection restored:', sel.provider + '/' + sel.model); return; }
             catch (e) {
-              if (attempt === delays.length) { console.warn('DAMAR provider selection restore failed after retries:', e.code || e.message); if ((e.code || e.message || '') === 'MODEL_NOT_OFFERED_BY_PROVIDER') runRestoreFallback(sel, 'MODEL_NOT_OFFERED_BY_PROVIDER'); return; }
-              console.warn('DAMAR provider selection restore attempt ' + (attempt + 1) + ' failed (' + (e.code || e.message) + '); retrying.');
+              const code = String(e.code || e.message || '');
+              if (attempt === delays.length) {
+                console.warn('DAMAR provider selection restore failed after retries:', code);
+                if (FALLBACK_TRIGGER_ERRORS.has(code)) runRestoreFallback(sel, code);
+                return;
+              }
+              console.warn('DAMAR provider selection restore attempt ' + (attempt + 1) + ' failed (' + code + '); retrying.');
               await new Promise(r => setTimeout(r, delays[attempt]));
             }
           }
@@ -594,8 +635,8 @@ async function child(directory, resume, recovered = false) {
     const { computeEnvelope } = require(path.join(copyRoot, 'src/voice/providers/speechEnvelope.js'));
     // OE-19: local whisper.cpp STT for Presence mic input; OE-14: per-request TTS/STT trace lines in core.log.
     const voiceTrace = require('./voice-stt.cjs');
-    const voiceStt = voiceTrace.createVoiceStt({ engines: voiceEngines });
-    const voiceTts = {
+    const localVoiceStt = voiceTrace.createVoiceStt({ engines: voiceEngines });
+    const localVoiceTts = {
       async synthesize(text, opts = {}) {
         const cfg = coreSettings.voice().voice || {};
         const voice = typeof opts?.voice === 'string' && /^supertonic-[MF][1-5]$/i.test(opts.voice) ? opts.voice : (cfg.preset || 'supertonic-M2');
@@ -635,6 +676,16 @@ async function child(directory, resume, recovered = false) {
         };
       },
     };
+    // WS3: Voice router supporting local (Supertonic/whisper.cpp), provider (OpenAI-compatible), and auto (provider -> local fallback).
+    const voiceRouter = require('./voice-provider.cjs').createVoiceRouter({
+      localTts: localVoiceTts,
+      localStt: localVoiceStt,
+      registry,
+      getSettings: () => coreSettings.voice().voice || {},
+      computeEnvelope,
+    });
+    const voiceTts = voiceRouter.tts;
+    const voiceStt = voiceRouter.stt;
     const coreMcp = require('./core-mcp.cjs').createCoreMcpServer({
       dataRoot: DATA_ROOT,
       scratch: SCRATCH,
@@ -642,8 +693,14 @@ async function child(directory, resume, recovered = false) {
       installRoot: path.resolve(CANDIDATE, '..', '..'),
       copyRoot,
     });
+    const mcpProductivity = require('./mcp-productivity.cjs').createMcpProductivityBinding({
+      copyRoot,
+      installRoot: path.resolve(CANDIDATE, '..', '..'),
+      dataDir: path.join(path.dirname(settingsFile), 'mcp-productivity'),
+      stateFile: path.join(path.dirname(settingsFile), 'mcp-productivity', 'state.json'),
+    });
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
@@ -694,7 +751,10 @@ async function child(directory, resume, recovered = false) {
     server.removeAllListeners('request');
     server.on('request', (req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
-      if (url.pathname === '/oauth/openrouter/callback') return oauthLogin.handleCallbackHttp(req, res, url);
+      const oauthCb = url.pathname.match(/^\/oauth\/([a-z0-9-]+)\/callback$/);
+      if (oauthCb) return oauthLogin.handleCallbackHttp(req, res, url, oauthCb[1]);
+      const mcpProdCb = url.pathname.match(/^\/oauth\/mcp-productivity\/([a-z0-9-]+)\/callback$/);
+      if (mcpProdCb) return mcpProductivity.handleCallbackHttp(req, res, url, mcpProdCb[1]);
       if (url.pathname === '/mcp' || url.pathname === '/mcp/health') {
         coreMcp.handleHttp(req, res, url).catch(() => { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ ok: false, error: 'MCP_ERROR' })); } });
         return;
@@ -722,6 +782,10 @@ async function child(directory, resume, recovered = false) {
         return res.end(JSON.stringify({ success: true, data: { owner: runtime.credentials.owner, console: process.env.DAMAR_TOKEN } }));
       }
       if (url.pathname.startsWith('/api/r9/')) { r9(req, res, url).catch(() => { if (!res.headersSent) send(503, 'R9_UNAVAILABLE'); }); return; }
+      if (url.pathname === '/api/v1/console/mcp/productivity/health' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, data: mcpProductivity.healthSummary() }));
+      }
       const pathMounts = MOUNT_PATTERNS.filter(m => m.pattern.test(url.pathname));
       const patternMount = pathMounts.find(m => m.method === req.method);
       if ((!READ_ROUTES.includes(url.pathname) && !pathMounts.length) || (url.search && !(patternMount && patternMount.query))) return send(404, 'ROUTE_NOT_MOUNTED_IN_ISOLATED_CORE');
@@ -734,11 +798,12 @@ async function child(directory, resume, recovered = false) {
     console.log(JSON.stringify({ status: 'READY', ...info, directory, readRoutes: READ_ROUTES.length, supervisor: 'OFF', liveInference: false }));
     lifecycleBridge.ready();
     // Pre-warm local Supertonic TTS service, skill registry index, and async provider catalog sync after READY.
-    shutdownCatalogSync = () => registry.stopCatalogSync();
+    shutdownCatalogSync = () => { registry.stopCatalogSync(); oauthLogin.stopAutoRefresh?.(); };
     setImmediate(() => { try { skillCatalog.warmIndex(); } catch {} });
     if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
       setImmediate(() => { try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {} });
       registry.startCatalogSync();
+      oauthLogin.startAutoRefresh?.();
     }
     process.on('exit', () => { try { fs.writeFileSync(path.join(directory, 'egress-denied.json'), JSON.stringify({ count: egressDenied.length, denied: egressDenied.slice(0, 64) })); } catch {} });
   } catch (error) { await runtime.stop(); for (const p of Object.values(providers)) await p.close().catch(() => {}); throw error; }
@@ -762,6 +827,45 @@ async function child(directory, resume, recovered = false) {
   process.once('disconnect', stop); // launcher died: never leave an orphaned authority.
 }
 
+// Temuan 11: deterministic restore fallback candidate selection across multiple granted connections.
+const FALLBACK_TRIGGER_ERRORS = new Set([
+  'MODEL_NOT_OFFERED_BY_PROVIDER',
+  'PROVIDER_AUTH_REQUIRED',
+  'PROVIDER_UNREACHABLE',
+  'PROVIDER_METADATA_TIMEOUT',
+]);
+
+function selectRestoreFallbackCandidate(candidates, sel, { fallbackOrder = [], usageRows = [] } = {}) {
+  if (!Array.isArray(candidates) || !candidates.length) return null;
+  if (candidates.length === 1) return candidates[0];
+  // 1. Prefer the stored provider itself if it is still granted (and not failing auth/unreachable)
+  const storedId = sel?.provider || null;
+  const same = storedId ? candidates.find(p => p.id === storedId) : null;
+  if (same && sel?.preferOther !== true) return same;
+  const pool = sel?.preferOther ? candidates.filter(p => p.id !== storedId) : candidates;
+  const effective = pool.length ? pool : candidates;
+  // 2. Explicit configured fallback order (providerFallbackOrder)
+  if (Array.isArray(fallbackOrder) && fallbackOrder.length) {
+    for (const id of fallbackOrder) {
+      const hit = effective.find(p => p.id === id);
+      if (hit) return hit;
+    }
+  }
+  // 3. Most recently settled connection from usage ledger
+  if (Array.isArray(usageRows) && usageRows.length) {
+    for (let i = usageRows.length - 1; i >= 0; i--) {
+      const r = usageRows[i];
+      if (r && r.event === 'SETTLED' && r.provider) {
+        const hit = effective.find(p => p.id === r.provider);
+        if (hit) return hit;
+      }
+    }
+  }
+  // 4. Deterministic fallback: prefer executable, then lexicographical by id
+  const sorted = [...effective].sort((a, b) => (Number(!!b.executable) - Number(!!a.executable)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return sorted[0] || null;
+}
+
 if (require.main === module) {
   const directory = process.argv[2] && path.resolve(process.argv[2]);
   const resume = process.argv.includes('--resume');
@@ -770,4 +874,4 @@ if (require.main === module) {
   const run = process.env.DAMAR_CORE_HOST_CHILD === '1' ? child(directory, resume, process.argv.includes('--recovered')) : Promise.resolve().then(() => parent(directory, resume, recoverFrom));
   run.catch(error => { console.error(error.code === 'EADDRINUSE' ? 'CORE_ENDPOINT_IN_USE_NOT_TOUCHED' : (error.code || error.message)); process.exitCode = 1; if (process.connected) process.disconnect(); }); // startup failure: release the IPC channel so the process exits
 }
-module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard };
+module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard, selectRestoreFallbackCandidate, FALLBACK_TRIGGER_ERRORS };

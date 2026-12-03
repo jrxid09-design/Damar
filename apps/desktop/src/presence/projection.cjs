@@ -31,6 +31,13 @@ function project(core, { notificationPrivacy = 'redacted' } = {}) {
   if (pending) raw.push({ kind: 'permission_request', summary: `${pending} permission request${pending === 1 ? '' : 's'} waiting. Answer in DAMAR CLI.`, privacy_sensitivity: 'NORMAL', urgency: 'HIGH' });
   for (const r of (core.runs || []).slice(-8)) if (r.state === 'FAILED' || r.state === 'OUTCOME_UNKNOWN')
     raw.push({ kind: 'pandawa_run', summary: `Pandawa ${text(r.worker, 20)} ${r.state === 'FAILED' ? 'gagal' : 'hasil belum diketahui'}: ${text(r.error || r.reason, 80) || ''}`.trim(), privacy_sensitivity: 'SENSITIVE', urgency: 'NORMAL' });
+  // Temuan 8: emit security_incident notifications when Damar Cyber reports active incidents/alerts.
+  const openInc = Number(core.cyber?.openIncidents || 0);
+  const cyberAlerts = Array.isArray(core.cyber?.alerts) ? core.cyber.alerts : [];
+  if (openInc > 0 || cyberAlerts.length > 0) {
+    const label = cyberAlerts[0]?.title || cyberAlerts[0]?.summary || `${openInc || cyberAlerts.length} insiden keamanan aktif di Damar Cyber.`;
+    raw.push({ kind: 'security_incident', summary: text(label, 120), privacy_sensitivity: 'NORMAL', urgency: 'HIGH' });
+  }
   const notifications = privacy === 'hidden' ? [] : raw.map((x, i) => ({
     notification_id: null, // no Core dismiss route: Presence cannot dismiss
     source_ref: { entity_type: x.kind, entity_id: String(i) },

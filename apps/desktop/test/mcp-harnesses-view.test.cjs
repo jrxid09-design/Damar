@@ -89,9 +89,27 @@ test('serve.cjs menyajikan view mcp-harnesses.js dan ikon resmi /control/assets/
   assert.equal(ico.status, 200);
   assert.equal(ico.headers['content-type'], 'image/x-icon');
 
-  const png = invoke('/control/assets/harnesses/hermes.png');
-  assert.equal(png.status, 200);
-  assert.equal(png.headers['content-type'], 'image/png');
+  const hermes = invoke('/control/assets/harnesses/hermes.svg');
+  assert.equal(hermes.status, 200);
+  assert.equal(hermes.headers['content-type'], 'image/svg+xml');
+
+  // WS4: every catalog entry must have a unique, non-identical icon file (no shared placeholder bytes, no GitHub user avatars)
+  const crypto = require('node:crypto');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const catalog = resolveHarnessCatalog({ endpoint: 'http://127.0.0.1:29623/mcp', sessions: [] });
+  const seenFiles = new Set();
+  const seenHashes = new Set();
+  for (const entry of catalog.entries) {
+    assert.ok(!String(entry.iconSource || '').includes('avatars.githubusercontent.com'), 'Tidak boleh memakai avatar user GitHub: ' + entry.id);
+    assert.ok(!seenFiles.has(entry.iconFile), 'Ikon tidak boleh dibagi dua harness: ' + entry.iconFile);
+    seenFiles.add(entry.iconFile);
+    const full = path.resolve(__dirname, '../src/control/assets/harnesses', entry.iconFile);
+    assert.ok(fs.existsSync(full), 'Berkas ikon harus ada: ' + entry.iconFile);
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+    assert.ok(!seenHashes.has(hash), 'Berkas ikon tidak boleh byte-identical: ' + entry.iconFile);
+    seenHashes.add(hash);
+  }
 
   const bad = invoke('/control/assets/harnesses/../control.js');
   assert.equal(bad.status, 404);

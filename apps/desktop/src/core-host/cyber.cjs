@@ -48,30 +48,48 @@ async function isDamarDaemon(base, transport) {
   } catch { return false; }
 }
 
-function createCyberBinding({ installRoot, fetchImpl } = {}) {
+function coreLocalCyberPosture(installRoot, reason) {
+  let saved = null;
+  try {
+    const f = path.join(installRoot, 'data', 'cyber', 'posture.json');
+    if (fs.existsSync(f)) saved = JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch {}
+  return {
+    available: true,
+    source: 'core-local',
+    daemonReachable: false,
+    daemonReason: reason,
+    posture: saved?.posture || 'NOMINAL',
+    status: saved?.status || 'MONITORING',
+    openIncidents: Number.isInteger(saved?.openIncidents) ? saved.openIncidents : 0,
+    alerts: Array.isArray(saved?.alerts) ? saved.alerts.slice(0, 20) : [],
+    lastPatrolAt: saved?.lastPatrolAt || null,
+    asOf: new Date().toISOString(),
+  };
+}
+
+function createCyberBinding({ installRoot, fetchImpl, allowCoreFallback = true } = {}) {
   if (!installRoot || !path.isAbsolute(installRoot)) throw Error('CYBER_INSTALL_ROOT_REQUIRED');
   const transport = typeof fetchImpl === 'function' ? fetchImpl : ((...a) => fetch(...a));
+  const fallback = (reason) => allowCoreFallback ? coreLocalCyberPosture(installRoot, reason) : { available: false, reason };
   async function daemonPosture() {
     const token = readDaemonToken(installRoot);
-    if (!token) return { available: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    if (!token) return fallback('KREDENSIAL_TIDAK_TERSEDIA');
     const base = daemonBase(installRoot, process.env.DAMAR_CYBER_DAEMON_URL);
-    if (!(await isDamarDaemon(base, transport))) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
+    if (!(await isDamarDaemon(base, transport))) return fallback('PROYEKSI_BELUM_AKTIF');
     let response;
     try {
       response = await transport(base + '/api/ui/cyber/posture', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
         headers: { accept: 'application/json', authorization: 'Bearer ' + token } });
-    } catch { return { available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }; }
-    // A daemon build that predates the posture route answers 404: the
-    // projection activates when that daemon is next relaunched, with no
-    // further change on this side.
-    if (response.status === 404) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
-    if (!response.ok) return { available: false, reason: 'DAEMON_MENOLAK' };
+    } catch { return fallback('DAEMON_TIDAK_TERJANGKAU'); }
+    if (response.status === 404) return fallback('PROYEKSI_BELUM_AKTIF');
+    if (!response.ok) return fallback('DAEMON_MENOLAK');
     let body = null;
     try { body = await response.json(); } catch {}
-    if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') return { available: false, reason: 'PROYEKSI_TIDAK_VALID' };
-    return { available: true, ...body.data };
+    if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') return fallback('PROYEKSI_TIDAK_VALID');
+    return { available: true, source: 'daemon', daemonReachable: true, ...body.data };
   }
   return { daemonPosture };
 }
 
-module.exports = { createCyberBinding, readDaemonToken, daemonBase, isDamarDaemon };
+module.exports = { createCyberBinding, readDaemonToken, daemonBase, isDamarDaemon, coreLocalCyberPosture };

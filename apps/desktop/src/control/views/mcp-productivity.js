@@ -1,27 +1,17 @@
-// DAMAR Control, Produktivitas (MCP) view. Connect cards for the
-// productivity MCP suite (src/mcp/productivity): one-click OAuth connect
-// per service, per-service toggles, filesystem folder grants and the
-// Blender bridge target. All state lives in Core; this view only calls
-// /api/v1/console/mcp/productivity/*. Client secrets are write-only:
-// they are sent to Core once and stored in the secret vault, never read
-// back. Tokens never appear here, Core reports connection metadata
-// only.
+// DAMAR Control, Produktivitas (MCP) view (WS2 + Temuan 1).
+// All read & write operations go through Core's Owner-authenticated
+// /api/r9/mcp/productivity/* routes. Client secrets are write-only
+// (stored encrypted in Core's productivity vault, never read back).
 (function (root) {
   'use strict';
-  var mp = { data: null, error: null, loading: false, lastLoad: 0, message: '', health: {} };
+  var mp = { data: null, error: null, loading: false, lastLoad: 0, message: '', health: {}, fsProbe: null };
   var H = null;
-  // Read-only for now (audit AUD-010): every write route under /api/v1/console/mcp/productivity/* is
-  // refused by the daemon's legacy boundary (503 LEGACY_ACTION_ROUTE_DISABLED, src/routes/api/v1/console.js
-  // mcpManagerOnly) and no canonical Core write route exists yet. Write controls render disabled with this
-  // explanation; reads (list, Blender health) still work. The ACTIONS below stay for when a gated route lands.
-  var READ_ONLY_NOTE = 'Baca-saja untuk sekarang: menghubungkan, memutus, menyimpan client, folder izin, target Blender, dan daftar server belum bisa dilakukan dari Control karena jalur tulisnya belum tersedia di Core. Server MCP umum tetap bisa ditambahkan dari Pusat Kapabilitas.';
-  function wbtn(label, attrs, kind) { return H.btn(label, attrs + ' disabled aria-disabled="true" title="' + esc(READ_ONLY_NOTE) + '"', kind); }
 
   function esc(v) { return H.escapeHtml(v == null ? '' : v); }
   function load() {
     if (mp.loading || !H) return;
     mp.loading = true;
-    H.get('/api/v1/console/mcp/productivity').then(function (r) {
+    H.get('/api/r9/mcp/productivity').then(function (r) {
       mp.loading = false;
       if (r.ok) { mp.data = r.data; mp.error = null; mp.lastLoad = Date.now(); }
       else mp.error = r;
@@ -29,8 +19,9 @@
     }, function () { mp.loading = false; });
   }
   function after(r, okText) {
-    mp.message = r && r.ok ? okText : 'Core ' + (r ? r.status : '?') + ' · ' + (r ? r.error : 'NO_RESPONSE');
+    mp.message = r && r.ok ? okText : 'Core ' + (r ? r.status : '?') + ' · ' + (r ? (r.message || r.error) : 'NO_RESPONSE');
     mp.lastLoad = 0;
+    load();
     if (H) H.refresh();
     return r;
   }
@@ -39,21 +30,27 @@
   var ACTIONS = {
     'save-client': function (b) {
       var id = b.getAttribute('data-id');
-      var body = { clientId: val('[data-mp-client-id="' + id + '"]'), clientSecret: val('[data-mp-client-secret="' + id + '"]') };
+      var cid = val('[data-mp-client-id="' + id + '"]').trim();
+      var csec = val('[data-mp-client-secret="' + id + '"]').trim();
+      if (!cid || !csec) { mp.message = 'Client ID dan Client Secret wajib diisi.'; if (H) H.refresh(); return; }
       var sec = document.querySelector('[data-mp-client-secret="' + id + '"]'); if (sec) sec.value = '';
-      H.post('/api/v1/console/mcp/productivity/client/' + id, body).then(function (r) { after(r, 'Client tersimpan di vault.'); });
+      H.post('/api/r9/mcp/productivity/client/' + encodeURIComponent(id), { clientId: cid, clientSecret: csec })
+        .then(function (r) { after(r, 'Client OAuth ' + id + ' tersimpan di vault.'); });
     },
     'forget-client': function (b) {
       var id = b.getAttribute('data-id');
       if (root.confirm && !root.confirm('Hapus client OAuth ' + id + ' dari vault?')) return;
-      H.post('/api/v1/console/mcp/productivity/client/' + id, { forget: true }).then(function (r) { after(r, 'Client dihapus.'); });
+      var req = typeof H.del === 'function'
+        ? H.del('/api/r9/mcp/productivity/client/' + encodeURIComponent(id))
+        : H.post('/api/r9/mcp/productivity/client/' + encodeURIComponent(id), { forget: true });
+      req.then(function (r) { after(r, 'Client OAuth ' + id + ' dihapus dari vault.'); });
     },
     'connect': function (b) {
       var id = b.getAttribute('data-id');
-      H.post('/api/v1/console/mcp/productivity/connect/' + id, {}).then(function (r) {
+      H.post('/api/r9/mcp/productivity/connect/' + encodeURIComponent(id), {}).then(function (r) {
         if (r && r.ok && r.data && r.data.authorizeUrl) {
           root.open(r.data.authorizeUrl, '_blank');
-          mp.message = 'Selesaikan persetujuan di browser, lalu kembali ke Dashboard.';
+          mp.message = 'Selesaikan persetujuan ' + id + ' di browser, lalu kembali ke Dashboard.';
           mp.lastLoad = 0;
         } else after(r, '');
         if (H) H.refresh();
@@ -62,11 +59,12 @@
     'disconnect': function (b) {
       var id = b.getAttribute('data-id');
       if (root.confirm && !root.confirm('Putuskan koneksi ' + id + '? Token akan dicabut/dihapus.')) return;
-      H.post('/api/v1/console/mcp/productivity/disconnect/' + id, {}).then(function (r) { after(r, 'Koneksi diputus.'); });
+      H.post('/api/r9/mcp/productivity/disconnect/' + encodeURIComponent(id), {})
+        .then(function (r) { after(r, 'Koneksi ' + id + ' diputus.'); });
     },
     'health': function (b) {
       var id = b.getAttribute('data-id');
-      H.get('/api/v1/console/mcp/productivity/health/' + id).then(function (r) {
+      H.get('/api/r9/mcp/productivity/health/' + encodeURIComponent(id)).then(function (r) {
         mp.health[id] = r && r.ok ? r.data : { ok: false, error: r ? r.error : 'NO_RESPONSE' };
         if (H) H.refresh();
       });
@@ -74,14 +72,31 @@
     'save-grants': function () {
       var text = val('[data-mp-grants]');
       var grants = text.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
-      H.post('/api/v1/console/mcp/productivity/filesystem/grants', { grants: grants }).then(function (r) { after(r, 'Folder izin disimpan.'); });
+      H.post('/api/r9/mcp/productivity/filesystem/grants', { grants: grants })
+        .then(function (r) { after(r, 'Folder izin filesystem disimpan (' + grants.length + ' folder).'); });
+    },
+    'probe-fs': function () {
+      var text = val('[data-mp-grants]');
+      var first = text.split('\n').map(function (x) { return x.trim(); }).filter(Boolean)[0];
+      if (!first) { mp.fsProbe = { ok: false, error: 'Tambahkan minimal satu folder izin lalu simpan.' }; if (H) H.refresh(); return; }
+      H.post('/api/r9/mcp/productivity/call/filesystem', { tool: 'fs_list_dir', arguments: { path: first } }).then(function (r) {
+        if (r && r.ok && r.data && r.data.result) {
+          var entries = Array.isArray(r.data.result.entries) ? r.data.result.entries : [];
+          mp.fsProbe = { ok: true, path: r.data.result.path, count: entries.length };
+        } else {
+          mp.fsProbe = { ok: false, error: r ? (r.message || r.error) : 'NO_RESPONSE' };
+        }
+        if (H) H.refresh();
+      });
     },
     'save-blender': function () {
-      var body = { host: val('[data-mp-blender-host]') || undefined, port: Number(val('[data-mp-blender-port]')) || undefined };
-      H.post('/api/v1/console/mcp/productivity/blender/target', body).then(function (r) { after(r, 'Target Blender disimpan.'); });
+      var body = { host: val('[data-mp-blender-host]').trim() || undefined, port: Number(val('[data-mp-blender-port]')) || undefined };
+      H.post('/api/r9/mcp/productivity/blender/target', body)
+        .then(function (r) { after(r, 'Target Blender disimpan.'); });
     },
     'seed': function () {
-      H.post('/api/v1/console/mcp/productivity/seed', {}).then(function (r) { after(r, 'Server MCP terdaftar di configs/mcp.json, muat ulang Core agar tool tampil.'); });
+      H.post('/api/r9/mcp/productivity/seed', {})
+        .then(function (r) { after(r, 'Server MCP produktivitas terdaftar di configs/mcp.json.'); });
     }
   };
 
@@ -101,37 +116,48 @@
     var writes = s.tools.length - reads;
     var rows = [
       H.kv('Autentikasi', s.authType === 'oauth2' ? 'OAuth 2.0 (satu kali login)' : s.authType === 'local' ? 'Lokal, tanpa login' : 'Tanpa login'),
-      H.kv('Tool', s.tools.length + ' (' + reads + ' baca · ' + writes + ' tulis/approval)'),
-      H.kv('Status', '')
+      H.kv('Tool', s.tools.length + ' (' + reads + ' baca · ' + writes + ' tulis/approval)')
     ];
-    var body = H.kvList(rows.slice(0, 2)) + '<div style="margin:6px 0;">' + stateBadge(s) + '</div>';
+    var body = H.kvList(rows) + '<div style="margin:6px 0;">' + stateBadge(s) + '</div>';
     body += '<div style="font-size:11.5px;color:var(--text-secondary);">' + s.tools.map(function (t) { return esc(t.name) + (t.tier === 'write' ? ' †' : ''); }).join(' · ') + '</div>';
     body += '<div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">† tulis, selalu lewat Authority Gate (approval pemilik).</div>';
 
     if (s.authType === 'oauth2') {
       if (s.services) {
         body += '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">' + s.services.map(function (sv) {
-          return '<label style="font-size:12px;display:flex;gap:8px;align-items:center;"><input type="checkbox" data-mp-service="' + esc(s.id) + '" data-service="' + esc(sv.id) + '"' + (sv.enabled ? ' checked' : '') + ' disabled /> ' + esc(sv.displayName) + '</label>';
+          return '<label style="font-size:12px;display:flex;gap:8px;align-items:center;"><input type="checkbox" data-mp-service="' + esc(s.id) + '" data-service="' + esc(sv.id) + '"' + (sv.enabled ? ' checked' : '') + ' /> ' + esc(sv.displayName) + '</label>';
         }).join('') + '</div>';
       }
+      if (!s.clientConfigured) {
+        body += '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">' +
+          '<input type="text" class="input-field" data-mp-client-id="' + esc(s.id) + '" placeholder="Client ID dari konsol ' + esc(s.displayName) + '" autocomplete="off" />' +
+          '<input type="password" class="input-field" data-mp-client-secret="' + esc(s.id) + '" placeholder="Client Secret (disimpan terenkripsi di vault)" autocomplete="off" />' +
+          '</div>';
+      }
       body += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">' +
-        (!s.clientConfigured ? wbtn('Simpan client ke vault', 'data-mp-action="save-client" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
-        (s.clientConfigured && !s.connected ? wbtn('Connect…', 'data-mp-action="connect" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
-        (s.connected ? wbtn('Putuskan koneksi', 'data-mp-action="disconnect" data-id="' + esc(s.id) + '"') : '') +
-        (s.clientConfigured ? wbtn('Hapus client', 'data-mp-action="forget-client" data-id="' + esc(s.id) + '"') : '') +
+        (!s.clientConfigured ? H.btn('Simpan client ke vault', 'data-mp-action="save-client" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
+        (s.clientConfigured && !s.connected ? H.btn('Connect…', 'data-mp-action="connect" data-id="' + esc(s.id) + '"', 'btn-primary') : '') +
+        (s.connected ? H.btn('Putuskan koneksi', 'data-mp-action="disconnect" data-id="' + esc(s.id) + '"', 'btn-danger') : '') +
+        (s.clientConfigured ? H.btn('Hapus client', 'data-mp-action="forget-client" data-id="' + esc(s.id) + '"') : '') +
         '</div>';
     }
     if (s.id === 'filesystem') {
       body += '<div style="margin-top:10px;"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">Folder yang diizinkan (satu per baris). Tool filesystem hanya bisa menyentuh folder ini.</div>' +
-        '<textarea class="input-field" data-mp-grants rows="4" readonly style="width:100%;font-family:var(--font-mono);">' + esc((s.grants || []).join('\n')) + '</textarea>' +
-        '<div style="display:flex;justify-content:flex-end;margin-top:8px;">' + wbtn('Simpan folder izin', 'data-mp-action="save-grants"', 'btn-primary') + '</div></div>';
+        '<textarea class="input-field" data-mp-grants rows="4" style="width:100%;font-family:var(--font-mono);">' + esc((s.grants || []).join('\n')) + '</textarea>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap;">' +
+        H.btn('Uji baca folder', 'data-mp-action="probe-fs"') +
+        H.btn('Simpan folder izin', 'data-mp-action="save-grants"', 'btn-primary') + '</div>';
+      if (mp.fsProbe) {
+        body += '<div style="font-size:11.5px;margin-top:6px;">' + (mp.fsProbe.ok ? esc('MCP fs_list_dir sukses: ' + mp.fsProbe.path + ' (' + mp.fsProbe.count + ' entri)') : esc('Uji gagal: ' + mp.fsProbe.error)) + '</div>';
+      }
+      body += '</div>';
     }
     if (s.id === 'blender') {
       var t = s.target || { host: '127.0.0.1', port: 9876 };
       body += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
-        '<input type="text" class="input-field" data-mp-blender-host readonly value="' + esc(t.host) + '" style="width:140px;font-family:var(--font-mono);" />' +
-        '<input type="text" class="input-field" data-mp-blender-port readonly value="' + esc(t.port) + '" style="width:80px;font-family:var(--font-mono);" />' +
-        wbtn('Simpan target', 'data-mp-action="save-blender"') +
+        '<input type="text" class="input-field" data-mp-blender-host value="' + esc(t.host) + '" style="width:140px;font-family:var(--font-mono);" />' +
+        '<input type="text" class="input-field" data-mp-blender-port value="' + esc(t.port) + '" style="width:80px;font-family:var(--font-mono);" />' +
+        H.btn('Simpan target', 'data-mp-action="save-blender"', 'btn-primary') +
         H.btn('Cek bridge', 'data-mp-action="health" data-id="blender"') + '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);margin-top:6px;">Pasang addon tools/blender-mcp/damar_blender_addon.py di Blender, lalu Start Server di panel DAMAR MCP (sidebar 3D View).</div>';
       var hb = mp.health.blender;
@@ -147,8 +173,8 @@
     H = helpers;
     if (Date.now() - mp.lastLoad > 15000) load();
     var head = H.pageHeader('AI INFRASTRUCTURE • MCP PRODUKTIVITAS', 'Produktivitas (MCP)',
-      'Status suite MCP produktivitas yang terpasang di Damar. ' + READ_ONLY_NOTE,
-      wbtn('Daftarkan semua server ke MCP', 'data-mp-action="seed"', 'btn-primary'));
+      'Suite MCP produktivitas aktif di Core (/api/r9/mcp/productivity): simpan client OAuth ke vault, atur folder izin filesystem, target Blender, dan daftarkan server MCP.',
+      H.btn('Daftarkan semua server ke MCP', 'data-mp-action="seed"', 'btn-primary'));
     if (mp.message) head += '<div class="panel" style="border-left:3px solid var(--damar-accent);"><div class="panel-body" style="font-size:12.5px;">' + esc(mp.message) + '</div></div>';
     if (!mp.data) return head + H.panel('Produktivitas (MCP)', mp.error ? H.statusBadgeHtml('UNAVAILABLE', 'Core ' + mp.error.status + ' · ' + mp.error.error) : '<div style="font-size:12px;color:var(--text-muted);">Memuat dari Core…</div>', { span: 12 });
     var html = head + '<div class="workspace-grid-12">';
@@ -165,7 +191,8 @@
       var t = e.target; if (!t.getAttribute || !H) return;
       var sid = t.getAttribute('data-mp-service'); if (!sid) return;
       var body = {}; body[t.getAttribute('data-service')] = t.checked;
-      H.post('/api/v1/console/mcp/productivity/services/' + sid, body).then(function (r) { after(r, 'Layanan diperbarui, scope & tool mengikuti saat connect berikutnya.'); });
+      H.post('/api/r9/mcp/productivity/services/' + encodeURIComponent(sid), body)
+        .then(function (r) { after(r, 'Layanan diperbarui, scope & tool mengikuti saat connect berikutnya.'); });
     });
   }
 

@@ -468,6 +468,35 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       }
       return { removed: id, active };
     },
+    // Sync an OAuth subscription provider connection into the registry and ModelSync snapshot store.
+    // Never stores plaintext secrets in connections.json; uses DPAPI keyStore + in-memory pool.
+    syncOAuthConnection(id, { label, baseUrl, accessToken, models = [] } = {}) {
+      if (typeof id !== 'string' || !CONNECTION_ID.test(id)) fail('CONNECTION_ID_INVALID', 400);
+      if (typeof baseUrl !== 'string' || !BASE_URL.test(baseUrl)) fail('PROVIDER_URL_NOT_ALLOWED', 400);
+      if (!accessToken || !validKey(accessToken)) fail('INVALID_API_KEY_FORMAT', 400);
+      if (!keyStore) fail('KEY_STORE_UNAVAILABLE', 503);
+      const existing = entries.get(id);
+      if (!existing && live().length >= MAX_CONNECTIONS) fail('TOO_MANY_CONNECTIONS', 409);
+      const nextLabel = (typeof label === 'string' && LABEL.test(label.trim())) ? label.trim() : (existing?.label || id);
+      const nextTokens = existing?.injectedTokens ?? DEFAULT_INJECTED_TOKENS;
+      const cleanModels = [...new Set((Array.isArray(models) ? models : []).filter(safeModel))].slice(0, 256);
+      const pending = existing
+        ? { ...existing, label: nextLabel, url: baseUrl, injectedTokens: nextTokens }
+        : { id, label: nextLabel, url: baseUrl, injectedTokens: nextTokens, strategy: 'round-robin', keyMeta: [], extraModels: [], aliases: {} };
+      persist([...live().filter(e => e.id !== id), pending]);
+      revision++;
+      const e = existing || addLive({ id, label: nextLabel, baseUrl, injectedTokens: nextTokens });
+      Object.assign(e, { label: nextLabel, url: baseUrl, injectedTokens: nextTokens });
+      keyStore.save(id, accessToken);
+      keys.set(id, accessToken);
+      syncPool(id);
+      if (cleanModels.length) {
+        const snap = Object.assign([...cleanModels], { vision: new Set() });
+        recordSnapshotSuccess(id, snap);
+      }
+      if (!active) active = id;
+      return { ...view(e), models: cleanModels.length };
+    },
     // ---- router-grade key management (secrets are write-only; views carry a masked suffix and health) ----
     addKeys(id, text) {
       const e = getLive(id);

@@ -49,11 +49,16 @@ const PRESENCE_RULES = {
 // voice.style selector ('normal' | 'jarvis'). Jarvis is a post-processing preset over the Supertonic synthesis
 // (pitch offset + ring modulation + EQ + short reverb, applied in src/voice/local/voice_fx.py), so it stays
 // language-agnostic and Indonesian keeps working. The jarvis* fields are its tuning parameters.
-const VOICE_DEFAULTS = () => ({ pitchSemitones: 0, style: 'normal', preset: 'supertonic-M2', jarvisPitchSemitones: -2, jarvisRingModHz: 32, jarvisRingModDepth: 0.4, jarvisReverbWet: 0.15, jarvisReverbDecayMs: 110, jarvisEqLowDb: 2, jarvisEqPresenceDb: 3, jarvisEqHighDb: 2 });
+const VOICE_DEFAULTS = () => ({ mode: 'local', providerId: '', providerTtsModel: 'tts-1', providerTtsVoice: 'alloy', providerSttModel: 'whisper-1', pitchSemitones: 0, style: 'normal', preset: 'supertonic-M2', jarvisPitchSemitones: -2, jarvisRingModHz: 32, jarvisRingModDepth: 0.4, jarvisReverbWet: 0.15, jarvisReverbDecayMs: 110, jarvisEqLowDb: 2, jarvisEqPresenceDb: 3, jarvisEqHighDb: 2 });
 const halfStep = (min, max) => v => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && Math.abs(v * 2 - Math.round(v * 2)) < 1e-9;
 const numRange = (min, max) => v => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const intRange = (min, max) => v => Number.isSafeInteger(v) && v >= min && v <= max;
 const VOICE_RULES = {
+  mode: v => ['local', 'provider', 'auto'].includes(v),
+  providerId: v => typeof v === 'string' && v.length <= 40 && /^[a-z0-9-]*$/.test(v),
+  providerTtsModel: v => typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[A-Za-z0-9._:\/@+-]+$/.test(v),
+  providerTtsVoice: v => typeof v === 'string' && v.length >= 1 && v.length <= 64 && /^[A-Za-z0-9._-]+$/.test(v),
+  providerSttModel: v => typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[A-Za-z0-9._:\/@+-]+$/.test(v),
   pitchSemitones: halfStep(-12, 12),
   style: v => ['normal', 'jarvis'].includes(v),
   preset: v => typeof v === 'string' && /^supertonic-[MF][1-5]$/i.test(v), // Supertonic voice preset (M1-M5/F1-F5); staged to voice.json tts.voice
