@@ -1569,6 +1569,18 @@ const RAIL_DEFAULT_URL = 'https://trafik.live/assets/asset-krl-7Y4QYY2D.json';
 const RAIL_PAGE_URL = 'https://trafik.live/kereta';
 const RAIL_CACHE_TTL_MS = 60 * 60 * 1000;
 const TRAFIK_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const LIGHTNING_API_BASE = 'https://data.api.xweather.com/lightning/closest';
+const LIGHTNING_POLL_INTERVAL_MS = 5 * 60 * 1000;
+const LIGHTNING_VIEWER_TTL_MS = 10 * 60 * 1000;
+const LIGHTNING_BUFFER_TTL_MS = 60 * 60 * 1000;
+const LIGHTNING_CENTERS = [
+  { id: 'bogor', name: 'Bogor', lat: -6.59, lon: 106.79, radiusKm: 100 },
+  { id: 'surabaya', name: 'Surabaya', lat: -7.25, lon: 112.75, radiusKm: 100 },
+  { id: 'medan', name: 'Medan', lat: 3.59, lon: 98.67, radiusKm: 100 },
+  { id: 'semarang', name: 'Semarang', lat: -6.97, lon: 110.42, radiusKm: 100 },
+  { id: 'makassar', name: 'Makassar', lat: -5.15, lon: 119.43, radiusKm: 100 },
+  { id: 'denpasar', name: 'Denpasar', lat: -8.65, lon: 115.22, radiusKm: 100 },
+];
 
 async function fetchTextWithTimeout(fetchFn, url, timeoutMs = 10000, accept = 'application/json, text/plain, */*') {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -1856,6 +1868,255 @@ function createRailDataFetcher(opts = {}) {
   return { get };
 }
 
+function loadVaultSecret(id) {
+  try {
+    const ksDir = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'DAMAR', 'provider-keys');
+    let python = process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null;
+    if (!python) {
+      for (const dir of String(process.env.PATH || '').split(';')) {
+        if (!dir || /WindowsApps/i.test(dir)) continue;
+        const exe = path.join(dir, 'python.exe');
+        if (fs.existsSync(exe)) { python = exe; break; }
+      }
+    }
+    const ks = require('../core-host/key-store.cjs').createKeyStore({ dir: ksDir, python });
+    return ks.load(id) || null;
+  } catch {
+    return null;
+  }
+}
+
+function loadLightningCredentials() {
+  const raw = loadVaultSecret('matadewa-lightning');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const client_id = typeof parsed?.client_id === 'string' ? parsed.client_id.trim() : '';
+    const client_secret = typeof parsed?.client_secret === 'string' ? parsed.client_secret.trim() : '';
+    if (!client_id || !client_secret) return null;
+    return { client_id, client_secret };
+  } catch {
+    return null;
+  }
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function wibDateKey(ms) {
+  const d = new Date(ms + 7 * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+function createLightningDataFetcher(opts = {}) {
+  const centers = Array.isArray(opts.centers) && opts.centers.length ? opts.centers : LIGHTNING_CENTERS;
+  const pollIntervalMs = Number(opts.pollIntervalMs) > 0 ? Number(opts.pollIntervalMs) : LIGHTNING_POLL_INTERVAL_MS;
+  const viewerTtlMs = Number(opts.viewerTtlMs) > 0 ? Number(opts.viewerTtlMs) : LIGHTNING_VIEWER_TTL_MS;
+  const bufferTtlMs = Number(opts.bufferTtlMs) > 0 ? Number(opts.bufferTtlMs) : LIGHTNING_BUFFER_TTL_MS;
+  const apiBase = opts.apiBase || LIGHTNING_API_BASE;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  const loadCredsFn = typeof opts.loadCredentials === 'function' ? opts.loadCredentials : loadLightningCredentials;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+
+  let credsLoaded = false;
+  let credsRetryAt = 0;
+  let creds = null;
+  let lastViewerAt = 0;
+  let lastPollAt = 0;
+  let lastSuccessAt = 0;
+  let lastPollStale = false;
+  let inflightPoll = null;
+  let pollTimer = null;
+  let quotaDay = wibDateKey(nowFn());
+  let queriesToday = 0;
+  const buffer = new Map();
+
+  function syncQuotaDay(now) {
+    const day = wibDateKey(now);
+    if (day !== quotaDay) {
+      quotaDay = day;
+      queriesToday = 0;
+    }
+  }
+
+  function ensureCredentials(now) {
+    if (credsLoaded && creds) return creds;
+    if (credsLoaded && !creds && now < credsRetryAt) return null;
+    creds = loadCredsFn();
+    credsLoaded = true;
+    credsRetryAt = creds ? 0 : now + 60 * 1000;
+    return creds;
+  }
+
+  function pruneBuffer(now) {
+    const cutoff = now - bufferTtlMs;
+    for (const [id, item] of buffer.entries()) {
+      if (!item || item.t < cutoff) buffer.delete(id);
+    }
+  }
+
+  function parseStrikeItem(item, center, now) {
+    if (!item || typeof item !== 'object') return null;
+    const loc = item.loc || {};
+    const lat = Number(loc.lat);
+    const lon = Number(loc.long != null ? loc.long : loc.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const ob = item.ob || {};
+    let t = NaN;
+    if (ob.dateTimeISO) t = Date.parse(ob.dateTimeISO);
+    if (!Number.isFinite(t) && Number.isFinite(Number(ob.timestamp))) t = Number(ob.timestamp) * 1000;
+    if (!Number.isFinite(t) && Number.isFinite(Number(ob.age))) t = now - Number(ob.age) * 1000;
+    if (!Number.isFinite(t)) t = now;
+    const id = item.id ? String(item.id) : `${t}_${lat.toFixed(4)}_${lon.toFixed(4)}`;
+    const pulse = ob.pulse && typeof ob.pulse === 'object' ? ob.pulse : {};
+    const type = typeof pulse.type === 'string' ? pulse.type : '';
+    const peakamp = Number.isFinite(Number(pulse.peakamp)) ? Number(pulse.peakamp) : null;
+    const entry = { id, t, lat, lon, type, peakamp, center: center.name };
+    const rel = item.relativeTo;
+    if (rel && typeof rel === 'object') {
+      const km = Number(rel.distanceKM);
+      const dir = typeof rel.bearingENG === 'string' ? rel.bearingENG : (typeof rel.bearing === 'string' ? rel.bearing : '');
+      if (Number.isFinite(km) || dir) {
+        entry.relativeTo = {
+          km: Number.isFinite(km) ? Math.round(km * 10) / 10 : null,
+          dir: dir || null,
+        };
+      }
+    }
+    return entry;
+  }
+
+  async function runPollRound() {
+    if (inflightPoll) return inflightPoll;
+    inflightPoll = (async () => {
+      const startedAt = nowFn();
+      const activeCreds = ensureCredentials(startedAt);
+      if (!activeCreds) return;
+      let okCount = 0;
+      let bogorOk = false;
+      for (let i = 0; i < centers.length; i++) {
+        const c = centers[i];
+        const reqNow = nowFn();
+        syncQuotaDay(reqNow);
+        queriesToday += 1;
+        const radius = Number(c.radiusKm) > 0 ? Number(c.radiusKm) : 100;
+        const url = `${apiBase}?client_id=${encodeURIComponent(activeCreds.client_id)}&client_secret=${encodeURIComponent(activeCreds.client_secret)}&p=${encodeURIComponent(c.lat + ',' + c.lon)}&radius=${encodeURIComponent(radius + 'km')}&limit=1000`;
+        try {
+          const up = await fetchTextWithTimeout(fetchFn, url, 10000);
+          if (!up.ok) continue;
+          const json = JSON.parse(up.text);
+          const errCode = json && json.error && json.error.code ? String(json.error.code) : '';
+          if (json && json.success === false && errCode !== 'warn_no_data') continue;
+          const rows = Array.isArray(json && json.response) ? json.response : [];
+          const ingestNow = nowFn();
+          for (const row of rows) {
+            const parsed = parseStrikeItem(row, c, ingestNow);
+            if (!parsed) continue;
+            if (!buffer.has(parsed.id)) {
+              buffer.set(parsed.id, parsed);
+            }
+          }
+          okCount += 1;
+          if (i === 0) bogorOk = true;
+        } catch {
+          // ignore individual center error; handled by okCount/stale flag
+        }
+      }
+      const doneAt = nowFn();
+      pruneBuffer(doneAt);
+      lastPollAt = doneAt;
+      if (okCount > 0 && bogorOk) {
+        lastSuccessAt = doneAt;
+        lastPollStale = false;
+      } else {
+        lastPollStale = true;
+      }
+    })().finally(() => {
+      inflightPoll = null;
+    });
+    return inflightPoll;
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function ensurePoller() {
+    if (pollTimer) return;
+    pollTimer = setInterval(() => {
+      const now = nowFn();
+      if (!lastViewerAt || (now - lastViewerAt) >= viewerTtlMs) {
+        stopPolling();
+        return;
+      }
+      runPollRound().catch(() => {});
+    }, pollIntervalMs);
+    if (typeof pollTimer.unref === 'function') pollTimer.unref();
+  }
+
+  function buildPayload(now, noKey) {
+    syncQuotaDay(now);
+    pruneBuffer(now);
+    const bogor = centers[0] || LIGHTNING_CENTERS[0];
+    const bogorRadius = Number(bogor.radiusKm) > 0 ? Number(bogor.radiusKm) : 100;
+    const strikes = Array.from(buffer.values()).sort((a, b) => b.t - a.t);
+    let m10 = 0;
+    let m30 = 0;
+    let m60 = 0;
+    for (const s of strikes) {
+      const age = now - s.t;
+      if (age > bufferTtlMs) continue;
+      const dist = haversineKm(bogor.lat, bogor.lon, s.lat, s.lon);
+      if (dist <= bogorRadius) {
+        m60 += 1;
+        if (age <= 30 * 60 * 1000) m30 += 1;
+        if (age <= 10 * 60 * 1000) m10 += 1;
+      }
+    }
+    const payload = {
+      at: lastSuccessAt ? new Date(lastSuccessAt).toISOString() : (lastPollAt ? new Date(lastPollAt).toISOString() : null),
+      source: 'xweather',
+      centers: centers.map(c => c.name),
+      strikes,
+      counts: { m10, m30, m60 },
+      queriesToday,
+      quotaHint: queriesToday,
+      stale: noKey ? false : Boolean(lastPollStale),
+      noKey: Boolean(noKey),
+    };
+    return Buffer.from(JSON.stringify(payload), 'utf8');
+  }
+
+  async function get() {
+    const now = nowFn();
+    lastViewerAt = now;
+    syncQuotaDay(now);
+    const activeCreds = ensureCredentials(now);
+    if (!activeCreds) {
+      stopPolling();
+      return { ok: true, status: 200, body: buildPayload(nowFn(), true), cache: 'no-key' };
+    }
+    ensurePoller();
+    if (!lastPollAt) {
+      await runPollRound();
+    } else if ((now - lastPollAt) >= pollIntervalMs && !inflightPoll) {
+      runPollRound().catch(() => {});
+    }
+    const cacheState = lastPollStale ? 'stale' : 'live';
+    return { ok: true, status: 200, body: buildPayload(nowFn(), false), cache: cacheState };
+  }
+
+  return { get, stop: stopPolling };
+}
+
 function createGodsEyeBridge() {
   let child = null;
   let childUrl = null;
@@ -1863,6 +2124,7 @@ function createGodsEyeBridge() {
   let proxyTargetPort = null;
   const riverData = createRiverDataFetcher();
   const railData = createRailDataFetcher();
+  const lightningData = createLightningDataFetcher();
 
   function ensureProxy(targetPort) {
     if (proxy && proxyTargetPort === targetPort) return;
@@ -1935,6 +2197,36 @@ function createGodsEyeBridge() {
             try {
               res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
               res.end(errBuf);
+            } catch {}
+          });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/lightning.json') {
+        lightningData.get()
+          .then(result => {
+            res.writeHead(result.status, {
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': result.body.length,
+              'cache-control': 'no-cache',
+              'x-damar-cache': result.cache,
+            });
+            res.end(result.body);
+          })
+          .catch(() => {
+            const fallbackBuf = Buffer.from(JSON.stringify({
+              at: null,
+              source: 'xweather',
+              centers: LIGHTNING_CENTERS.map(c => c.name),
+              strikes: [],
+              counts: { m10: 0, m30: 0, m60: 0 },
+              queriesToday: 0,
+              quotaHint: 0,
+              stale: true,
+              noKey: false,
+            }), 'utf8');
+            try {
+              res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': fallbackBuf.length, 'cache-control': 'no-cache', 'x-damar-cache': 'stale' });
+              res.end(fallbackBuf);
             } catch {}
           });
         return;
@@ -2086,6 +2378,7 @@ function createGodsEyeBridge() {
   }
 
   function stop() {
+    try { lightningData.stop(); } catch {}
     if (child) {
       try { child.kill(); } catch {}
       child = null; childUrl = null;
@@ -2099,4 +2392,4 @@ function createGodsEyeBridge() {
   return { status, start, stop };
 }
 
-module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher, createRailDataFetcher, decodeRailPayload, decodePolyline };
+module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher, createRailDataFetcher, createLightningDataFetcher, LIGHTNING_CENTERS, decodeRailPayload, decodePolyline };
