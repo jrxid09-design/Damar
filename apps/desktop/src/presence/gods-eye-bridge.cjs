@@ -215,6 +215,9 @@ const DAMAR_MAIN_PATCHES = [
    '["en","id","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]'],
   ['Object.freeze({en:"English",ar:"', 'Object.freeze({en:"English",id:"Bahasa Indonesia",ar:"'],
   ['{lon:-82.5,lat:35,height:23e6}', '{lon:114,lat:-0.2,height:23e6}'],
+  // Owner 2026-12-03: the product is Mata Dewa View; the wordmark in the
+  // app header is a hard-coded upstream string, renamed at serve time.
+  ['GOD\'S EYE ', 'MATA DEWA '],
 ];
 const DAMAR_LOADER_RE = /Object\.freeze\(\{ar:\(\)=>(\w+)\(\(\)=>import\("\.\/ar-[^"]+"\)\,\[\]\),de:/;
 const DAMAR_CAMERA_PATCHES = [
@@ -473,6 +476,7 @@ function createGodsEyeBridge() {
             const body = Buffer.concat(chunks);
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
+              text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
               const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
