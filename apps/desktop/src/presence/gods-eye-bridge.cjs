@@ -85,6 +85,33 @@ function rewriteFramingHeaders(headers) {
 // from the app's own i18n catalog (an 'id' locale registered and served by
 // this bridge, see DAMAR patching below), never from string patchwork.
 const NAME_REPLACEMENTS = [];
+
+// Owner order 2026-12-03: the upstream brand is renamed everywhere it can
+// surface. These phrases contain spaces/apostrophes, so they can only be
+// display text or message keys, never code identifiers (window.__godsEyeView,
+// localStorage keys and tool names carry no spaces and stay untouched).
+// Applied to every rewritten body and to the served Indonesian catalog, so a
+// message key and its catalog entry are renamed identically and lookups keep
+// working in every language.
+const BRAND_REPLACEMENTS = [
+  ['GOD\u2019S EYE VIEW', 'MATA DEWA VIEW'],
+  ['GOD\u2019S EYE', 'MATA DEWA'],
+  ["GOD'S EYE VIEW", 'MATA DEWA VIEW'],
+  ["GOD'S EYE", 'MATA DEWA'],
+  ['God\u2019s Eye View', 'Mata Dewa View'],
+  ['God\u2019s Eye', 'Mata Dewa'],
+  ["God's Eye View", 'Mata Dewa View'],
+  ["God's Eye", 'Mata Dewa'],
+  ['Gods Eye View', 'Mata Dewa View'],
+  ['Gods Eye', 'Mata Dewa'],
+];
+function applyBrand(text) {
+  let out = text;
+  for (const [from, to] of BRAND_REPLACEMENTS) {
+    if (out.includes(from)) out = out.split(from).join(to);
+  }
+  return out;
+}
 // Neon cyan / sky blue tokens -> Presence gold ember, lightness role kept.
 const COLOR_MAP = {
   '#36dcff': '#f2c14e', '#00dcff': '#f2c14e', '#00d4ff': '#e8b34b', '#00f6ff': '#f2c14e',
@@ -262,7 +289,7 @@ function loadIdCatalog() {
 }
 
 function rewriteBodyText(text) {
-  let out = text;
+  let out = applyBrand(text);
   for (const [from, to] of NAME_REPLACEMENTS) {
     if (out.includes(from)) out = out.split(from).join(to);
   }
@@ -449,8 +476,9 @@ function createGodsEyeBridge() {
       if (req.method === 'GET' && reqPath === '/assets/id-damar.js') {
         const catalog = loadIdCatalog();
         if (catalog) {
-          res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': catalog.length, 'cache-control': 'no-cache' });
-          res.end(catalog);
+          const branded = Buffer.from(applyBrand(catalog.toString('utf8')), 'utf8');
+          res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': branded.length, 'cache-control': 'no-cache' });
+          res.end(branded);
           return;
         }
       }
