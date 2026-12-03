@@ -209,7 +209,7 @@ function rgbHex(rgb) {
 //   name them, in the recipes (main bundle) and the story catalog chunk.
 // The locale seed makes 'id' the stored default on first run; a language
 // the Owner later picks in the app's own picker is respected as stored.
-const DAMAR_LOCALE_SEED = '<script id="damar-locale-seed">(function(){try{if(!window.localStorage.getItem(\'gev:locale:v1\'))window.localStorage.setItem(\'gev:locale:v1\',\'id\');}catch(e){}})();</script>';
+const DAMAR_LOCALE_SEED = '<script id="damar-locale-seed">(function(){try{if(!window.localStorage.getItem(\'gev:locale:v1\'))window.localStorage.setItem(\'gev:locale:v1\',\'id\');if(!window.localStorage.getItem(\'gev:layer-state:v2\'))window.localStorage.setItem(\'gev:layer-state:v2\',\'{"v":2,"l":["cctv","earthquakes","flights","gnss-integrity","local-datacenters","military","military-awareness","military-installations","news","radio","recent-imagery","satellites","sea-marks","shipwrecks","telegeography-submarine-cables","weather-cyclones","weather-satellite","wildlife-sightings","wind"],"o":{"air-quality":{"view":"aqi"},"cctv":{"coverageMode":"on","showProjection":true,"autoHop":false},"flights":{"models3d":true,"models3dMode":"proximity","selectedFlightsTrackingId":null,"selectedMilitaryTrackingId":null},"local-firms":{"minFrp":0,"confidence":"all"},"radio":{"filter":"all","volume":0.8},"rail":{"transit":true,"local":true,"regional":true,"national":true,"international":true},"recent-imagery":{"west":null,"south":null,"east":null,"north":null,"a":null,"b":null,"mode":0,"split":50,"viirs":false},"satellites":{"catalog":"core","selectedSatTrackingId":null,"classes":"sitpd"},"street-level":{"mapillary":true,"providerSwitches":"","pano":"all","sinceDays":0},"traffic":{"roadMode":null,"lines":false,"dots":true},"weather-lightning":{"opacity":"strong"},"weather-radar":{"opacity":"strong"},"weather-satellite":{"infrared":100,"opacity":"strong","product":"clouds"},"wildlife-sightings":{"confirmed":false,"taxa":"all"},"wind":{"model":"gfs","overlay":"none","units":"km/h","paused":false}}}\');}catch(e){}})();</script>';
 const DAMAR_MAIN_PATCHES = [
   ['["en","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]',
    '["en","id","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]'],
@@ -553,10 +553,17 @@ function createGodsEyeBridge() {
       : [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
     const targetUrl = `http://127.0.0.1:${port}`;
     try {
+      const childEnv = { ...process.env, RADIO_PRIORITY_COUNTRIES: 'ID' };
+      const idCctvFile = path.join(__dirname, 'gev-id-cameras.json');
+      if (fs.existsSync(idCctvFile)) {
+        childEnv.CCTV_SOURCES_FILE = idCctvFile;
+        childEnv.CCTV_FORCE_AUSTIN = '1';
+      }
       child = spawn(process.execPath, args, {
         cwd: cur.repoDir,
         stdio: 'ignore',
         windowsHide: true,
+        env: childEnv,
       });
       childUrl = targetUrl;
       child.once('exit', () => { child = null; childUrl = null; });
