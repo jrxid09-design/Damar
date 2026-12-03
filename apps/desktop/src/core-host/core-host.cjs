@@ -177,6 +177,15 @@ function parent(directory, resume, recoverFrom) {
   let currentResume = resume, activeChild = null, shutdownRequested = false, restartRequested = false, stopTimedOut = false;
   let reserved = null, restartTimes = [], stopTimer = null;
   const childEnv = cleanEnvironment(directory);
+  // AUDIT5-001: refuse fixture mode against the production data root here in
+  // the supervisor too, before any child is spawned. The child re-checks with
+  // DAMAR_USER_LOCALAPPDATA because cleanEnvironment rewrites LOCALAPPDATA to
+  // the session home, which made the child-side prod-root check miss.
+  if (childEnv.DAMAR_CORE_TEST_FIXTURES === '1') {
+    const supervisorProdRoot = path.resolve(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
+    const effectiveRoot = childEnv.DAMAR_DATA_ROOT ? path.resolve(childEnv.DAMAR_DATA_ROOT).toLowerCase() : null;
+    if (!effectiveRoot || effectiveRoot === supervisorProdRoot) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
+  }
   const mark = (state, reason = null) => { try { lifecycle.writeStatus(statusFile, { state, reason, attempt: restartTimes.length }); } catch {} };
   const finishParent = code => { process.exitCode = code ?? 1; if (process.connected) process.disconnect(); };
   function requestStop() {
@@ -261,7 +270,7 @@ async function child(directory, resume, recovered = false) {
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
   let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
-  const prodDataRoot = path.resolve(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
+  const prodDataRoot = path.resolve(process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
   const isProdDataRoot = !DATA_ROOT || path.resolve(DATA_ROOT).toLowerCase() === prodDataRoot;
   if (fixturesEnabled && (process.env.NODE_ENV !== 'test' || PORT === 29623 || isProdDataRoot)) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   const providers = {};
