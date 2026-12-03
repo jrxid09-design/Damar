@@ -380,8 +380,8 @@ setInterval(align,2000);
 // dan kartu rincian metadata bersama (#damar-detail-card).
 const DAMAR_UNIFY_SCRIPT = `<script id="damar-unify">(function(){
 var STORE_KEY='damar:layers:v1';
-var LAYER_ORDER=['damar-flood','damar-rail','damar-lightning'];
-var PREFIXES=['damar-flood-','damar-rail-','damar-lightning-','damar-train-'];
+var LAYER_ORDER=['damar-flood','damar-rail','damar-lightning','damar-watch'];
+var PREFIXES=['damar-flood-','damar-rail-','damar-lightning-','damar-train-','damar-watch-'];
 var resolvers={};
 var rows={};
 var hookedViewer=null;
@@ -2493,6 +2493,423 @@ function boot(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
+const DAMAR_WATCH_SCRIPT = `<script id="damar-watch">(function(){
+var LAYER_ID='damar-watch';
+var STORE_ID='watch';
+var PREFIX='damar-watch-';
+var POINTS_KEY='damar:jaga-area:v1';
+var state={open:false,layerOn:false,adding:false,msg:'',msgKind:'',points:[],pointMap:{},rowEl:null,viewerTimer:null};
+
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function fmtCoord(lat,lon){
+  var la=num(lat),lo=num(lon);
+  if(la===null||lo===null)return '-';
+  return la.toFixed(5)+', '+lo.toFixed(5);
+}
+function formatWibDate(ms){
+  var t=num(ms);
+  if(t===null)return '';
+  var d=new Date(t+7*3600000);
+  var months=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+  var hh=String(d.getUTCHours()).padStart(2,'0');
+  var mm=String(d.getUTCMinutes()).padStart(2,'0');
+  return d.getUTCDate()+' '+months[d.getUTCMonth()]+' '+d.getUTCFullYear()+', '+hh+':'+mm+' WIB';
+}
+function esc(s){
+  if(window.__damarUnify&&window.__damarUnify.esc)return window.__damarUnify.esc(s);
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function getViewer(){
+  try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}
+}
+function reqRender(v){
+  try{
+    if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();
+    if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();
+  }catch(e){}
+}
+function toCartesian(v,lng,lat,h){
+  var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);
+  if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);
+  var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;
+  if(ell&&typeof ell.cartographicToCartesian==='function'){
+    return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});
+  }
+  return null;
+}
+function toColor(v,hex,alpha){
+  var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);
+  if(Col&&typeof Col.fromCssColorString==='function'){
+    var c=Col.fromCssColorString(hex);
+    if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);
+    return c;
+  }
+  var s=String(hex||'#ffffff').replace('#','');
+  return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};
+}
+function loadPoints(){
+  try{
+    var raw=window.localStorage.getItem(POINTS_KEY);
+    var arr=raw?JSON.parse(raw):[];
+    if(!Array.isArray(arr))arr=[];
+    state.points=[];
+    for(var i=0;i<arr.length;i++){
+      var p=arr[i];
+      if(p&&p.id&&num(p.lat)!==null&&num(p.lon)!==null){
+        state.points.push({id:String(p.id),name:String(p.name||'Titik Pantau'),lat:num(p.lat),lon:num(p.lon),url:String(p.url||''),addedAt:num(p.addedAt)||0});
+      }
+    }
+  }catch(e){state.points=[];}
+}
+function savePoints(){
+  try{window.localStorage.setItem(POINTS_KEY,JSON.stringify(state.points));}catch(e){}
+}
+function clearEntities(){
+  state.pointMap={};
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];
+    var ids=[];
+    for(var i=0;i<vals.length;i++){
+      var id=vals[i]&&vals[i].id;
+      if(typeof id==='string'&&id.indexOf(PREFIX)===0)ids.push(id);
+    }
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function syncEntities(){
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(!state.layerOn){clearEntities();return;}
+  var v=getViewer();
+  if(!v||!v.entities){
+    state.viewerTimer=setTimeout(syncEntities,1000);
+    return;
+  }
+  clearEntities();
+  var C=window.Cesium||null;
+  try{
+    v.entities.suspendEvents();
+    for(var i=0;i<state.points.length;i++){
+      var p=state.points[i];
+      var pos=toCartesian(v,p.lon,p.lat,30);
+      if(!pos)continue;
+      var entId=PREFIX+p.id;
+      state.pointMap[entId]=p;
+      var def={
+        id:entId,
+        name:p.name,
+        position:pos,
+        point:{
+          pixelSize:13,
+          color:toColor(v,'#f2c14e',1),
+          outlineColor:toColor(v,'#1a1206',0.95),
+          outlineWidth:2,
+          disableDepthTestDistance:Number.POSITIVE_INFINITY
+        }
+      };
+      if(C&&C.LabelStyle&&C.VerticalOrigin&&C.Cartesian2){
+        def.label={
+          text:p.name,
+          font:'11px sans-serif',
+          fillColor:toColor(v,'#fdf3d0',1),
+          outlineColor:toColor(v,'#000000',0.85),
+          outlineWidth:2,
+          style:C.LabelStyle.FILL_AND_OUTLINE,
+          verticalOrigin:C.VerticalOrigin.BOTTOM,
+          pixelOffset:new C.Cartesian2(0,-20),
+          disableDepthTestDistance:Number.POSITIVE_INFINITY
+        };
+      }
+      v.entities.add(def);
+    }
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function resolveWatchEntity(entId){
+  var p=state.pointMap[entId];
+  if(!p)return null;
+  var rows=[{k:'Koordinat',v:fmtCoord(p.lat,p.lon)}];
+  if(p.addedAt)rows.push({k:'Ditambahkan',v:formatWibDate(p.addedAt),sans:true});
+  if(p.url)rows.push({k:'Sumber Tautan',v:p.url.length>64?p.url.slice(0,64)+'\u2026':p.url,sans:true});
+  return {
+    badge:'Jaga Area',
+    badgeColor:'#f2c14e',
+    title:p.name,
+    subtitle:'Titik pantau',
+    lat:p.lat,lng:p.lon,flyHeight:8000,
+    rows:rows
+  };
+}
+function setMsg(text,kind){
+  state.msg=text||'';
+  state.msgKind=kind||'';
+}
+function injectStyle(){
+  if(document.getElementById('damar-watch-style'))return;
+  var st=document.createElement('style');
+  st.id='damar-watch-style';
+  st.textContent=''
+    +'.dw-box{display:flex;flex-direction:column;gap:5px;padding:3px 4px 4px}'
+    +'.dw-form{display:flex;flex-direction:column;gap:4px}'
+    +'.dw-in{width:100%;box-sizing:border-box;background:rgba(255,255,255,.05);border:1px solid rgba(242,193,78,.28);border-radius:6px;color:#fdf3d0;padding:5px 7px;font-size:11px;outline:none}'
+    +'.dw-in:focus{border-color:rgba(242,193,78,.65)}'
+    +'.dw-in::placeholder{color:rgba(253,243,208,.4)}'
+    +'.dw-add{appearance:none;background:rgba(242,193,78,.16);border:1px solid rgba(242,193,78,.45);color:#f2c14e;border-radius:6px;padding:5px 9px;font-size:11px;font-weight:600;cursor:pointer}'
+    +'.dw-add:hover{background:rgba(242,193,78,.28);color:#fdf3d0}'
+    +'.dw-add[disabled]{opacity:.55;cursor:wait}'
+    +'.dw-row{display:flex;align-items:center;gap:6px;font-size:10.5px;color:rgba(253,243,208,.86);line-height:1.35}'
+    +'.dw-dot{width:7px;height:7px;border-radius:999px;flex:none;background:#9ca3af}'
+    +'.dw-list{display:flex;flex-direction:column;gap:3px}'
+    +'.dw-item{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,.03)}'
+    +'.dw-main{flex:1 1 auto;min-width:0}'
+    +'.dw-name-t{font-size:11px;color:#fdf3d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    +'.dw-coord{font-family:"JetBrains Mono",monospace;font-size:9.5px;color:rgba(253,243,208,.6)}'
+    +'.dw-btn{appearance:none;flex:none;background:rgba(255,255,255,.06);border:1px solid rgba(253,243,208,.22);color:rgba(253,243,208,.85);border-radius:5px;padding:3px 7px;font-size:10px;cursor:pointer}'
+    +'.dw-btn:hover{background:rgba(242,193,78,.2);color:#fdf3d0}'
+    +'.dw-del:hover{background:rgba(239,68,68,.25);border-color:rgba(239,68,68,.5);color:#fecaca}'
+    +'.dw-empty{font-size:10.5px;color:rgba(253,243,208,.5);padding:2px}'
+    +'.dw-attr{font-size:9.5px;color:rgba(253,243,208,.56)}';
+  (document.head||document.documentElement).appendChild(st);
+}
+function findPoint(pid){
+  for(var i=0;i<state.points.length;i++){
+    if(state.points[i].id===pid)return state.points[i];
+  }
+  return null;
+}
+function addPoint(){
+  if(state.adding)return;
+  var el=state.rowEl;
+  if(!el)return;
+  var linkIn=el.querySelector('.dw-link');
+  var nameIn=el.querySelector('.dw-name');
+  var input=linkIn?linkIn.value.trim():'';
+  var customName=nameIn?nameIn.value.trim():'';
+  if(!input){
+    setMsg('Tempel tautan peta atau koordinat dulu','err');
+    renderPanel();
+    return;
+  }
+  state.adding=true;
+  setMsg('Membaca tautan...','busy');
+  renderPanel();
+  fetch('/damar-data/jaga-resolve',{
+    method:'POST',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({input:input})
+  })
+    .then(function(res){return res.json();})
+    .then(function(j){
+      state.adding=false;
+      if(!j||!j.ok){
+        setMsg((j&&j.message)||'Koordinat tidak ditemukan di tautan itu','err');
+        renderPanel();
+        return;
+      }
+      var p={
+        id:'w'+Date.now().toString(36)+Math.floor(Math.random()*100000).toString(36),
+        name:customName||j.name||('Titik Pantau '+(state.points.length+1)),
+        lat:num(j.lat),
+        lon:num(j.lon),
+        url:String(j.finalUrl||input),
+        addedAt:Date.now()
+      };
+      state.points.push(p);
+      savePoints();
+      if(!state.layerOn){
+        state.layerOn=true;
+        if(window.__damarUnify)window.__damarUnify.setStored(STORE_ID,true);
+      }
+      syncEntities();
+      if(linkIn)linkIn.value='';
+      if(nameIn)nameIn.value='';
+      setMsg('Titik ditambahkan: '+p.name,'ok');
+      renderPanel();
+      if(window.__damarUnify)window.__damarUnify.flyTo(p.lon,p.lat,8000);
+    })
+    .catch(function(){
+      state.adding=false;
+      setMsg('Gagal membaca tautan','err');
+      renderPanel();
+    });
+}
+function ensureRow(){
+  injectStyle();
+  if(!state.rowEl){
+    var el=document.createElement('div');
+    el.className='data-toggle-row damar-layer-row';
+    el.setAttribute('data-layer-id',LAYER_ID);
+    el.setAttribute('data-layer-name','Jaga Area');
+    el.setAttribute('data-open','false');
+    el.innerHTML=''
+      +'<div class="data-toggle-top">'
+      +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="false">'
+      +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg></span></span>'
+      +'<span class="data-name">Jaga Area</span>'
+      +'<span class="damar-exp-chev" aria-hidden="true">\u25BC</span>'
+      +'</div>'
+      +'<div class="data-toggle-right">'
+      +'<span class="data-count data-count-empty">0</span>'
+      +'<button type="button" class="data-toggle-btn" data-feed-state="off" aria-pressed="false" title="Aktifkan lapisan Jaga Area">NONAKTIF</button>'
+      +'</div>'
+      +'</div>'
+      +'<div class="data-toggle-meta damar-row-trigger">Titik pantau dari tautan peta</div>'
+      +'<div class="damar-layer-expand">'
+      +'<div class="dw-box">'
+      +'<div class="dw-form">'
+      +'<input class="dw-in dw-link" type="text" placeholder="Tempel tautan peta (Google Maps, dll) atau koordinat">'
+      +'<input class="dw-in dw-name" type="text" placeholder="Nama titik (opsional, mis. Tower Bogor 1)">'
+      +'<button type="button" class="dw-add">Tambah Titik</button>'
+      +'</div>'
+      +'<div class="dw-row"><span class="dw-dot"></span><span class="dw-status">Belum ada titik pantau</span></div>'
+      +'<div class="dw-list"></div>'
+      +'<div class="dw-row dw-attr">Titik tersimpan di perangkat ini dan tetap ada sesudah aplikasi ditutup</div>'
+      +'</div>'
+      +'</div>';
+    var tog=el.querySelector('.data-toggle-btn');
+    var triggers=el.querySelectorAll('.damar-row-trigger');
+    function toggleOpen(){
+      state.open=!state.open;
+      el.setAttribute('data-open',state.open?'true':'false');
+      var lt=el.querySelector('.data-toggle-left');
+      if(lt)lt.setAttribute('aria-expanded',state.open?'true':'false');
+      renderPanel();
+    }
+    for(var i=0;i<triggers.length;i++){
+      triggers[i].addEventListener('click',toggleOpen);
+      triggers[i].addEventListener('keydown',function(ev){
+        if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}
+      });
+    }
+    tog.addEventListener('click',function(ev){
+      ev.stopPropagation();
+      state.layerOn=!state.layerOn;
+      if(window.__damarUnify)window.__damarUnify.setStored(STORE_ID,state.layerOn);
+      if(state.layerOn)syncEntities();
+      else clearEntities();
+      renderPanel();
+    });
+    var addBtn=el.querySelector('.dw-add');
+    if(addBtn)addBtn.addEventListener('click',function(ev){ev.stopPropagation();addPoint();});
+    var linkIn=el.querySelector('.dw-link');
+    if(linkIn)linkIn.addEventListener('keydown',function(ev){
+      if(ev.key==='Enter'){ev.preventDefault();addPoint();}
+      ev.stopPropagation();
+    });
+    var nameIn=el.querySelector('.dw-name');
+    if(nameIn)nameIn.addEventListener('keydown',function(ev){
+      if(ev.key==='Enter'){ev.preventDefault();addPoint();}
+      ev.stopPropagation();
+    });
+    var list=el.querySelector('.dw-list');
+    if(list)list.addEventListener('click',function(ev){
+      var btn=ev.target&&ev.target.closest?ev.target.closest('[data-act]'):null;
+      if(!btn)return;
+      ev.stopPropagation();
+      var pid=btn.getAttribute('data-pid');
+      var act=btn.getAttribute('data-act');
+      var p=findPoint(pid);
+      if(act==='del'){
+        state.points=state.points.filter(function(x){return x.id!==pid;});
+        savePoints();
+        syncEntities();
+        setMsg('Titik dihapus','ok');
+        renderPanel();
+      }else if(act==='fly'&&p){
+        if(window.__damarUnify){
+          window.__damarUnify.flyTo(p.lon,p.lat,8000);
+          window.__damarUnify.showCard(resolveWatchEntity(PREFIX+p.id));
+        }
+      }
+    });
+    state.rowEl=el;
+  }
+  if(window.__damarUnify)window.__damarUnify.mountRow(LAYER_ID,state.rowEl);
+  return state.rowEl;
+}
+function renderPanel(){
+  var el=ensureRow();
+  if(!el)return;
+  var tog=el.querySelector('.data-toggle-btn');
+  var cnt=el.querySelector('.data-count');
+  var dot=el.querySelector('.dw-dot');
+  var stEl=el.querySelector('.dw-status');
+  var addBtn=el.querySelector('.dw-add');
+  var list=el.querySelector('.dw-list');
+  if(tog){
+    tog.className='data-toggle-btn';
+    tog.setAttribute('aria-pressed',state.layerOn?'true':'false');
+    if(state.layerOn){
+      tog.classList.add('active');
+      tog.setAttribute('data-feed-state','on');
+      tog.textContent='AKTIF';
+    }else{
+      tog.setAttribute('data-feed-state','off');
+      tog.textContent='NONAKTIF';
+    }
+  }
+  if(cnt){
+    cnt.textContent=String(state.points.length);
+    if(state.points.length)cnt.classList.remove('data-count-empty');
+    else cnt.classList.add('data-count-empty');
+  }
+  if(addBtn){
+    if(state.adding)addBtn.setAttribute('disabled','');
+    else addBtn.removeAttribute('disabled');
+    addBtn.textContent=state.adding?'Membaca...':'Tambah Titik';
+  }
+  if(stEl){
+    var text=state.msg;
+    if(!text){
+      text=state.points.length?state.points.length+' titik terpantau':'Belum ada titik pantau';
+    }
+    stEl.textContent=text;
+  }
+  if(dot){
+    var color='#9ca3af';
+    if(state.msgKind==='ok')color='#22c55e';
+    else if(state.msgKind==='err')color='#ef4444';
+    else if(state.msgKind==='busy')color='#f2c14e';
+    else if(state.points.length)color='#22c55e';
+    dot.style.background=color;
+  }
+  if(list){
+    if(!state.points.length){
+      list.innerHTML='<div class="dw-empty">Belum ada titik. Tempel tautan lokasi towermu, lalu tekan Tambah Titik.</div>';
+    }else{
+      var html='';
+      for(var i=0;i<state.points.length;i++){
+        var p=state.points[i];
+        html+='<div class="dw-item">'
+          +'<div class="dw-main"><div class="dw-name-t">'+esc(p.name)+'</div><div class="dw-coord">'+esc(fmtCoord(p.lat,p.lon))+'</div></div>'
+          +'<button type="button" class="dw-btn" data-act="fly" data-pid="'+esc(p.id)+'">Fokus</button>'
+          +'<button type="button" class="dw-btn dw-del" data-act="del" data-pid="'+esc(p.id)+'">Hapus</button>'
+          +'</div>';
+      }
+      list.innerHTML=html;
+    }
+  }
+}
+function boot(){
+  loadPoints();
+  if(window.__damarUnify){
+    state.layerOn=window.__damarUnify.getStored(STORE_ID);
+    window.__damarUnify.registerResolver(PREFIX,resolveWatchEntity);
+  }
+  ensureRow();
+  renderPanel();
+  if(state.layerOn)syncEntities();
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -3173,6 +3590,118 @@ function createLightningDataFetcher(opts = {}) {
   return { get, stop: stopPolling };
 }
 
+// Jaga Area (owner 2026-12-03): the user pastes a map link (or raw
+// coordinates) and Damar extracts the watched point's coordinates from the
+// link itself: short links are followed to their final URL, coordinates are
+// read from the URL patterns Google Maps / OpenStreetMap / generic map
+// links use, and when the URL carries none, the page metadata is parsed.
+function extractCoordsFromText(text) {
+  if (!text) return null;
+  const t = String(text);
+  const valid = (lat, lon) => {
+    const la = Number(lat);
+    const lo = Number(lon);
+    if (!Number.isFinite(la) || !Number.isFinite(lo)) return null;
+    if (la < -90 || la > 90 || lo < -180 || lo > 180) return null;
+    if (la === 0 && lo === 0) return null;
+    return { lat: la, lon: lo };
+  };
+  let m;
+  m = t.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  m = t.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  m = t.match(/#map=\d+(?:\.\d+)?\/(-?\d{1,2}\.\d+)\/(-?\d{1,3}\.\d+)/);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  m = t.match(/[?&](?:q|query|ll|center|destination|origin)=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  const mlat = t.match(/[?&]mlat=(-?\d{1,2}\.\d+)/);
+  const mlon = t.match(/[?&]mlon=(-?\d{1,3}\.\d+)/);
+  if (mlat && mlon) { const c = valid(mlat[1], mlon[1]); if (c) return c; }
+  const plat = t.match(/[?&](?:lat|latitude)=(-?\d{1,2}\.\d+)/);
+  const plon = t.match(/[?&](?:lon|lng|longitude)=(-?\d{1,3}\.\d+)/);
+  if (plat && plon) { const c = valid(plat[1], plon[1]); if (c) return c; }
+  m = t.match(/"lat":\s*(-?\d{1,2}\.\d+)\s*,\s*"lng":\s*(-?\d{1,3}\.\d+)/);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  m = t.match(/"latitude":\s*(-?\d{1,2}\.\d+)\s*,\s*"longitude":\s*(-?\d{1,3}\.\d+)/);
+  if (m) { const c = valid(m[1], m[2]); if (c) return c; }
+  const glat = t.match(/place:location:latitude" content="(-?\d{1,2}\.\d+)"/);
+  const glon = t.match(/place:location:longitude" content="(-?\d{1,3}\.\d+)"/);
+  if (glat && glon) { const c = valid(glat[1], glon[1]); if (c) return c; }
+  return null;
+}
+
+function watchNameFromUrl(urlStr) {
+  const m = String(urlStr || '').match(/\/place\/([^/@?]+)/);
+  if (!m) return null;
+  try {
+    const name = decodeURIComponent(m[1].replace(/\+/g, ' ')).trim();
+    return name || null;
+  } catch { return m[1].replace(/\+/g, ' '); }
+}
+
+function watchNameFromHtml(html) {
+  if (!html) return null;
+  let m = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]{1,120})"/i) || html.match(/<meta[^>]+content="([^"]{1,120})"[^>]+property="og:title"/i);
+  if (!m) m = html.match(/<title>([^<]{1,120})<\/title>/i);
+  if (!m) return null;
+  const name = m[1].replace(/&amp;/g, '&').replace(/\s+-\s+Google (Maps|Map).*$/i, '').replace(/\s+·\s+Google.*$/i, '').trim();
+  if (!name || /^google maps$/i.test(name) || /openstreetmap/i.test(name)) return null;
+  if (/^sorry/i.test(name) || /unusual traffic|captcha|not found|^404/i.test(name)) return null;
+  return name;
+}
+
+async function resolveWatchLink(rawInput) {
+  const input = String(rawInput || '').trim();
+  if (!input) return { ok: false, error: 'EMPTY', message: 'Tempel tautan peta atau koordinat dulu' };
+  const urlMatch = input.match(/https?:\/\/[^\s<>"']+/i);
+  if (!urlMatch) {
+    const cm = input.match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+    if (cm) {
+      const la = Number(cm[1]);
+      const lo = Number(cm[2]);
+      if (la >= -90 && la <= 90 && lo >= -180 && lo <= 180 && !(la === 0 && lo === 0)) {
+        return { ok: true, lat: la, lon: lo, name: null, finalUrl: '' };
+      }
+    }
+    return { ok: false, error: 'NO_COORDS', message: 'Koordinat tidak ditemukan di teks itu' };
+  }
+  const urlStr = urlMatch[0].replace(/[).,;]+$/, '');
+  const direct = extractCoordsFromText(urlStr);
+  const directName = watchNameFromUrl(urlStr);
+  if (direct && directName) {
+    return { ok: true, lat: direct.lat, lon: direct.lon, name: directName, finalUrl: urlStr };
+  }
+  let finalUrl = urlStr;
+  let html = '';
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, 12000);
+    const up = await fetch(urlStr, {
+      redirect: 'follow',
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+      },
+    });
+    clearTimeout(timer);
+    finalUrl = up.url || urlStr;
+    const type = String(up.headers.get('content-type') || '');
+    if (/text\/html|application\/xhtml/.test(type)) {
+      const text = await up.text();
+      html = text.slice(0, 1200000);
+    }
+  } catch {
+    if (direct) return { ok: true, lat: direct.lat, lon: direct.lon, name: directName, finalUrl: urlStr };
+    return { ok: false, error: 'FETCH_FAIL', message: 'Tautan tidak bisa dibuka dari sini' };
+  }
+  const coords = extractCoordsFromText(finalUrl) || extractCoordsFromText(html) || direct;
+  if (!coords) return { ok: false, error: 'NO_COORDS', message: 'Koordinat tidak ditemukan di tautan itu' };
+  const name = watchNameFromUrl(finalUrl) || watchNameFromHtml(html) || directName;
+  return { ok: true, lat: coords.lat, lon: coords.lon, name, finalUrl };
+}
+
 function createGodsEyeBridge() {
   let child = null;
   let childUrl = null;
@@ -3287,6 +3816,26 @@ function createGodsEyeBridge() {
           });
         return;
       }
+      if (req.method === 'POST' && reqPath === '/damar-data/jaga-resolve') {
+        const chunks = [];
+        let size = 0;
+        req.on('data', c => { size += c.length; if (size <= 16384) chunks.push(c); });
+        req.on('end', () => {
+          let input = '';
+          try { input = String(JSON.parse(Buffer.concat(chunks).toString('utf8')).input || ''); } catch {}
+          const sendJson = obj => {
+            const buf = Buffer.from(JSON.stringify(obj), 'utf8');
+            try {
+              res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': buf.length, 'cache-control': 'no-cache' });
+              res.end(buf);
+            } catch {}
+          };
+          resolveWatchLink(input)
+            .then(result => sendJson(result))
+            .catch(() => sendJson({ ok: false, error: 'RESOLVE_FAIL', message: 'Gagal membaca tautan' }));
+        });
+        return;
+      }
       if (req.method === 'GET' && reqPath === '/logo.svg') {
         const icon = loadDamarIcon();
         if (icon) {
@@ -3310,7 +3859,7 @@ function createGodsEyeBridge() {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_LIGHTNING_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
