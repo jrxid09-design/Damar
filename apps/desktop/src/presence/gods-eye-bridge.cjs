@@ -80,87 +80,11 @@ function rewriteFramingHeaders(headers) {
 // Dewa" in the Presence gold-ember palette. The proxy rewrites ONLY display
 // text and the neon-cyan accent tokens in served text assets; code, data and
 // the upstream repository stay untouched.
-const NAME_REPLACEMENTS = [
-  ['GEV Stories', 'Mata Dewa Stories'],
-  ['GEV STORIES', 'MATA DEWA STORIES'],
-  ["GOD'S EYE VIEW", 'MATA DEWA'],
-  ["God's Eye View", 'Mata Dewa'],
-  ["God's Eye", 'Mata Dewa'],
-  ["GOD'S EYE", 'MATA DEWA'],
-  ['Gods Eye', 'Mata Dewa'],
-  ["God\\'s Eye View", 'Mata Dewa'],
-  ["God\\'s Eye", 'Mata Dewa'],
-  ["GOD\\'S EYE VIEW", 'MATA DEWA'],
-  ["GOD\\'S EYE", 'MATA DEWA'],
-  ['GOD’S EYE VIEW', 'MATA DEWA'],
-  ['God’s Eye View', 'Mata Dewa'],
-  ['God’s Eye', 'Mata Dewa'],
-  ['GOD’S EYE', 'MATA DEWA'],
-  // OE-25 (owner 2026-12-01): tagline removed, // display strings removed,
-  // main UI translated to Bahasa Indonesia.
-  ['NO PLACE LEFT BEHIND', ''],
-  ['TOP SECRET // SI-TK // NOFORN', 'SANGAT RAHASIA · SI-TK · NOFORN'],
-  ['Welcome to Mata Dewa', 'Selamat Datang di Mata Dewa'],
-  ['CHOOSE YOUR MODE', 'PILIH MODE'],
-  ['Where do you want to start?', 'Mau mulai dari mana?'],
-  ['Pick one to begin with. You can change everything later.', 'Pilih satu untuk memulai. Semua bisa diubah nanti.'],
-  ['Three things to know', 'Tiga hal yang perlu diketahui'],
-  ['That is all you need to get going.', 'Itu saja yang perlu diketahui untuk memulai.'],
-  ['MISSION CONTROL', 'KENDALI MISI'],
-  ['FIRST LAUNCH', 'PELUNCURAN PERTAMA'],
-  ["Don't show this again", 'Jangan tampilkan lagi'],
-  ['ENTER KEYHOLE', 'MASUK KEYHOLE'],
-  ['"NEXT"', '"LANJUT"'],
-  ["'NEXT'", "'LANJUT'"],
-  ['"BACK"', '"KEMBALI"'],
-  ["'BACK'", "'KEMBALI'"],
-  ['"SKIP"', '"LEWATI"'],
-  ["'SKIP'", "'LEWATI'"],
-  ['DATA LAYERS', 'LAPISAN DATA'],
-  ['BROWSE DATA LIBRARY', 'JELAJAHI PUSTAKA DATA'],
-  ['Search places, layers, flights', 'Cari tempat, lapisan, penerbangan'],
-  ['UTILITIES', 'UTILITAS'],
-  ['AUTHORING', 'PENYUSUNAN'],
-  ['MOVEMENT', 'PERGERAKAN'],
-  ['CAMERAS', 'KAMERA'],
-  ['BROWSE STORIES', 'JELAJAHI CERITA'],
-  ['NOT NOW', 'NANTI SAJA'],
-  ['Curated, interactive views of what is happening on Earth. Play one, take over the map whenever you like, then pick the story back up.', 'Tampilan interaktif pilihan tentang apa yang sedang terjadi di Bumi. Putar satu, ambil alih peta kapan pun, lalu lanjutkan lagi ceritanya.'],
-  ['Mata Dewa Stories', 'Cerita Mata Dewa'],
-  ['ACTIVE STYLE', 'GAYA AKTIF'],
-  ['"CONTEXT"', '"KONTEKS"'],
-  ["'CONTEXT'", "'KONTEKS'"],
-  ['"Layers"', '"Lapisan"'],
-  ["'Layers'", "'Lapisan'"],
-  ['"More"', '"Lainnya"'],
-  ["'More'", "'Lainnya'"],
-  ['Live Flights', 'Penerbangan Langsung'],
-  ['Military Flights', 'Penerbangan Militer'],
-  ['Local ADS-B', 'ADS-B Lokal'],
-  ['Live Vessels', 'Kapal Langsung'],
-  ['Street Traffic', 'Lalu Lintas Jalan'],
-  ['Bike Share', 'Sepeda Berbagi'],
-  ['"Satellites"', '"Satelit"'],
-  ["'Satellites'", "'Satelit'"],
-  ['"Transit"', '"Transportasi"'],
-  ["'Transit'", "'Transportasi'"],
-  ['"Rail"', '"Kereta"'],
-  ["'Rail'", "'Kereta'"],
-  ['Military aircraft', 'Pesawat militer'],
-  ['OpenStreetMap / TomTom', 'OpenStreetMap · TomTom'],
-  ['just now', 'baru saja'],
-  ['"Context"', '"Konteks"'],
-  ["'Context'", "'Konteks'"],
-  ['"STORIES"', '"CERITA"'],
-  ["'STORIES'", "'CERITA'"],
-  ['SKIP · ESC', 'LEWATI · ESC'],
-  ['>SKIP<', '>LEWATI<'],
-  ['It feels like a forbidden cockpit—then you realize the sources are public and the data is real.', 'Rasanya seperti kokpit terlarang, sampai kamu sadar sumbernya publik dan datanya nyata.'],
-  ['The spy-satellite simulator: circular scope, tactical HUD, and FLIR/NVG looks. For exploring.', 'Simulator satelit mata-mata: bidikan melingkar, HUD taktis, dan tampilan FLIR/NVG. Untuk menjelajah.'],
-  ['A cleaner, readable view where every value shows its source. For research and reporting.', 'Tampilan yang lebih bersih dan terbaca, setiap nilai menunjukkan sumbernya. Untuk riset dan pelaporan.'],
-  ['COMING SOON', 'SEGERA HADIR'],
-  ['CINEMATIC', 'SINEMATIK'],
-];
+// Owner 2026-12-03: the earlier serve-time text patching is REVERTED.
+// English ships exactly as upstream wrote it; Bahasa Indonesia now comes
+// from the app's own i18n catalog (an 'id' locale registered and served by
+// this bridge, see DAMAR patching below), never from string patchwork.
+const NAME_REPLACEMENTS = [];
 // Neon cyan / sky blue tokens -> Presence gold ember, lightness role kept.
 const COLOR_MAP = {
   '#36dcff': '#f2c14e', '#00dcff': '#f2c14e', '#00d4ff': '#e8b34b', '#00f6ff': '#f2c14e',
@@ -271,6 +195,67 @@ function goldShift(r, g, b) {
 }
 function rgbHex(rgb) {
   return '#' + rgb.map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+}
+
+
+// Owner 2026-12-03: Bahasa Indonesia as a REAL catalog locale of the app,
+// plus Indonesia-first defaults, all applied at serve time on the Damar
+// side (the upstream repo is never touched):
+// - the main bundle gains 'id' in its shipped-locale list, its locale
+//   names, and its lazy catalog loader (served by this bridge as
+//   /assets/id-damar.js from gev-id-catalog.js beside this file);
+// - the fallback start view moves from the US east coast to Indonesia;
+// - the five shipped globe-tour Stories fly over Indonesian regions and
+//   name them, in the recipes (main bundle) and the story catalog chunk.
+// The locale seed makes 'id' the stored default on first run; a language
+// the Owner later picks in the app's own picker is respected as stored.
+const DAMAR_LOCALE_SEED = '<script id="damar-locale-seed">(function(){try{if(!window.localStorage.getItem(\'gev:locale:v1\'))window.localStorage.setItem(\'gev:locale:v1\',\'id\');}catch(e){}})();</script>';
+const DAMAR_MAIN_PATCHES = [
+  ['["en","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]',
+   '["en","id","ar","de","es","fr","he","it","ja","pt","ru","sv","uk","zh-CN","zh-Hant"]'],
+  ['Object.freeze({en:"English",ar:"', 'Object.freeze({en:"English",id:"Bahasa Indonesia",ar:"'],
+  ['{lon:-82.5,lat:35,height:23e6}', '{lon:114,lat:-0.2,height:23e6}'],
+];
+const DAMAR_LOADER_RE = /Object\.freeze\(\{ar:\(\)=>(\w+)\(\(\)=>import\("\.\/ar-[^"]+"\)\,\[\]\),de:/;
+const DAMAR_CAMERA_PATCHES = [
+  ['[{lat:20,lon:-30,alt:19e6,heading:25,pitch:-65,roll:0,duration:6,hold:1},{lat:46,lon:2,alt:8e6,heading:40,pitch:-52,roll:0,duration:5,hold:1},{lat:35,lon:139,alt:42e5,heading:22,pitch:-46,roll:0,duration:5,hold:1},{lat:37.6,lon:-122.4,alt:17e5,heading:8,pitch:-40,roll:0,duration:5,hold:1},{lat:0,lon:-20,alt:12e6,heading:-10,pitch:-70,roll:0,duration:4,hold:0}]', '[{lat:-6.2,lon:106.85,alt:19e6,heading:25,pitch:-65,roll:0,duration:6,hold:1},{lat:-6.9,lon:107.6,alt:8e6,heading:40,pitch:-52,roll:0,duration:5,hold:1},{lat:-5.15,lon:119.4,alt:42e5,heading:22,pitch:-46,roll:0,duration:5,hold:1},{lat:-1.27,lon:116.9,alt:17e5,heading:8,pitch:-40,roll:0,duration:5,hold:1},{lat:-2.5,lon:118,alt:12e6,heading:-10,pitch:-70,roll:0,duration:4,hold:0}]'],
+  ['[{lat:28,lon:-82,alt:22e6,heading:0,pitch:-82,roll:0,duration:7,hold:1},{lat:10,lon:20,alt:12e6,heading:18,pitch:-74,roll:0,duration:5,hold:1},{lat:35.7,lon:139.7,alt:65e5,heading:24,pitch:-64,roll:0,duration:5,hold:1},{lat:48.8,lon:2.3,alt:3e6,heading:32,pitch:-58,roll:0,duration:5,hold:1},{lat:30,lon:-25,alt:15e6,heading:-20,pitch:-78,roll:0,duration:4,hold:0}]', '[{lat:0.8,lon:101.4,alt:22e6,heading:0,pitch:-82,roll:0,duration:7,hold:1},{lat:-0.5,lon:113.5,alt:12e6,heading:18,pitch:-74,roll:0,duration:5,hold:1},{lat:-2.5,lon:120.5,alt:65e5,heading:24,pitch:-64,roll:0,duration:5,hold:1},{lat:-7.2,lon:109.5,alt:3e6,heading:32,pitch:-58,roll:0,duration:5,hold:1},{lat:-2,lon:117,alt:15e6,heading:-20,pitch:-78,roll:0,duration:4,hold:0}]'],
+  ['[{lat:37,lon:-121,alt:52e5,heading:20,pitch:-62,roll:0,duration:5,hold:1},{lat:35.7,lon:140,alt:31e5,heading:5,pitch:-55,roll:0,duration:5,hold:1},{lat:-36.8,lon:174.7,alt:26e5,heading:-12,pitch:-50,roll:0,duration:5,hold:1},{lat:38,lon:-10,alt:9e6,heading:12,pitch:-70,roll:0,duration:4,hold:0}]', '[{lat:4.8,lon:96.5,alt:52e5,heading:20,pitch:-62,roll:0,duration:5,hold:1},{lat:-1.2,lon:120.2,alt:31e5,heading:5,pitch:-55,roll:0,duration:5,hold:1},{lat:-3.2,lon:139.5,alt:26e5,heading:-12,pitch:-50,roll:0,duration:5,hold:1},{lat:-9.5,lon:108.5,alt:9e6,heading:12,pitch:-70,roll:0,duration:4,hold:0}]'],
+  ['[{lat:40.73,lon:-74,alt:15e5,heading:25,pitch:-44,roll:0,duration:5,hold:1},{lat:40.73,lon:-74,alt:55e4,heading:58,pitch:-36,roll:0,duration:4,hold:1},{lat:40.73,lon:-74,alt:26e4,heading:102,pitch:-33,roll:0,duration:4,hold:1},{lat:34.05,lon:-118.24,alt:12e5,heading:45,pitch:-42,roll:0,duration:5,hold:1},{lat:51.5,lon:-.12,alt:12e5,heading:22,pitch:-44,roll:0,duration:5,hold:0}]', '[{lat:-6.2,lon:106.85,alt:15e5,heading:25,pitch:-44,roll:0,duration:5,hold:1},{lat:-6.2,lon:106.85,alt:55e4,heading:58,pitch:-36,roll:0,duration:4,hold:1},{lat:-6.2,lon:106.85,alt:26e4,heading:102,pitch:-33,roll:0,duration:4,hold:1},{lat:-7.25,lon:112.75,alt:12e5,heading:45,pitch:-42,roll:0,duration:5,hold:1},{lat:-6.9,lon:107.6,alt:12e5,heading:22,pitch:-44,roll:0,duration:5,hold:0}]'],
+  ['[{lat:35.68,lon:139.76,alt:28e4,heading:30,pitch:-26,roll:0,duration:5,hold:1},{lat:35.68,lon:139.76,alt:9e5,heading:26,pitch:-38,roll:0,duration:4,hold:1},{lat:35.68,lon:139.76,alt:38e5,heading:18,pitch:-52,roll:0,duration:5,hold:1},{lat:20,lon:110,alt:95e5,heading:8,pitch:-66,roll:0,duration:5,hold:1},{lat:5,lon:30,alt:18e6,heading:-8,pitch:-78,roll:0,duration:6,hold:0}]', '[{lat:-6.21,lon:106.85,alt:28e4,heading:30,pitch:-26,roll:0,duration:5,hold:1},{lat:-6.21,lon:106.85,alt:9e5,heading:26,pitch:-38,roll:0,duration:4,hold:1},{lat:-6.21,lon:106.85,alt:38e5,heading:18,pitch:-52,roll:0,duration:5,hold:1},{lat:4.8,lon:108.2,alt:95e5,heading:8,pitch:-66,roll:0,duration:5,hold:1},{lat:-2.5,lon:118,alt:18e6,heading:-8,pitch:-78,roll:0,duration:6,hold:0}]']
+];
+const DAMAR_CATALOG_PATCHES = [
+  ['places:[e("The Atlantic"),e("Western Europe"),e("Japan"),e("San Francisco Bay Area"),e("Pull back over the Atlantic")]', 'places:[e("Jakarta"),e("Jawa Barat"),e("Sulawesi"),e("Kalimantan Timur"),e("Menjauh di atas Indonesia")]'],
+  ['places:[e("Over Florida"),e("Over Africa"),e("Over Tokyo"),e("Over Paris"),e("Pull back over the Atlantic")]', 'places:[e("Di atas Sumatra"),e("Di atas Kalimantan"),e("Di atas Sulawesi"),e("Di atas Jawa"),e("Menjauh di atas Indonesia")]'],
+  ['places:[e("California"),e("Japan"),e("New Zealand"),e("Off Portugal")]', 'places:[e("Aceh"),e("Sulawesi"),e("Papua"),e("Lepas Pantai Selatan Jawa")]'],
+  ['places:[e("New York"),e("New York, closer"),e("New York, closer still"),e("Los Angeles"),e("London")]', 'places:[e("Jakarta"),e("Jakarta, lebih dekat"),e("Jakarta, makin dekat"),e("Surabaya"),e("Bandung")]'],
+  ['places:[e("Tokyo"),e("Tokyo, pulling back"),e("Japan and East Asia"),e("South China Sea"),e("The whole globe")]', 'places:[e("Jakarta"),e("Jakarta, menjauh"),e("Indonesia dan Asia Tenggara"),e("Laut Natuna Utara"),e("Seluruh Indonesia")]']
+];
+function applyDamarPatches(text, reqPath) {
+  let out = text;
+  if (/\/assets\/index-[^/]+\.js$/.test(reqPath)) {
+    for (const [from, to] of DAMAR_MAIN_PATCHES) {
+      if (out.includes(from)) out = out.split(from).join(to);
+    }
+    out = out.replace(DAMAR_LOADER_RE, (m, helper) =>
+      m.replace('Object.freeze({', 'Object.freeze({id:()=>' + helper + '(()=>import("./id-damar.js"),[]),'));
+    for (const [from, to] of DAMAR_CAMERA_PATCHES) {
+      if (out.includes(from)) out = out.split(from).join(to);
+    }
+  } else if (/\/assets\/catalog-[^/]+\.js$/.test(reqPath)) {
+    for (const [from, to] of DAMAR_CATALOG_PATCHES) {
+      if (out.includes(from)) out = out.split(from).join(to);
+    }
+  }
+  return out;
+}
+
+let idCatalogCache;
+function loadIdCatalog() {
+  if (idCatalogCache !== undefined) return idCatalogCache;
+  try { idCatalogCache = fs.readFileSync(path.join(__dirname, 'gev-id-catalog.js')); }
+  catch { idCatalogCache = null; }
+  return idCatalogCache;
 }
 
 function rewriteBodyText(text) {
@@ -402,9 +387,16 @@ function blankEsri(){
   var sup=document.querySelectorAll('.gev-credits-suppliers,.gev-credits-active-suppliers');
   for(var k=0;k<sup.length;k++){if(/esri/i.test(sup[k].getAttribute('title')||''))sup[k].removeAttribute('title');}
 }
+function swapLogo(){
+  var sym=document.querySelector('symbol#gevLogo');
+  if(!sym||sym.getAttribute('data-damar-logo'))return;
+  sym.setAttribute('data-damar-logo','1');
+  sym.innerHTML='<svg x="417" y="230" width="300" height="300" viewBox="0 0 24 24"><path fill="#f2c14e" d="M12 2c2.2 4.2-3.2 5.8-3.2 9.2a5.2 5.2 0 0 0 10.4 0c0-2-1-3.6-2.1-5.2-.3 1.2-1 2.1-2 2.7.4-2.6-.7-5.4-3.1-6.7z"/></svg>';
+}
 function boot(){
   scan(document.body);
   blankEsri();
+  swapLogo();
   var bt=0;var bi=setInterval(function(){blankEsri();if(++bt>240)clearInterval(bi);},1000);
   var pending=[],timer=null;
   var mo=new MutationObserver(function(muts){
@@ -414,7 +406,7 @@ function boot(){
       for(var j=0;j<m.addedNodes.length;j++)pending.push(m.addedNodes[j]);
     }
     if(timer)return;
-    timer=setTimeout(function(){timer=null;var batch=pending;pending=[];for(var k=0;k<batch.length;k++)scan(batch[k]);blankEsri();},300);
+    timer=setTimeout(function(){timer=null;var batch=pending;pending=[];for(var k=0;k<batch.length;k++)scan(batch[k]);blankEsri();swapLogo();},300);
   });
   mo.observe(document.body,{childList:true,subtree:true,characterData:true});
 }
@@ -451,6 +443,14 @@ function createGodsEyeBridge() {
     proxyTargetPort = targetPort;
     proxy = http.createServer((req, res) => {
       const reqPath = String(req.url || '').split('?')[0];
+      if (req.method === 'GET' && reqPath === '/assets/id-damar.js') {
+        const catalog = loadIdCatalog();
+        if (catalog) {
+          res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': catalog.length, 'cache-control': 'no-cache' });
+          res.end(catalog);
+          return;
+        }
+      }
       if (req.method === 'GET' && reqPath === '/logo.svg') {
         const icon = loadDamarIcon();
         if (icon) {
@@ -471,9 +471,9 @@ function createGodsEyeBridge() {
           up.on('data', c => chunks.push(c));
           up.on('end', () => {
             const body = Buffer.concat(chunks);
-            let text = rewriteBodyText(body.toString('utf8'));
+            let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
-              const inject = DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
