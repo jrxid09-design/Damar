@@ -938,7 +938,30 @@ function loadDamarIcon() {
 
 const RIVER_DATA_URL = 'https://trafik.live/river-data/live.json';
 const RIVER_CACHE_TTL_MS = 60 * 1000;
-const RIVER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const RAIL_DEFAULT_URL = 'https://trafik.live/assets/asset-krl-7Y4QYY2D.json';
+const RAIL_PAGE_URL = 'https://trafik.live/kereta';
+const RAIL_CACHE_TTL_MS = 60 * 60 * 1000;
+const TRAFIK_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+async function fetchTextWithTimeout(fetchFn, url, timeoutMs = 10000, accept = 'application/json, text/plain, */*') {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+  try {
+    const up = await fetchFn(url, {
+      headers: {
+        'User-Agent': TRAFIK_USER_AGENT,
+        'Accept': accept,
+      },
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const status = up ? up.status : 0;
+    const ok = Boolean(up && up.ok);
+    const text = ok ? await up.text() : '';
+    return { ok, status, text };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function createRiverDataFetcher(opts = {}) {
   const url = opts.url || RIVER_DATA_URL;
@@ -955,20 +978,11 @@ function createRiverDataFetcher(opts = {}) {
     }
     if (!inflight) {
       inflight = (async () => {
-        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000) : null;
         try {
-          const up = await fetchFn(url, {
-            headers: {
-              'User-Agent': RIVER_USER_AGENT,
-              'Accept': 'application/json, text/plain, */*',
-            },
-            signal: ctrl ? ctrl.signal : undefined,
-          });
-          if (!up || !up.ok) throw new Error('UPSTREAM_HTTP_' + (up ? up.status : 0));
-          const text = await up.text();
-          JSON.parse(text);
-          const buf = Buffer.from(text, 'utf8');
+          const up = await fetchTextWithTimeout(fetchFn, url, 10000);
+          if (!up.ok) throw new Error('UPSTREAM_HTTP_' + up.status);
+          JSON.parse(up.text);
+          const buf = Buffer.from(up.text, 'utf8');
           cachedBuf = buf;
           cachedAt = Date.now();
           return { ok: true, status: 200, body: buf, cache: 'miss' };
@@ -979,7 +993,231 @@ function createRiverDataFetcher(opts = {}) {
           const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RIVER_DATA_UNAVAILABLE' }), 'utf8');
           return { ok: false, status: 502, body: errBuf, cache: 'error' };
         } finally {
-          if (timer) clearTimeout(timer);
+          inflight = null;
+        }
+      })();
+    }
+    return inflight;
+  }
+
+  return { get };
+}
+
+function decodePolyline(encoded) {
+  if (typeof encoded !== 'string' || !encoded.length) return [];
+  const pts = [];
+  let idx = 0;
+  let lng = 0;
+  let lat = 0;
+  while (idx < encoded.length) {
+    let shift = 0;
+    let res = 0;
+    let b;
+    do {
+      b = encoded.charCodeAt(idx++) - 63;
+      res |= (b & 31) << shift;
+      shift += 5;
+    } while (b >= 32 && idx < encoded.length);
+    lng += (res & 1) ? ~(res >> 1) : (res >> 1);
+
+    shift = 0;
+    res = 0;
+    do {
+      b = encoded.charCodeAt(idx++) - 63;
+      res |= (b & 31) << shift;
+      shift += 5;
+    } while (b >= 32 && idx < encoded.length);
+    lat += (res & 1) ? ~(res >> 1) : (res >> 1);
+
+    // asset-krl-*.json encodes polyline coordinates in [lng, lat] order;
+    // return [lat, lng] decimal pairs as consumed by the bridge payload.
+    pts.push([lat / 1e5, lng / 1e5]);
+  }
+  return pts;
+}
+
+function formatRailHHMM(sec) {
+  const s = Number(sec) || 0;
+  const hh = String(Math.floor(s / 3600) % 24).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  return hh + ':' + mm;
+}
+
+function decodeRailPayload(raw) {
+  if (!raw || !Array.isArray(raw.lines) || !Array.isArray(raw.stations) || !Array.isArray(raw.tracks) || !Array.isArray(raw.patterns) || !Array.isArray(raw.trains)) {
+    throw new Error('INVALID_RAIL_PAYLOAD');
+  }
+  const lines = raw.lines.map(([id, name, color, system, code]) => ({
+    id,
+    name,
+    color,
+    system,
+    code,
+  }));
+  const stations = raw.stations.map(([code, name, lngE5, latE5, lineIdxs]) => ({
+    code,
+    name,
+    lat: latE5 / 1e5,
+    lng: lngE5 / 1e5,
+    lines: Array.isArray(lineIdxs) ? lineIdxs.slice() : [],
+  }));
+  const stationByCode = new Map(stations.map(s => [s.code, s]));
+
+  // Map adjacent station pairs in train patterns to line indices so each
+  // track segment knows which lines run on it.
+  const pairLines = new Map();
+  for (const tr of raw.trains) {
+    const lineIdx = tr[1];
+    const pat = raw.patterns[tr[4]];
+    if (!Array.isArray(pat)) continue;
+    for (let i = 1; i < pat.length; i++) {
+      const a = stations[pat[i - 1]];
+      const b = stations[pat[i]];
+      if (!a || !b) continue;
+      const key = a.code < b.code ? a.code + '/' + b.code : b.code + '/' + a.code;
+      let set = pairLines.get(key);
+      if (!set) { set = new Set(); pairLines.set(key, set); }
+      set.add(lineIdx);
+    }
+  }
+
+  const tracks = raw.tracks.map(([from, to, encoded, network]) => {
+    const net = network || '';
+    const key = from < to ? from + '/' + to : to + '/' + from;
+    let lineList = [];
+    const fromPair = pairLines.get(key);
+    if (fromPair && fromPair.size) {
+      lineList = Array.from(fromPair);
+      if (net === 'kai') {
+        const kaiOnly = lineList.filter(i => lines[i] && lines[i].system === 'kai');
+        if (kaiOnly.length) lineList = kaiOnly;
+      }
+    } else {
+      const sA = stationByCode.get(from);
+      const sB = stationByCode.get(to);
+      if (sA && sB) {
+        const common = sA.lines.filter(i => sB.lines.includes(i));
+        if (common.length) {
+          lineList = common;
+        } else if (net === 'kai') {
+          const kaiLines = sA.lines.concat(sB.lines).filter(i => lines[i] && lines[i].system === 'kai');
+          lineList = Array.from(new Set(kaiLines));
+        }
+      }
+    }
+    return {
+      from,
+      to,
+      network: net,
+      lines: lineList,
+      points: decodePolyline(encoded),
+    };
+  });
+
+  // Decode train schedules using the exact logic of trafik.live's kereta-*.js:
+  // cumulative g += delta[o] * 30 seconds from 00:00 WIB (03:30 / 12600s is
+  // the service-day rollover cutoff, not an additive base offset).
+  // days: 0 = Setiap hari, 1 = Senin-Jumat, 2 = Sabtu-Minggu.
+  const trains = raw.trains.map(tr => {
+    const [no, lineIdx, toIdx, days, patIdx, deltas, route, via, toOverride, extraKai, extraMeta] = tr;
+    const pat = raw.patterns[patIdx] || [];
+    const dArr = Array.isArray(deltas) ? deltas : [];
+    const passSet = new Set((extraMeta && Array.isArray(extraMeta.pass)) ? extraMeta.pass : []);
+    let g = 0;
+    const stops = [];
+    for (let o = 0; o < pat.length; o++) {
+      g += (Number(dArr[o]) || 0) * 30;
+      const st = stations[pat[o]];
+      if (!st) continue;
+      const item = { code: st.code, time: formatRailHHMM(g), sec: g };
+      if (passSet.has(o)) item.pass = true;
+      stops.push(item);
+    }
+    const toSt = stations[toIdx];
+    const out = {
+      no: String(no || ''),
+      line: lineIdx,
+      to: toOverride || (toSt ? toSt.name : ''),
+      toCode: toSt ? toSt.code : '',
+      days: Number(days) || 0,
+      route: String(route || ''),
+      via: String(via || ''),
+      stops,
+    };
+    if (extraKai && typeof extraKai === 'object' && extraKai.name) {
+      out.name = String(extraKai.name);
+    }
+    return out;
+  });
+
+  return {
+    meta: {
+      edition: (raw.meta && raw.meta.edition) || 'GAPEKA 2026',
+      effectiveSince: (raw.meta && raw.meta.effective_since) || null,
+      checkedAt: (raw.meta && raw.meta.checked_at) || null,
+    },
+    lines,
+    stations,
+    tracks,
+    trains,
+  };
+}
+
+function createRailDataFetcher(opts = {}) {
+  const defaultUrl = opts.url || RAIL_DEFAULT_URL;
+  const pageUrl = opts.pageUrl || RAIL_PAGE_URL;
+  const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : RAIL_CACHE_TTL_MS;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  let activeUrl = defaultUrl;
+  let cachedBuf = null;
+  let cachedAt = 0;
+  let inflight = null;
+
+  async function discoverAssetUrl() {
+    const page = await fetchTextWithTimeout(fetchFn, pageUrl, 12000, 'text/html, */*');
+    if (!page.ok) throw new Error('RAIL_PAGE_HTTP_' + page.status);
+    const origin = new URL(pageUrl).origin;
+    const direct = page.text.match(/(?:\/assets\/)?(asset-krl-[A-Za-z0-9_-]+\.json)/);
+    if (direct) return origin + '/assets/' + direct[1];
+    const jsMatch = page.text.match(/(\/assets\/kereta-[A-Za-z0-9_-]+\.js)/);
+    if (jsMatch) {
+      const jsRes = await fetchTextWithTimeout(fetchFn, origin + jsMatch[1], 12000, 'text/javascript, */*');
+      if (jsRes.ok) {
+        const inJs = jsRes.text.match(/(?:\/assets\/)?(asset-krl-[A-Za-z0-9_-]+\.json)/);
+        if (inJs) return origin + '/assets/' + inJs[1];
+      }
+    }
+    throw new Error('RAIL_ASSET_NOT_FOUND');
+  }
+
+  async function get() {
+    const now = Date.now();
+    if (cachedBuf && (now - cachedAt) < ttlMs) {
+      return { ok: true, status: 200, body: cachedBuf, cache: 'hit', assetUrl: activeUrl };
+    }
+    if (!inflight) {
+      inflight = (async () => {
+        try {
+          let up = await fetchTextWithTimeout(fetchFn, activeUrl, 15000);
+          if (!up.ok && up.status === 404) {
+            const discovered = await discoverAssetUrl();
+            activeUrl = discovered;
+            up = await fetchTextWithTimeout(fetchFn, activeUrl, 15000);
+          }
+          if (!up.ok) throw new Error('UPSTREAM_HTTP_' + up.status);
+          const raw = JSON.parse(up.text);
+          const decoded = decodeRailPayload(raw);
+          const buf = Buffer.from(JSON.stringify(decoded), 'utf8');
+          cachedBuf = buf;
+          cachedAt = Date.now();
+          return { ok: true, status: 200, body: buf, cache: 'miss', assetUrl: activeUrl };
+        } catch {
+          if (cachedBuf) {
+            return { ok: true, status: 200, body: cachedBuf, cache: 'stale', assetUrl: activeUrl };
+          }
+          const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RAIL_DATA_UNAVAILABLE' }), 'utf8');
+          return { ok: false, status: 502, body: errBuf, cache: 'error', assetUrl: activeUrl };
+        } finally {
           inflight = null;
         }
       })();
@@ -996,6 +1234,7 @@ function createGodsEyeBridge() {
   let proxy = null;
   let proxyTargetPort = null;
   const riverData = createRiverDataFetcher();
+  const railData = createRailDataFetcher();
 
   function ensureProxy(targetPort) {
     if (proxy && proxyTargetPort === targetPort) return;
@@ -1045,6 +1284,26 @@ function createGodsEyeBridge() {
           })
           .catch(() => {
             const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RIVER_DATA_UNAVAILABLE' }), 'utf8');
+            try {
+              res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
+              res.end(errBuf);
+            } catch {}
+          });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/rail.json') {
+        railData.get()
+          .then(result => {
+            res.writeHead(result.status, {
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': result.body.length,
+              'cache-control': 'no-cache',
+              'x-damar-cache': result.cache,
+            });
+            res.end(result.body);
+          })
+          .catch(() => {
+            const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RAIL_DATA_UNAVAILABLE' }), 'utf8');
             try {
               res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
               res.end(errBuf);
@@ -1212,4 +1471,4 @@ function createGodsEyeBridge() {
   return { status, start, stop };
 }
 
-module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher };
+module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher, createRailDataFetcher, decodeRailPayload, decodePolyline };
