@@ -195,7 +195,7 @@
     'Owner action': 'Aksi Owner', 'Sent to DAMAR Core': 'Dikirim ke DAMAR Core', 'Skip to main content': 'Lewati ke konten utama', 'New Run': 'Run Baru',
     'Search capabilities, models, tools, or jump to view...': 'Cari kapabilitas, model, tool, atau buka tampilan...', 'Idle Presence Surface': 'Permukaan Idle Presence',
     'Core Host': 'Host Core', 'Owner credential required': 'Kredensial Owner diperlukan', 'Nothing reported by Core.': 'Tidak ada data dari Core.',
-    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', '+ New discussion': '+ Diskusi baru', 'New discussion': 'Diskusi baru', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.': 'Debat tim berjalan sebagai rantai berurutan: tiap anggota menjawab pembicara sebelumnya, singkat dan tajam, sampai mereka konvergen atau DAMAR memutuskan buntu dan menutup dengan keputusan. Delegasi berjalan paralel.', 'No provider calls yet.': 'Belum ada panggilan provider.', 'Interjection': 'Selaan', '(active)': '(aktif)', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
+    'accepted by Core': 'diterima Core', 'Discussions': 'Diskusi', 'Discussion': 'Diskusi', 'Projects': 'Project', 'Project': 'Project', 'Projects born from Pandawa Council discussions, approved by the Owner.': 'Project yang lahir dari diskusi Pandawa Council, disetujui oleh Owner.', 'No projects yet. Approved Council projects will appear here.': 'Belum ada project. Project Council yang disetujui akan tampil di sini.', '+ New discussion': '+ Diskusi baru', 'New discussion': 'Diskusi baru', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.': 'Debat tim berjalan sebagai rantai berurutan: tiap anggota menjawab pembicara sebelumnya, singkat dan tajam, sampai mereka konvergen atau DAMAR memutuskan buntu dan menutup dengan keputusan. Delegasi berjalan paralel.', 'No provider calls yet.': 'Belum ada panggilan provider.', 'Interjection': 'Selaan', '(active)': '(aktif)', 'Open': 'Buka', 'Topic': 'Topik', 'Mode': 'Mode', 'Round': 'Ronde', 'round': 'ronde',
     'Team': 'Tim', 'Member': 'Anggota', 'Calls': 'Panggilan', 'In': 'Masuk', 'Out': 'Keluar', 'Send': 'Kirim', 'Stop': 'Hentikan', 'Per-member usage': 'Pemakaian per anggota', 'Transcript': 'Transkrip',
     'You (interjection)': 'Anda (sela)', 'did not reply': 'tidak menjawab', 'synthesis (Decision / Rationale / Dissent)': 'sintesis (Keputusan / Alasan / Perbedaan pendapat)',
     'Open a discussion to follow it live.': 'Buka diskusi untuk mengikutinya secara langsung.', 'Add your view to the discussion…': 'Tambahkan pendapat Anda…',
@@ -591,6 +591,7 @@
     ] },
     { group: 'DAMAR Intelligence', items: [
       { id: 'discussions', label: 'Discussions', icon: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', badgeFn: function () { var d = LIVE.d('discussions'); return d ? d.discussions.filter(function (x) { return x.state === 'RUNNING'; }).length + ' live' : null; } },
+      { id: 'projects', label: 'Projects', icon: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
       { id: 'pandawa', label: 'Pandawa', icon: '<circle cx="12" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><line x1="10.5" y1="8.5" x2="7.5" y2="15.5"/><line x1="13.5" y1="8.5" x2="16.5" y2="15.5"/><line x1="9" y1="18" x2="15" y2="18"/>', badgeFn: function () { var d = LIVE.d('runs'); return d ? d.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length + ' active' : null; } },
       { id: 'matadewa', label: 'Mata Dewa', icon: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>' },
       { id: 'cyber', label: 'Damar Cyber', icon: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
@@ -1026,6 +1027,12 @@
     return html;
   }
 
+  // ---- Council projects (born from Pandawa Council briefs approved by the Owner) ----
+  function renderProjectsView() {
+    var html = pageHeader('DAMAR INTELLIGENCE • PANDAWA COUNCIL', 'Projects', 'Projects born from Pandawa Council discussions, approved by the Owner.');
+    html += panel('Projects', '<div style="padding:14px;font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('No projects yet. Approved Council projects will appear here.')) + '</div>', { flush: true });
+    return html;
+  }
   // ---- Pandawa team discussions (Core: /api/r9/pandawa/discussions) ----
   function discussionEvent(e, of) {
     // Conversation-style transcript: each turn is a bubble in chain order (member name, turn, model),
@@ -1392,7 +1399,7 @@
   var VIEWS = {
     overview: renderOverviewView, activity: renderSessionsView, tasks: renderUsageView, capabilities: function () { return renderCapabilitiesView(); },
     skills: function () { return renderCapabilitiesView('Skills'); }, plugins: function () { return renderCapabilitiesView('Plugins'); }, mcp: function () { return renderCapabilitiesView('MCP'); },
-    models: renderModelsView, providers: renderProvidersView, pandawa: renderPandawaView, discussions: renderDiscussionsView, memory: renderMemoryView, cli: renderCliView, runtime: renderRuntimeView,
+    models: renderModelsView, providers: renderProvidersView, pandawa: renderPandawaView, discussions: renderDiscussionsView, projects: renderProjectsView, memory: renderMemoryView, cli: renderCliView, runtime: renderRuntimeView,
     diagnostics: renderDiagnosticsView, security: renderSecurityView, settings: renderSettingsView,
     matadewa: function () { return renderUnavailableView('matadewa'); }, cyber: function () { return renderUnavailableView('cyber'); },
     automations: function () { return renderUnavailableView('automations'); }, logs: renderLogsView
