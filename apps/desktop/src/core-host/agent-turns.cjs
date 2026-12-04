@@ -318,9 +318,18 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       // stronger catalog model when one is available. An escalation failure
       // never fails the turn; the factual closing below remains the floor.
       if (!turn.error && !turn.abort.signal.aborted && !text.trim() && toolNames.length > 0) {
-        try { escalatedTo = escalationModel() || null; } catch { escalatedTo = null; }
+        // Per-request model selection travels through the cognitive scope
+        // route (the Pandawa mechanism the provider router honors), never
+        // through the request body.
+        let route = null;
+        try { route = escalationModel() || null; } catch { route = null; }
+        escalatedTo = route ? route.connection + '/' + route.model : null;
+        const writeOnly = () => pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true });
         try {
-          await pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true, model: escalatedTo });
+          if (route) {
+            const { runScope } = require('./cognitive.cjs');
+            await runScope.run({ ...(runScope.getStore() || {}), route }, writeOnly);
+          } else await writeOnly();
         } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
       }
     } catch (error) {
