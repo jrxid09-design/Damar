@@ -3055,7 +3055,7 @@ const LIGHTNING_POLL_INTERVAL_MS = 5 * 60 * 1000;
 const LIGHTNING_VIEWER_TTL_MS = 10 * 60 * 1000;
 const LIGHTNING_BUFFER_TTL_MS = 60 * 60 * 1000;
 const LIGHTNING_CENTERS = [
-  { id: 'bogor', name: 'Bogor', lat: -6.59, lon: 106.79, radiusKm: 100 },
+  { id: 'jabodetabek', name: 'Jabodetabek', lat: -6.40, lon: 106.82, radiusKm: 100 },
   { id: 'bandung', name: 'Bandung', lat: -6.91, lon: 107.61, radiusKm: 100 },
   { id: 'cirebon', name: 'Cirebon', lat: -6.73, lon: 108.55, radiusKm: 100 },
 ];
@@ -3233,7 +3233,7 @@ function decodeRailPayload(raw) {
 
   // Decode train schedules using the exact logic of trafik.live's kereta-*.js:
   // stop time = base 03:30 (12600s) + cumulative g += delta[o] * 30 seconds.
-  // Verified against KA 1100: Depok 07:22 -> Bogor 07:48 (fix 2026-12-03,
+  // Verified against KA 1100 commuter schedule (fix 2026-12-03,
   // the first decode omitted the base and showed every time 3.5 hours early).
   // days: 0 = Setiap hari, 1 = Senin-Jumat, 2 = Sabtu-Minggu.
   const trains = raw.trains.map(tr => {
@@ -3476,7 +3476,7 @@ function createLightningDataFetcher(opts = {}) {
       const activeCreds = ensureCredentials(startedAt);
       if (!activeCreds) return;
       let okCount = 0;
-      let bogorOk = false;
+      let primaryCenterOk = false;
       for (let i = 0; i < centers.length; i++) {
         const c = centers[i];
         const reqNow = nowFn();
@@ -3500,7 +3500,7 @@ function createLightningDataFetcher(opts = {}) {
             }
           }
           okCount += 1;
-          if (i === 0) bogorOk = true;
+          if (i === 0) primaryCenterOk = true;
         } catch {
           // ignore individual center error; handled by okCount/stale flag
         }
@@ -3508,7 +3508,7 @@ function createLightningDataFetcher(opts = {}) {
       const doneAt = nowFn();
       pruneBuffer(doneAt);
       lastPollAt = doneAt;
-      if (okCount > 0 && bogorOk) {
+      if (okCount > 0 && primaryCenterOk) {
         lastSuccessAt = doneAt;
         lastPollStale = false;
       } else {
@@ -3705,7 +3705,8 @@ async function resolveWatchLink(rawInput) {
 // ---------------------------------------------------------------------------
 // Threat Intelligence Aggregator (WS1 — Cybersec Live Feeds)
 // ---------------------------------------------------------------------------
-const HOME_NODE = Object.freeze({ name: 'Bogor', lat: -6.59, lon: 106.79 });
+const HOME_IP_API_URL = 'http://ip-api.com/json/?fields=status,city,regionName,lat,lon';
+const HOME_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const THREAT_USER_AGENT = 'Damar-Cybersec-ThreatIntel/1.0 (+https://damar.local)';
 const THREAT_CACHE_TTL_MS = 15 * 60 * 1000;
 const THREAT_FEED_TIMEOUT_MS = 8000;
@@ -4087,12 +4088,112 @@ function aggregateThreatFeeds(feedResults) {
   };
 }
 
+function validHomeLatLon(lat, lon) {
+  return typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90
+    && typeof lon === 'number' && Number.isFinite(lon) && lon >= -180 && lon <= 180;
+}
+
+function defaultHomeConfigPath(env = process.env) {
+  const base = (env && env.LOCALAPPDATA) || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(base, 'DAMAR', 'cybersec-home.json');
+}
+
+async function resolveCybersecHome(opts = {}) {
+  const env = opts.env !== undefined ? opts.env : process.env;
+  const configFile = opts.configFile !== undefined ? opts.configFile : defaultHomeConfigPath(env);
+  const cacheFile = opts.cacheFile !== undefined ? opts.cacheFile : path.join(__dirname, 'gev-home-cache.json');
+  const cacheTtlMs = Number(opts.cacheTtlMs) > 0 ? Number(opts.cacheTtlMs) : HOME_CACHE_TTL_MS;
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : THREAT_FEED_TIMEOUT_MS;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+
+  // a. User config file: %LOCALAPPDATA%\DAMAR\cybersec-home.json
+  if (configFile) {
+    try {
+      const raw = fs.readFileSync(configFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && validHomeLatLon(parsed.lat, parsed.lon)) {
+        const label = (typeof parsed.label === 'string' && parsed.label.trim()) ? parsed.label.trim().slice(0, 80) : 'Home';
+        return { lat: parsed.lat, lon: parsed.lon, label, source: 'pengaturan' };
+      }
+    } catch {}
+  }
+
+  // b. Environment variables DAMAR_HOME_LAT + DAMAR_HOME_LON (default label "Home")
+  if (env && env.DAMAR_HOME_LAT !== undefined && env.DAMAR_HOME_LON !== undefined) {
+    const rawLat = String(env.DAMAR_HOME_LAT).trim();
+    const rawLon = String(env.DAMAR_HOME_LON).trim();
+    if (rawLat !== '' && rawLon !== '') {
+      const lat = Number(rawLat);
+      const lon = Number(rawLon);
+      if (validHomeLatLon(lat, lon)) {
+        return { lat, lon, label: 'Home', source: 'pengaturan' };
+      }
+    }
+  }
+
+  // c. Public IP geolocation via ip-api.com, cached at gev-home-cache.json with 7-day TTL
+  const now = nowFn();
+  if (cacheFile) {
+    try {
+      const raw = fs.readFileSync(cacheFile, 'utf8');
+      const cached = JSON.parse(raw);
+      const cachedAt = Number(cached?.cachedAt);
+      if (
+        cached && typeof cached === 'object' && !Array.isArray(cached)
+        && Number.isFinite(cachedAt) && (now - cachedAt) >= 0 && (now - cachedAt) < cacheTtlMs
+        && validHomeLatLon(cached.lat, cached.lon)
+      ) {
+        const label = (typeof cached.label === 'string' && cached.label.trim()) ? cached.label.trim().slice(0, 80) : 'Home';
+        return { lat: cached.lat, lon: cached.lon, label, source: 'ip' };
+      }
+    } catch {}
+  }
+
+  if (typeof fetchFn === 'function') {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+    try {
+      const res = await fetchFn(HOME_IP_API_URL, {
+        headers: { 'User-Agent': THREAT_USER_AGENT, 'Accept': 'application/json' },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (res && res.ok) {
+        const parsed = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+        const lat = Number(parsed?.lat);
+        const lon = Number(parsed?.lon);
+        if (parsed && parsed.status === 'success' && validHomeLatLon(lat, lon)) {
+          const city = typeof parsed.city === 'string' ? parsed.city.trim() : '';
+          const region = typeof parsed.regionName === 'string' ? parsed.regionName.trim() : '';
+          const label = (city || region || 'Home').slice(0, 80);
+          if (cacheFile) {
+            try {
+              fs.writeFileSync(cacheFile, JSON.stringify({ lat, lon, label, cachedAt: now }), 'utf8');
+            } catch {}
+          }
+          return { lat, lon, label, source: 'ip' };
+        }
+      }
+    } catch {
+      // Fall through to null
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // d. All failed -> null
+  return null;
+}
+
 function createThreatIntelFetcher(opts = {}) {
   const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : THREAT_CACHE_TTL_MS;
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : THREAT_FEED_TIMEOUT_MS;
   const fetchFn = opts.fetchImpl || globalThis.fetch;
   const geoFile = opts.geoFile !== undefined ? opts.geoFile : path.join(__dirname, 'gev-threat-geo.json');
   const seriesFile = opts.seriesFile !== undefined ? opts.seriesFile : path.join(__dirname, 'gev-threat-series.json');
+  const homeConfigFile = opts.homeConfigFile !== undefined ? opts.homeConfigFile : undefined;
+  const homeCacheFile = opts.homeCacheFile !== undefined ? opts.homeCacheFile : undefined;
+  const homeEnv = opts.env !== undefined ? opts.env : undefined;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
   const disableGeo = Boolean(opts.disableGeo);
   const loadRadarToken = typeof opts.loadRadarToken === 'function'
@@ -4362,9 +4463,17 @@ function createThreatIntelFetcher(opts = {}) {
   }
 
   async function refresh() {
-    const [feedResults, flows] = await Promise.all([
+    const [feedResults, flows, home] = await Promise.all([
       Promise.all(THREAT_INTEL_FEEDS.map(fetchOneFeed)),
       fetchRadarFlows(),
+      resolveCybersecHome({
+        configFile: homeConfigFile,
+        cacheFile: homeCacheFile,
+        env: homeEnv,
+        fetchImpl: fetchFn,
+        now: nowFn,
+        timeoutMs,
+      }),
     ]);
     const okFeeds = feedResults.filter(f => f.ok).length;
     const generatedAt = new Date(nowFn()).toISOString();
@@ -4460,7 +4569,7 @@ function createThreatIntelFetcher(opts = {}) {
     const payload = {
       ok: okFeeds > 0,
       generatedAt,
-      homeNode: HOME_NODE,
+      home,
       feeds: feedResults.map(f => {
         const meta = { id: f.id, label: f.label, ok: f.ok, count: f.count, fetchedAt: f.fetchedAt };
         if (f.error) meta.error = f.error;
@@ -4846,7 +4955,9 @@ module.exports = {
   LIGHTNING_CENTERS,
   decodeRailPayload,
   decodePolyline,
-  HOME_NODE,
+  HOME_IP_API_URL,
+  HOME_CACHE_TTL_MS,
+  resolveCybersecHome,
   THREAT_INTEL_FEEDS,
   COUNTRY_CENTROIDS,
   parseIpLines,

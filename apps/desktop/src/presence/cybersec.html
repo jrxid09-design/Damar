@@ -984,6 +984,27 @@
       cursor: crosshair;
     }
 
+    .radar-home-notice {
+      position: absolute;
+      inset: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(13, 13, 17, 0.9);
+      border: 1px dashed rgba(212, 175, 55, 0.35);
+      color: var(--text-secondary);
+      font-size: 10.5px;
+      line-height: 1.4;
+      pointer-events: none;
+    }
+
+    .radar-home-notice[hidden] {
+      display: none;
+    }
+
     .radar-stats {
       display: flex;
       flex-direction: column;
@@ -1876,7 +1897,7 @@
         <!-- Flanking Floating Holographic Telemetry Cards -->
         <aside class="globe-float-card globe-float-left" id="floatTelemetryLeft">
           <div class="gfc-title">Fokus Wilayah</div>
-          <div class="gfc-row"><span>Region</span><span class="gfc-val" id="gfcRegion">ID-BGR</span></div>
+          <div class="gfc-row"><span>Region</span><span class="gfc-val" id="gfcRegion">--</span></div>
           <div class="gfc-row"><span id="gfcNodesLabel">Titik Geo</span><span class="gfc-val mono" id="gfcNodes">--</span></div>
           <div class="gfc-row"><span id="gfcLinksLabel">Feed Aktif</span><span class="gfc-val mono" id="gfcLinks">--</span></div>
           <div class="gfc-row"><span id="gfcAccLabel">Indikator</span><span class="gfc-val mono" id="gfcAccVal" style="color:var(--gold-imperial);">--</span></div>
@@ -1939,6 +1960,7 @@
           <div class="radar-layout">
             <div class="radar-canvas-box">
               <canvas id="radarCanvas" aria-label="Radar keamanan interaktif"></canvas>
+              <div class="radar-home-notice" id="radarHomeNotice" hidden>Lokasi home belum ditentukan, atur di Control atau berkas cybersec-home.json</div>
             </div>
             <div class="radar-stats" id="radarStats">
               <div class="radar-stat-row" data-rfilter="critical">
@@ -2103,7 +2125,7 @@
          ======================================================================= */
       const NETWORK_NODES = [
         { id: "ID-JKT-CORE", name: "Jakarta Core Gateway", city: "Jakarta", country: "ID", lat: -6.1750, lon: 106.8266, status: "secure", role: "Primary SOC Hub", ip: "10.20.1.1", trafficGbps: 48.4, confidence: 0.99 },
-        { id: "ID-BGR-NODE", name: "Bogor Edge Sensor", city: "Bogor", country: "ID", lat: -6.5971, lon: 106.8060, status: "secure", role: "Endpoint Telemetry", ip: "10.20.4.12", trafficGbps: 14.2, confidence: 0.99 },
+        { id: "ID-SUB-NODE", name: "Surabaya Edge Sensor", city: "Surabaya", country: "ID", lat: -7.2575, lon: 112.7521, status: "secure", role: "Endpoint Telemetry", ip: "10.20.4.12", trafficGbps: 14.2, confidence: 0.99 },
         { id: "SG-SGP-IX", name: "Singapore Transit IX", city: "Singapore", country: "SG", lat: 1.3521, lon: 103.8198, status: "monitoring", role: "Regional Transit", ip: "172.16.8.4", trafficGbps: 32.6, confidence: 0.94 },
         { id: "JP-TYO-DC", name: "Tokyo Relay Node", city: "Tokyo", country: "JP", lat: 35.6762, lon: 139.6503, status: "secure", role: "Cloud Backup", ip: "172.16.12.9", trafficGbps: 18.1, confidence: 0.92 },
         { id: "AU-SYD-GW", name: "Sydney Peer Node", city: "Sydney", country: "AU", lat: -33.8688, lon: 151.2093, status: "secure", role: "APAC Mirror", ip: "172.16.19.3", trafficGbps: 11.4, confidence: 0.91 },
@@ -2117,7 +2139,7 @@
       ];
 
       const NETWORK_LINKS = [
-        { from: "ID-JKT-CORE", to: "ID-BGR-NODE", category: "normal", speed: 0.012 },
+        { from: "ID-JKT-CORE", to: "ID-SUB-NODE", category: "normal", speed: 0.012 },
         { from: "ID-JKT-CORE", to: "SG-SGP-IX", category: "normal", speed: 0.014 },
         { from: "SG-SGP-IX", to: "JP-TYO-DC", category: "normal", speed: 0.010 },
         { from: "ID-JKT-CORE", to: "AU-SYD-GW", category: "normal", speed: 0.009 },
@@ -2213,7 +2235,7 @@
           timestamp: "13:12:51",
           ago: "28 menit lalu",
           source: "10.20.4.12",
-          assetId: "ID-BGR-NODE",
+          assetId: "ID-SUB-NODE",
           confidence: 0.78,
           status: "Triaged",
           evidenceRef: "EVD-DNS-2091",
@@ -2240,7 +2262,7 @@
         { id: "RAD-01", label: "SSH Brute-Force Source", severity: "critical", angle: 215, dist: 0.78, asset: "SRV-AUTH-02", source: "185.220.101.8", confidence: 0.94, time: "13:38:12", eventId: "EVT-2026-8841" },
         { id: "RAD-02", label: "External Probe Burst", severity: "critical", angle: 318, dist: 0.68, asset: "GW-CORE-01", source: "114.114.219.44", confidence: 0.89, time: "13:36:50", eventId: "EVT-2026-8841" },
         { id: "RAD-03", label: "Outbound Port 8443 Spike", severity: "suspicious", angle: 122, dist: 0.62, asset: "SRV-DB-03", source: "10.20.2.15", confidence: 0.86, time: "13:33:45", eventId: "EVT-2026-8837" },
-        { id: "RAD-04", label: "DNS Newly Registered Domain", severity: "suspicious", angle: 44, dist: 0.55, asset: "ID-BGR-NODE", source: "10.20.4.12", confidence: 0.78, time: "13:12:51", eventId: "EVT-2026-8814" },
+        { id: "RAD-04", label: "DNS Newly Registered Domain", severity: "suspicious", angle: 44, dist: 0.55, asset: "ID-SUB-NODE", source: "10.20.4.12", confidence: 0.78, time: "13:12:51", eventId: "EVT-2026-8814" },
         { id: "RAD-05", label: "TLS Handshake Retry", severity: "warning", angle: 274, dist: 0.48, asset: "SG-SGP-IX", source: "172.16.8.4", confidence: 0.74, time: "13:29:10", eventId: "EVT-2026-8829" },
         { id: "RAD-06", label: "Telemetry Stream Sync", severity: "monitoring", angle: 162, dist: 0.42, asset: "SOC-SENS-01", source: "10.20.1.9", confidence: 0.98, time: "13:40:02", eventId: "EVT-2026-8829" },
         { id: "RAD-07", label: "Verified Core Gateway", severity: "secure", angle: 245, dist: 0.34, asset: "ID-JKT-CORE", source: "10.20.1.1", confidence: 0.99, time: "13:40:30", eventId: null },
@@ -2259,8 +2281,6 @@
       /* =======================================================================
          3. APPLICATION STATE & STRUCTURED ADAPTER (window.DAMAR_API)
          ======================================================================= */
-      const HOME_NODE = { id: "ID-BGR-HOME", name: "Bogor (Home)", city: "Bogor", country: "ID", lat: -6.59, lon: 106.79, status: "secure", role: "Node Rumah DAMAR", ip: "127.0.0.1", trafficGbps: 0, confidence: 1.0 };
-
       function escHtml(s) {
         return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
       }
@@ -2312,7 +2332,7 @@
         globeTargetLon: 155 * Math.PI / 180,
         globeTargetLat: -4 * Math.PI / 180,
         hoveredNode: null,
-        selectedNode: HOME_NODE,
+        selectedNode: null,
 
         live: {
           intel: null,
@@ -2377,11 +2397,34 @@
          3B. LIVE DATA PROJECTIONS (Core postMessage + /damar-data/threat-intel.json)
          ======================================================================= */
       function getHomeNode() {
-        const hn = state.live.intel && state.live.intel.homeNode;
-        if (hn && Number.isFinite(hn.lat) && Number.isFinite(hn.lon)) {
-          return { ...HOME_NODE, name: (hn.name || "Bogor") + " (Home)", city: hn.name || "Bogor", lat: hn.lat, lon: hn.lon };
+        const h = state.live.intel && state.live.intel.home;
+        if (h && typeof h === "object" && Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lon))) {
+          const lat = Number(h.lat);
+          const lon = Number(h.lon);
+          const label = (typeof h.label === "string" && h.label.trim()) ? h.label.trim() : "Home";
+          const source = h.source === "ip" ? "ip" : "pengaturan";
+          return {
+            id: "HOME",
+            name: `${label} (Home)`,
+            label,
+            city: label,
+            lat,
+            lon,
+            source,
+            status: "secure",
+            role: "Node Rumah DAMAR",
+            ip: "127.0.0.1",
+            trafficGbps: 0,
+            confidence: 1.0
+          };
         }
-        return HOME_NODE;
+        return null;
+      }
+
+      function getLiveRegionLabel() {
+        if (state.globeMode === "local") return "LOCAL-LAN";
+        const home = getHomeNode();
+        return home ? home.label : "--";
       }
 
       function getLiveFeedSummary() {
@@ -2551,6 +2594,8 @@
         const out = [];
         const core = state.live.core;
         const dcd = core?.dcd || null;
+        const home = getHomeNode();
+        const localAssetLabel = home ? `Host Lokal (${home.label})` : "Host Lokal";
         if (dcd && Array.isArray(dcd.incidents)) {
           dcd.incidents.forEach((inc, idx) => {
             const m = mapRiskToSeverity(inc.riskLevel || inc.severity);
@@ -2564,7 +2609,7 @@
               timestamp: formatWibClock(ts),
               ago: formatAgo(ts),
               source: "DCD Daemon",
-              assetId: inc.assetId || "Host Lokal (Bogor)",
+              assetId: inc.assetId || localAssetLabel,
               confidence: Number.isFinite(Number(inc.confidence)) ? Number(inc.confidence) : 0.9,
               status: inc.state || inc.status || "Detected",
               evidenceRef: inc.id || "DCD",
@@ -2588,7 +2633,7 @@
               timestamp: formatWibClock(ts),
               ago: formatAgo(ts),
               source: "DCD Alert",
-              assetId: "Host Lokal (Bogor)",
+              assetId: localAssetLabel,
               confidence: 0.85,
               status: al.state || "Detected",
               evidenceRef: al.id || "DCD-ALERT",
@@ -2614,7 +2659,7 @@
                 timestamp: formatWibClock(pt.createdAt),
                 ago: formatAgo(pt.createdAt),
                 source: pt.engine === "llm" ? `Werkudara LLM (${pt.model || "model"})` : "Patroli Deterministik",
-                assetId: "Host Lokal (Bogor)",
+                assetId: localAssetLabel,
                 confidence: 0.85,
                 status: "Temuan Patroli",
                 evidenceRef: pt.source || "patroli",
@@ -2668,6 +2713,7 @@
         const intel = state.live.intel;
         const latest = Array.isArray(intel?.latest) ? intel.latest : [];
         const home = getHomeNode();
+        if (!home) return [];
         const genClock = formatWibClock(intel?.generatedAt);
         return latest
           .filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon))
@@ -2852,7 +2898,11 @@
           v2.textContent = t ? Number((c.ssh || 0) + (c.bots || 0)).toLocaleString("id-ID") : "--";
           v3.textContent = t ? Number((c.compromised || 0) + (c.scanner || 0)).toLocaleString("id-ID") : "--";
           v4.textContent = t ? Number(t.dropCidrs || 0).toLocaleString("id-ID") : "--";
+          const notice = document.getElementById("radarHomeNotice");
+          if (notice) notice.hidden = Boolean(getHomeNode());
         } else {
+          const notice = document.getElementById("radarHomeNotice");
+          if (notice) notice.hidden = true;
           l1.textContent = "Ancaman Aktif";
           l2.textContent = "Mencurigakan";
           l3.textContent = "Dipantau";
@@ -2872,11 +2922,13 @@
         const lVal = document.getElementById("gfcLinks");
         const aVal = document.getElementById("gfcAccVal");
         const bufEl = document.getElementById("gfcBuffer");
+        const regEl = document.getElementById("gfcRegion");
         if (state.dataMode === "LIVE") {
           const fs = getLiveFeedSummary();
           const pts = Array.isArray(state.live.intel?.points) ? state.live.intel.points.length : 0;
           const uniq = Number(state.live.intel?.totals?.uniqueIps || 0);
           const serLen = Array.isArray(state.live.intel?.series) ? state.live.intel.series.length : 0;
+          if (regEl) regEl.textContent = getLiveRegionLabel();
           nLbl.textContent = "Titik Geo";
           lLbl.textContent = "Feed Aktif";
           aLbl.textContent = "Indikator";
@@ -2885,6 +2937,7 @@
           aVal.textContent = state.live.intel ? uniq.toLocaleString("id-ID") : "--";
           bufEl.textContent = `${serLen}/96`;
         } else {
+          if (regEl) regEl.textContent = state.globeMode === "local" ? "LOCAL-LAN" : (state.selectedNode?.id || "ID-JKT");
           nLbl.textContent = "Node Aktif";
           lLbl.textContent = "Tautan";
           aLbl.textContent = "Akurasi IP";
@@ -3849,41 +3902,43 @@
             }
           }
 
-          // Home node (Bogor) marker — always marked specially; in incidents mode shows local incident status
-          const hr = rotateVec3(latLonToVec3(home.lat, home.lon), rotY, rotX);
-          if (hr.z >= 0.02) {
-            const hx = cx + hr.x * R;
-            const hy = cy - hr.y * R;
-            const localOpen = Number(state.live.core?.dcd?.openIncidents ?? state.live.core?.dcd?.counts?.active ?? 0);
-            const hCol = state.globeMode === "incidents" && localOpen > 0 ? "#FF454F" : "#20E5A0";
-            const pulse = 1 + Math.sin(nowSec * 3.0) * 0.35;
-            gCtx.strokeStyle = hCol;
-            gCtx.globalAlpha = 0.85;
-            gCtx.lineWidth = 1.5;
-            gCtx.beginPath();
-            gCtx.arc(hx, hy, 8.5 * pulse, 0, Math.PI * 2);
-            gCtx.stroke();
-            gCtx.globalAlpha = 1;
-            gCtx.fillStyle = hCol;
-            gCtx.beginPath();
-            gCtx.arc(hx, hy, 4.4, 0, Math.PI * 2);
-            gCtx.fill();
-            gCtx.font = "600 10px " + getComputedStyle(document.body).fontFamily;
-            gCtx.fillStyle = "#f9e498";
-            gCtx.fillText(state.globeMode === "incidents" ? `Bogor (${localOpen} insiden)` : "Bogor (Home)", hx + 9, hy + 3);
-            projectedNodes.push({
-              node: {
-                ...home,
-                ip: "127.0.0.1 (Bogor)",
-                locationLabel: "Bogor, Indonesia (Node Rumah)",
-                status: localOpen > 0 ? "critical" : "secure",
-                role: `Node Rumah · ${localOpen} insiden lokal DCD`,
-                feeds: state.live.core ? "DAMAR Core" : "Menunggu Core"
-              },
-              sx: hx,
-              sy: hy,
-              z: hr.z
-            });
+          // Home node marker — derived from threat-intel.json `home`; omitted when home is null
+          if (home) {
+            const hr = rotateVec3(latLonToVec3(home.lat, home.lon), rotY, rotX);
+            if (hr.z >= 0.02) {
+              const hx = cx + hr.x * R;
+              const hy = cy - hr.y * R;
+              const localOpen = Number(state.live.core?.dcd?.openIncidents ?? state.live.core?.dcd?.counts?.active ?? 0);
+              const hCol = state.globeMode === "incidents" && localOpen > 0 ? "#FF454F" : "#20E5A0";
+              const pulse = 1 + Math.sin(nowSec * 3.0) * 0.35;
+              gCtx.strokeStyle = hCol;
+              gCtx.globalAlpha = 0.85;
+              gCtx.lineWidth = 1.5;
+              gCtx.beginPath();
+              gCtx.arc(hx, hy, 8.5 * pulse, 0, Math.PI * 2);
+              gCtx.stroke();
+              gCtx.globalAlpha = 1;
+              gCtx.fillStyle = hCol;
+              gCtx.beginPath();
+              gCtx.arc(hx, hy, 4.4, 0, Math.PI * 2);
+              gCtx.fill();
+              gCtx.font = "600 10px " + getComputedStyle(document.body).fontFamily;
+              gCtx.fillStyle = "#f9e498";
+              gCtx.fillText(state.globeMode === "incidents" ? `${home.label} (${localOpen} insiden)` : `${home.label} (Home)`, hx + 9, hy + 3);
+              projectedNodes.push({
+                node: {
+                  ...home,
+                  ip: `127.0.0.1 (${home.label})`,
+                  locationLabel: `${home.label} (Node Rumah · ${home.source === "ip" ? "IP" : "Pengaturan"})`,
+                  status: localOpen > 0 ? "critical" : "secure",
+                  role: `Node Rumah · ${localOpen} insiden lokal DCD`,
+                  feeds: state.live.core ? "DAMAR Core" : "Menunggu Core"
+                },
+                sx: hx,
+                sy: hy,
+                z: hr.z
+              });
+            }
           }
           return;
         }
@@ -4069,6 +4124,15 @@
           rCtx.stroke();
         }
 
+        // In LIVE mode without resolved home location, skip sweep & bearing calculation
+        const liveNoHome = state.dataMode === "LIVE" && !getHomeNode();
+        const noticeEl = document.getElementById("radarHomeNotice");
+        if (noticeEl) noticeEl.hidden = !liveNoHome;
+        if (liveNoHome) {
+          radarProjected = [];
+          return;
+        }
+
         // Gold Ember Sweeping Beam (only visual sweep; backend status shown separately)
         if (state.dataMode !== "OFFLINE" && state.quality !== "minimal") {
           state.radarAngle = (nowSec * 1.15) % (Math.PI * 2);
@@ -4169,7 +4233,7 @@
           tmCtx.fillRect(p.x, p.y, 1.2, 1.2);
         }
 
-        // LIVE mode: real geolocated threat-intel points + Bogor Home Node (no fabricated arcs)
+        // LIVE mode: real geolocated threat-intel points + resolved Home Node if available (no fabricated arcs)
         if (state.dataMode === "LIVE") {
           const pts = Array.isArray(state.live.intel?.points) ? state.live.intel.points : [];
           const sevCol = { critical: "#FF454F", high: "#FF8738", medium: "#FFB52E", low: "#39C6ED" };
@@ -4185,16 +4249,18 @@
             tmCtx.fill();
           }
           const home = getHomeNode();
-          const hp = proj(home.lon, home.lat);
-          tmCtx.strokeStyle = "#20E5A0";
-          tmCtx.lineWidth = 1.2;
-          tmCtx.beginPath();
-          tmCtx.arc(hp.x, hp.y, 5, 0, Math.PI * 2);
-          tmCtx.stroke();
-          tmCtx.fillStyle = "#20E5A0";
-          tmCtx.beginPath();
-          tmCtx.arc(hp.x, hp.y, 2.5, 0, Math.PI * 2);
-          tmCtx.fill();
+          if (home) {
+            const hp = proj(home.lon, home.lat);
+            tmCtx.strokeStyle = "#20E5A0";
+            tmCtx.lineWidth = 1.2;
+            tmCtx.beginPath();
+            tmCtx.arc(hp.x, hp.y, 5, 0, Math.PI * 2);
+            tmCtx.stroke();
+            tmCtx.fillStyle = "#20E5A0";
+            tmCtx.beginPath();
+            tmCtx.arc(hp.x, hp.y, 2.5, 0, Math.PI * 2);
+            tmCtx.fill();
+          }
           return;
         }
 
@@ -5194,7 +5260,7 @@
       function setGlobeMode(mode) {
         state.globeMode = mode;
         document.querySelectorAll("#globeModeBar .mode-chip").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
-        document.getElementById("gfcRegion").textContent = mode === "local" ? "LOCAL-LAN" : (state.dataMode === "LIVE" ? "ID-BGR" : (state.selectedNode?.id || "ID-JKT"));
+        document.getElementById("gfcRegion").textContent = mode === "local" ? "LOCAL-LAN" : (state.dataMode === "LIVE" ? getLiveRegionLabel() : (state.selectedNode?.id || "ID-JKT"));
       }
 
       function resetGlobeCamera() {
@@ -5202,7 +5268,7 @@
         state.globeTargetLat = -4 * Math.PI / 180;
         state.globeZoom = 1.0;
         state.selectedNode = state.dataMode === "LIVE" ? getHomeNode() : NETWORK_NODES[0];
-        document.getElementById("gfcRegion").textContent = state.dataMode === "LIVE" ? "ID-BGR" : "ID-JKT";
+        document.getElementById("gfcRegion").textContent = state.dataMode === "LIVE" ? getLiveRegionLabel() : "ID-JKT";
       }
 
       /* =======================================================================

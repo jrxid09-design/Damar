@@ -6,7 +6,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {
-  HOME_NODE,
+  HOME_IP_API_URL,
+  HOME_CACHE_TTL_MS,
+  resolveCybersecHome,
   THREAT_INTEL_FEEDS,
   COUNTRY_CENTROIDS,
   parseIpLines,
@@ -18,11 +20,10 @@ const {
   createThreatIntelFetcher,
 } = require('../src/presence/gods-eye-bridge.cjs');
 
-test('threat-intel: HOME_NODE and 7 public feeds defined', () => {
-  assert.equal(HOME_NODE.name, 'Bogor');
-  assert.equal(HOME_NODE.lat, -6.59);
-  assert.equal(HOME_NODE.lon, 106.79);
+test('threat-intel: 7 public feeds and home IP cache constants defined', () => {
   assert.equal(THREAT_INTEL_FEEDS.length, 7);
+  assert.equal(HOME_IP_API_URL, 'http://ip-api.com/json/?fields=status,city,regionName,lat,lon');
+  assert.equal(HOME_CACHE_TTL_MS, 7 * 24 * 60 * 60 * 1000);
 });
 
 test('threat-intel: parseIpLines parses plain, commented, and IPsum tab-delimited lines', () => {
@@ -182,10 +183,15 @@ test('threat-intel: createThreatIntelFetcher caches, geolocates, persists, and t
   };
 
   let fakeNow = 1796360000000;
+  const homeConfigFile = path.join(tmpDir, 'cybersec-home.json');
+  const homeCacheFile = path.join(tmpDir, 'gev-home-cache.json');
   const fetcher = createThreatIntelFetcher({
     fetchImpl: mockFetch,
     geoFile,
     seriesFile,
+    homeConfigFile,
+    homeCacheFile,
+    env: {},
     ttlMs: 15 * 60 * 1000,
     now: () => fakeNow,
     loadRadarToken: () => null,
@@ -248,6 +254,9 @@ test('threat-intel: createThreatIntelFetcher caches, geolocates, persists, and t
     fetchImpl: mockFetch,
     geoFile,
     seriesFile,
+    homeConfigFile,
+    homeCacheFile,
+    env: {},
     ttlMs: 15 * 60 * 1000,
     now: () => fakeNow,
     loadRadarToken: () => null,
@@ -340,6 +349,9 @@ test('threat-intel F1: Cloudflare Radar flows fetches L3/L7 with Bearer token an
     fetchImpl: mockFetch,
     geoFile,
     seriesFile,
+    homeConfigFile: path.join(tmpDir, 'cybersec-home.json'),
+    homeCacheFile: path.join(tmpDir, 'gev-home-cache.json'),
+    env: {},
     ttlMs: 1000,
     now: () => fakeNow,
     disableGeo: true,
@@ -383,6 +395,7 @@ test('cybersec integration: cybersec.html and idle_present.html wiring and scrip
   assert.ok(cyberHtml.includes('Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar'), 'F3: must include honest Cloudflare Radar legend');
   assert.ok(cyberHtml.includes('globePointCard'), 'F3: must include clickable point detail card');
   assert.ok(cyberHtml.includes('reconcileLivePointBirths'), 'F3: must track consecutive snapshots for birth animation');
+  assert.ok(cyberHtml.includes('Lokasi home belum ditentukan, atur di Control atau berkas cybersec-home.json'), 'must display honest null-home notice in radar panel');
   const cyberScripts = [...cyberHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.ok(cyberScripts.length >= 1);
   for (const m of cyberScripts) {
@@ -393,4 +406,157 @@ test('cybersec integration: cybersec.html and idle_present.html wiring and scrip
   assert.ok(idleHtml.includes('http://127.0.0.1:5199/cybersec'), 'idle_present must embed /cybersec iframe');
   assert.ok(idleHtml.includes('damar-cyber-request'), 'idle_present must listen for damar-cyber-request');
   assert.ok(idleHtml.includes('damar-cyber-data'), 'idle_present must send damar-cyber-data');
+});
+
+test('cybersec-home: resolver priority (config > env > ip cache > ip fetch) without network', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damar-home-prio-'));
+  const configFile = path.join(tmpDir, 'cybersec-home.json');
+  const cacheFile = path.join(tmpDir, 'gev-home-cache.json');
+  let fakeNow = 1796400000000;
+  let ipApiCalls = 0;
+
+  const mockFetch = async (url) => {
+    if (String(url) === HOME_IP_API_URL) {
+      ipApiCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 'success',
+          city: 'Pelabuhan Awan',
+          regionName: 'Wilayah Timur',
+          lat: 12.34,
+          lon: 56.78,
+        }),
+      };
+    }
+    return { ok: false, status: 404, text: async () => '' };
+  };
+
+  // Seed all three sources with distinct neutral fictional cities
+  fs.writeFileSync(configFile, JSON.stringify({ lat: 10.5, lon: 20.25, label: 'Kota Senja' }), 'utf8');
+  fs.writeFileSync(cacheFile, JSON.stringify({ lat: 30.1, lon: 40.2, label: 'Lembah Utara', cachedAt: fakeNow - 1000 }), 'utf8');
+  const envBoth = { DAMAR_HOME_LAT: '-15.5', DAMAR_HOME_LON: '115.25' };
+
+  // 1) Config file beats env and IP cache
+  const fromConfig = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: envBoth,
+    fetchImpl: mockFetch,
+    now: () => fakeNow,
+  });
+  assert.deepEqual(fromConfig, { lat: 10.5, lon: 20.25, label: 'Kota Senja', source: 'pengaturan' });
+  assert.equal(ipApiCalls, 0);
+
+  // 2) Removing config file: env beats IP cache (default label "Home")
+  fs.unlinkSync(configFile);
+  const fromEnv = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: envBoth,
+    fetchImpl: mockFetch,
+    now: () => fakeNow,
+  });
+  assert.deepEqual(fromEnv, { lat: -15.5, lon: 115.25, label: 'Home', source: 'pengaturan' });
+  assert.equal(ipApiCalls, 0);
+
+  // 3) No config, no env: unexpired IP cache wins without network call
+  const fromCache = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: {},
+    fetchImpl: mockFetch,
+    now: () => fakeNow,
+  });
+  assert.deepEqual(fromCache, { lat: 30.1, lon: 40.2, label: 'Lembah Utara', source: 'ip' });
+  assert.equal(ipApiCalls, 0);
+
+  // 4) Expired IP cache (> 7 days): fetches ip-api.com and refreshes cache
+  fakeNow += HOME_CACHE_TTL_MS + 5000;
+  const fromIpFetch = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: {},
+    fetchImpl: mockFetch,
+    now: () => fakeNow,
+  });
+  assert.deepEqual(fromIpFetch, { lat: 12.34, lon: 56.78, label: 'Pelabuhan Awan', source: 'ip' });
+  assert.equal(ipApiCalls, 1);
+
+  // Subsequent call within 7-day TTL hits refreshed cache
+  const fromRefreshedCache = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: {},
+    fetchImpl: mockFetch,
+    now: () => fakeNow + 60 * 1000,
+  });
+  assert.deepEqual(fromRefreshedCache, { lat: 12.34, lon: 56.78, label: 'Pelabuhan Awan', source: 'ip' });
+  assert.equal(ipApiCalls, 1);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('cybersec-home: returns null when all sources fail and threat-intel JSON emits home: null', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damar-home-null-'));
+  const configFile = path.join(tmpDir, 'cybersec-home.json');
+  const cacheFile = path.join(tmpDir, 'gev-home-cache.json');
+  const geoFile = path.join(tmpDir, 'gev-threat-geo.json');
+  const seriesFile = path.join(tmpDir, 'gev-threat-series.json');
+
+  // Invalid config (out-of-range lat) should be ignored
+  fs.writeFileSync(configFile, JSON.stringify({ lat: 999, lon: 10, label: 'Invalid' }), 'utf8');
+
+  const failingFetch = async (url) => {
+    const u = String(url);
+    if (u === HOME_IP_API_URL) {
+      return { ok: false, status: 503, json: async () => ({ status: 'fail' }), text: async () => '' };
+    }
+    if (u.includes('isc.sans.edu')) return { ok: true, status: 200, text: async () => '[]' };
+    return { ok: true, status: 200, text: async () => '' };
+  };
+
+  const resolved = await resolveCybersecHome({
+    configFile,
+    cacheFile,
+    env: { DAMAR_HOME_LAT: 'not-a-number', DAMAR_HOME_LON: '' },
+    fetchImpl: failingFetch,
+    now: () => 1796400000000,
+  });
+  assert.equal(resolved, null);
+
+  const fetcher = createThreatIntelFetcher({
+    fetchImpl: failingFetch,
+    geoFile,
+    seriesFile,
+    homeConfigFile: configFile,
+    homeCacheFile: cacheFile,
+    env: {},
+    disableGeo: true,
+    loadRadarToken: () => null,
+    now: () => 1796400000000,
+  });
+  const res = await fetcher.get();
+  const payload = JSON.parse(res.body.toString('utf8'));
+  assert.equal(payload.home, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(payload, 'homeNode'), false);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('cybersec-home: no hardcoded city or coordinate literals remain in bridge or cybersec.html', () => {
+  const bridgeSrc = fs.readFileSync(path.resolve(__dirname, '../src/presence/gods-eye-bridge.cjs'), 'utf8');
+  const cyberHtml = fs.readFileSync(path.resolve(__dirname, '../src/presence/cybersec.html'), 'utf8');
+  const forbidden = [
+    new RegExp('bo' + 'gor', 'i'),
+    new RegExp('b' + 'gr', 'i'),
+    new RegExp('-6\\.5' + '9'),
+    new RegExp('106\\.7' + '9'),
+  ];
+  for (const [name, content] of [['gods-eye-bridge.cjs', bridgeSrc], ['cybersec.html', cyberHtml]]) {
+    for (const rx of forbidden) {
+      assert.equal(rx.test(content), false, `${name} must not match ${rx}`);
+    }
+  }
 });
