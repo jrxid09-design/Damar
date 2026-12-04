@@ -303,7 +303,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // re-invoked with a continuation order (bounded), whatever its size. If
     // every continuation still returns empty, the factual closing below
     // records what the turn actually did.
-    let continuations = 0, escalatedTo = null;
+    let continuations = 0, escalatedTo = null, escalationError = null;
     try {
       let streamMsgs = msgs;
       for (;;) {
@@ -321,7 +321,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         try { escalatedTo = escalationModel() || null; } catch { escalatedTo = null; }
         try {
           await pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true, model: escalatedTo });
-        } catch { /* supervision pass failed; the turn keeps its prior state */ }
+        } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
       }
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
@@ -369,8 +369,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     clearTimeout(execution);
     for (const resolve of turn.pending.values()) resolve('deny');
     turn.pending.clear();
-    note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo });
-    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
+    note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo, escalationError });
+    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
     push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length } });
     bySession.delete(turn.key);

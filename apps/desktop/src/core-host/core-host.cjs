@@ -576,12 +576,18 @@ async function child(directory, resume, recovered = false) {
       escalationModel: () => {
         try {
           const cur = registry.active();
-          const cat = (registry.catalog() || []).filter(e => e && e.model && !e.upstreamMissing && e.model !== cur?.model);
+          const curModel = cur?.model || '';
+          const cat = (registry.catalog() || []).filter(e => e && e.model && !e.upstreamMissing && e.model !== curModel);
           const speedClass = /ultrafast|ultra-fast|mini|lite|haiku/i;
+          // Family first: a non-speed sibling of the active model (same stem
+          // once the speed suffix is stripped), then any strong model on the
+          // active connection, then any strong model in the catalog. The
+          // dispatch form is entry.model, never the catalog id.
+          const stem = curModel.replace(/(ultrafast|ultra-fast|fast|turbo|mini|lite)+$/i, '').replace(/[-_/]+$/, '');
+          const family = cat.filter(e => stem && e.model.startsWith(stem) && !speedClass.test(e.model));
           const strong = cat.filter(e => !speedClass.test(e.model));
-          const sameConn = strong.filter(e => e.connection === cur?.id);
-          const pick = sameConn[0] || strong[0] || cat.filter(e => e.connection === cur?.id)[0] || cat[0];
-          return pick ? pick.id : null;
+          const pick = family[0] || strong.find(e => e.connection === cur?.id) || strong[0] || null;
+          return pick ? pick.model : null;
         } catch { return null; }
       },
       // AUDIT3-011: a CLI turn offers the same governed surface the chat path composes: workspace tools, computer use,
