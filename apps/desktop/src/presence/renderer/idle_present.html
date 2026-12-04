@@ -660,6 +660,21 @@
     .ws-anim-bar-2 { transform-origin: 12px 19px; animation: wsBarWave 2.4s ease-in-out 0.35s infinite; }
     .ws-anim-bar-3 { transform-origin: 17px 19px; animation: wsBarWave 2.4s ease-in-out 0.7s infinite; }
     .ws-anim-cursor { animation: wsBlink 1.3s steps(2, end) infinite; }
+    /* CP icons: volumetric animated SVG (owner: SVG bervolume dan bergerak, bukan canvas 2D) */
+    .hologram-box svg.cp-icon { width: 100%; height: 100%; display: block; filter: drop-shadow(0 3px 4px rgba(0,0,0,0.55)); }
+    @keyframes cpSpin { to { transform: rotate(360deg); } }
+    .cp-spin { transform-box: fill-box; transform-origin: center; animation: cpSpin 14s linear infinite; }
+    @keyframes cpBreathe { 0%, 100% { opacity: 0.22; } 50% { opacity: 0.55; } }
+    .cp-breathe { animation: cpBreathe 3.6s ease-in-out infinite; }
+    @keyframes cpShine { 0% { transform: translateX(0) rotate(-18deg); opacity: 0; } 10% { opacity: 0.85; } 42% { transform: translateX(80px) rotate(-18deg); opacity: 0.85; } 55%, 100% { transform: translateX(80px) rotate(-18deg); opacity: 0; } }
+    .cp-shine { animation: cpShine 4.6s ease-in-out infinite; }
+    @keyframes cpDash { to { stroke-dashoffset: -200; } }
+    .cp-dashflow { animation: cpDash 5s linear infinite; }
+    @keyframes cpPin { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+    .cp-pin { animation: cpPin 2.2s ease-in-out infinite; }
+    .cp-core { animation: cpPin 2.6s ease-in-out infinite; }
+    @keyframes cpEcg { to { stroke-dashoffset: -190; } }
+    .cp-ecgflow { animation: cpEcg 3.2s linear infinite; }
   </style>
 </head>
 <body class="startup-pending orb-shell-collapsed" data-startup-state="BOOT">
@@ -913,7 +928,7 @@
             <h4>Authority</h4>
             <p aria-hidden="true" style="visibility:hidden">Approval Dialog, Scoped Grants &amp; Audit<br>Deny / Review / Approve Once</p>
           </div>
-          <div class="hologram-box"><canvas id="presenceCanvas" width="92" height="64"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconAuthority" viewBox="0 0 96 64" aria-hidden="true"><defs><linearGradient id="gAuth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffeeb5"/><stop offset="0.55" stop-color="#dcb84a"/><stop offset="1" stop-color="#9a7b24"/></linearGradient><clipPath id="clipAuth"><path d="M48 11 L65.5 19 L65.5 33.5 Q65.5 46.5 48 53.5 Q30.5 46.5 30.5 33.5 L30.5 19 Z"/></clipPath></defs><circle class="cp-breathe" cx="48" cy="32" r="27" fill="none" stroke="rgba(212,175,55,0.55)" stroke-width="1"/><path d="M48 11 L65.5 19 L65.5 33.5 Q65.5 46.5 48 53.5 Q30.5 46.5 30.5 33.5 L30.5 19 Z" fill="url(#gAuth)" stroke="#6e5514" stroke-width="1.2"/><path d="M48 15.5 L61.5 21.7 L61.5 33.5 Q61.5 43.5 48 49 Q34.5 43.5 34.5 33.5 L34.5 21.7 Z" fill="none" stroke="rgba(255,246,214,0.5)" stroke-width="1"/><g clip-path="url(#clipAuth)"><rect class="cp-shine" x="14" y="-8" width="13" height="80" fill="rgba(255,255,255,0.4)"/></g><circle cx="48" cy="28.5" r="4.1" fill="#3a2c05"/><path d="M45.8 31.5 L50.2 31.5 L51.6 41 L44.4 41 Z" fill="#3a2c05"/></svg></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="memory">
@@ -921,7 +936,7 @@
             <h4>Memory</h4>
             <p aria-hidden="true" style="visibility:hidden">7 Lapisan Memori dan Rekonsiliasi<br>Kerja, episodik, semantik, dan misi</p>
           </div>
-          <div class="hologram-box"><canvas id="brainCanvas" width="96" height="64"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconMemory" viewBox="0 0 96 64" aria-hidden="true"><defs><radialGradient id="gMem" cx="0.38" cy="0.3" r="0.95"><stop offset="0" stop-color="#ffeeb5"/><stop offset="0.55" stop-color="#dcb84a"/><stop offset="1" stop-color="#a37f22"/></radialGradient></defs><path d="M44 51 C28 53 19 46 20 38 C17 30 19 24 24 21 C23 13 30 8 37 10 C41 5 47 6 48 11 C49 6 55 5 59 10 C66 8 73 13 72 21 C77 24 79 30 76 38 C77 46 68 53 52 51 C49.5 48.6 46.5 48.6 44 51 Z" fill="url(#gMem)" stroke="#6e5514" stroke-width="1.2"/><path d="M48 13.5 C50.3 24 45.7 37 48 47.5" fill="none" stroke="rgba(110,85,20,0.55)" stroke-width="1.3"/><path d="M31 20 C34 17.5 38 17 41 18.5 M55 18.5 C58 17 62 17.5 65 20 M30 40 C33 42.5 37 43 40 41.5 M56 41.5 C59 43 63 42.5 66 40" fill="none" stroke="rgba(110,85,20,0.35)" stroke-width="1.2" stroke-linecap="round"/><path class="cp-dashflow" d="M44 51 C28 53 19 46 20 38 C17 30 19 24 24 21 C23 13 30 8 37 10 C41 5 47 6 48 11 C49 6 55 5 59 10 C66 8 73 13 72 21 C77 24 79 30 76 38 C77 46 68 53 52 51 C49.5 48.6 46.5 48.6 44 51 Z" fill="none" stroke="#fff6d6" stroke-width="1.7" stroke-dasharray="10 190"/></svg></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="models">
@@ -929,7 +944,7 @@
             <h4>Models</h4>
             <p aria-hidden="true" style="visibility:hidden">Fast, Balanced, Reasoning, Vision, Local<br>Batas CPU/RAM/GPU &amp; Anggaran</p>
           </div>
-          <div class="hologram-box"><canvas id="layersCanvas" width="94" height="64"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconModels" viewBox="0 0 96 64" aria-hidden="true"><defs><linearGradient id="gChip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7dc8a"/><stop offset="0.6" stop-color="#cfa63a"/><stop offset="1" stop-color="#8a6d1f"/></linearGradient></defs><g fill="#b08d2e"><rect class="cp-pin" x="39.3" y="7" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:0.3s" x="46.3" y="7" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:0.6s" x="53.3" y="7" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:0.9s" x="39.3" y="49" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:1.2s" x="46.3" y="49" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:1.5s" x="53.3" y="49" width="3.4" height="8"/><rect class="cp-pin" style="animation-delay:0.45s" x="23" y="23.3" width="8" height="3.4"/><rect class="cp-pin" style="animation-delay:0.75s" x="23" y="30.3" width="8" height="3.4"/><rect class="cp-pin" style="animation-delay:1.05s" x="23" y="37.3" width="8" height="3.4"/><rect class="cp-pin" style="animation-delay:1.35s" x="65" y="23.3" width="8" height="3.4"/><rect class="cp-pin" style="animation-delay:1.65s" x="65" y="30.3" width="8" height="3.4"/><rect class="cp-pin" style="animation-delay:1.95s" x="65" y="37.3" width="8" height="3.4"/></g><rect x="31" y="15" width="34" height="34" rx="5" fill="url(#gChip)" stroke="#6e5514" stroke-width="1.2"/><rect x="33.5" y="17.5" width="29" height="9" rx="4" fill="rgba(255,255,255,0.20)"/><rect x="41" y="25" width="14" height="14" rx="3" fill="#2e2305" stroke="#ffe9a8" stroke-width="1"/><circle class="cp-core" cx="48" cy="32" r="2.1" fill="#fff6d6"/></svg></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="capabilities">
@@ -937,7 +952,7 @@
             <h4>Capabilities</h4>
             <p aria-hidden="true" style="visibility:hidden">Registry, Adapters &amp; Health Status<br>Ready vs Degraded vs Experimental</p>
           </div>
-          <div class="hologram-box"><canvas id="cubeCanvas" width="92" height="64"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconCapabilities" viewBox="0 0 96 64" aria-hidden="true"><defs><radialGradient id="gGear" cx="0.4" cy="0.35" r="0.9"><stop offset="0" stop-color="#ffeeb5"/><stop offset="0.55" stop-color="#d9b544"/><stop offset="1" stop-color="#97771f"/></radialGradient></defs><g class="cp-spin"><path fill-rule="evenodd" d="M48.0 12.0L53.9 17.7L62.1 17.9L62.3 26.1L68.0 32.0L62.3 37.9L62.1 46.1L53.9 46.3L48.0 52.0L42.1 46.3L33.9 46.1L33.7 37.9L28.0 32.0L33.7 26.1L33.9 17.9L42.1 17.7Z M54.5 32 A6.5 6.5 0 1 0 41.5 32 A6.5 6.5 0 1 0 54.5 32 Z" fill="url(#gGear)" stroke="#6e5514" stroke-width="1.1"/></g><circle cx="48" cy="32" r="2.2" fill="#fff6d6"/></svg></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="devices">
@@ -945,7 +960,7 @@
             <h4>Devices</h4>
             <p aria-hidden="true" style="visibility:hidden">Windows utama, Linux, server, Android<br>Perangkat luring belum tentu berhasil</p>
           </div>
-          <div class="hologram-box"><canvas id="devicesCanvas" width="94" height="62"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconDevices" viewBox="0 0 96 64" aria-hidden="true"><defs><linearGradient id="gDev" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7dc8a"/><stop offset="1" stop-color="#a37f22"/></linearGradient></defs><rect x="9" y="21" width="35" height="25" rx="3" fill="url(#gDev)" stroke="#6e5514" stroke-width="1.1"/><rect x="12" y="24" width="29" height="16" rx="1.5" fill="#171106"/><path d="M16 36 L22 30 L27 33.5 L32 27.5 L37 31" fill="none" stroke="#dcb84a" stroke-width="1.3"/><path d="M26.5 46 L26.5 51 M18 51 L35 51" stroke="#b08d2e" stroke-width="1.6" fill="none"/><rect x="63" y="19" width="19" height="31" rx="3.5" fill="url(#gDev)" stroke="#6e5514" stroke-width="1.1"/><rect x="66" y="23.5" width="13" height="19" rx="1.5" fill="#171106"/><circle cx="72.5" cy="46" r="1.4" fill="#3a2c05"/><line x1="44" y1="34" x2="63" y2="34" stroke="rgba(212,175,55,0.6)" stroke-width="1.2" stroke-dasharray="2.5 2.5"/><circle r="2" fill="#fff6d6"><animate attributeName="cx" values="44;63" dur="1.7s" repeatCount="indefinite"/><animate attributeName="cy" values="34;34" dur="1.7s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="1.7s" repeatCount="indefinite"/></circle></svg></div>
         </div>
 
         <div class="solid-card widget-card interactive-card" data-card="diagnostics">
@@ -953,7 +968,7 @@
             <h4>Diagnostics</h4>
             <p aria-hidden="true" style="visibility:hidden">Runtime Health, Audit Ledger &amp; Versi<br>Peta Fondasi vs Target (Bagian 16)</p>
           </div>
-          <div class="hologram-box"><canvas id="evoCanvas" width="96" height="60"></canvas></div>
+          <div class="hologram-box"><svg class="cp-icon" id="cpIconDiagnostics" viewBox="0 0 96 64" aria-hidden="true"><defs><linearGradient id="gEcg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b08d2e"/><stop offset="0.5" stop-color="#ffeeb5"/><stop offset="1" stop-color="#b08d2e"/></linearGradient></defs><path d="M20 8 V56 M38 8 V56 M56 8 V56 M74 8 V56" stroke="rgba(212,175,55,0.13)" stroke-width="1"/><path id="ecgPath" d="M6 37 H21 Q24.5 30 28 37 H35 L38.5 31 L43 50 L47.5 19 L51 37 H59 Q62.5 30.5 66 37 H90" fill="none" stroke="url(#gEcg)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><path class="cp-ecgflow" d="M6 37 H21 Q24.5 30 28 37 H35 L38.5 31 L43 50 L47.5 19 L51 37 H59 Q62.5 30.5 66 37 H90" fill="none" stroke="#fffdf5" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="15 175"/><circle r="2.6" fill="#fffdf5"><animateMotion dur="3.2s" repeatCount="indefinite"><mpath href="#ecgPath"/></animateMotion></circle></svg></div>
         </div>
       </div>
     </div>
@@ -3292,159 +3307,7 @@
       micTick += 0.11;
     }
 
-    // WS5 (revisi koordinator): Control Plane icons — clean single-weight gold line style.
-    // No fills, no node clutter, no heavy glow: one clear glyph per card + one subtle motion.
-    const brainCanvas = document.getElementById('brainCanvas'), bCtx = brainCanvas.getContext('2d');
-    function brainOutlinePath(ctx, cx, cy) {
-      ctx.beginPath();
-      ctx.moveTo(cx - 4, cy + 19);
-      ctx.bezierCurveTo(cx - 20, cy + 21, cx - 29, cy + 14, cx - 28, cy + 6);
-      ctx.bezierCurveTo(cx - 31, cy - 2, cx - 29, cy - 8, cx - 24, cy - 11);
-      ctx.bezierCurveTo(cx - 25, cy - 19, cx - 18, cy - 24, cx - 11, cy - 22);
-      ctx.bezierCurveTo(cx - 7, cy - 27, cx - 1, cy - 26, cx, cy - 21);
-      ctx.bezierCurveTo(cx + 1, cy - 26, cx + 7, cy - 27, cx + 11, cy - 22);
-      ctx.bezierCurveTo(cx + 18, cy - 24, cx + 25, cy - 19, cx + 24, cy - 11);
-      ctx.bezierCurveTo(cx + 29, cy - 8, cx + 31, cy - 2, cx + 28, cy + 6);
-      ctx.bezierCurveTo(cx + 29, cy + 14, cx + 20, cy + 21, cx + 4, cy + 19);
-      ctx.bezierCurveTo(cx + 1, cy + 16.5, cx - 1, cy + 16.5, cx - 4, cy + 19);
-      ctx.closePath();
-    }
-    function renderBrain() {
-      bCtx.clearRect(0, 0, brainCanvas.width, brainCanvas.height);
-      const cx = brainCanvas.width / 2, cy = brainCanvas.height / 2;
-      const t = performance.now() * 0.0016;
-      brainOutlinePath(bCtx, cx, cy);
-      bCtx.strokeStyle = "rgba(249, 228, 152, 0.85)"; bCtx.lineWidth = 1.6; bCtx.stroke();
-      brainOutlinePath(bCtx, cx, cy);
-      bCtx.save();
-      bCtx.setLineDash([10, 190]); bCtx.lineDashOffset = -((t * 30) % 200);
-      bCtx.strokeStyle = "#fff6d6"; bCtx.lineWidth = 1.9; bCtx.stroke();
-      bCtx.restore();
-      bCtx.beginPath();
-      bCtx.moveTo(cx, cy - 19);
-      bCtx.bezierCurveTo(cx + 2.5, cy - 8, cx - 2.5, cy + 6, cx, cy + 16);
-      bCtx.strokeStyle = "rgba(212, 175, 55, 0.5)"; bCtx.lineWidth = 1.1; bCtx.stroke();
-    }
-
-    // Diagnostics: Live ECG Heartbeat / Telemetry Oscilloscope
-    const evoCanvas = document.getElementById('evoCanvas'), eCtx = evoCanvas.getContext('2d');
-    let evoT = 0;
-    function ecgSample(u) {
-      const p = ((u % 1) + 1) % 1;
-      if (p > 0.18 && p < 0.28) return Math.sin(((p - 0.18) / 0.10) * Math.PI) * 4.5;
-      if (p >= 0.36 && p < 0.40) return -((p - 0.36) / 0.04) * 5;
-      if (p >= 0.40 && p < 0.46) return -5 + ((p - 0.40) / 0.06) * 26;
-      if (p >= 0.46 && p < 0.52) return 21 - ((p - 0.46) / 0.06) * 29;
-      if (p >= 0.52 && p < 0.56) return -8 + ((p - 0.52) / 0.04) * 8;
-      if (p > 0.64 && p < 0.78) return Math.sin(((p - 0.64) / 0.14) * Math.PI) * 6.5;
-      return 0;
-    }
-    function renderEvo() {
-      eCtx.clearRect(0, 0, evoCanvas.width, evoCanvas.height);
-      const w = evoCanvas.width, h = evoCanvas.height, midY = h * 0.56;
-      eCtx.strokeStyle = "rgba(212, 175, 55, 0.10)"; eCtx.lineWidth = 0.8;
-      for (let gx = 16; gx < w; gx += 16) { eCtx.beginPath(); eCtx.moveTo(gx, 6); eCtx.lineTo(gx, h - 6); eCtx.stroke(); }
-      eCtx.beginPath(); eCtx.moveTo(6, midY); eCtx.lineTo(w - 6, midY); eCtx.stroke();
-      eCtx.beginPath();
-      let headX = w - 8, headY = midY;
-      for (let x = 6; x <= w - 6; x += 1.5) {
-        const nx = (x - 6) / (w - 12);
-        const y = midY - ecgSample(nx * 1.35 - evoT * 0.42);
-        if (x === 6) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
-        if (x >= w - 8) { headX = x; headY = y; }
-      }
-      eCtx.strokeStyle = "#f9e498"; eCtx.lineWidth = 1.7; eCtx.stroke();
-      eCtx.beginPath(); eCtx.arc(headX, headY, 2.2, 0, Math.PI * 2); eCtx.fillStyle = "#fffdf5"; eCtx.fill();
-      evoT += 0.032;
-    }
-
-    // Models: AI processor chip — static inner core, pins pulse in sequence
-    const layersCanvas = document.getElementById('layersCanvas'), lCtx = layersCanvas.getContext('2d');
-    let layerT = 0;
-    function renderLayers() {
-      lCtx.clearRect(0, 0, layersCanvas.width, layersCanvas.height);
-      const cx = layersCanvas.width / 2, cy = layersCanvas.height / 2, s = 16;
-      for (let i = -1; i <= 1; i++) {
-        const off = i * 8;
-        const active = 0.5 + 0.5 * Math.sin(layerT * 2.2 + i * 1.4);
-        lCtx.strokeStyle = 'rgba(249, 228, 152, ' + (0.35 + active * 0.5).toFixed(3) + ')'; lCtx.lineWidth = 1.5;
-        lCtx.beginPath(); lCtx.moveTo(cx + off, cy - s); lCtx.lineTo(cx + off, cy - s - 6); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx + off, cy + s); lCtx.lineTo(cx + off, cy + s + 6); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx - s, cy + off); lCtx.lineTo(cx - s - 7, cy + off); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx + s, cy + off); lCtx.lineTo(cx + s + 7, cy + off); lCtx.stroke();
-      }
-      lCtx.strokeStyle = "#f9e498"; lCtx.lineWidth = 1.6;
-      lCtx.beginPath(); lCtx.roundRect(cx - s, cy - s, s * 2, s * 2, 5); lCtx.stroke();
-      lCtx.strokeStyle = "rgba(249, 228, 152, 0.75)"; lCtx.lineWidth = 1.3;
-      lCtx.beginPath(); lCtx.roundRect(cx - 7, cy - 7, 14, 14, 3); lCtx.stroke();
-      lCtx.beginPath(); lCtx.arc(cx, cy, 2, 0, Math.PI * 2); lCtx.fillStyle = "#fff6d6"; lCtx.fill();
-      layerT += 0.036;
-    }
-
-    // Capabilities: single precision gear, outline only, slow rotation
-    const cubeCanvas = document.getElementById('cubeCanvas'), cCtx = cubeCanvas.getContext('2d');
-    let cubeT = 0;
-    function drawGoldGear(ctx, x, y, rOuter, rInner, teeth, angle) {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
-      ctx.beginPath();
-      for (let i = 0; i < teeth * 2; i++) {
-        const a = (i * Math.PI) / teeth;
-        const r = i % 2 === 0 ? rOuter : rInner;
-        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = "#f9e498"; ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, rInner * 0.44, 0, Math.PI * 2); ctx.stroke();
-      ctx.restore();
-    }
-    function renderCube() {
-      cCtx.clearRect(0, 0, cubeCanvas.width, cubeCanvas.height);
-      const cx = cubeCanvas.width / 2, cy = cubeCanvas.height / 2;
-      drawGoldGear(cCtx, cx, cy, 19, 14.5, 8, cubeT * 0.4);
-      cCtx.beginPath(); cCtx.arc(cx, cy, 2, 0, Math.PI * 2); cCtx.fillStyle = "#fffdf5"; cCtx.fill();
-      cubeT += 0.032;
-    }
-
-    // Authority: heraldic shield + keyhole, one breathing ring
-    const presenceCanvas = document.getElementById('presenceCanvas'), pRingCtx = presenceCanvas.getContext('2d');
-    let presT = 0;
-    function renderPresence() {
-      pRingCtx.clearRect(0, 0, presenceCanvas.width, presenceCanvas.height);
-      const cx = presenceCanvas.width / 2, cy = presenceCanvas.height / 2;
-      const pulse = 0.5 + 0.5 * Math.sin(presT * 1.6);
-      pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 25 + pulse * 1.5, 0, Math.PI * 2);
-      pRingCtx.strokeStyle = 'rgba(212, 175, 55, ' + (0.14 + pulse * 0.14).toFixed(3) + ')'; pRingCtx.lineWidth = 1; pRingCtx.stroke();
-      pRingCtx.beginPath();
-      pRingCtx.moveTo(cx, cy - 20); pRingCtx.lineTo(cx + 17, cy - 12.5); pRingCtx.lineTo(cx + 17, cy + 2);
-      pRingCtx.quadraticCurveTo(cx + 17, cy + 15, cx, cy + 22);
-      pRingCtx.quadraticCurveTo(cx - 17, cy + 15, cx - 17, cy + 2);
-      pRingCtx.lineTo(cx - 17, cy - 12.5); pRingCtx.closePath();
-      pRingCtx.strokeStyle = "#f9e498"; pRingCtx.lineWidth = 1.7; pRingCtx.stroke();
-      pRingCtx.beginPath(); pRingCtx.arc(cx, cy - 3, 4, 0, Math.PI * 2); pRingCtx.fillStyle = "#fff6d6"; pRingCtx.fill();
-      pRingCtx.beginPath(); pRingCtx.moveTo(cx - 2.3, cy + 0.5); pRingCtx.lineTo(cx + 2.3, cy + 0.5); pRingCtx.lineTo(cx + 3.4, cy + 10.5); pRingCtx.lineTo(cx - 3.4, cy + 10.5); pRingCtx.closePath(); pRingCtx.fill();
-      presT += 0.032;
-    }
-
-    // Devices: monitor + smartphone, one link with a traveling pulse
-    const devicesCanvas = document.getElementById('devicesCanvas'), dCtx = devicesCanvas ? devicesCanvas.getContext('2d') : null;
-    let devT = 0;
-    function renderDevices() {
-      if (!dCtx) return;
-      dCtx.clearRect(0, 0, devicesCanvas.width, devicesCanvas.height);
-      dCtx.strokeStyle = "#f9e498"; dCtx.lineWidth = 1.5;
-      dCtx.beginPath(); dCtx.roundRect(9, 21, 33, 23, 3); dCtx.stroke();
-      dCtx.beginPath(); dCtx.moveTo(25.5, 44); dCtx.lineTo(25.5, 49); dCtx.moveTo(17, 49); dCtx.lineTo(34, 49); dCtx.stroke();
-      dCtx.beginPath(); dCtx.roundRect(63, 20, 18, 29, 3); dCtx.stroke();
-      dCtx.beginPath(); dCtx.arc(72, 45.5, 1.3, 0, Math.PI * 2); dCtx.fillStyle = "#fff6d6"; dCtx.fill();
-      dCtx.strokeStyle = "rgba(212, 175, 55, 0.55)"; dCtx.lineWidth = 1.1; dCtx.setLineDash([2.5, 2.5]);
-      dCtx.beginPath(); dCtx.moveTo(42, 32); dCtx.lineTo(63, 32); dCtx.stroke(); dCtx.setLineDash([]);
-      const p = (devT * 0.45) % 1;
-      dCtx.beginPath(); dCtx.arc(42 + 21 * p, 32, 1.9, 0, Math.PI * 2);
-      dCtx.fillStyle = "#fffdf5"; dCtx.fill();
-      devT += 0.036;
-    }
+    // Control Plane card icons are volumetric animated SVG in the markup; no canvas renderers remain for them.
     // One demand-driven RAF owner. Draw routines retain their original pixels and math.
     const visualAnimations = (() => {
       let rafId = null, cardsWereVisible = false, cardGraceUntil = 0, graceTimer = null;
@@ -3461,7 +3324,7 @@
         gossamer: renderGossamerFilaments,
         orb: animateOrb,
         voice: renderPresenceVoiceWave,
-        decorative: () => { renderMicWave(); renderBrain(); renderEvo(); renderLayers(); renderCube(); renderPresence(); renderDevices(); }
+        decorative: () => { renderMicWave(); }
       };
       function visualFrame(timestamp) {
         rafId = null;
