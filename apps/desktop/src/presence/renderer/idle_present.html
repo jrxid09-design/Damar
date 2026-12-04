@@ -3292,42 +3292,38 @@
       micTick += 0.11;
     }
 
-    // WS5: Redesigned Control Plane animated gold-on-dark icons (Authority, Memory, Models, Capabilities, Devices, Diagnostics)
+    // WS5 (revisi koordinator): Control Plane icons — clean single-weight gold line style.
+    // No fills, no node clutter, no heavy glow: one clear glyph per card + one subtle motion.
     const brainCanvas = document.getElementById('brainCanvas'), bCtx = brainCanvas.getContext('2d');
-    const brainNodes = [
-      { x: -16, y: -10 }, { x: -22, y: 0 }, { x: -15, y: 11 }, { x: -7, y: -14 }, { x: -6, y: 2 }, { x: -6, y: 14 },
-      { x: 16, y: -10 }, { x: 22, y: 0 }, { x: 15, y: 11 }, { x: 7, y: -14 }, { x: 6, y: 2 }, { x: 6, y: 14 },
-    ];
-    const brainEdges = [[0,1],[1,2],[0,3],[3,4],[4,5],[1,4],[2,5],[6,7],[7,8],[6,9],[9,10],[10,11],[7,10],[8,11],[3,9],[4,10],[5,11]];
+    function brainOutlinePath(ctx, cx, cy) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, cy + 19);
+      ctx.bezierCurveTo(cx - 20, cy + 21, cx - 29, cy + 14, cx - 28, cy + 6);
+      ctx.bezierCurveTo(cx - 31, cy - 2, cx - 29, cy - 8, cx - 24, cy - 11);
+      ctx.bezierCurveTo(cx - 25, cy - 19, cx - 18, cy - 24, cx - 11, cy - 22);
+      ctx.bezierCurveTo(cx - 7, cy - 27, cx - 1, cy - 26, cx, cy - 21);
+      ctx.bezierCurveTo(cx + 1, cy - 26, cx + 7, cy - 27, cx + 11, cy - 22);
+      ctx.bezierCurveTo(cx + 18, cy - 24, cx + 25, cy - 19, cx + 24, cy - 11);
+      ctx.bezierCurveTo(cx + 29, cy - 8, cx + 31, cy - 2, cx + 28, cy + 6);
+      ctx.bezierCurveTo(cx + 29, cy + 14, cx + 20, cy + 21, cx + 4, cy + 19);
+      ctx.bezierCurveTo(cx + 1, cy + 16.5, cx - 1, cy + 16.5, cx - 4, cy + 19);
+      ctx.closePath();
+    }
     function renderBrain() {
       bCtx.clearRect(0, 0, brainCanvas.width, brainCanvas.height);
-      const t = performance.now() * 0.0024;
       const cx = brainCanvas.width / 2, cy = brainCanvas.height / 2;
-      bCtx.fillStyle = "rgba(212, 175, 55, 0.11)";
-      bCtx.strokeStyle = "#f9e498"; bCtx.lineWidth = 1.45;
-      for (const dir of [-1, 1]) {
-        bCtx.beginPath();
-        bCtx.moveTo(cx + dir * 2, cy - 17);
-        bCtx.bezierCurveTo(cx + dir * 18, cy - 22, cx + dir * 29, cy - 10, cx + dir * 26, cy + 2);
-        bCtx.bezierCurveTo(cx + dir * 29, cy + 14, cx + dir * 16, cy + 22, cx + dir * 2, cy + 17);
-        bCtx.closePath(); bCtx.fill(); bCtx.stroke();
-      }
-      brainEdges.forEach(([a, b], idx) => {
-        const na = brainNodes[a], nb = brainNodes[b];
-        bCtx.strokeStyle = "rgba(212, 175, 55, 0.35)"; bCtx.lineWidth = 0.9;
-        bCtx.beginPath(); bCtx.moveTo(cx + na.x, cy + na.y); bCtx.lineTo(cx + nb.x, cy + nb.y); bCtx.stroke();
-        const prog = (t * 0.65 + idx * 0.19) % 1;
-        const px = cx + na.x + (nb.x - na.x) * prog, py = cy + na.y + (nb.y - na.y) * prog;
-        bCtx.beginPath(); bCtx.arc(px, py, 1.35, 0, Math.PI * 2);
-        bCtx.fillStyle = "#fffdf5"; bCtx.fill();
-      });
-      brainNodes.forEach((n, i) => {
-        const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + i * 0.7);
-        bCtx.beginPath(); bCtx.arc(cx + n.x, cy + n.y, 1.7 + pulse * 0.8, 0, Math.PI * 2);
-        bCtx.fillStyle = pulse > 0.7 ? "#fffdf5" : "#f9e498";
-        bCtx.shadowColor = "#d4af37"; bCtx.shadowBlur = 4; bCtx.fill();
-      });
-      bCtx.shadowBlur = 0;
+      const t = performance.now() * 0.0016;
+      brainOutlinePath(bCtx, cx, cy);
+      bCtx.strokeStyle = "rgba(249, 228, 152, 0.85)"; bCtx.lineWidth = 1.6; bCtx.stroke();
+      brainOutlinePath(bCtx, cx, cy);
+      bCtx.save();
+      bCtx.setLineDash([10, 190]); bCtx.lineDashOffset = -((t * 30) % 200);
+      bCtx.strokeStyle = "#fff6d6"; bCtx.lineWidth = 1.9; bCtx.stroke();
+      bCtx.restore();
+      bCtx.beginPath();
+      bCtx.moveTo(cx, cy - 19);
+      bCtx.bezierCurveTo(cx + 2.5, cy - 8, cx - 2.5, cy + 6, cx, cy + 16);
+      bCtx.strokeStyle = "rgba(212, 175, 55, 0.5)"; bCtx.lineWidth = 1.1; bCtx.stroke();
     }
 
     // Diagnostics: Live ECG Heartbeat / Telemetry Oscilloscope
@@ -3346,7 +3342,7 @@
     function renderEvo() {
       eCtx.clearRect(0, 0, evoCanvas.width, evoCanvas.height);
       const w = evoCanvas.width, h = evoCanvas.height, midY = h * 0.56;
-      eCtx.strokeStyle = "rgba(212, 175, 55, 0.16)"; eCtx.lineWidth = 0.8;
+      eCtx.strokeStyle = "rgba(212, 175, 55, 0.10)"; eCtx.lineWidth = 0.8;
       for (let gx = 16; gx < w; gx += 16) { eCtx.beginPath(); eCtx.moveTo(gx, 6); eCtx.lineTo(gx, h - 6); eCtx.stroke(); }
       eCtx.beginPath(); eCtx.moveTo(6, midY); eCtx.lineTo(w - 6, midY); eCtx.stroke();
       eCtx.beginPath();
@@ -3357,41 +3353,38 @@
         if (x === 6) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
         if (x >= w - 8) { headX = x; headY = y; }
       }
-      eCtx.strokeStyle = "#f9e498"; eCtx.lineWidth = 1.9; eCtx.shadowColor = "#d4af37"; eCtx.shadowBlur = 5; eCtx.stroke();
-      eCtx.beginPath(); eCtx.arc(headX, headY, 2.5, 0, Math.PI * 2); eCtx.fillStyle = "#fffdf5"; eCtx.fill();
-      eCtx.shadowBlur = 0; evoT += 0.032;
+      eCtx.strokeStyle = "#f9e498"; eCtx.lineWidth = 1.7; eCtx.stroke();
+      eCtx.beginPath(); eCtx.arc(headX, headY, 2.2, 0, Math.PI * 2); eCtx.fillStyle = "#fffdf5"; eCtx.fill();
+      evoT += 0.032;
     }
 
-    // Models: Animated AI Neural Processor Chip with pulsing inference pins
+    // Models: AI processor chip — static inner core, pins pulse in sequence
     const layersCanvas = document.getElementById('layersCanvas'), lCtx = layersCanvas.getContext('2d');
     let layerT = 0;
     function renderLayers() {
       lCtx.clearRect(0, 0, layersCanvas.width, layersCanvas.height);
-      const cx = layersCanvas.width / 2, cy = layersCanvas.height / 2, s = 17;
+      const cx = layersCanvas.width / 2, cy = layersCanvas.height / 2, s = 16;
       for (let i = -1; i <= 1; i++) {
         const off = i * 8;
-        const active = 0.45 + 0.55 * Math.sin(layerT * 2.2 + i * 1.4);
-        lCtx.strokeStyle = `rgba(249, 228, 152, ${0.35 + active * 0.55})`; lCtx.lineWidth = 1.6;
-        lCtx.beginPath(); lCtx.moveTo(cx + off, cy - s); lCtx.lineTo(cx + off, cy - s - 7); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx + off, cy + s); lCtx.lineTo(cx + off, cy + s + 7); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx - s, cy + off); lCtx.lineTo(cx - s - 8, cy + off); lCtx.stroke();
-        lCtx.beginPath(); lCtx.moveTo(cx + s, cy + off); lCtx.lineTo(cx + s + 8, cy + off); lCtx.stroke();
+        const active = 0.5 + 0.5 * Math.sin(layerT * 2.2 + i * 1.4);
+        lCtx.strokeStyle = 'rgba(249, 228, 152, ' + (0.35 + active * 0.5).toFixed(3) + ')'; lCtx.lineWidth = 1.5;
+        lCtx.beginPath(); lCtx.moveTo(cx + off, cy - s); lCtx.lineTo(cx + off, cy - s - 6); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx + off, cy + s); lCtx.lineTo(cx + off, cy + s + 6); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx - s, cy + off); lCtx.lineTo(cx - s - 7, cy + off); lCtx.stroke();
+        lCtx.beginPath(); lCtx.moveTo(cx + s, cy + off); lCtx.lineTo(cx + s + 7, cy + off); lCtx.stroke();
       }
-      lCtx.fillStyle = "rgba(212, 175, 55, 0.14)"; lCtx.strokeStyle = "#f9e498"; lCtx.lineWidth = 1.6;
-      lCtx.beginPath(); lCtx.roundRect(cx - s, cy - s, s * 2, s * 2, 5); lCtx.fill(); lCtx.stroke();
-      const rot = layerT * 0.55, r = 8.5 + Math.sin(layerT * 2) * 1.1;
-      lCtx.save(); lCtx.translate(cx, cy); lCtx.rotate(rot);
-      lCtx.beginPath(); lCtx.moveTo(0, -r); lCtx.lineTo(r, 0); lCtx.lineTo(0, r); lCtx.lineTo(-r, 0); lCtx.closePath();
-      lCtx.fillStyle = "rgba(255, 246, 214, 0.28)"; lCtx.strokeStyle = "#fff6d6"; lCtx.lineWidth = 1.3; lCtx.fill(); lCtx.stroke();
-      lCtx.restore();
-      lCtx.beginPath(); lCtx.arc(cx, cy, 2.3, 0, Math.PI * 2); lCtx.fillStyle = "#fffdf5"; lCtx.shadowColor = "#d4af37"; lCtx.shadowBlur = 6; lCtx.fill(); lCtx.shadowBlur = 0;
+      lCtx.strokeStyle = "#f9e498"; lCtx.lineWidth = 1.6;
+      lCtx.beginPath(); lCtx.roundRect(cx - s, cy - s, s * 2, s * 2, 5); lCtx.stroke();
+      lCtx.strokeStyle = "rgba(249, 228, 152, 0.75)"; lCtx.lineWidth = 1.3;
+      lCtx.beginPath(); lCtx.roundRect(cx - 7, cy - 7, 14, 14, 3); lCtx.stroke();
+      lCtx.beginPath(); lCtx.arc(cx, cy, 2, 0, Math.PI * 2); lCtx.fillStyle = "#fff6d6"; lCtx.fill();
       layerT += 0.036;
     }
 
-    // Capabilities: Interlocking Counter-Rotating Precision Gears
+    // Capabilities: single precision gear, outline only, slow rotation
     const cubeCanvas = document.getElementById('cubeCanvas'), cCtx = cubeCanvas.getContext('2d');
     let cubeT = 0;
-    function drawGoldGear(ctx, x, y, rOuter, rInner, teeth, angle, bright) {
+    function drawGoldGear(ctx, x, y, rOuter, rInner, teeth, angle) {
       ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
       ctx.beginPath();
       for (let i = 0; i < teeth * 2; i++) {
@@ -3401,65 +3394,55 @@
         else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
       ctx.closePath();
-      ctx.fillStyle = bright ? "rgba(249, 228, 152, 0.2)" : "rgba(212, 175, 55, 0.14)";
-      ctx.strokeStyle = bright ? "#fff6d6" : "#d4af37"; ctx.lineWidth = 1.35;
-      ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, rInner * 0.42, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "#f9e498"; ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, rInner * 0.44, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
     function renderCube() {
       cCtx.clearRect(0, 0, cubeCanvas.width, cubeCanvas.height);
       const cx = cubeCanvas.width / 2, cy = cubeCanvas.height / 2;
-      drawGoldGear(cCtx, cx - 10, cy + 5, 16, 12.2, 8, cubeT * 0.65, true);
-      drawGoldGear(cCtx, cx + 14, cy - 8, 11.5, 8.6, 6, -cubeT * 0.87 + 0.3, false);
-      cCtx.beginPath(); cCtx.arc(cx - 10, cy + 5, 2, 0, Math.PI * 2); cCtx.fillStyle = "#fffdf5"; cCtx.fill();
+      drawGoldGear(cCtx, cx, cy, 19, 14.5, 8, cubeT * 0.4);
+      cCtx.beginPath(); cCtx.arc(cx, cy, 2, 0, Math.PI * 2); cCtx.fillStyle = "#fffdf5"; cCtx.fill();
       cubeT += 0.032;
     }
 
-    // Authority: Animated Heraldic Shield + Keyhole / Verification Seal
+    // Authority: heraldic shield + keyhole, one breathing ring
     const presenceCanvas = document.getElementById('presenceCanvas'), pRingCtx = presenceCanvas.getContext('2d');
     let presT = 0;
     function renderPresence() {
       pRingCtx.clearRect(0, 0, presenceCanvas.width, presenceCanvas.height);
       const cx = presenceCanvas.width / 2, cy = presenceCanvas.height / 2;
-      const pulse = 0.5 + 0.5 * Math.sin(presT * 2.1);
-      const halo = pRingCtx.createRadialGradient(cx, cy, 6, cx, cy, 27);
-      halo.addColorStop(0, `rgba(249, 228, 152, ${0.18 + pulse * 0.16})`); halo.addColorStop(1, "transparent");
-      pRingCtx.fillStyle = halo; pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 27, 0, Math.PI * 2); pRingCtx.fill();
+      const pulse = 0.5 + 0.5 * Math.sin(presT * 1.6);
+      pRingCtx.beginPath(); pRingCtx.arc(cx, cy, 25 + pulse * 1.5, 0, Math.PI * 2);
+      pRingCtx.strokeStyle = 'rgba(212, 175, 55, ' + (0.14 + pulse * 0.14).toFixed(3) + ')'; pRingCtx.lineWidth = 1; pRingCtx.stroke();
       pRingCtx.beginPath();
-      pRingCtx.moveTo(cx, cy - 21); pRingCtx.lineTo(cx + 18, cy - 13); pRingCtx.lineTo(cx + 18, cy + 2);
-      pRingCtx.quadraticCurveTo(cx + 18, cy + 16, cx, cy + 23);
-      pRingCtx.quadraticCurveTo(cx - 18, cy + 16, cx - 18, cy + 2);
-      pRingCtx.lineTo(cx - 18, cy - 13); pRingCtx.closePath();
-      pRingCtx.fillStyle = "rgba(212, 175, 55, 0.16)"; pRingCtx.strokeStyle = "#f9e498"; pRingCtx.lineWidth = 1.7; pRingCtx.fill(); pRingCtx.stroke();
-      pRingCtx.beginPath(); pRingCtx.arc(cx, cy - 3, 4.2, 0, Math.PI * 2); pRingCtx.fillStyle = "#fff6d6"; pRingCtx.fill();
-      pRingCtx.beginPath(); pRingCtx.moveTo(cx - 2.4, cy + 1); pRingCtx.lineTo(cx + 2.4, cy + 1); pRingCtx.lineTo(cx + 3.6, cy + 11); pRingCtx.lineTo(cx - 3.6, cy + 11); pRingCtx.closePath(); pRingCtx.fill();
-      const a = presT * 0.9;
-      pRingCtx.beginPath(); pRingCtx.arc(cx + Math.cos(a) * 23, cy + Math.sin(a) * 23, 1.8, 0, Math.PI * 2); pRingCtx.fillStyle = "#fffdf5"; pRingCtx.fill();
+      pRingCtx.moveTo(cx, cy - 20); pRingCtx.lineTo(cx + 17, cy - 12.5); pRingCtx.lineTo(cx + 17, cy + 2);
+      pRingCtx.quadraticCurveTo(cx + 17, cy + 15, cx, cy + 22);
+      pRingCtx.quadraticCurveTo(cx - 17, cy + 15, cx - 17, cy + 2);
+      pRingCtx.lineTo(cx - 17, cy - 12.5); pRingCtx.closePath();
+      pRingCtx.strokeStyle = "#f9e498"; pRingCtx.lineWidth = 1.7; pRingCtx.stroke();
+      pRingCtx.beginPath(); pRingCtx.arc(cx, cy - 3, 4, 0, Math.PI * 2); pRingCtx.fillStyle = "#fff6d6"; pRingCtx.fill();
+      pRingCtx.beginPath(); pRingCtx.moveTo(cx - 2.3, cy + 0.5); pRingCtx.lineTo(cx + 2.3, cy + 0.5); pRingCtx.lineTo(cx + 3.4, cy + 10.5); pRingCtx.lineTo(cx - 3.4, cy + 10.5); pRingCtx.closePath(); pRingCtx.fill();
       presT += 0.032;
     }
 
-    // Devices: Animated Multi-Device Mesh (Desktop Monitor + Smartphone + Server Node)
+    // Devices: monitor + smartphone, one link with a traveling pulse
     const devicesCanvas = document.getElementById('devicesCanvas'), dCtx = devicesCanvas ? devicesCanvas.getContext('2d') : null;
     let devT = 0;
     function renderDevices() {
       if (!dCtx) return;
       dCtx.clearRect(0, 0, devicesCanvas.width, devicesCanvas.height);
-      dCtx.fillStyle = "rgba(212, 175, 55, 0.16)"; dCtx.strokeStyle = "#f9e498"; dCtx.lineWidth = 1.45;
-      dCtx.beginPath(); dCtx.roundRect(10, 22, 32, 22, 3); dCtx.fill(); dCtx.stroke();
-      dCtx.beginPath(); dCtx.moveTo(21, 44); dCtx.lineTo(31, 44); dCtx.moveTo(26, 44); dCtx.lineTo(26, 49); dCtx.moveTo(18, 49); dCtx.lineTo(34, 49); dCtx.stroke();
-      dCtx.beginPath(); dCtx.roundRect(64, 24, 17, 26, 3); dCtx.fill(); dCtx.stroke();
-      dCtx.beginPath(); dCtx.arc(72.5, 46.5, 1.2, 0, Math.PI * 2); dCtx.fillStyle = "#fff6d6"; dCtx.fill();
-      dCtx.fillStyle = "rgba(249, 228, 152, 0.2)";
-      dCtx.beginPath(); dCtx.roundRect(38, 6, 20, 10, 3); dCtx.fill(); dCtx.stroke();
-      const links = [[26, 22, 46, 16], [50, 16, 72, 24], [42, 34, 64, 34]];
-      links.forEach(([x1, y1, x2, y2], idx) => {
-        dCtx.strokeStyle = "rgba(212, 175, 55, 0.45)"; dCtx.lineWidth = 1.1; dCtx.setLineDash([2.5, 2.5]);
-        dCtx.beginPath(); dCtx.moveTo(x1, y1); dCtx.lineTo(x2, y2); dCtx.stroke(); dCtx.setLineDash([]);
-        const p = (devT * 0.5 + idx * 0.33) % 1;
-        dCtx.beginPath(); dCtx.arc(x1 + (x2 - x1) * p, y1 + (y2 - y1) * p, 2, 0, Math.PI * 2);
-        dCtx.fillStyle = "#fffdf5"; dCtx.shadowColor = "#d4af37"; dCtx.shadowBlur = 4; dCtx.fill(); dCtx.shadowBlur = 0;
-      });
+      dCtx.strokeStyle = "#f9e498"; dCtx.lineWidth = 1.5;
+      dCtx.beginPath(); dCtx.roundRect(9, 21, 33, 23, 3); dCtx.stroke();
+      dCtx.beginPath(); dCtx.moveTo(25.5, 44); dCtx.lineTo(25.5, 49); dCtx.moveTo(17, 49); dCtx.lineTo(34, 49); dCtx.stroke();
+      dCtx.beginPath(); dCtx.roundRect(63, 20, 18, 29, 3); dCtx.stroke();
+      dCtx.beginPath(); dCtx.arc(72, 45.5, 1.3, 0, Math.PI * 2); dCtx.fillStyle = "#fff6d6"; dCtx.fill();
+      dCtx.strokeStyle = "rgba(212, 175, 55, 0.55)"; dCtx.lineWidth = 1.1; dCtx.setLineDash([2.5, 2.5]);
+      dCtx.beginPath(); dCtx.moveTo(42, 32); dCtx.lineTo(63, 32); dCtx.stroke(); dCtx.setLineDash([]);
+      const p = (devT * 0.45) % 1;
+      dCtx.beginPath(); dCtx.arc(42 + 21 * p, 32, 1.9, 0, Math.PI * 2);
+      dCtx.fillStyle = "#fffdf5"; dCtx.fill();
       devT += 0.036;
     }
     // One demand-driven RAF owner. Draw routines retain their original pixels and math.
