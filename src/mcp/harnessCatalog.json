@@ -1,0 +1,249 @@
+{
+  "schemaVersion": "damar.harness-catalog.v1",
+  "defaultEndpoint": "http://127.0.0.1:29623/mcp",
+  "entries": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "vendor": "Anthropic",
+      "iconFile": "claude-code.svg",
+      "iconTone": "color",
+      "iconSource": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/claude-color.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": ".mcp.json atau ~/.claude.json",
+      "cliCommand": "claude mcp add --transport http damar {{ENDPOINT}} --header \"Authorization: Bearer <DAMAR_TOKEN>\"",
+      "configFormat": "json",
+      "configSnippet": "{\n  \"mcpServers\": {\n    \"damar\": {\n      \"type\": \"http\",\n      \"url\": \"{{ENDPOINT}}\",\n      \"headers\": {\n        \"Authorization\": \"Bearer <DAMAR_TOKEN>\"\n      }\n    }\n  }\n}",
+      "steps": [
+        "Salin perintah CLI di atas atau tempel blok JSON ke .mcp.json di akar proyek.",
+        "Ganti <DAMAR_TOKEN> dengan nilai DAMAR_TOKEN dari berkas .env instalasi Damar.",
+        "Jalankan claude mcp list atau ketik /mcp di sesi Claude Code untuk memastikan sesi Damar terhubung."
+      ],
+      "docSource": "Dokumentasi resmi Claude Code (code.claude.com/docs/mcp)",
+      "verificationStatus": "verified",
+      "verificationNote": "Rantai initialize -> worker Core -> proyeksi Notch -> notifikasi T5 -> delegasi terverifikasi ujung-ke-ujung (apps/desktop/test/mcp-worker-chain.test.cjs)."
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "vendor": "OpenAI",
+      "iconFile": "codex.svg",
+      "iconTone": "mono",
+      "iconSource": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/openai.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.codex/config.toml atau .codex/config.toml",
+      "cliCommand": "codex mcp add damar --url {{ENDPOINT}} --bearer-token-env-var DAMAR_TOKEN",
+      "configFormat": "toml",
+      "configSnippet": "[mcp_servers.damar]\nurl = \"{{ENDPOINT}}\"\nbearer_token_env_var = \"DAMAR_TOKEN\"",
+      "steps": [
+        "Setel variabel lingkungan DAMAR_TOKEN sesuai nilai di berkas .env Damar.",
+        "Jalankan perintah codex mcp add di atas atau tempel blok TOML ke ~/.codex/config.toml.",
+        "Periksa dengan codex mcp list atau /mcp di dalam sesi Codex."
+      ],
+      "docSource": "Dokumentasi resmi OpenAI Codex CLI (config.toml mcp_servers)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung dengan binary Codex."
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "vendor": "Google",
+      "iconFile": "antigravity.ico",
+      "iconTone": "color",
+      "iconSource": "https://antigravity.google/favicon.ico",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.gemini/config/mcp_config.json",
+      "cliCommand": null,
+      "configFormat": "json",
+      "configSnippet": "{\n  \"mcpServers\": {\n    \"damar\": {\n      \"url\": \"{{ENDPOINT}}\"\n    }\n  }\n}",
+      "steps": [
+        "Buka atau buat berkas ~/.gemini/config/mcp_config.json.",
+        "Tempel blok mcpServers di atas (Antigravity mendukung Streamable HTTP pada endpoint /mcp).",
+        "Catatan autentikasi: dokumentasi mcp_servers.md bawaan Antigravity hanya mendokumentasikan field url tanpa header statis; bila server mewajibkan header Bearer, gunakan bridge stdio seperti mcp-remote.",
+        "Periksa koneksi di menu Additional Options (...) > MCP Servers."
+      ],
+      "docSource": "Dokumentasi bawaan Antigravity (agy-customizations/docs/mcp_servers.md)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung dengan client Antigravity aktif."
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "vendor": "OpenCode",
+      "iconFile": "opencode.svg",
+      "iconTone": "color",
+      "iconSource": "https://opencode.ai/favicon.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.config/opencode/opencode.json atau opencode.json",
+      "cliCommand": null,
+      "configFormat": "json",
+      "configSnippet": "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    \"servers\": {\n      \"damar\": {\n        \"type\": \"remote\",\n        \"url\": \"{{ENDPOINT}}\",\n        \"enabled\": true,\n        \"oauth\": false,\n        \"headers\": {\n          \"Authorization\": \"Bearer {env:DAMAR_TOKEN}\"\n        }\n      }\n    }\n  }\n}",
+      "steps": [
+        "Pastikan variabel lingkungan DAMAR_TOKEN tersedia di shell sebelum menjalankan OpenCode.",
+        "Tempel blok konfigurasi ke ~/.config/opencode/opencode.json (oauth: false agar memakai header Bearer, bukan alur OAuth browser).",
+        "Mulai ulang sesi OpenCode dan cek daftar tool MCP Damar."
+      ],
+      "docSource": "Dokumentasi resmi OpenCode (opencode.ai/config.json, remote MCP)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung dengan binary OpenCode."
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "vendor": "Nous Research",
+      "iconFile": "hermes.svg",
+      "iconTone": "color",
+      "iconSource": "Vektor brand Nous Research Hermes (caduceus bersayap) di apps/desktop/src/control/assets/harnesses/hermes.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.hermes/config.yaml",
+      "cliCommand": "hermes mcp add damar --url {{ENDPOINT}} --auth header",
+      "configFormat": "yaml",
+      "configSnippet": "mcp_servers:\n  damar:\n    url: \"{{ENDPOINT}}\"\n    headers:\n      Authorization: \"Bearer <DAMAR_TOKEN>\"\n    timeout: 180",
+      "steps": [
+        "Jalankan hermes mcp add damar --url {{ENDPOINT}} --auth header atau sunting ~/.hermes/config.yaml.",
+        "Ganti <DAMAR_TOKEN> dengan token dari berkas .env Damar.",
+        "Verifikasi koneksi dengan hermes mcp test damar dan hermes mcp list."
+      ],
+      "docSource": "CLI lokal hermes mcp add --help dan dokumentasi resmi Nous Research Hermes Agent",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung dengan binary Hermes."
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek harness",
+      "vendor": "DeepSeek",
+      "iconFile": "deepseek.svg",
+      "iconTone": "color",
+      "iconSource": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/deepseek-color.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.dsh/profiles/web/cordis.patch.yml atau .cordis.yml",
+      "cliCommand": null,
+      "configFormat": "yaml",
+      "configSnippet": "- insert:\n    - id: mcp-damar\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: damar\n        transport: streamable-http\n        url: {{ENDPOINT}}\n        headers:\n          Authorization: !!js '`Bearer ${process.env.DAMAR_TOKEN}`'",
+      "steps": [
+        "Pastikan plugin @deepseek-ai/dsh-mcp-client terpasang pada DeepSeek Harness (dsh).",
+        "Tempel blok YAML di atas ke ~/.dsh/profiles/web/cordis.patch.yml dan setel variabel lingkungan DAMAR_TOKEN.",
+        "Muat ulang profil dsh untuk mengaktifkan koneksi ke Damar."
+      ],
+      "docSource": "Dokumentasi DeepSeek Harness (dsh) @deepseek-ai/dsh-mcp-client",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung (binary dsh tidak terpasang di mesin ini)."
+    },
+    {
+      "id": "kimi-code",
+      "name": "Kimi Code",
+      "vendor": "Moonshot AI",
+      "iconFile": "kimi-code.svg",
+      "iconTone": "color",
+      "iconSource": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/kimi-color.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.kimi-code/mcp.json atau .kimi-code/mcp.json",
+      "cliCommand": "kimi mcp add --transport http damar {{ENDPOINT}}",
+      "configFormat": "json",
+      "configSnippet": "{\n  \"mcpServers\": {\n    \"damar\": {\n      \"url\": \"{{ENDPOINT}}\",\n      \"bearerTokenEnvVar\": \"DAMAR_TOKEN\"\n    }\n  }\n}",
+      "steps": [
+        "Setel variabel lingkungan DAMAR_TOKEN sesuai berkas .env Damar.",
+        "Tempel blok JSON ke ~/.kimi-code/mcp.json atau jalankan perintah kimi mcp add di atas.",
+        "Buka sesi Kimi Code lalu ketik /mcp untuk memastikan server damar aktif."
+      ],
+      "docSource": "Dokumentasi resmi Kimi Code CLI (kimi-cli mcp.json)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung (binary Kimi Code tidak terpasang di mesin ini)."
+    },
+    {
+      "id": "zcode",
+      "name": "ZCode",
+      "vendor": "Z.ai",
+      "iconFile": "zcode.svg",
+      "iconTone": "color",
+      "iconSource": "Vektor brand Z.ai ZCode di apps/desktop/src/control/assets/harnesses/zcode.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.zcode/cli/config.json atau Pengaturan ZCode > MCP Servers",
+      "cliCommand": null,
+      "configFormat": "json",
+      "configSnippet": "{\n  \"mcpServers\": {\n    \"damar\": {\n      \"type\": \"http\",\n      \"url\": \"{{ENDPOINT}}\",\n      \"headers\": {\n        \"Authorization\": \"Bearer <DAMAR_TOKEN>\"\n      }\n    }\n  }\n}",
+      "steps": [
+        "Buka ZCode Settings > MCP Servers > New MCP Server (atau Full configuration mode).",
+        "Pilih tipe http, masukkan URL {{ENDPOINT}} dan header Authorization: Bearer <DAMAR_TOKEN>.",
+        "Simpan konfigurasi lalu periksa status koneksi server damar di ZCode."
+      ],
+      "docSource": "Dokumentasi Z.ai ZCode MCP Servers (config.json tipe http)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung (binary ZCode tidak terpasang di mesin ini)."
+    },
+    {
+      "id": "dot",
+      "name": "Dot",
+      "vendor": "Dot",
+      "iconFile": "dot.svg",
+      "iconTone": "color",
+      "iconSource": "Vektor brand Dot (orbital core) di apps/desktop/src/control/assets/harnesses/dot.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "unverified",
+      "configPath": "Belum terverifikasi",
+      "cliCommand": null,
+      "configFormat": "text",
+      "configSnippet": "Format konfigurasi MCP client asli untuk Dot belum dapat diverifikasi dari dokumentasi resmi.\n\nEndpoint MCP Damar:\n  URL      : {{ENDPOINT}}\n  Transport: Streamable HTTP (JSON-RPC 2.0 POST)\n  Header   : Authorization: Bearer <DAMAR_TOKEN>\n  Sesi     : Header Mcp-Session-Id dikembalikan saat initialize",
+      "steps": [
+        "Format asli konfigurasi MCP client Dot belum terverifikasi, sehingga cuplikan tidak dikarang.",
+        "Bila Dot mendukung client MCP Streamable HTTP, arahkan ke {{ENDPOINT}} dengan header Authorization: Bearer <DAMAR_TOKEN>.",
+        "Bila Dot hanya mendukung stdio, gunakan bridge stdio-ke-HTTP yang meneruskan header Authorization."
+      ],
+      "docSource": "Belum terverifikasi (tidak ditemukan spesifikasi resmi MCP client Dot)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi: dokumentasi resmi format MCP client Dot dan ikon resminya belum ditemukan."
+    },
+    {
+      "id": "muse",
+      "name": "Muse",
+      "vendor": "Meta",
+      "iconFile": "muse.svg",
+      "iconTone": "color",
+      "iconSource": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/meta-color.svg (aset resmi vendor Meta terdekat)",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "~/.config/muse/settings.json",
+      "cliCommand": null,
+      "configFormat": "json",
+      "configSnippet": "{\n  \"schema_version\": 1,\n  \"mcp_servers\": {\n    \"damar\": {\n      \"transport\": \"streamable_http\",\n      \"url\": \"{{ENDPOINT}}\",\n      \"headers\": {\n        \"Authorization\": \"Bearer <DAMAR_TOKEN>\"\n      },\n      \"mode\": \"optional\"\n    }\n  }\n}",
+      "steps": [
+        "Buka atau buat ~/.config/muse/settings.json dengan schema_version: 1.",
+        "Tempel blok mcp_servers.damar di atas dan ganti <DAMAR_TOKEN> sesuai berkas .env Damar.",
+        "Mulai ulang sesi Muse lalu ketik /mcp untuk memeriksa koneksi."
+      ],
+      "docSource": "Dokumentasi Muse Code (settings.json schema_version 1, streamable_http)",
+      "verificationStatus": "unverified",
+      "verificationNote": "Belum terverifikasi ujung-ke-ujung dengan binary Muse."
+    },
+    {
+      "id": "generic",
+      "name": "Client MCP lain",
+      "vendor": "Model Context Protocol",
+      "iconFile": "generic.svg",
+      "iconTone": "color",
+      "iconSource": "Vektor protokol MCP di apps/desktop/src/control/assets/harnesses/generic.svg",
+      "transport": "streamable-http",
+      "supportsMcpClient": "yes",
+      "configPath": "Berkas konfigurasi MCP client masing-masing",
+      "cliCommand": null,
+      "configFormat": "json",
+      "configSnippet": "{\n  \"mcpServers\": {\n    \"damar\": {\n      \"type\": \"http\",\n      \"url\": \"{{ENDPOINT}}\",\n      \"headers\": {\n        \"Authorization\": \"Bearer <DAMAR_TOKEN>\"\n      }\n    }\n  }\n}",
+      "steps": [
+        "Arahkan client MCP Streamable HTTP (JSON-RPC 2.0) ke endpoint {{ENDPOINT}}.",
+        "Kirim header Authorization: Bearer <DAMAR_TOKEN> pada setiap permintaan.",
+        "Simpan header Mcp-Session-Id dari respons initialize lalu kirimkan pada panggilan tools/list, damar.worker_notify, damar.worker_poll_delegations, dan damar.worker_report_delegation."
+      ],
+      "docSource": "Spesifikasi Model Context Protocol Streamable HTTP + kontrak src/mcp/index.js",
+      "verificationStatus": "unverified",
+      "verificationNote": "Template generik untuk client MCP Streamable HTTP lain; status koneksi nyata selalu dibaca dari sesi aktif Core."
+    }
+  ]
+}

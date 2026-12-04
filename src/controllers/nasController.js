@@ -44,17 +44,17 @@ class NasController {
     // ---- Immich (app center) -------------------------------------
 
     async immichStatus(req, res, next) {
-        try { return response.success(res, "Immich status", await immichDeploy.status()); }
+        try { return response.success(res, "Immich status", await immichDeploy.status(req.authIdentity ?? null)); }
         catch (error) { next(error); }
     }
 
     async immichUp(req, res, next) {
-        try { return response.success(res, "Immich dinyalakan", immichDeploy.up()); }
+        try { return response.success(res, "Immich dinyalakan", await immichDeploy.up(req.authIdentity ?? null)); }
         catch (error) { return response.error(res, error.message, 400); }
     }
 
     async immichDown(req, res, next) {
-        try { return response.success(res, "Immich dimatikan", await immichDeploy.down()); }
+        try { return response.success(res, "Immich dimatikan", await immichDeploy.down(req.authIdentity ?? null)); }
         catch (error) { return response.error(res, error.message, 400); }
     }
 
@@ -78,7 +78,20 @@ class NasController {
     }
 
     async runBackup(req, res, next) {
-        try { return response.success(res, "Backup dijalankan", await backup.run(req.params.id)); }
+        try {
+            // Preserve the authenticated transport envelope.  Backup remains
+            // fail-closed when the route has no genuine Lane-2 proof; it must
+            // never manufacture a grant or fall back to the old launcher.
+            const sessionId = req.authIdentity?.sessionId ?? `nas:${req.ip ?? "unknown"}`;
+            const context = {
+                channelType: "console",
+                channelId: sessionId,
+                sessionId,
+                peer: req.ip ?? "unknown",
+                authProof: req.body?.authProof ?? null
+            };
+            return response.success(res, "Backup dijalankan", await backup.run(req.params.id, context));
+        }
         catch (error) { return response.error(res, error.message, 400); }
     }
 

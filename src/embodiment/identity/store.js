@@ -11,6 +11,16 @@ const { fail, structuredCopy } = require("../core/util");
 const { DeviceIdentityService } = require("./service");
 const { createFileIdentityStore } = require("./fileStore");
 
+function createManagedFileIdentityStore(filePath, options = {}) {
+    const managerBootstrap = require("../../manager/bootstrap");
+    const capabilityRuntime = options.capabilityRuntime ??
+        managerBootstrap.getIdentityCapabilityRuntime();
+    if (!managerBootstrap.isIdentityCapabilityRuntime(capabilityRuntime)) {
+        throw new TypeError("identity store requires a Manager-composed capability runtime");
+    }
+    return createFileIdentityStore(filePath, { ...options, capabilityRuntime });
+}
+
 function createMemoryIdentityStore() {
     let saved = null;
     return {
@@ -22,7 +32,16 @@ function createMemoryIdentityStore() {
 
 async function persistIdentity(svc, store) {
     if (!store) throw fail("PID_NO_STORE", "tidak ada store terpasang");
-    return store.save(svc.serialize());
+    let result;
+    try { result = await store.save(svc.serialize()); }
+    catch (error) {
+        // The service has already applied its local mutation. It must not be
+        // reused for trust-sensitive work until a canonical durable reload.
+        if (typeof svc.invalidatePersistence === "function") svc.invalidatePersistence();
+        throw error;
+    }
+    if (result && Number.isSafeInteger(result.snapshotRevision) && typeof svc.acceptSnapshotRevision === "function") svc.acceptSnapshotRevision(result.snapshotRevision);
+    return result;
 }
 
 async function loadIdentity({ store, clock, config, entropy, body } = {}) {
@@ -32,4 +51,4 @@ async function loadIdentity({ store, clock, config, entropy, body } = {}) {
     return DeviceIdentityService.restore(data, { clock, config, entropy, body });
 }
 
-module.exports = { createMemoryIdentityStore, persistIdentity, loadIdentity, createFileIdentityStore };
+module.exports = { createMemoryIdentityStore, persistIdentity, loadIdentity, createFileIdentityStore: createManagedFileIdentityStore };

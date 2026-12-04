@@ -1,13 +1,8 @@
 const path = require("node:path");
-const os = require("node:os");
 const fs = require("node:fs");
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
 
 const telemetry = require("./telemetryService");
 const JsonStore = require("../core/config/JsonStore");
-
-const pexec = promisify(execFile);
 
 /**
  * Suara ARDI (buatan Damar) memakai edge-tts (Microsoft Neural,
@@ -36,19 +31,14 @@ function isLocalEndpoint(value) {
 }
 
 async function edgeSpeak(text, voice) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "damar-edge-"));
-    const out = path.join(dir, "s.mp3");
-    try {
-        await pexec(
-            "edge-tts",
-            ["--voice", voice, "--text", String(text).slice(0, 4000), "--write-media", out],
-            { timeout: 60000, windowsHide: true }
-        );
-        return { audio: fs.readFileSync(out), contentType: "audio/mpeg" };
+    // INGRESS, NEVER AUTHORITY. The edge-tts process runs only inside the
+    // Manager-owned voice capability, and only with an owner grant.
+    const result = await require("../manager/bootstrap").getVoiceCapabilityRuntime()
+        .execute({ operation: "synthesize", parameters: { text: String(text), voice: String(voice) } });
+    if (result.outcome !== "EXECUTED_VERIFIED") {
+        throw new Error(result.reason || "voice synthesis not authorized");
     }
-    finally {
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* abaikan */ }
-    }
+    return { audio: Buffer.from(result.result.audioBytes, "base64"), contentType: result.result.contentType };
 }
 
 /**
@@ -109,7 +99,10 @@ class VoiceService {
         return this.cfg().stt?.model || process.env.DAMAR_STT_MODEL || "Systran/faster-whisper-base";
     }
     get sttKey() {
-        return this.cfg().stt?.key || process.env.DAMAR_STT_KEY || null;
+        // Rujukan rahasia: keyEnv menamai env var pemegang kunci —
+        // nilai kunci tidak pernah wajib tertulis di config.
+        const keyEnv = this.cfg().stt?.keyEnv;
+        return this.cfg().stt?.key || (keyEnv && process.env[keyEnv]) || process.env.DAMAR_STT_KEY || null;
     }
     get sttConfigured() {
         return Boolean(this.sttUrl);
@@ -125,7 +118,8 @@ class VoiceService {
         return this.cfg().tts?.voice || process.env.DAMAR_TTS_VOICE || "af_heart";
     }
     get ttsKey() {
-        return this.cfg().tts?.key || process.env.DAMAR_TTS_KEY || null;
+        const keyEnv = this.cfg().tts?.keyEnv;
+        return this.cfg().tts?.key || (keyEnv && process.env[keyEnv]) || process.env.DAMAR_TTS_KEY || null;
     }
     get ttsConfigured() {
         return Boolean(this.ttsUrl);
@@ -143,7 +137,15 @@ class VoiceService {
                 model: patch.model !== undefined ? (patch.model || null) : base.model ?? null,
                 voice: patch.voice !== undefined ? (patch.voice || null) : base.voice ?? null,
                 // key undefined = jangan ubah; "" = hapus.
-                key: patch.key === undefined ? (base.key ?? null) : (patch.key || null)
+                key: patch.key === undefined ? (base.key ?? null) : (patch.key || null),
+                // Pemilihan provider per tahap (apiProvider.js):
+                // provider "local"|"remote"; keyEnv = nama env var
+                // pemegang kunci (rujukan, bukan nilai); fallback =
+                // remote gagal -> lokal otomatis; timeoutMs per tahap.
+                provider: patch.provider !== undefined ? (patch.provider || null) : base.provider ?? null,
+                keyEnv: patch.keyEnv !== undefined ? (patch.keyEnv || null) : base.keyEnv ?? null,
+                fallback: patch.fallback !== undefined ? patch.fallback : base.fallback ?? null,
+                timeoutMs: patch.timeoutMs !== undefined ? (patch.timeoutMs || null) : base.timeoutMs ?? null
             };
         };
 
@@ -171,16 +173,22 @@ class VoiceService {
             stt: {
                 url: c.stt?.url ?? "",
                 model: c.stt?.model ?? "",
-                hasKey: Boolean(c.stt?.key),
-                keyHint: this.mask(c.stt?.key),
+                hasKey: Boolean(this.sttKey),
+                keyHint: this.mask(this.sttKey),
+                provider: c.stt?.provider ?? "",
+                keyEnv: c.stt?.keyEnv ?? "",
+                fallback: c.stt?.fallback !== false,
                 configured: this.sttConfigured
             },
             tts: {
                 url: c.tts?.url ?? "",
                 model: c.tts?.model ?? "",
                 voice: c.tts?.voice ?? "",
-                hasKey: Boolean(c.tts?.key),
-                keyHint: this.mask(c.tts?.key),
+                hasKey: Boolean(this.ttsKey),
+                keyHint: this.mask(this.ttsKey),
+                provider: c.tts?.provider ?? "",
+                keyEnv: c.tts?.keyEnv ?? "",
+                fallback: c.tts?.fallback !== false,
                 configured: this.ttsConfigured
             }
         };
@@ -463,6 +471,67 @@ class VoiceService {
         err.code = "TTS_ALL_FAILED";
         throw err;
 
+    }
+
+    /**
+     * Ucapkan teks secara PIPELINE (chunked): MicroChunker memecah teks
+     * menjadi potongan kata/klausa, tiap potongan disintesis lewat rantai
+     * mesin yang sama dengan speak() (format WAV agar envelope lip-sync
+     * dihitung dari audio asli), dan playback tiap potongan dimulai begitu
+     * potongannya siap — sintesis potongan berikut berjalan sambil potongan
+     * berjalan diputar. Audio PERTAMA tidak lagi menunggu sintesis seluruh
+     * jawaban, dan audio tidak lagi menumpuk di akhir: celah teks-selesai
+     * ke audio-selesai tinggal ekor potongan terakhir.
+     *
+     * @param {string} text jawaban (hari ini think() mengembalikannya
+     *   sekaligus; pipeline tetap memotongnya secara progresif)
+     * @param {object} opts
+     * @param {string} [opts.voice]
+     * @param {boolean} [opts.localOnly]
+     * @param {AbortSignal} [opts.signal]
+     * @param {Function} opts.play async (audio, { durationMs }) => void —
+     *   dipanggil per potongan, berurutan; durationMs dari envelope WAV
+     *   (null bila audio bukan WAV)
+     * @param {Function} [opts.onChunk] (info) => void — per potongan yang
+     *   diputar: { text, synthMs, durationMs, playStartMs, envelope }
+     * @param {Function} [opts.onEvent] (ev) => void — coalesce/retry/error
+     * @param {object} [opts.speakerRef] { current } — diisi speaker aktif
+     *   agar pemanggil bisa interrupt() dari luar
+     * @returns {Promise<{ interrupted, firstAudioMs, textCompleteMs,
+     *   totalMs, chunks, stats, playError? }>} hasil StreamingSpeaker;
+     *   playError terisi bila playback sempat gagal (speak() tidak pernah
+     *   melempar atas kegagalan play — pemanggil yang memutuskan)
+     */
+    async speakPipelined(text, { voice = null, localOnly = false, signal = null, play, onChunk = null, onEvent = null, speakerRef = null } = {}) {
+        if (typeof play !== "function") throw new Error("speakPipelined butuh play(audio, info)");
+        const { StreamingSpeaker } = require("../voice/local/streaming");
+        const { computeEnvelope } = require("../voice/providers/speechEnvelope");
+        let playError = null;
+        const speaker = new StreamingSpeaker({
+            synthesize: async chunkText => {
+                const out = await this.speak(chunkText, { voice, format: "wav", localOnly, signal });
+                return { audio: out.audio };
+            },
+            play: async audio => {
+                let durationMs = null;
+                try { durationMs = computeEnvelope(audio, { frameMs: 50 }).durationMs; } catch { /* bukan WAV: pemanggil tetap memutar */ }
+                try {
+                    await play(audio, { durationMs });
+                } catch (error) {
+                    if (!playError) playError = error;
+                    throw error; // StreamingSpeaker menelan error play; dicatat di sini
+                }
+            },
+            onChunk, onEvent
+        });
+        if (speakerRef && typeof speakerRef === "object") speakerRef.current = speaker;
+        try {
+            const result = await speaker.speak([String(text ?? "")], { signal });
+            if (playError) result.playError = playError.message;
+            return result;
+        } finally {
+            if (speakerRef && typeof speakerRef === "object" && speakerRef.current === speaker) speakerRef.current = null;
+        }
     }
 
 

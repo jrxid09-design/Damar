@@ -6,9 +6,16 @@ class RuntimeOptions {
 
         defaultModel = null,
 
-        // Model lokal sering perlu waktu muat model
-        // pertama kali, jadi ambangnya lebih longgar dari cloud.
+        // Batas satu panggilan model (putaran tool) untuk semua provider.
         timeout = 120000,
+
+        // Putaran PERTAMA tiap permintaan pada model lokal (in-process
+        // llamacpp/GGUF luring, atau endpoint OpenAI-compatible di alamat
+        // loopback seperti Ollama/LM Studio) memakai anggaran kelas desktop:
+        // di mesin CPU-only, muat model + prefill prompt pertama bisa jauh
+        // melewati 120 detik. Putaran berikutnya dan provider cloud tetap
+        // memakai `timeout`. Sama dengan batas penyedia Core desktop (600 dtk).
+        localFirstRoundTimeout = 600000,
 
         retry = {
 
@@ -36,7 +43,15 @@ class RuntimeOptions {
 
             enabled: true
 
-        }
+        },
+
+        // Canonical descriptive V1 evidence owner. Null means no registry
+        // was composed; an empty registry remains a distinct object state.
+        capabilityRegistry = null,
+
+        // Trusted composition-only shadow guard. RuntimeExecutor verifies its
+        // module-private brand; request data cannot select this behavior.
+        shadowToolGuard = null
 
     } = {}) {
 
@@ -45,6 +60,8 @@ class RuntimeOptions {
         this.defaultModel = defaultModel;
 
         this.timeout = timeout;
+
+        this.localFirstRoundTimeout = localFirstRoundTimeout;
 
         this.retry = {
 
@@ -69,6 +86,10 @@ class RuntimeOptions {
             ...events
 
         };
+
+        this.capabilityRegistry = capabilityRegistry;
+
+        this.shadowToolGuard = shadowToolGuard;
 
         // Tanpa batas iterasi tool (praktis tak terbatas) — Damar boleh
         // merangkai tool sebanyak yang dibutuhkan. Rem pengaman tetap ada:

@@ -14,6 +14,7 @@ const telegramController = require("../../../controllers/telegramController");
 const channelController = require("../../../controllers/channelController");
 const companionController = require("../../../companion/deviceController");
 const mcpController = require("../../../controllers/mcpController");
+const productivityController = require("../../../controllers/productivityController");
 const pulse = require("../../../autonomy/pulse");
 const watchdog = require("../../../autonomy/watchdog");
 const dream = require("../../../autonomy/dream");
@@ -34,7 +35,7 @@ const osintController = require("../../../controllers/osintController");
 const mataDewaController = require("../../../controllers/mataDewaController");
 
 const router = express.Router();
-const managerOnly = rejectLegacyActionMiddleware("Console action");
+const managerOnly = rejectLegacyActionMiddleware("control-plane action");
 const homeManagerOnly = rejectLegacyActionMiddleware("home/device action");
 const labManagerOnly = rejectLegacyActionMiddleware("Lab action");
 const automationManagerOnly = rejectLegacyActionMiddleware("automation action");
@@ -177,7 +178,7 @@ router.post("/lab/tests", labManagerOnly);
 
 // ---- WhatsApp --------------------------------------------------
 
-// ---- Runtime API (status runtime inti utk Runtime Console) -----
+// ---- Runtime API (status runtime inti utk control plane) -----
 
 router.get("/runtime/status", runtimeController.status);
 router.post("/runtime/:key/restart", runtimeController.restart);
@@ -231,6 +232,22 @@ router.get("/mcp/servers", mcpController.list);
 router.post("/mcp/servers", mcpManagerOnly);
 router.delete("/mcp/servers/:id", mcpManagerOnly);
 router.post("/mcp/restart", mcpManagerOnly);
+
+// ---- MCP Produktivitas: suite connect/login (Gmail/Drive/Blender/dsb.) --
+// Baca terbuka seperti GET /mcp/servers; mutasi lewat gerbang manager
+// yang sama. Callback OAuth TANPA gerbang: browser provider yang
+// datang, state sekali pakai adalah buktinya (pola localhost OAuth).
+router.get("/mcp/productivity", productivityController.list);
+router.get("/mcp/productivity/health/:serverId", productivityController.health);
+router.post("/mcp/productivity/client/:serverId", mcpManagerOnly, productivityController.saveClient);
+router.delete("/mcp/productivity/client/:serverId", mcpManagerOnly, productivityController.forgetClient);
+router.post("/mcp/productivity/connect/:serverId", mcpManagerOnly, productivityController.startConnect);
+router.post("/mcp/productivity/disconnect/:serverId", mcpManagerOnly, productivityController.disconnect);
+router.post("/mcp/productivity/services/:serverId", mcpManagerOnly, productivityController.setService);
+router.post("/mcp/productivity/filesystem/grants", mcpManagerOnly, productivityController.setGrants);
+router.post("/mcp/productivity/blender/target", mcpManagerOnly, productivityController.setBlenderTarget);
+router.post("/mcp/productivity/seed", mcpManagerOnly, productivityController.seed);
+router.get("/mcp/oauth/:providerId/callback", productivityController.callback);
 
 // ---- Otonomi: pulse · watchdog · dream ---------------------------
 
@@ -308,7 +325,7 @@ router.get("/crypto/config", cryptoController.config);
 router.post("/crypto/config", managerOnly);
 router.get("/crypto/status", cryptoController.status);
 
-// Sajikan media terunduh (mp4) untuk <video> Console. Auth via header
+// Sajikan media terunduh (mp4) untuk authenticated clients. Auth via header
 // atau ?token= (lihat middleware auth) sebab elemen <video> tak bisa
 // mengirim header Authorization.
 const mediaController = require("../../../controllers/mediaController");
@@ -396,7 +413,7 @@ router.get("/files", filesController.list);
 
 // ---- Mata Dewa (kecerdasan spasial tertanam) --------------------
 // Read-only: status/health/mode/providers/ask/near/surface boleh untuk
-// Console terautentikasi. Perubahan state (aktivasi mode) lewat managerOnly
+// Authenticated clients. Perubahan state (aktivasi mode) lewat managerOnly
 // supaya tetap di bawah otoritas Manager kanonik.
 const mataDewaManagerOnly = rejectLegacyActionMiddleware("Mata Dewa action");
 router.get("/matadewa/status", mataDewaController.status);
@@ -427,5 +444,8 @@ router.post("/owner-trust/bootstrap/begin", ownerTrustController.bootstrapBegin)
 router.post("/owner-trust/bootstrap/complete", ownerTrustController.bootstrapComplete);
 router.post("/owner-trust/bind-console", ownerTrustController.bindConsole);
 router.post("/owner-trust/link-policy", ownerTrustController.setLinkPolicy);
+router.get("/owner-trust/mcp-grants", ownerTrustController.listMcpGrants);
+router.post("/owner-trust/mcp-grants", ownerTrustController.issueMcpGrant);
+router.post("/owner-trust/mcp-grants/revoke", ownerTrustController.revokeMcpGrant);
 
 module.exports = router;

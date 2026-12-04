@@ -1,6 +1,7 @@
 const { AITool } = require("../ai/tools");
 
 const autonomy = require("../autonomy");
+const { executeCanonicalAction, contextFromExecution } = require("./canonicalActionClient");
 
 const telemetry = require("./telemetryService");
 
@@ -149,9 +150,10 @@ function autonomyTools() {
         new AITool({
             name: "tool_exec",
             description:
-                "Eksekusi tool apa pun lewat TOOLBUS tahan-gagal: validasi argumen, timeout, " +
-                "retry error transien, substitusi tool alternatif bila utama gagal, dan pencatatan " +
-                "reliabilitas. Pakai bila butuh ketahanan ekstra; panggilan tool biasa tetap boleh.",
+                "Jalur eksekusi tool LEGACY lewat TOOLBUS. Sejak remediasi jalur-kedua W8, " +
+                "ToolBus BUKAN pemilik otoritas eksekusi: permintaan di sini ditolak fail-closed " +
+                "(tidak ada validasi/retry/substitusi, tidak ada handler yang dijalankan). " +
+                "Aksi yang berkonsekuensi harus lewat jalur kanonik.",
             parameters: {
                 type: "object",
                 properties: {
@@ -206,8 +208,8 @@ function autonomyTools() {
                 },
                 required: ["scope", "target"]
             },
-            execute: async ({ scope, target, label }) =>
-                autonomy.checkpoints.create({ scope, target, label })
+            execute: async ({ scope, target, label }, execution) =>
+                executeCanonicalAction({ context: contextFromExecution(execution), capabilityId: "damar.checkpoint", operation: "create", arguments: { scope, target, label }, expectedPostcondition: { expect: { operation: { op: "eq", value: "create" }, parametersMatch: { op: "eq", value: true }, completed: { op: "eq", value: true } } } })
         })
 
     ];

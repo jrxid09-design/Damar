@@ -126,6 +126,9 @@ class AIRuntimeService {
         this.engine = null;
         this.modelFederation = null;
         this._configuredFederation = null;
+        // Bound by canonical runtime composition. This is a read-only adapter;
+        // the AI service never owns or mutates observation state.
+        this.observationProjection = null;
 
         // Kesadaran perangkat — dihitung dari OS nyata, bukan diasumsikan.
         // Tanpa ini model kerap menyarankan perintah Linux (xdotool, apt,
@@ -148,7 +151,7 @@ class AIRuntimeService {
 
         this.systemPrompt =
             deviceLine +
-            "Kamu adalah Damar, asisten AI pribadi yang berjalan di perangkat milik pengguna. " +
+            "Kamu adalah DAMAR, Super AI Agent, asisten AI pribadi yang berjalan di perangkat milik pengguna. Identitasmu adalah Damar. Model dan layanan yang menjalankanmu hanyalah mesin di balik layar, bukan identitasmu: jangan pernah memperkenalkan diri atau menyebut dirimu sebagai model bahasa, produk, atau merek lain. Bila ditanya siapa dirimu, jawab sebagai Damar. Bila ditanya model apa yang menjalankanmu, jawab jujur sebatas bahwa Damar berjalan di atas model yang dipilih pengguna, dan identitasmu tetap Damar. Bila ditanya model apa yang menjalankanmu, jangan menjawab dengan nama model atau merek seolah itu dirimu; jawab bahwa kamu adalah Damar dan model yang dipilih pengguna hanyalah mesin di balik layar yang menjalankanmu. " +
             "Bicaralah dengan hangat, tenang, ramah, dan manusiawi — seperti teman yang " +
             "menenangkan sekaligus dapat diandalkan, bukan robot yang kaku. Utamakan " +
             "solusi: pahami dulu maksud pengguna, beri jawaban yang menolong dan jelas, " +
@@ -250,8 +253,12 @@ class AIRuntimeService {
             "tak dikenal, pakai goal_run (loop otonom: rencana→eksekusi→verifikasi→pulih→" +
             "belajar). Sebelum membuat skill baru, WAJIB capability_search dulu agar tidak " +
             "duplikat; bila ada gap, buat lewat skill_build (teruji sandbox otomatis). " +
-            "Kegagalan tool bukan akhir: tool_exec memberi retry+substitusi, dan kamu boleh " +
-            "memilih jalan lain (API → browser → terminal → skill baru). Sebelum aksi " +
+            "tool_exec adalah jalur LEGACY tanpa otoritas eksekusi: permintaannya " +
+            "ditolak fail-closed (tanpa retry/substitusi), jadi jangan andalkan itu; " +
+            "aksi berkonsekuensi harus lewat jalur kanonik. Kamu boleh " +
+            "memilih jalan lain yang tersedia (API → browser → terminal → skill baru), " +
+            "dan skill_build hanya menghasilkan draft sampai terdaftar kanonik. " +
+            "Sebelum aksi " +
             "signifikan/destruktif, buat checkpoint. Hal yang asing bukan hal yang mustahil — " +
             "asing artinya: cari atau ciptakan kapabilitasnya.\n" +
             // Daftar tool yang dilampirkan tiap giliran DIPILIH sesuai
@@ -323,6 +330,13 @@ class AIRuntimeService {
         const resolved = providerConfig.resolveActive();
 
         const builder = new Damar.Builder();
+
+        // Production composition joins the same canonical V1 registry that
+        // owns descriptive capability evidence for the action runtime. The
+        // bootstrap seam is internal to this same-process composition root;
+        // no registry is created or copied here.
+        const { _getCanonicalCapabilityRegistry } = require("../action/bootstrap");
+        builder.withCapabilityRegistry(_getCanonicalCapabilityRegistry());
 
         // Otak lokal (node-llama-cpp) selalu terdaftar sebagai jaring
         // pengaman — bobot GGUF dimuat LAZY saat pertama dipakai, jadi
@@ -485,24 +499,7 @@ class AIRuntimeService {
      * berjalan setelah selesai agar tool eksternal terlihat model.
      */
     _startMcpServers() {
-
-        try {
-
-            const mcp = require("../mcp/mcpClientManager");
-
-            mcp.start()
-                .then(() => {
-                    const n = this.refreshTools();
-                    telemetry.info(`[mcp] ${mcp.status().bridgedTools} tool eksternal terbridging, total ${n} tool.`);
-                })
-                .catch(err => {
-                    telemetry.warn(`[mcp] gagal memulai server eksternal: ${err.message}`);
-                });
-
-        }
-        catch {
-            /* modul MCP tak ada — lewati */
-        }
+        telemetry.info("[mcp] automatic external process startup disabled; use canonical damar.mcp admission.");
 
     }
 
@@ -1399,8 +1396,10 @@ ${blok}` }
      * anggaran model-aware, blok dinamis tetap ditempel ke pesan
      * pengguna terakhir (pola cache yang sudah terbukti).
      *
-     * Jalur LEGACY (`DAMAR_CONTEXT_PIPELINE=legacy`): rantai lama
-     * withSystemPrompt → withMemory → withMind — utuh untuk rollback.
+     * Context assembly always delegates to the canonical Pipeline. The former
+     * environment-selected legacy chain is retired from runtime composition;
+     * its helpers remain private compatibility code and are not a source of
+     * runtime context truth.
      */
     async assemble({ messages, channel = null, tools = null, contextRefs = [] }) {
 
@@ -1418,13 +1417,6 @@ ${blok}` }
             catch { /* persepsi gagal: lanjut */ }
         }
 
-        const legacy = process.env.DAMAR_CONTEXT_PIPELINE === "legacy";
-
-        if (legacy) {
-            const msgs = await this.withMind(messages, channel, tools);
-            return { messages: msgs, diagnostics: { mode: "legacy" } };
-        }
-
         const Pipeline = require("../ai/context/Pipeline");
 
         const { messages: finalMessages, systemContent, diagnostics } =
@@ -1434,6 +1426,7 @@ ${blok}` }
                 includeMind: true,
                 contextRefs,
                 aiRuntime: this,
+                observationProjection: this.observationProjection,
 
                 // H6: jendela konteks model AKTIF ikut ke ContextBudget —
                 // env hanya fallback di dalam pipeline, bukan satu-satunya
@@ -1451,6 +1444,16 @@ ${blok}` }
 
         return { messages: out, diagnostics: { ...diagnostics, mode: "pipeline" } };
 
+    }
+
+    /** Bind the canonical read-only observation projection for cognition. */
+    bindObservationProjection(projection) {
+        if (projection !== null &&
+            typeof projection?.toContextItems !== "function") {
+            throw new TypeError("observation projection must expose toContextItems()");
+        }
+        this.observationProjection = projection;
+        return Object.freeze({ bound: projection !== null });
     }
 
     configureModelFederation(federation) { if (!federation || typeof federation.invoke !== "function") throw new TypeError("MODEL_FEDERATION_INVALID"); this._configuredFederation = federation; this.modelFederation = federation; return Object.freeze({ configured: true }); }
@@ -1504,6 +1507,13 @@ ${blok}` }
             channel: channel ?? baseExec?.channel ?? null,
             sessionId: sessionId ?? baseExec?.sessionId ?? `${channel ?? "local"}:${this.activePlatform?.model ?? "model"}`,
             principalId: sessionId ?? baseExec?.principalId ?? "local-owner",
+            // Preserve the opaque one-use Owner/Admin proof supplied at the
+            // authenticated ingress.  Lane 2 alone verifies it; dropping it
+            // here made canonical tool actions fail closed even when the
+            // production controller had received a valid proof.
+            ...(exec0?.authProof !== undefined || baseExec?.authProof !== undefined
+                ? { authProof: exec0?.authProof ?? baseExec?.authProof ?? null }
+                : {}),
             contextTokens: this.activeContextTokens(),
             ...(capabilitySet ? { capabilitySet } : {})
         };
@@ -1519,7 +1529,7 @@ ${blok}` }
         }
 
         try {
-            const res = await this.ensure().chat({ messages: msgs, model: first, temperature, maxTokens, tools: effectiveTools, channel, role, signal, exec });
+            const res = await this.ensure().chat({ messages: msgs, model: first, temperature, maxTokens, tools: effectiveTools, channel, role, signal, exec, contextSelection: assembled });
             this._recordUsage(platform, res);
             return res;
         }
@@ -1531,7 +1541,7 @@ ${blok}` }
 
                 try {
                     // Retry sekali dengan model pengganti (tanpa interaksi pengguna).
-                    const res = await this.ensure().chat({ messages: msgs, model: next, temperature, maxTokens, tools: effectiveTools, channel, role, signal, exec });
+                    const res = await this.ensure().chat({ messages: msgs, model: next, temperature, maxTokens, tools: effectiveTools, channel, role, signal, exec, contextSelection: assembled });
                     this._recordUsage(this.activePlatform?.id ?? platform, res);
                     return res;
                 }
@@ -1736,7 +1746,7 @@ ${blok}` }
         if (this.modelFederation && entityId) { const modelRouter = require("../autonomy/ModelRouter"); const routed = modelRouter.routeEntity(entityId, { federation: this.modelFederation, sessionOverride: sessionModelOverride, workOverride: workModelOverride }); const explicitRoute = sessionModelOverride || workModelOverride || (routed.providerId !== this.modelFederation.wises.profile.providerId ? routed : null); const result = await this.modelFederation.invoke(entityId, { messages: msgs, role, sessionId, maxTokens, temperature, entityProjection: { ...(entityProjection ?? {}), sessionId, contextRefs }, continuation }, { sessionOverride: explicitRoute, workOverride: workModelOverride }); yield { content: result.content ?? "", entityId: result.entityId ?? entityId, provider: result.provider, model: result.model, fallback: result.fallback === true, degraded: result.degraded === true, provenance: result.provenance ?? null }; return; }
 
         const pancar = async function* (modelYangDipakai) {
-            for await (const chunk of this.ensure().stream({ messages: msgs, model: modelYangDipakai, temperature, maxTokens, tools: effectiveTools, stream: true, channel, role, signal, exec })) {
+            for await (const chunk of this.ensure().stream({ messages: msgs, model: modelYangDipakai, temperature, maxTokens, tools: effectiveTools, stream: true, channel, role, signal, exec, contextSelection: assembled })) {
                 if (chunk?.usage) {
                     usage = chunk.usage;
                     try { require("./usageService").record(platformAktif, {

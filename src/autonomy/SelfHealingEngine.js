@@ -1,14 +1,14 @@
-const toolBus = require("./ToolBus");
-const capabilities = require("./CapabilityRegistry");
-
-const { database, initialize } = require("../memory/db");
+const isolatedInstances = new WeakSet();
 
 /**
  * SELF-HEALING ENGINE (§12 + §33) — kegagalan = input, bukan henti.
  *
  * ERROR → KLASIFIKASI → STRATEGI:
- *   transient     → retry (backoff, sudah di ToolBus) → naikkan retries
+ *   transient     → retry (backoff) → naikkan retries
  *   permission    → laporkan batas (bukan sembunyikan) → gagal jujur
+ *                   (termasuk penolakan jalur-kanonik ToolBus: batas
+ *                   otoritas TIDAK bisa dipulihkan, tidak disubstitusi,
+ *                   tidak dieskalasi ke forge)
  *   dependency    → cek capability registry → sarankan paket/install
  *   implementation→ SUBSTITUSI tool lain (§34) → jika tetap gagal:
  *                   eskalasi SkillFactory (buat kapabilitas pengganti)
@@ -21,13 +21,22 @@ const { database, initialize } = require("../memory/db");
 
 const CLASSIFIERS = [
     { id: "transient",     test: /timeout|etimedout|econnreset|rate.?limit|503|502|busy|temporarily/i },
-    { id: "permission",    test: /ditolang|forbidden|403|401|tidak diizinkan|not allowed|sandbox/i },
+    { id: "permission",    test: /ditolang|ditolak|forbidden|403|401|tidak diizinkan|not allowed|sandbox/i },
     { id: "dependency",    test: /cannot find module|module not found|command not found|missing|dependen/i },
     { id: "environment",   test: /enospc|disk|out of memory|offline|network|fetch failed|dns/i },
     { id: "implementation",test: /typeerror|referenceerror|syntax|invalid|undefined is not|crash|exception/i }
 ];
 
 class SelfHealingEngine {
+
+    constructor(dependencies = {}) {
+        this.dependencies = Object.freeze({ ...dependencies });
+    }
+
+    get toolBus() { return this.dependencies.toolBus ?? require("./ToolBus"); }
+    get capabilities() { return this.dependencies.capabilities ?? require("./CapabilityRegistry"); }
+    get database() { return this.dependencies.database ?? require("../memory/db").database; }
+    get initialize() { return this.dependencies.initialize ?? require("../memory/db").initialize; }
 
     /** Klasifikasi error → kelas pemulihan (§33). */
     classify(error) {
@@ -65,6 +74,7 @@ class SelfHealingEngine {
                 exec = null, internal = false, capabilitySet = null } = ctx;
 
         const { resolveDelegator } = require("../ai/tools/Authorization");
+        const signal = ctx.signal ?? null;
         let delegator = resolveDelegator(exec ?? null, internal === true, `heal:${goalId ?? "?"}`);
 
         // C-F/A-FINAL + M-1 CLOSURE: capability set terbatas menempel
@@ -95,6 +105,29 @@ class SelfHealingEngine {
             `pulihkan ${tool} (klasifikasi: ${klass})`,
             String(error?.message ?? error).slice(0, 160), [], false);
 
+        // BATAS OTORITAS keluar LEBIH DULU: penolakan tidak boleh masuk jalur
+        // alternatif apa pun (agent-retry, retry agresif, substitusi, forge).
+        // Tanpa cabang awal ini, kegagalan `agent:*` yang ditolak otorisasi
+        // menjalankan ulang agent SEBELUM strategi permission ditegakkan.
+        if (klass === "permission") {
+            attempts.push({ strategy: "report-authority-limit" });
+            const limited = {
+                ok: false,
+                error: String(error?.message ?? error),
+                authorityLimit: true
+            };
+            await this.log(goalId, "recover-result",
+                `pemulihan ${tool} → gagal (batas otorisasi)`, "report-authority-limit", attempts, false);
+            return { klass, attempts, outcome: limited };
+        }
+
+        if (signal?.aborted) {
+            const cancelled = { ok: false, error: "recovery cancelled", cancelled: true };
+            attempts.push({ strategy: "cancelled-before-recovery", ok: false });
+            await this.log(goalId, "recover-result", `pemulihan ${tool} → batal`, "cancelled-before-recovery", attempts, false);
+            return { klass, attempts, outcome: cancelled };
+        }
+
         // Jalur AGENT: gagal bukan karena tool — jalankan ulang agent
         // dengan instruksi lebih ketat (satu kali), bukan lewat ToolBus.
         if (String(tool ?? "").startsWith("agent:")) {
@@ -123,11 +156,33 @@ class SelfHealingEngine {
             case "transient": {
                 // Retry agresif dengan backoff lebih panjang.
                 // M3/CLOSURE: identitas delegasi (exec/capabilitySet)
-                // IKUT ke ToolBus — pemulihan bukan hop pelucutan.
-                outcome = await toolBus.execute({
-                    name: tool, args, timeoutMs: 90000, retries: 3,
-                    context: { goal: goalId, exec: delegator }
-                });
+                // IKUT pada pengajuan ulang — pemulihan bukan hop pelucutan.
+                // P1-3: ToolBus tidak mengeksekusi (W8). Jika tool ada di
+                // capabilitySet delegator, eksekusi langsung ke ToolRegistry.
+                const capSet = delegator?.capabilitySet ?? null;
+                const { capSetWithin, canonicalCapabilityId, assertExecution } = require("../ai/tools/Authorization");
+                if (Array.isArray(capSet) && capSetWithin(tool, capSet)) {
+                    const canonId = canonicalCapabilityId(tool);
+                    const { ToolRegistry } = require("../core/tools");
+                    try {
+                        // P1-D-FIX: assertExecution enforces role + capabilitySet
+                        // authority before reaching ToolRegistry. capabilitySet is
+                        // a restriction, not an authority grant — both checks required.
+                        assertExecution(canonId, delegator);
+                        const result = await ToolRegistry.execute(canonId, args, { exec: delegator });
+                        // P1-E-FIX: derive ok from result — ToolRegistry can return
+                        // { ok: false } without throwing; treat that as failure.
+                        outcome = result?.ok === false
+                            ? { ok: false, error: result?.error ?? "tool returned failure", result }
+                            : { ok: true, result };
+                    }
+                    catch (e) { outcome = { ok: false, error: e.message }; }
+                } else {
+                    outcome = await this.toolBus.execute({
+                        name: tool, args, timeoutMs: 90000, retries: 3,
+                        context: { goal: goalId, exec: delegator }, signal
+                    });
+                }
                 attempts.push({ strategy: "retry-aggressive", ok: outcome.ok });
                 break;
             }
@@ -135,7 +190,7 @@ class SelfHealingEngine {
             case "dependency": {
                 // Sarankan paket/bahan yang kurang lewat registry.
                 const requirement = ctx.requirement ?? tool;
-                const discovery = await capabilities.discover(requirement, { limit: 5 });
+                const discovery = await this.capabilities.discover(requirement, { limit: 5 });
                 attempts.push({
                     strategy: "dependency-analysis",
                     found: discovery.capabilities ?? discovery,
@@ -166,18 +221,24 @@ class SelfHealingEngine {
             case "implementation":
             case "unknown":
             default: {
-                // Substitusi ekstra (ToolBus sudah mencoba satu lapis).
+                // Substitusi ekstra. Sejak remediasi jalur-kedua W8 ToolBus
+                // tidak mengeksekusi apa pun, jadi jalur ini berakhir pada
+                // penolakan fail-closed dan indikasi kebutuhan kapabilitas
+                // kanonik — bukan eksekusi lewat jalur alternatif.
                 // M3/CLOSURE: identitas delegasi ikut juga di jalur
                 // substitusi — tool pengganti tunduk pada restriction
                 // yang sama, bukan lebih luas.
-                outcome = await toolBus.execute({
+                outcome = await this.toolBus.execute({
                     name: tool, args, timeoutMs: 60000, retries: 1, allowSubstitute: true,
-                    context: { goal: goalId, exec: delegator }
+                    context: { goal: goalId, exec: delegator }, signal
                 });
                 attempts.push({ strategy: "substitute", ok: outcome.ok, via: outcome.via });
 
                 // Masih gagal → indikasikan pembuatan kapabilitas pengganti.
                 if (!outcome.ok) {
+                    // Eskalasi forge tetap ditandai, TAPI tidak ada eksekusi
+                    // jalur alternatif: probe SkillFactory fail-closed sampai
+                    // kapabilitas kanonik terdaftar (lihat SkillFactory.probe).
                     outcome.escalateToFactory = true;
                     attempts.push({ strategy: "escalate-skill-factory" });
                 }
@@ -221,8 +282,8 @@ class SelfHealingEngine {
     }
 
     async log(goalId, action, decision, reason, evidence = [], ok = null) {
-        await initialize();
-        await database.run(
+        await this.initialize();
+        await this.database.run(
             `INSERT INTO autonomy_log (goal_id, action, decision, reason, evidence, ok)
              VALUES (?, ?, ?, ?, ?, ?)`,
             [goalId, action, decision, reason, JSON.stringify(evidence), ok === null ? null : ok ? 1 : 0]
@@ -231,4 +292,24 @@ class SelfHealingEngine {
 
 }
 
-module.exports = new SelfHealingEngine();
+function createIsolatedSelfHealingEngine(dependencies = {}) {
+    if (!dependencies.toolBus || typeof dependencies.toolBus.execute !== "function" ||
+        !dependencies.capabilities || typeof dependencies.capabilities.discover !== "function" ||
+        !dependencies.database || typeof dependencies.database.run !== "function" ||
+        typeof dependencies.initialize !== "function") {
+        throw new TypeError("isolated SelfHealingEngine requires injected ToolBus, capability, logging, and initialization adapters");
+    }
+    const engine = new SelfHealingEngine(dependencies);
+    isolatedInstances.add(engine);
+    return engine;
+}
+
+function isIsolatedSelfHealingEngine(value) {
+    return Boolean(value && typeof value === "object" && isolatedInstances.has(value));
+}
+
+const selfHealingEngine = new SelfHealingEngine();
+module.exports = selfHealingEngine;
+module.exports.SelfHealingEngine = SelfHealingEngine;
+module.exports.createIsolatedSelfHealingEngine = createIsolatedSelfHealingEngine;
+module.exports.isIsolatedSelfHealingEngine = isIsolatedSelfHealingEngine;

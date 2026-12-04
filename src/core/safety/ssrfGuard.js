@@ -52,14 +52,14 @@ function ipv4ClassOf(ip) {
     if (o.length !== 4 || o.some(n => !Number.isInteger(n) || n < 0 || n > 255)) {
         return "unparseable";                 // bentuk tak sah → selalu ditolak
     }
-    const [a, b] = o;
+    const [a, b, c] = o;
     if (a === 0) return "unspecified";                       // 0.0.0.0/8
     if (a === 127) return "loopback";                        // 127.0.0.0/8
     if (a === 10 || (a === 172 && b >= 16 && b <= 31) ||
         (a === 192 && b === 168)) return "rfc1918";          // privat LAN
     if (a === 100 && b >= 64 && b <= 127) return "cgnat";    // 100.64.0.0/10
     if (a === 169 && b === 254) return "linklocal-metadata"; // termasuk cloud metadata
-    if (a === 192 && b === 0) return "reserved";             // 192.0.0.0/24 + TEST-NET-1
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return "reserved"; // 192.0.0.0/24 + TEST-NET-1 (192.0.2.0/24)
     if (a === 198 && (b === 18 || b === 19)) return "benchmark";
     if (a >= 224) return "multicast-reserved";
     return "public";
@@ -588,7 +588,7 @@ async function guardedFetch(rawUrl, opts = {}) {
 module.exports = {
     guardedFetch, assertPublicTarget,
     isPrivateAddress, isPrivateIPv4, isPrivateIPv6,
-    addressClass, allowedAddressClasses, isMetadataHost,
+    addressClass, allowedAddressClasses, isMetadataHost, forbiddenPublicHostname,
     pinnedLookup, makePinnedDispatcher,
     MAX_REDIRECTS, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS
 };

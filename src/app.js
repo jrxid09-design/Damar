@@ -23,6 +23,20 @@ app.use(require("./middleware/cors"));
 // untuk keperluan vision.
 app.use(express.json({ limit: "25mb" }));
 
+// R5 Lifecycle Admission Gate: reject incoming requests once terminal teardown begins
+const { isAdmissionAllowed, getLifecycleState } = require("./serverLifecycle");
+app.use((req, res, next) => {
+    if (!isAdmissionAllowed()) {
+        res.setHeader("Connection", "close");
+        return res.status(503).json({
+            error: "Server is shutting down",
+            code: "SERVER_SHUTTING_DOWN",
+            phase: getLifecycleState()
+        });
+    }
+    next();
+});
+
 // Permukaan Console: token = kredensial pemilik → peran superadmin
 // HANYA setelah autentikasi sukses (identitas berprovenance dari
 // tokenGuard; tanpa token permukaan terkunci — fail-closed C2).
@@ -47,12 +61,38 @@ app.use("/api/v1/console",
 app.use("/api/v1/console",
     tokenGuard({ roleWhenAuthenticated: "superadmin", surface: "console" }));
 
+require("./presence-ui/serve").attachPresence(app);
 app.use("/", routes);
 
-// Endpoint MCP (Model Context Protocol) — ekspos tool Damar ke klien
-// MCP mana pun (Claude Desktop, agen lain, penghuni koloni). Tool
-// destruktif disembunyikan kecuali DAMAR_MCP_ALLOW_DESTRUCTIVE=1.
-require("./mcp").attachMcp(app);
+// Endpoint MCP (Fondasi24 WS1): sumber kebenaran tunggal MCP adalah desktop Core
+// pada 127.0.0.1:29623 (/mcp). Daemon port 3000 meneruskan permintaan /mcp ke Core
+// agar klien lama tetap tersambung ke satu server MCP tunggal.
+app.use("/mcp", async (req, res) => {
+    const corePort = Number(process.env.DAMAR_CORE_PORT || 29623);
+    const target = `http://127.0.0.1:${corePort}${req.originalUrl}`;
+    try {
+        const headers = {};
+        if (req.headers.authorization) headers.authorization = req.headers.authorization;
+        if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
+        if (req.headers["mcp-session-id"]) headers["mcp-session-id"] = req.headers["mcp-session-id"];
+        if (req.headers.accept) headers.accept = req.headers.accept;
+        const init = { method: req.method, headers, signal: AbortSignal.timeout(15000) };
+        if (req.method !== "GET" && req.method !== "HEAD" && req.body !== undefined) {
+            init.body = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+        }
+        const upstream = await fetch(target, init);
+        const sid = upstream.headers.get("mcp-session-id");
+        if (sid) res.setHeader("Mcp-Session-Id", sid);
+        const ct = upstream.headers.get("content-type");
+        if (ct) res.setHeader("Content-Type", ct);
+        const www = upstream.headers.get("www-authenticate");
+        if (www) res.setHeader("WWW-Authenticate", www);
+        const text = await upstream.text();
+        res.status(upstream.status).send(text);
+    } catch {
+        res.status(503).json({ ok: false, error: "CORE_MCP_UNAVAILABLE", target });
+    }
+});
 
 // Endpoint OpenAI-compatible (/v1/chat/completions) — jembatan otak
 // Damar untuk klien OpenAI, terutama penghuni koloni AetherGenesis

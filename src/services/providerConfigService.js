@@ -7,7 +7,7 @@ const JsonStore = require("../core/config/JsonStore");
  *
  * Prinsip yang diminta pengguna:
  *   - API key bisa dari platform mana pun (OpenRouter, OpenAI,
- *     Google AI Studio, Groq, 9router, atau custom apa saja).
+ *     Google AI Studio, Groq, router lokal, atau custom apa saja).
  *   - Key TERISI  → Damar jalan lewat platform itu.
  *   - Key KOSONG  → Damar otomatis pakai otak lokal (llama.cpp).
  *
@@ -83,7 +83,7 @@ const PRESETS = {
         label: "Custom (OpenAI-compatible)",
         baseUrl: "",
         kind: "openai",
-        modelHint: "isi baseUrl & model sesuai platformmu (mis. 9router)"
+        modelHint: "isi baseUrl & model sesuai platformmu (mis. router lokal)"
     },
     // Jembatan Gemini web→API (ntthanh2603/gemini-web-to-api) — bisa
     // GAMBAR. OpenAI-compatible, tanpa API key (autentikasi lewat cookie

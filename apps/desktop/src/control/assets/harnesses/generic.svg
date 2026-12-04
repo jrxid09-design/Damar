@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Distinct Model Context Protocol (MCP) interconnected hub mark -->
+  <rect x="5" y="5" width="54" height="54" rx="14" stroke="#E2E8F0" stroke-width="2.2" stroke-opacity="0.7"/>
+  <path d="M18 36L31 23C34.3 19.7 39.7 19.7 43 23C46.3 26.3 46.3 31.7 43 35L32 46" stroke="#E2E8F0" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M24 42L37 29C40.3 25.7 40.3 20.3 37 17" stroke="#E2E8F0" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="19" cy="22" r="3.5" fill="#E2E8F0"/>
+  <circle cx="45" cy="43" r="3.5" fill="#E2E8F0"/>
+  <path d="M22 24L27 29" stroke="#E2E8F0" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

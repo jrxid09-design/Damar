@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { fail, structuredCopy } = require("../core/util");
+const CAPABILITY_ID = "embodiment.identity.snapshot.write";
 
 /**
  * DURABLE DEVICE IDENTITY FILE STORE (I§4) — production adapter for the
@@ -44,6 +45,21 @@ function invalid(message) {
     return fail("PID_INVALID_SERIALIZATION", message);
 }
 
+function commitRefusal(result) {
+    const commit = result?.verification?.checks?.find((check) => check?.name === "snapshot-commit-succeeded");
+    const driverCode = typeof commit?.code === "string" ? commit.code : null;
+    if (driverCode === "PID_SNAPSHOT_STALE") {
+        const error = fail("PID_SNAPSHOT_CONFLICT", "snapshot identitas berubah sebelum commit; muat ulang state kanonik lalu coba lagi");
+        error.retryable = true;
+        error.causeCode = driverCode;
+        return error;
+    }
+    if (driverCode === "PID_SNAPSHOT_BUSY") {
+        return fail("PID_SNAPSHOT_BUSY", "snapshot identitas sedang dikunci oleh writer lain");
+    }
+    return invalid(`snapshot identitas ditolak: ${driverCode ?? result?.reason ?? result?.outcome ?? "UNKNOWN"}`);
+}
+
 /**
  * createFileIdentityStore(filePath, options)
  *
@@ -57,56 +73,19 @@ function createFileIdentityStore(filePath, options = {}) {
     if (typeof filePath !== "string" || filePath.length === 0) {
         throw fail("PID_NO_STORE", "file identity store memerlukan path berkas");
     }
-    const fsync = options.fsync !== false;
+    const fsync = true;
 
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-
-    // In-process write queue: overlapping saves never interleave.
-    let writing = false;
-    const queue = [];
-
-    /**
-     * TF-007 cleanup helper: remove a leftover tmp file on failure so a
-     * failed save never leaves orphan debris behind.
-     */
-    function cleanupTmp(tmp) {
-        try { fs.unlinkSync(tmp); } catch { /* best-effort cleanup */ }
+    const capabilityRuntime = options.capabilityRuntime;
+    if (!capabilityRuntime || typeof capabilityRuntime.execute !== "function") {
+        throw new TypeError("file identity store requires the Manager-owned capability runtime");
     }
 
-    function drain() {
-        if (writing) return;
-        writing = true;
-        try {
-            while (queue.length > 0) {
-                const payload = queue.shift();
-                const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-                try {
-                    fs.writeFileSync(tmp, payload, { mode: 0o600 });
-                    if (fsync) {
-                        // TF-002 WINDOWS FSYNC: open the tmp file with a
-                        // portable read-write descriptor ("r+") so fsyncSync
-                        // succeeds on Windows (a read-only "r" descriptor
-                        // yields EPERM there).  The write is complete before
-                        // rename; atomic replacement is preserved.
-                        const fd = fs.openSync(tmp, "r+");
-                        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-                        // TF-007 honest durability: fsync of the FILE is
-                        // best-effort power-loss durability.  We do NOT
-                        // overclaim directory-metadata durability, which is
-                        // not reliably supported across platforms.
-                    }
-                    fs.renameSync(tmp, filePath);
-                } catch (error) {
-                    // TF-007: a failed save cleans its tmp file and reports
-                    // the failure; the last committed snapshot is untouched.
-                    cleanupTmp(tmp);
-                    throw invalid(`gagal menulis snapshot identitas: ${error.message}`);
-                }
-            }
-        } finally {
-            writing = false;
-        }
-    }
+    // In-process write queue: overlapping saves never interleave (FIFO), and
+    // each caller settles on ITS OWN commit (P3-3). A shared last-result slot
+    // could hand one caller another save's revision, or another save's
+    // refusal — and a refusal must poison exactly the service that issued the
+    // stale write, never a sibling writer.
+    let tail = Promise.resolve();
 
     /** Validate the envelope shape of a loaded snapshot (content is
      *  validated fail-closed by DeviceIdentityService.restore()). */
@@ -136,9 +115,19 @@ function createFileIdentityStore(filePath, options = {}) {
             }
             // Copy + write atomically; tmp+rename guards against torn writes.
             const payload = JSON.stringify(structuredCopy(serialized));
-            queue.push(payload);
-            drain();
-            return true;
+            const commit = tail.then(async () => {
+                const result = await capabilityRuntime.execute({
+                    capabilityId: CAPABILITY_ID, operation: "save",
+                    parameters: { filePath, payload, fsync }
+                });
+                if (result?.outcome !== "EXECUTED_VERIFIED") throw commitRefusal(result);
+                return result.result ?? result;
+            });
+            // Keep the queue alive across a refusal: the next save still runs,
+            // but the refusal belongs only to the caller that issued it.
+            tail = commit.then(() => undefined, () => undefined);
+            const result = await commit;
+            return { snapshotRevision: result?.snapshotRevision ?? JSON.parse(payload).snapshotRevision };
         },
 
         /** Load the last durable snapshot (deep-copied) or null if none. */

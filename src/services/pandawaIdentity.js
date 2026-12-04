@@ -60,6 +60,7 @@ function roleProfile(value) {
 
 const ALIASES = Object.freeze({
   yudistira: "pandawa:puntadewa",
+  yudhistira: "pandawa:puntadewa",
   bima: "pandawa:werkudara",
   arjuna: "pandawa:janaka"
 });
