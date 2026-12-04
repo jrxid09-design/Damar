@@ -304,6 +304,24 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // every continuation still returns empty, the factual closing below
     // records what the turn actually did.
     let continuations = 0, escalatedTo = null, escalationError = null;
+    // One escalation per turn: a write-only pass (no tools offered, so the
+    // model can only answer in text). Per-request model selection travels
+    // through the cognitive scope route (the Pandawa mechanism the provider
+    // router honors), never through the request body. An escalation failure
+    // never fails the turn; the factual closing below remains the floor.
+    const escalateIfEmpty = async () => {
+      if (turn.error || turn.abort.signal.aborted || text.trim() || toolNames.length === 0 || escalatedTo !== null) return;
+      let route = null;
+      try { route = escalationModel() || null; } catch { route = null; }
+      escalatedTo = route ? route.connection + '/' + route.model : 'same-model';
+      const writeOnly = () => pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true });
+      try {
+        if (route) {
+          const { runScope } = require('./cognitive.cjs');
+          await runScope.run({ ...(runScope.getStore() || {}), route }, writeOnly);
+        } else await writeOnly();
+      } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
+    };
     try {
       let streamMsgs = msgs;
       for (;;) {
@@ -312,26 +330,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         continuations += 1;
         streamMsgs = [...msgs, { role: 'user', content: 'Pesan terakhirmu kosong: kamu berhenti sesudah menjalankan alat tanpa menulis hasil apa pun, dan itu tidak diterima. Lanjutkan tugas dari permintaan awal sampai tuntas memakai alat yang kamu perlukan, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir. Jangan berhenti tanpa teks.' }];
       }
-      // Werkudara supervision: the nudge was not enough when the model still
-      // closes empty after real tool work. Escalate once: a write-only pass
-      // (no tools offered, so the model can only answer in text) on a
-      // stronger catalog model when one is available. An escalation failure
-      // never fails the turn; the factual closing below remains the floor.
-      if (!turn.error && !turn.abort.signal.aborted && !text.trim() && toolNames.length > 0) {
-        // Per-request model selection travels through the cognitive scope
-        // route (the Pandawa mechanism the provider router honors), never
-        // through the request body.
-        let route = null;
-        try { route = escalationModel() || null; } catch { route = null; }
-        escalatedTo = route ? route.connection + '/' + route.model : null;
-        const writeOnly = () => pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true });
-        try {
-          if (route) {
-            const { runScope } = require('./cognitive.cjs');
-            await runScope.run({ ...(runScope.getStore() || {}), route }, writeOnly);
-          } else await writeOnly();
-        } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
-      }
+      // Werkudara supervision: the nudge was not enough when the model
+      // still closes empty after real tool work - escalate once.
+      await escalateIfEmpty();
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
     }
@@ -346,12 +347,10 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       turn.error = null;
       try {
         await pump([...msgs, { role: 'user', content: 'Percobaan sebelumnya dihentikan oleh kebijakan keamanan karena satu alat yang kamu panggil ditolak (kategori tindakan yang memerlukan persetujuan eksplisit, misalnya computer use). Jangan panggil alat kategori itu lagi dalam turn ini. Lanjutkan tugas dari permintaan awal sampai tuntas dengan alat lain yang tersedia, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir.' }]);
-        if (!text.trim() && toolNames.length > 0) {
-          await pump([...msgs, { role: 'user', content: 'Pesan terakhirmu kosong: kamu berhenti sesudah menjalankan alat tanpa menulis hasil apa pun, dan itu tidak diterima. Lanjutkan tugas dari permintaan awal sampai tuntas memakai alat yang kamu perlukan selain kategori yang ditolak tadi, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir. Jangan berhenti tanpa teks.' }]);
-        }
       } catch (error) {
         turn.error = String(error?.code || error?.message || error).slice(0, 200);
       }
+      if (!turn.error) await escalateIfEmpty();
     }
     // An aborted provider request settles in the ledger (CLIENT_ABORTED) a moment after the abort.
     if (turn.abort.signal.aborted) await new Promise(r => setTimeout(r, 250));
