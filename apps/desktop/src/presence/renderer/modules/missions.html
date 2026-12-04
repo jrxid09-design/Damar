@@ -816,7 +816,10 @@
     @media (min-width: 1120px) {
       .stage-stepper { display: flex; }
     }
-  </style>
+      .score-ctl { display: inline-flex; align-items: center; gap: 6px; }
+    .score-btn svg { width: 14px; height: 14px; display: block; }
+    .score-ctl input[type="range"] { width: 62px; accent-color: #d9a441; height: 14px; cursor: pointer; }
+</style>
 </head>
 <body>
   <div id="cinema-root">
@@ -848,6 +851,13 @@
         <button id="btn-cam-mode" class="hud-btn" type="button">
           CAM: <span id="cam-mode-label">AUTO</span>
         </button>
+        <div class="score-ctl">
+          <button id="btn-score" class="hud-btn score-btn" type="button" title="Skor Council" aria-label="Skor Council: nyala, bisu, volume">
+            <svg id="score-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/></svg>
+            <svg id="score-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <input id="score-volume" type="range" min="0" max="100" value="70" aria-label="Volume skor Council">
+        </div>
         <button id="btn-drawer-history" class="hud-btn accent" type="button">
           Riwayat (<span id="badge-history-count">0</span>)
         </button>
@@ -2214,15 +2224,189 @@
       if (state.stream.length > 0) {
         const latest = state.stream[state.stream.length - 1];
         renderSubtitleBeat(latest);
+        if (typeof CouncilScore !== 'undefined') CouncilScore.update(latest, state.stage);
       } else {
         state.lastRenderedBeatId = null;
         renderSubtitleBeat(null);
+        if (typeof CouncilScore !== 'undefined') CouncilScore.update(null, state.stage);
       }
     }
 
     // =========================================================================
     // EVENTS & BRIDGE WIRING
     // =========================================================================
+    // =========================================================================
+    // COUNCIL SCORE: adaptive cinematic film score (native WebAudio, no library)
+    // Pad chords + ostinato + piano follow the discussion rhythm; taiko accents
+    // mark interjections and stage gates. Speaker control lives in the HUD.
+    // =========================================================================
+    const CouncilScore = (() => {
+      const LS_KEY = 'damar:council-score:v1';
+      let cfg = { on: false, vol: 0.7, muted: false };
+      try { const raw = localStorage.getItem(LS_KEY); if (raw) cfg = Object.assign(cfg, JSON.parse(raw)); } catch (_) {}
+      let ctx = null, master = null, verb = null, padBus = null, noiseBuf = null;
+      let timer = null, nextChordAt = 0, nextStepAt = 0, chordIdx = 0, stepIdx = 0;
+      let intensity = 0.08, spike = 0, lastBeatId = null, lastBeatAt = 0, lastStage = null;
+      const BPM = 88, BEAT = 60 / BPM, STEP = BEAT / 2;
+      const CHORDS = [[50, 57, 62, 65], [46, 53, 58, 62], [41, 48, 53, 57], [48, 55, 60, 64]];
+      const PENTA = [62, 65, 69, 72, 74, 77];
+      const REGISTER = { damar: 0, puntadewa: -5, werkudara: -12, janaka: 0, nakula: 7, sadewa: 12, owner: 3, user: 3 };
+      const OST = [0, -1, 3, -1, 5, -1, 3, 1, 0, -1, 3, -1, 7, 5, 3, 1];
+      const mf = (m) => 440 * Math.pow(2, (m - 69) / 12);
+      const audible = () => cfg.on && !cfg.muted && cfg.vol > 0;
+
+      function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (_) {} }
+      function icon() {
+        const on = document.getElementById('score-icon-on'), off = document.getElementById('score-icon-off');
+        if (on) on.style.display = audible() ? '' : 'none';
+        if (off) off.style.display = audible() ? 'none' : '';
+      }
+      function applyGain() {
+        if (!master || !ctx) return;
+        const g = audible() ? Math.pow(cfg.vol, 1.6) * 0.9 : 0;
+        master.gain.setTargetAtTime(g, ctx.currentTime, 0.12);
+      }
+      function buildCtx() {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18; comp.ratio.value = 6;
+        master = ctx.createGain(); master.gain.value = 0;
+        master.connect(comp); comp.connect(ctx.destination);
+        // generated hall impulse (stands in for the design's freeverb)
+        const len = Math.floor(ctx.sampleRate * 2.2);
+        const imp = ctx.createBuffer(2, len, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) { const d = imp.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.8); }
+        verb = ctx.createConvolver(); verb.buffer = imp;
+        const wet = ctx.createGain(); wet.gain.value = 0.38;
+        verb.connect(wet); wet.connect(master);
+        padBus = ctx.createGain(); padBus.gain.value = 0.9;
+        const padFilter = ctx.createBiquadFilter(); padFilter.type = 'lowpass'; padFilter.frequency.value = 680;
+        padBus.connect(padFilter); padFilter.connect(master);
+        const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+        noiseBuf = nb;
+      }
+      function padChord(notes, t, dur) {
+        notes.forEach((m) => {
+          [0, 4].forEach((det) => {
+            const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = mf(m); o.detune.value = det - 2;
+            const g = ctx.createGain();
+            g.gain.setValueAtTime(0, t);
+            g.gain.linearRampToValueAtTime(0.045, t + 1.3);
+            g.gain.setValueAtTime(0.045, t + dur - 1.4);
+            g.gain.linearRampToValueAtTime(0, t + dur);
+            o.connect(g); g.connect(padBus);
+            o.start(t); o.stop(t + dur + 0.05);
+          });
+        });
+      }
+      function pluck(m, t, vel) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mf(m);
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 800 + intensity * 2400;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.10 * vel, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.19);
+        o.connect(f); f.connect(g); g.connect(master); g.connect(verb);
+        o.start(t); o.stop(t + 0.22);
+      }
+      function piano(m, t, vel) {
+        [[1, 0.16], [2, 0.05], [3, 0.02]].forEach(([mult, amp]) => {
+          const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = mf(m) * mult;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(amp * vel, t + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.0006, t + 1.5);
+          o.connect(g); g.connect(master); g.connect(verb);
+          o.start(t); o.stop(t + 1.6);
+        });
+      }
+      function taiko(t, vel) {
+        const o = ctx.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(118, t);
+        o.frequency.exponentialRampToValueAtTime(42, t + 0.26);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.5 * vel, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+        o.connect(g); g.connect(master); g.connect(verb);
+        o.start(t); o.stop(t + 0.6);
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 320;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.20 * vel, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        src.connect(f); f.connect(ng); ng.connect(master);
+        src.start(t); src.stop(t + 0.2);
+      }
+      function tick() {
+        if (!ctx) return;
+        const now = performance.now();
+        let target = (lastStage && lastStage !== 'idle') ? 0.45 : 0.08;
+        if (now - lastBeatAt < 6000) target = Math.max(target, 0.65);
+        spike *= 0.94;
+        intensity += (Math.max(target, spike) - intensity) * 0.05;
+        const ct = ctx.currentTime;
+        if (nextChordAt < ct) { nextChordAt = ct + 0.06; nextStepAt = nextChordAt; }
+        while (nextChordAt < ct + 0.35) { padChord(CHORDS[chordIdx % CHORDS.length], nextChordAt, BEAT * 8); chordIdx++; nextChordAt += BEAT * 8; }
+        while (nextStepAt < ct + 0.18) {
+          if (intensity > 0.15) {
+            const deg = OST[stepIdx % OST.length];
+            if (deg >= 0 && Math.random() < 0.25 + intensity * 0.75) {
+              const root = CHORDS[(chordIdx - 1 + CHORDS.length) % CHORDS.length][0] - 12;
+              pluck(root + [0, 3, 5, 7, 10, 12, 15][deg % 7] + 12, nextStepAt, 0.5 + intensity * 0.5);
+            }
+          }
+          stepIdx++; nextStepAt += STEP;
+        }
+      }
+      function start() {
+        if (!ctx) buildCtx();
+        ctx.resume();
+        nextChordAt = 0; nextStepAt = 0;
+        if (!timer) timer = setInterval(tick, 90);
+        applyGain();
+      }
+      function stopIfInaudible() {
+        if (audible()) return;
+        applyGain();
+        if (timer) { clearInterval(timer); timer = null; }
+        if (ctx) setTimeout(() => { if (!audible() && ctx && ctx.state === 'running') ctx.suspend(); }, 450);
+      }
+      function update(beat, stage) {
+        lastStage = stage || lastStage;
+        if (stage && stage !== lastStage) lastStage = stage;
+        if (stage && (stage === 'briefing' || stage === 'handoff') && stage !== update._prevStage && ctx && audible()) {
+          taiko(ctx.currentTime + 0.03, 0.9); taiko(ctx.currentTime + 0.24, 0.6);
+        }
+        if (stage) update._prevStage = stage;
+        if (!beat || beat.id === lastBeatId) return;
+        lastBeatId = beat.id; lastBeatAt = performance.now();
+        if (!ctx || !audible()) return;
+        const t = ctx.currentTime + 0.03;
+        const reg = REGISTER[beat.speaker] || 0;
+        piano(PENTA[Math.floor(Math.random() * PENTA.length)] + reg, t, 0.8);
+        if ((beat.tag && beat.tag.indexOf('SELAAN') >= 0) || beat.shot === 'CLASH') { taiko(t + 0.02, 1); spike = 1; }
+      }
+      function initControls() {
+        const btn = document.getElementById('btn-score');
+        const slider = document.getElementById('score-volume');
+        if (slider) slider.value = Math.round(cfg.vol * 100);
+        icon();
+        if (btn) btn.addEventListener('click', () => {
+          if (!cfg.on) { cfg.on = true; cfg.muted = false; start(); }
+          else { cfg.muted = !cfg.muted; if (audible()) start(); else stopIfInaudible(); }
+          save(); icon();
+        });
+        if (slider) slider.addEventListener('input', () => {
+          cfg.vol = Number(slider.value) / 100;
+          if (cfg.vol > 0) { if (!cfg.on) { cfg.on = true; start(); } cfg.muted = false; }
+          applyGain(); save(); icon();
+        });
+      }
+      initControls();
+      return { update };
+    })();
+
     const bridge = connect('missions', renderAll);
 
     function initEvents() {
