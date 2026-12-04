@@ -570,6 +570,20 @@ async function child(directory, resume, recovered = false) {
     await memoryConsolidator.syncOwnerProfile().catch(() => {});
     const turns = require('./agent-turns.cjs').createAgentTurns({ aiRuntime, isProtectedRoot: p => isProtected(p, PROTECTED),
       recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(),
+      // Werkudara escalation candidate: a grant-covered catalog model that is
+      // not the active one and not a speed-class variant (ultrafast/mini/lite),
+      // preferring the active connection; null when the catalog has none.
+      escalationModel: () => {
+        try {
+          const cur = registry.active();
+          const cat = (registry.catalog() || []).filter(e => e && e.model && !e.upstreamMissing && e.model !== cur?.model);
+          const speedClass = /ultrafast|ultra-fast|mini|lite|haiku/i;
+          const strong = cat.filter(e => !speedClass.test(e.model));
+          const sameConn = strong.filter(e => e.connection === cur?.id);
+          const pick = sameConn[0] || strong[0] || cat.filter(e => e.connection === cur?.id)[0] || cat[0];
+          return pick ? pick.id : null;
+        } catch { return null; }
+      },
       // AUDIT3-011: a CLI turn offers the same governed surface the chat path composes: workspace tools, computer use,
       // skill_search/skill_load, and the plugin bridge as gated by gatePluginBridge (consequential plugin tools are the
       // Authority Gate wrappers; read-only ones keep the registry's effect gate). No tool here bypasses its own gate.

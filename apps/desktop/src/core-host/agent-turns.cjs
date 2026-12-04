@@ -114,7 +114,7 @@ const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 // client disconnecting while a permission card waits, or by a Core restart is INTERRUPTED; on resume the CLI offers
 // /continue, which starts a NEW turn that states the original request and the steps already completed (approvals are
 // never replayed: every consequential step asks again).
-function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null }) {
+function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, escalationModel = () => null, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null }) {
   const journal = new Map();       // turnId -> { turnId, session, text, steps: [], status, resolved }
   const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); };
   function applyJournal(r) {
@@ -277,10 +277,10 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       text += answer; push(turn, { type: 'delta', text: answer });
     };
     // One provider stream pass, with a fresh reasoning splitter per pass.
-    const pump = async (streamMsgs) => {
+    const pump = async (streamMsgs, opts = {}) => {
       const split = createReasoningSplitter();
       // Explicit candidates (Core's G1 path): still filtered by Core's disclosure/authorization gate, never a bypass.
-      const stream = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: offeredTools(),
+      const stream = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: opts.noTools ? [] : offeredTools(), ...(opts.model ? { model: opts.model } : {}),
         exec: { role: turn.role, channelType: 'cli', channelId: turn.cliSession.slice(0, 64), sessionId: turn.key } }));
       // A cancel or a lost lease ends the wait at once, even while the provider is silent (the request is aborted too).
       const it = stream[Symbol.asyncIterator](), stopped = new Promise(r => { if (turn.abort.signal.aborted) r({ stop: true }); turn.abort.signal.addEventListener('abort', () => r({ stop: true }), { once: true }); });
@@ -303,7 +303,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // re-invoked with a continuation order (bounded), whatever its size. If
     // every continuation still returns empty, the factual closing below
     // records what the turn actually did.
-    let continuations = 0;
+    let continuations = 0, escalatedTo = null;
     try {
       let streamMsgs = msgs;
       for (;;) {
@@ -311,6 +311,17 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         if (turn.error || turn.abort.signal.aborted || text.trim() || toolNames.length === 0 || continuations >= 2) break;
         continuations += 1;
         streamMsgs = [...msgs, { role: 'user', content: 'Pesan terakhirmu kosong: kamu berhenti sesudah menjalankan alat tanpa menulis hasil apa pun, dan itu tidak diterima. Lanjutkan tugas dari permintaan awal sampai tuntas memakai alat yang kamu perlukan, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir. Jangan berhenti tanpa teks.' }];
+      }
+      // Werkudara supervision: the nudge was not enough when the model still
+      // closes empty after real tool work. Escalate once: a write-only pass
+      // (no tools offered, so the model can only answer in text) on a
+      // stronger catalog model when one is available. An escalation failure
+      // never fails the turn; the factual closing below remains the floor.
+      if (!turn.error && !turn.abort.signal.aborted && !text.trim() && toolNames.length > 0) {
+        try { escalatedTo = escalationModel() || null; } catch { escalatedTo = null; }
+        try {
+          await pump([...msgs, { role: 'user', content: 'Putaran ini tanpa alat. Tulis sekarang juga laporan tertulis lengkap hasil pekerjaanmu atas permintaan awal sebagai jawaban akhir. Jangan memanggil alat, jangan berhenti tanpa teks.' }], { noTools: true, model: escalatedTo });
+        } catch { /* supervision pass failed; the turn keeps its prior state */ }
       }
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
@@ -321,6 +332,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (!turn.abort.signal.aborted && !turn.error && !sawModelEvent) turn.error = 'EMPTY_PROVIDER_STREAM';
     turn.status = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
     if (turn.status !== 'FAILED') turn.error = null;
+    // Werkudara verdict: every turn closes under a recorded quality verdict,
+    // computed before the factual closing below rewrites an empty text.
+    const emptyClose = turn.status === 'COMPLETED' && !text.trim();
+    const verdict = turn.status !== 'COMPLETED' ? turn.status
+      : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
+      : (toolNames.length > 0 ? 'EMPTY_AFTER_WORK' : 'EMPTY_NO_WORK');
     // A completed turn must never close with a void: when the model ends after
     // tool work without any closing text, record an honest factual closing so
     // every surface shows what the turn actually did instead of an empty box.
@@ -352,7 +369,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     clearTimeout(execution);
     for (const resolve of turn.pending.values()) resolve('deny');
     turn.pending.clear();
-    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
+    note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo });
+    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
     push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length } });
     bySession.delete(turn.key);
