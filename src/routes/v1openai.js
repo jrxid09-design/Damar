@@ -11,11 +11,6 @@ const router = express.Router();
  *                                 system prompt, memori, keadaan batin;
  *                                 tool execution is disabled at the external boundary)
  *
- * Dipakai penghuni koloni AetherGenesis (Viel, NODEK-01, Nyx) lewat
- * aether-entities/lib/mind.js sebagai JATUH-BALIK saat otak utama
- * mereka (GeminiWebApi :4981) mati — sehingga entitas tetap bisa
- * berpikir dengan model lokal Qwen in-process tanpa kontainer luar.
- *
  * Autentikasi: Bearer DAMAR_TOKEN (bila diset) — sama seperti bidang
  * kendali Console. Tanpa token, terbuka (untuk pengembangan).
  *

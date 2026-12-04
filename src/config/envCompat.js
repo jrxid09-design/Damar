@@ -31,9 +31,7 @@ const LEGACY_PREFIX = "AETHER_";
 const CANONICAL_PREFIX = "DAMAR_";
 
 /** Pasangan kunci yang tidak mengikuti pola prefiks. */
-const EXPLICIT_PAIRS = [
-    ["AETHERSELF_DIR", "DAMARSELF_DIR"]
-];
+const EXPLICIT_PAIRS = [];
 
 /** Salin bila tujuan belum terisi; kembalikan true bila menyalin. */
 function fill(env, from, to) {

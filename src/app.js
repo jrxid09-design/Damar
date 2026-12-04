@@ -95,8 +95,7 @@ app.use("/mcp", async (req, res) => {
 });
 
 // Endpoint OpenAI-compatible (/v1/chat/completions) — jembatan otak
-// Damar untuk klien OpenAI, terutama penghuni koloni AetherGenesis
-// (Nyx, Viel, NODEK-01) lewat aether-entities/lib/mind.js. Otak penuh:
+// Damar untuk klien OpenAI-compatible eksternal. Otak penuh:
 // system prompt, memori, keadaan batin, tool-calling loop.
 app.use("/v1", require("./routes/v1openai"));
 
