@@ -1,177 +1,2356 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DAMAR PANDAWA COUNCIL | Live Timeline, ReAct &amp; Initiative Ledger</title>
-  <link rel="stylesheet" href="/modules/module-shell.css" />
+  <title>PANDAWA COUNCIL · Chiaroscuro ASCII Cinema</title>
   <style>
-    .phase {
-      display: inline-block;
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 9.5px;
+    :root {
+      --void: #08080c;
+      --umber: #120e08;
+      --gold: #f59e0b;
+      --champagne: #fde68a;
+      --amber-50: #fffbeb;
+      --amber-100: #fef3c7;
+      --amber-200: #fde68a;
+      --amber-300: #fcd34d;
+      --amber-400: #fbbf24;
+      --amber-500: #f59e0b;
+      --amber-600: #d97706;
+      --amber-700: #b45309;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --font-sans: "Segoe UI Variable Display", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: var(--void);
+      color: var(--amber-100);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::selection { background: rgba(245, 158, 11, 0.35); color: var(--amber-50); }
+
+    button, input {
+      font-family: inherit;
+      color: inherit;
+    }
+    button {
+      background: transparent;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+    h3, h4, p, ul, pre { margin: 0; }
+    ul { list-style: none; padding: 0; }
+
+    .hidden { display: none !important; }
+    .font-sans { font-family: var(--font-sans); }
+    .font-mono { font-family: var(--font-mono); }
+
+    .gold-glow {
+      text-shadow: 0 0 18px rgba(251, 191, 36, 0.7), 0 0 4px rgba(254, 243, 199, 0.5);
+    }
+    .subtitle-shadow {
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.98), 0 0 24px rgba(245, 158, 11, 0.28);
+    }
+
+    @keyframes recBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.25; }
+    }
+    .rec-dot { animation: recBlink 1.3s ease-in-out infinite; }
+
+    @keyframes gateGlow {
+      0%, 100% { box-shadow: 0 0 14px rgba(251, 191, 36, 0.28); }
+      50% { box-shadow: 0 0 32px rgba(253, 230, 138, 0.65); }
+    }
+    .gate-pulse { animation: gateGlow 2.1s ease-in-out infinite; }
+
+    @keyframes camCutFlash {
+      0% { opacity: 0.26; }
+      100% { opacity: 0; }
+    }
+    .cut-flash { animation: camCutFlash 0.34s ease-out forwards; }
+
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(245, 158, 11, 0.32); }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(253, 230, 138, 0.62); }
+
+    /* ---- ROOT CINEMA SHELL ---- */
+    #cinema-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--void);
+    }
+
+    /* ---- TOP LETTERBOX BAR ---- */
+    .top-bar {
+      flex-shrink: 0;
+      height: 48px;
+      padding: 0 16px;
+      background: var(--void);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.20);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11px;
+      z-index: 20;
+    }
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .brand-title {
       font-weight: 700;
+      letter-spacing: 0.28em;
+      color: var(--amber-200);
+      white-space: nowrap;
+    }
+    .sep-pipe { color: rgba(245, 158, 11, 0.35); display: none; }
+    .case-btn {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      padding: 2px 4px;
+      color: rgba(253, 230, 138, 0.75);
+      transition: color 150ms ease;
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .case-btn:hover { color: var(--amber-100); }
+    .case-btn-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .case-btn-caret { color: var(--amber-400); flex-shrink: 0; }
+
+    /* 4-Stage Film Act Indicator */
+    .stage-stepper {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      font-size: 10px;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
     }
-    .phase.Thought { background: rgba(57, 198, 237, 0.14); color: #9ce6fa; }
-    .phase.Action { background: rgba(229, 193, 88, 0.18); color: var(--gold-pale); }
-    .phase.Observation { background: rgba(32, 229, 160, 0.14); color: #9cf5d5; }
-    .init-tag {
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 9.5px;
+    .stage-dot { color: rgba(245, 158, 11, 0.30); }
+    .stage-pill {
+      white-space: nowrap;
+      color: rgba(253, 230, 138, 0.35);
+      padding-bottom: 2px;
+      transition: color 150ms ease;
+    }
+    .stage-pill.active {
+      color: var(--amber-100);
+      border-bottom: 1px solid var(--amber-300);
+      font-weight: 700;
+      text-shadow: 0 0 18px rgba(251, 191, 36, 0.7), 0 0 4px rgba(254, 243, 199, 0.5);
+    }
+    .stage-pill.done {
+      color: rgba(252, 211, 77, 0.80);
+    }
+
+    /* Top-right controls */
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      font-size: 10px;
+    }
+    .hud-btn {
+      padding: 4px 8px;
+      border: 1px solid rgba(245, 158, 11, 0.30);
+      color: rgba(253, 230, 138, 0.88);
+      text-transform: uppercase;
+      transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+      white-space: nowrap;
+    }
+    .hud-btn:hover:not(:disabled) { border-color: var(--amber-300); color: var(--amber-50); }
+    .hud-btn.accent {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--amber-100);
+    }
+    .hud-btn.accent:hover:not(:disabled) { background: rgba(245, 158, 11, 0.25); }
+    .hud-btn.sm-only { display: none; }
+    .hud-btn.md-only { display: none; }
+
+    /* ---- MAIN SHADER VIEWPORT ---- */
+    #cinema-stage {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      background: var(--void);
+      overflow: hidden;
+    }
+    #shader-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #cut-overlay {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background: var(--amber-100);
+      opacity: 0;
+    }
+
+    /* Top-left telemetry */
+    .stage-telemetry {
+      pointer-events: none;
+      position: absolute;
+      top: 14px;
+      left: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 10px;
+      letter-spacing: 0.18em;
+      color: rgba(253, 230, 138, 0.80);
+      text-transform: uppercase;
+      z-index: 10;
+    }
+    .rec-indicator {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber-300);
+      box-shadow: 0 0 10px #fde68a;
+      flex-shrink: 0;
+    }
+    .rec-indicator.offline {
+      background: #ef4444;
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.7);
+    }
+    .telemetry-sep { color: rgba(245, 158, 11, 0.45); }
+
+    /* Top-right stage controls */
+    .stage-controls {
+      position: absolute;
+      top: 12px;
+      right: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      z-index: 10;
+    }
+    .readiness-chip {
+      display: none;
+      padding: 2px 8px;
+      background: rgba(8, 8, 12, 0.75);
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      color: rgba(253, 230, 138, 0.85);
+      white-space: nowrap;
+    }
+    .stage-mini-btn {
+      padding: 2px 8px;
+      background: rgba(8, 8, 12, 0.80);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: var(--amber-200);
+      transition: border-color 150ms ease;
+    }
+    .stage-mini-btn:hover { border-color: var(--amber-200); }
+
+    /* Autonomous Gateway Alert Banner */
+    #gate-banner {
+      position: absolute;
+      top: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      border: 1px solid rgba(252, 211, 77, 0.85);
+      background: rgba(8, 8, 12, 0.92);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      max-width: 92vw;
+    }
+    .gate-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber-200);
+      flex-shrink: 0;
+    }
+    #gate-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--amber-100);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .btn-primary-ember {
+      padding: 4px 12px;
+      font-size: 10px;
       font-weight: 700;
       text-transform: uppercase;
+      background: var(--amber-300);
+      color: var(--void);
+      border: 1px solid var(--amber-300);
+      transition: background-color 150ms ease;
+      flex-shrink: 0;
     }
-    .init-tag.autonomous { background: rgba(229, 193, 88, 0.18); color: var(--gold-pale); }
-    .init-tag.non-action { background: rgba(110, 102, 89, 0.24); color: var(--text-secondary); border: 1px dashed rgba(166, 157, 142, 0.45); }
-    .side-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    .btn-primary-ember:hover:not(:disabled) { background: var(--amber-200); }
+
+    /* ---- DRAMATIC CINEMA SUBTITLE OVERLAY ---- */
+    .subtitle-overlay {
+      pointer-events: none;
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      z-index: 10;
+    }
+    #interrupted-strip {
+      margin-bottom: 6px;
+      padding: 2px 12px;
+      background: rgba(8, 8, 12, 0.88);
+      border: 1px solid rgba(252, 211, 77, 0.65);
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--amber-200);
+    }
+    .sub-speaker-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 4px;
+    }
+    #sub-speaker {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: var(--amber-200);
+    }
+    .sub-dot { color: rgba(245, 158, 11, 0.50); }
+    #sub-tag {
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(253, 230, 138, 0.80);
+    }
+    #sub-evidence-row {
+      margin-bottom: 6px;
+      padding: 2px 12px;
+      background: rgba(8, 8, 12, 0.80);
+      border-left: 1px solid rgba(251, 191, 36, 0.45);
+      border-right: 1px solid rgba(251, 191, 36, 0.45);
+      font-size: 10px;
+      color: rgba(252, 211, 77, 0.90);
+      max-width: 672px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sub-text-box {
+      max-width: 768px;
+      padding: 8px 16px;
+      background: rgba(8, 8, 12, 0.78);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      border-top: 1px solid rgba(245, 158, 11, 0.25);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.25);
+    }
+    #sub-text {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      color: var(--amber-50);
+      line-height: 1.55;
+      min-height: 24px;
+    }
+
+    /* ---- BOTTOM LETTERBOX BAR ---- */
+    .bottom-bar {
+      flex-shrink: 0;
+      height: 48px;
+      padding: 0 16px;
+      background: var(--void);
+      border-top: 1px solid rgba(245, 158, 11, 0.20);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      z-index: 20;
+    }
+    .cmd-prompt {
+      color: var(--amber-400);
+      font-weight: 700;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    #commander-form {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    #commander-input {
+      flex: 1;
+      background: transparent;
+      border: 0;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--amber-50);
+      outline: none;
+      min-width: 0;
+    }
+    #commander-input::placeholder { color: rgba(253, 230, 138, 0.35); }
+    .cmd-submit {
+      padding: 4px 12px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      border: 1px solid rgba(251, 191, 36, 0.50);
+      background: rgba(245, 158, 11, 0.15);
+      color: var(--amber-100);
+      transition: background-color 150ms ease;
+      flex-shrink: 0;
+    }
+    .cmd-submit:hover { background: rgba(245, 158, 11, 0.30); }
+    .cmd-brief-btn {
+      padding: 4px 12px;
+      font-size: 10px;
+      text-transform: uppercase;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: var(--amber-200);
+      transition: border-color 150ms ease;
+      flex-shrink: 0;
+    }
+    .cmd-brief-btn:hover { border-color: var(--amber-300); }
+
+    /* ---- SLIDE-OUT DRAWERS ---- */
+    .council-drawer {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      z-index: 40;
+      width: 320px;
+      max-width: 92vw;
+      background: rgba(8, 8, 12, 0.96);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-left: 1px solid rgba(251, 191, 36, 0.35);
+      transform: translateX(100%);
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+    }
+    .council-drawer.open { transform: translateX(0); }
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.20);
+      flex-shrink: 0;
+    }
+    .drawer-kicker {
+      display: block;
+      font-size: 10px;
+      letter-spacing: 0.20em;
+      text-transform: uppercase;
+      color: var(--amber-400);
+    }
+    .drawer-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--amber-100);
+      margin-top: 2px;
+    }
+    .close-btn {
+      padding: 4px 8px;
+      font-size: 11px;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: var(--amber-200);
+      transition: border-color 150ms ease;
+    }
+    .close-btn:hover { border-color: var(--amber-200); }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Drawer cards */
+    .card-active {
+      padding: 14px;
+      border-left: 2px solid var(--amber-300);
+      background: rgba(245, 158, 11, 0.10);
+    }
+    .card-item {
+      padding: 14px;
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      background: rgba(18, 14, 8, 0.48);
+      transition: border-color 150ms ease;
+    }
+    .card-item:hover { border-color: rgba(252, 211, 77, 0.55); }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10px;
+      margin-bottom: 4px;
+    }
+    .card-title {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--amber-100);
+      margin-top: 2px;
+    }
+    .card-desc {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: rgba(254, 243, 199, 0.78);
+      margin-top: 4px;
+      line-height: 1.5;
+    }
+    .card-foot {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(245, 158, 11, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10px;
+      color: rgba(252, 211, 77, 0.70);
+    }
+    .log-card {
+      padding: 12px;
+      border-left: 2px solid rgba(245, 158, 11, 0.35);
+      background: rgba(18, 14, 8, 0.45);
+    }
+    .log-card.is-user {
+      border-left-color: var(--amber-200);
+      background: rgba(245, 158, 11, 0.12);
+    }
+    .dossier-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 10px;
+    }
+    .dossier-quote {
+      padding: 11px 12px;
+      border-left: 2px solid rgba(251, 191, 36, 0.55);
+      background: rgba(245, 158, 11, 0.05);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: rgba(254, 243, 199, 0.90);
+      line-height: 1.5;
+    }
+    .empty-ember {
+      padding: 16px;
+      border: 1px dashed rgba(245, 158, 11, 0.28);
+      background: rgba(18, 14, 8, 0.45);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: rgba(253, 230, 138, 0.68);
+      line-height: 1.55;
+    }
+    .empty-ember strong {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--amber-200);
+      margin-bottom: 4px;
+    }
+
+    /* ---- MODALS ---- */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.84);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    .modal-box {
+      width: 100%;
+      max-width: 672px;
+      background: var(--void);
+      border: 1px solid rgba(252, 211, 77, 0.60);
+      padding: 20px 24px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .modal-box.wide { max-width: 768px; max-height: 92vh; }
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.25);
+    }
+    .modal-kicker {
+      display: block;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.20em;
+      color: var(--amber-300);
+    }
+    .modal-title {
+      font-family: var(--font-sans);
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--amber-100);
+      margin-top: 4px;
+    }
+    .modal-stack { display: flex; flex-direction: column; gap: 14px; }
+    .trigger-box {
+      padding: 14px;
+      border-left: 2px solid var(--amber-300);
+      background: rgba(245, 158, 11, 0.07);
+    }
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .sub-panel {
+      padding: 14px;
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      background: rgba(18, 14, 8, 0.50);
+    }
+    .bullet-list {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: rgba(254, 243, 199, 0.85);
+    }
+    .bullet-item { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
+    .modal-input {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px 12px;
+      background: var(--void);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--amber-50);
+      outline: none;
+    }
+    .modal-input::placeholder { color: rgba(253, 230, 138, 0.35); }
+    .modal-input:focus { border-color: var(--amber-300); }
+    .modal-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 8px;
+      font-family: var(--font-mono);
+    }
+    .btn-outline-dim {
+      padding: 8px 14px;
+      font-size: 11px;
+      border: 1px solid rgba(245, 158, 11, 0.30);
+      color: rgba(253, 230, 138, 0.75);
+      transition: background-color 150ms ease;
+    }
+    .btn-outline-dim:hover:not(:disabled) { background: rgba(245, 158, 11, 0.10); }
+    .btn-outline-gold {
+      padding: 8px 14px;
+      font-size: 11px;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: var(--amber-200);
+      transition: background-color 150ms ease;
+    }
+    .btn-outline-gold:hover:not(:disabled) { background: rgba(245, 158, 11, 0.15); }
+    .btn-solid-gold {
+      padding: 8px 16px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--amber-300);
+      color: var(--void);
+      border: 1px solid var(--amber-300);
+      transition: background-color 150ms ease;
+    }
+    .btn-solid-gold:hover:not(:disabled) { background: var(--amber-200); }
+
+    /* Project JSON payload box */
+    .payload-box {
+      border: 1px solid rgba(245, 158, 11, 0.30);
+      background: rgba(18, 14, 8, 0.50);
+    }
+    .payload-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.20);
+      font-size: 10px;
+      color: var(--amber-300);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    #proj-json-preview {
+      padding: 14px;
+      font-size: 11px;
+      color: rgba(253, 230, 138, 0.85);
+      overflow-x: auto;
+      max-height: 176px;
+      line-height: 1.45;
+    }
+
+    /* Cases grid button */
+    .case-card-btn {
+      text-align: left;
+      padding: 14px;
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      background: rgba(18, 14, 8, 0.48);
+      transition: border-color 150ms ease, background-color 150ms ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .case-card-btn:hover {
+      border-color: rgba(252, 211, 77, 0.65);
+      background: rgba(245, 158, 11, 0.10);
+    }
+    .case-card-btn.selected {
+      border-color: var(--amber-300);
+      background: rgba(245, 158, 11, 0.14);
+    }
+    .radar-notice {
+      padding: 12px 14px;
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      background: rgba(245, 158, 11, 0.05);
+      margin-bottom: 14px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: rgba(254, 243, 199, 0.84);
+      line-height: 1.5;
+    }
+
+    /* Toast */
+    #toast {
+      pointer-events: none;
+      position: fixed;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      opacity: 0;
+      transition: opacity 200ms ease;
+      padding: 6px 16px;
+      border: 1px solid var(--amber-300);
+      background: var(--void);
+      font-size: 11px;
+      color: var(--amber-100);
+      white-space: nowrap;
+      max-width: 90vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #toast.show { opacity: 1; }
+
+    /* Responsive breakpoints matching Pandawa Council owner design */
+    @media (min-width: 640px) {
+      .top-bar, .bottom-bar { padding: 0 24px; }
+      .sep-pipe { display: inline; }
+      .case-btn { display: flex; }
+      .hud-btn.sm-only { display: inline-block; }
+      .readiness-chip { display: inline; }
+      .subtitle-overlay { left: 48px; right: 48px; }
+      #sub-text { font-size: 15px; }
+      #commander-input { font-size: 13px; }
+      .council-drawer { width: 440px; }
+      .two-col-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (min-width: 768px) {
+      .hud-btn.md-only { display: inline-block; }
+      #sub-text { font-size: 17px; }
+    }
+    @media (min-width: 1120px) {
+      .stage-stepper { display: flex; }
+    }
   </style>
 </head>
 <body>
-  <div class="env-bg"></div>
-  <div class="env-grid"></div>
-  <div class="shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="topbar-title">Pandawa Council</span>
-        <span class="topbar-sub">Linimasa Misi Asli · Aliran ReAct Live · Buku Besar Inisiatif &amp; Non-Tindakan (Horvitz)</span>
+  <div id="cinema-root">
+
+    <!-- TOP LETTERBOX BAR (Minimal Film HUD) -->
+    <header class="top-bar">
+      <div class="top-left">
+        <span class="brand-title gold-glow">PANDAWA COUNCIL</span>
+        <span class="sep-pipe">|</span>
+        <button id="btn-open-cases" class="case-btn" type="button" title="Buka Radar Case Otonom">
+          <span id="hud-case-title" class="case-btn-title">Menunggu sinyal Core...</span>
+          <span class="case-btn-caret">▾</span>
+        </button>
       </div>
-      <div class="topbar-right">
-        <span class="badge muted" id="activeBadge"><span class="dot"></span>0 berjalan</span>
-        <span class="badge muted" id="freshBadge"><span class="dot"></span>Menunggu Core…</span>
+
+      <!-- 4-Stage Film Act Indicator -->
+      <div class="stage-stepper">
+        <span data-stage="research" class="stage-pill">01 Riset</span>
+        <span class="stage-dot">·</span>
+        <span data-stage="briefing" class="stage-pill">02 ACC</span>
+        <span class="stage-dot">·</span>
+        <span data-stage="strategy" class="stage-pill">03 Strategi</span>
+        <span class="stage-dot">·</span>
+        <span data-stage="handoff" class="stage-pill">04 Project</span>
+      </div>
+
+      <!-- Minimal Controls -->
+      <div class="top-controls">
+        <button id="btn-cam-mode" class="hud-btn" type="button">
+          CAM: <span id="cam-mode-label">AUTO</span>
+        </button>
+        <button id="btn-drawer-history" class="hud-btn accent" type="button">
+          Riwayat (<span id="badge-history-count">0</span>)
+        </button>
+        <button id="btn-drawer-dossier" class="hud-btn sm-only" type="button">
+          Dossier (<span id="badge-dossier-count">0</span>)
+        </button>
+        <button id="btn-drawer-log" class="hud-btn md-only" type="button">
+          Aliran
+        </button>
       </div>
     </header>
 
-    <section class="kpi-row">
-      <div class="kpi"><div class="kpi-val" id="kRun">—</div><div class="kpi-lbl">Run Pandawa Aktif</div><div class="kpi-sub" id="kQueueSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kTurn">—</div><div class="kpi-lbl">Giliran &amp; Diskusi</div><div class="kpi-sub" id="kAppSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kRec">—</div><div class="kpi-lbl">Selesai (30 Mnt)</div><div class="kpi-sub">Registri run Core</div></div>
-      <div class="kpi"><div class="kpi-val" id="kNonAct">—</div><div class="kpi-lbl">Non-Tindakan Tercatat</div><div class="kpi-sub">Buku besar inisiatif</div></div>
-    </section>
+    <!-- FULL-BLEED MULTI-SCALE CHIAROSCURO ASCII SHADER VIEWPORT -->
+    <main id="cinema-stage">
+      <canvas id="shader-canvas"></canvas>
 
-    <main class="grid grid-2">
-      <!-- Left: Mission Timeline + Live ReAct -->
-      <div class="side-col">
-        <section class="panel" style="flex:1;">
-          <div class="panel-head">
-            <span class="panel-title">Linimasa Misi &amp; Diskusi Pandawa Asli</span>
-            <span class="panel-sub" id="timelineMeta">—</span>
-          </div>
-          <div class="list" id="timelineList"></div>
-        </section>
+      <!-- Subtle Camera Cut Flash -->
+      <div id="cut-overlay"></div>
 
-        <section class="panel" style="flex:1;">
-          <div class="panel-head">
-            <span class="panel-title">Aliran ReAct Live Misi Berjalan</span>
-            <span class="panel-sub" id="reactCount">0 langkah</span>
-          </div>
-          <div class="list" id="reactList"></div>
-        </section>
+      <!-- Whisper-Quiet Top-Left Film Telemetry -->
+      <div class="stage-telemetry">
+        <span id="rec-indicator" class="rec-indicator rec-dot"></span>
+        <span id="shot-telemetry">WIDE SHOT · RUANG DEWAN</span>
+        <span class="telemetry-sep">|</span>
+        <span id="auto-cycle-label">SIAGA · MENUNGGU CORE</span>
       </div>
 
-      <!-- Right: Horvitz Initiative Ledger -->
-      <section class="panel">
-        <div class="panel-head">
-          <span class="panel-title">Buku Besar Inisiatif (Horvitz)</span>
-          <span class="badge info" id="ledgerBadge"><span class="dot"></span>0 entri</span>
+      <!-- Top-Right Compact Controls -->
+      <div class="stage-controls">
+        <span id="readiness-chip" class="readiness-chip">SIAGA · 0 AKTIF</span>
+        <button id="btn-speed" class="stage-mini-btn" type="button">1x</button>
+        <button id="btn-pause-auto" class="stage-mini-btn" type="button">JEDA</button>
+      </div>
+
+      <!-- Autonomous Gateway Alert (ACC Misi / Final Project Proposal — live Core only) -->
+      <div id="gate-banner" class="hidden gate-pulse">
+        <span class="gate-dot"></span>
+        <span id="gate-title">PENGAJUAN DAMAR SIAP</span>
+        <button id="btn-open-gate" class="btn-primary-ember" type="button">TINJAU</button>
+      </div>
+
+      <!-- DRAMATIC CINEMA SUBTITLE OVERLAY -->
+      <div class="subtitle-overlay">
+        <div id="interrupted-strip" class="hidden">
+          <span id="interrupted-who">SELAAN INSTING</span>
         </div>
-        <div class="panel-sub" style="font-size:10.5px;">Mencatat tindakan otonom Damar (patroli, brief, peringatan proaktif) serta keputusan untuk TIDAK bertindak beserta alasannya dari bukti Core asli.</div>
-        <div class="list" id="ledgerList"></div>
-      </section>
+
+        <div class="sub-speaker-row">
+          <span id="sub-speaker" class="gold-glow">DAMAR</span>
+          <span class="sub-dot">·</span>
+          <span id="sub-tag">RUANG DEWAN SIAGA</span>
+        </div>
+
+        <div id="sub-evidence-row" class="hidden">
+          <span id="sub-evidence-text"></span>
+        </div>
+
+        <div class="sub-text-box">
+          <p id="sub-text" class="subtitle-shadow">Menghubungkan ke DAMAR Core untuk memuat ruang diskusi Pandawa Council...</p>
+        </div>
+      </div>
     </main>
 
-    <footer class="prov-bar">
-      <span>Sumber: /api/ui/presence/missions + /api/r9/activity + patroli/otomasi/authority Core</span>
-      <span class="mono" id="provMeta">Menunggu data Core…</span>
+    <!-- BOTTOM LETTERBOX BAR -->
+    <footer class="bottom-bar">
+      <span class="cmd-prompt">CMD &gt;</span>
+      <form id="commander-form">
+        <input
+          id="commander-input"
+          type="text"
+          autocomplete="off"
+          placeholder="Ketik /laporan, /project, /riwayat, /dossier, /aliran, /case, atau /jeda..."
+        />
+        <button type="submit" class="cmd-submit">MASUK</button>
+        <button type="button" id="btn-quick-brief" class="cmd-brief-btn">LAPORAN DAMAR</button>
+      </form>
     </footer>
+
+    <!-- DRAWER 1: RIWAYAT TOPIK DISKUSI -->
+    <aside id="drawer-history" class="council-drawer">
+      <div class="drawer-head">
+        <div>
+          <span class="drawer-kicker">ARSIP PANDAWA COUNCIL</span>
+          <h3 class="drawer-title">RIWAYAT TOPIK DISKUSI</h3>
+        </div>
+        <button data-close-drawer="drawer-history" class="close-btn" type="button">TUTUP</button>
+      </div>
+      <div id="history-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- DRAWER 2: DOSSIER PENUH -->
+    <aside id="drawer-dossier" class="council-drawer">
+      <div class="drawer-head">
+        <div>
+          <span class="drawer-kicker">REPOSITORI OTONOM</span>
+          <h3 class="drawer-title">DOSSIER LITERATUR &amp; HIPOTESA</h3>
+        </div>
+        <button data-close-drawer="drawer-dossier" class="close-btn" type="button">TUTUP</button>
+      </div>
+      <div id="dossier-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- DRAWER 3: ALIRAN RISET -->
+    <aside id="drawer-log" class="council-drawer">
+      <div class="drawer-head">
+        <div>
+          <span class="drawer-kicker">REKAMAN KONTINU</span>
+          <h3 class="drawer-title">ALIRAN DISKUSI &amp; RISET</h3>
+        </div>
+        <button data-close-drawer="drawer-log" class="close-btn" type="button">TUTUP</button>
+      </div>
+      <div id="log-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- MODAL: GATE 1 BRIEFING AWAL -->
+    <div id="modal-briefing" class="modal-backdrop hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>
+            <span class="modal-kicker">LAPORAN OTONOM DAMAR · MENUNGGU ACC MISI</span>
+            <h3 id="brief-title" class="modal-title">Belum ada pengajuan Brief Riset</h3>
+          </div>
+          <button id="btn-close-brief" class="close-btn" type="button">TUTUP</button>
+        </div>
+        <div class="modal-stack font-sans">
+          <div class="trigger-box">
+            <span class="modal-kicker" style="letter-spacing:0.12em;">Pemicu Deteksi Otonom</span>
+            <p id="brief-trigger" class="card-desc"></p>
+          </div>
+          <div class="two-col-grid">
+            <div class="sub-panel">
+              <span class="modal-kicker" style="letter-spacing:0.12em;">Literatur &amp; Referensi</span>
+              <ul id="brief-lit-list" class="bullet-list"></ul>
+            </div>
+            <div class="sub-panel">
+              <span class="modal-kicker" style="letter-spacing:0.12em;">Hipotesa Teruji Pandawa</span>
+              <ul id="brief-hyp-list" class="bullet-list"></ul>
+            </div>
+          </div>
+          <div>
+            <span class="modal-kicker" style="letter-spacing:0.12em;">Catatan Fokus Tambahan (Opsional)</span>
+            <input id="brief-revision-note" class="modal-input" type="text" placeholder="Catatan revisi atau fokus tambahan untuk Pandawa Council..." />
+          </div>
+          <div class="modal-actions">
+            <button id="btn-brief-reject" class="btn-outline-dim" type="button">ABAIKAN</button>
+            <button id="btn-brief-revise" class="btn-outline-gold" type="button">KAJI ULANG</button>
+            <button id="btn-brief-acc" class="btn-solid-gold" type="button">ACC &amp; SUSUN STRATEGI</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: GATE 2 PROPOSAL PROJECT FINAL -->
+    <div id="modal-project" class="modal-backdrop hidden">
+      <div class="modal-box wide">
+        <div class="modal-head">
+          <div>
+            <span class="modal-kicker">PENGAJUAN FINAL DAMAR · SIAP KIRIM KE APLIKASI PROJECT</span>
+            <h3 id="proj-title" class="modal-title">Belum ada Proposal Project final</h3>
+          </div>
+          <button id="btn-close-proj" class="close-btn" type="button">TUTUP</button>
+        </div>
+        <div class="modal-stack">
+          <div id="proj-packages-grid" class="two-col-grid font-sans"></div>
+          <div class="payload-box">
+            <div class="payload-head">
+              <span>PAYLOAD INTEGRASI APLIKASI PROJECT (JSON)</span>
+              <button id="btn-copy-json" class="hud-btn" type="button">SALIN JSON</button>
+            </div>
+            <pre id="proj-json-preview"></pre>
+          </div>
+          <div>
+            <input id="proj-revision-note" class="modal-input" type="text" placeholder="Catatan revisi jika perlu kaji ulang sebelum dikirim ke Aplikasi Project..." />
+          </div>
+          <div class="modal-actions">
+            <button id="btn-proj-reject" class="btn-outline-dim" type="button">TOLAK</button>
+            <button id="btn-proj-revise" class="btn-outline-gold" type="button">KAJI ULANG</button>
+            <button id="btn-proj-approve" class="btn-solid-gold" type="button">SETUJUI &amp; KIRIM KE PROJECT</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: CASE DETECTOR -->
+    <div id="modal-cases" class="modal-backdrop hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>
+            <span class="modal-kicker">RADAR OTONOM PANDAWA COUNCIL</span>
+            <h3 class="modal-title">Case Terdeteksi &amp; Ruang Riset</h3>
+          </div>
+          <button id="btn-close-cases" class="close-btn" type="button">TUTUP</button>
+        </div>
+        <div class="radar-notice">
+          <span class="modal-kicker" style="letter-spacing:0.14em;margin-bottom:4px;">DETEKSI OTONOM LIVE (DATA CORE ASLI)</span>
+          Case di bawah dipetakan langsung dari Patroli Cybersec, Peringatan Proaktif Mata Dewa, Diskusi/Run Pandawa aktif, dan Riwayat Otoritas Core tanpa data simulasi.
+        </div>
+        <span class="modal-kicker" style="letter-spacing:0.18em;color:rgba(252,211,77,0.75);margin-bottom:10px;">ANTREAN CASE OTONOM</span>
+        <div id="cases-grid" class="two-col-grid font-sans"></div>
+      </div>
+    </div>
+
+    <!-- TOAST -->
+    <div id="toast"></div>
   </div>
 
   <script src="/modules/module-shell.js"></script>
   <script src="/modules/module-mappers.js"></script>
   <script>
     'use strict';
-    const { esc, formatAge, formatTime, freshnessBadge, connect } = window.DamarModuleShell;
+    const { esc, formatAge, formatTime, connect } = window.DamarModuleShell;
     const { mapMissions } = window.DamarModuleMappers;
 
-    function stateLabel(st) {
-      if (st === 'RUNNING') return 'Berjalan';
-      if (st === 'ACCEPTED') return 'Antre';
-      if (st === 'COMPLETED') return 'Selesai';
-      if (st === 'FAILED') return 'Gagal';
-      if (st === 'CANCELLED') return 'Dibatalkan';
-      return st || 'Tidak diketahui';
+    // =========================================================================
+    // AGENTS METADATA (6 Pandawa Council figures + Commander)
+    // =========================================================================
+    const AGENTS = {
+      damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Orchestrator' },
+      puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategy' },
+      werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Execution' },
+      janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Architecture' },
+      nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Literature' },
+      sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Risk & Proof' },
+      user:      { id: 'user',      name: 'Commander', code: 'OWN',  role: 'Owner' }
+    };
+
+    // =========================================================================
+    // LIVE STATE (driven strictly by Core presenceTruth via module-mappers.js)
+    // =========================================================================
+    const state = {
+      connected: false,
+      asOf: null,
+      mapped: null,
+      selectedCaseId: null,
+      stage: 'idle',
+      stream: [],
+      streamIdx: -1,
+      lastRenderedBeatId: null,
+      isPaused: false,
+      speedMult: 1,
+      camMode: 'AUTO',
+      currentShot: 'WIDE',
+      activeSpeaker: 'damar',
+      clashingSpeaker: null,
+      interruptedInfo: null,
+      streamTimer: null,
+      t: 0,
+      toastTimer: null
+    };
+
+    // =========================================================================
+    // @ZTRYFU-STYLE PHOTOREALISTIC CHIAROSCURO ASCII SHADER ENGINE (24FPS CINEMA)
+    // Pre-sampled from real sculpted chiaroscuro human portraits -> ZERO getImageData() lag!
+    // =========================================================================
+    const PORTRAIT_DATA = {"regal":{"hi":["000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000234422100000000000000000000000000000000000000000000","000000000000000000000000000000000000000000045778888468769995899631000000000000000000000000000000000000","000000000000000000000000000000000000000113882002377423344555228767730000000000000000000000000000000000","000000000000000000000000000000000000089420223200223678995222000000234500000000000000000000000000000000","000000000000000000000000000000000007792015222213862211111000000000001670000000000000000000000000000000","0000000000000000000000000000000000888311274100025886200000000000000003a0000000000000000000000000000000","0000000000000000000000000000000006821003211000033100000000000000046526b2000000000000000000000000000000","0000000000000000000000000000000076210000000000000001234444320000000019a0000000000000000000000000000000","00000000000000000000000000000008512000000202001346ceffffffedcabba5330293000000000000000000000000000000","0000000000000000000000000000000932126210002225acdfffeffffeefeedbccacd11a200000000000000000000000000000","0000000000000000000000000000002932425446100138b98addccddccbaa9988766ee0b700000000000000000000000000000","00000000000000000000000000000028333122362001247889acdddeedbaa99887767f6a200000000000000000000000000000","00000000000000000000000000000009333112112000259789cfffffffdbabb9bcc87fd5000000000000000000000000000000","000000000000000000000000000000096321010000039a8bdeddffffffffdceefedcaefa000000000000000000000000000000","0000000000000000000000000000000972232000007a88ba53333322235677bac854435a000000000000000000000000000000","00000000000000000000000000000008a420012103a66664369aa940000014532000004d000000000000000000000000000000","00000000000000000000000000000007a8aa3131288777543224522200126ec1000010dc000000000000000000000000000000","000000000000000000000000000000250228b2123a989cefeb768555468bbff6136227f4000000000000000000000000000000","0000000000000000000000000000006a5ca022225977adefffffc978ffff9aff66853cfb000000000000000000000000000000","0000000000000000000000000000001b8622192023456689cffdbaefffd99affb599856e000000000000000000000000000000","000000000000000000000000000000079bcc46201243345667889dedba99bcfff757965e100000000000000000000000000000","000000000000000000000000000000007a86b4224232222345679a99867ed9bc6ec5529d000000000000000000000000000000","0000000000000000000000000000000003ab9b702333222224567888cf400000135446f2000000000000000000000000000000","0000000000000000000000000000000000037848c6345332345678bffffddc2293549f40000000000000000000000000000000","0000000000000000000000000000000000003f8ff734555434568beeeeffddbb9ceffe00000000000000000000000000000000","0000000000000000000000000000000003441bf6fd34567754588753343332220277f500000000000000000000000000000000","00000000000000000000000000000000ffb302a24b2245676446754bbabcdca99d14f000000000000000000000000000000000","00000000000000000000000000000004fa6310232000124563333469753100101edeb000000000000000000000000000000000","00000000000000000000000000000004fa4334458200000135434444556bb53204ff0000000000000000000000000000000000","00000000000000000000000000000009f742101257400000001248abccdedba95ff57000000000000000000000000000000000","0000000000000000000000000000000ff53100001245300000000024544432323f50b900000000000000000000000000000000","0000000000000000000000000000001fe52100001133444400000000000000002300aa00000000000000000000000000000000","000000000000000000000000000000af642003300002443223320000000040000003e900000000000000000000000000000000","000000000000000000000000000004fe40100017200012454212430000000000002de200000000000000000000000000000000","0000000000000000000000000004ee54201330007200022234100000000000000047f000000000000000000000000000000000","00000000000000000000003cdbafd32223210142043100000000000000000000043ed000000000000000000000000000000000","000000000000000027aacceed943343335663201224333000000000000000000225f7494320000000000000000000000000000","0000000000000249bbb954334465345544478a7321122263110000000000000001baed293ab520000000000000000000000000","000000000002899974432223455444446644589984312223441100000000000002a37f52803caab41000000000000000000000","0000000002453100012588433347754445665567aa774433223240000000000004336bd20401b4affe51000000000000000000","00000008bdedb976532223995444475457755556688a77aa6432221000000000012975b204421a03fffc410000000000000000","000035432000224788996324a9664336744996555666c899999632221120400000374a610327129029fd5dd300000000000000","0005000000111000239aaa634995a643366446855865b77a865464234222512312223346221241a322df52ff90000000000000","003001123334568742124abb435a5b458226633554566855554533337633722822122224122272a3934eb13fe4000000000000","0202ca2111223468aaa42238aa34a5843a92235554445764444443433763452922812220212733a2bb1bd229db300000000000","003fb2001122344557bbb51029a4397a708b932128994334885553863463282542a2220121862922bd05e323eef50000000000","02f7000011223345567659a3002882967a02aba520039ba423346779333423229292221328529203bb02d412bfaf4000000000","1ea000001122233444447846fc00340795a205baa72002bca6222223677762528288264862270024b901ba035f5eb000000000","cc000000112222334457535dd51000003959402a8aa9410012445421002234522246143113100268a3027a063f388200000000","d2000000012222333443336301632603028478027548996210110004751000000000100000005856202279073e225200000000","50000000001133222223520073352729200665810653357742234300036763000000000001687120007299083c005900000000","00000000000242111112000042252617700036262047223476222343000003566430000677400000025196183a003d00000000","000000020004210000000000021216247250004263026422227622332200000000000001000000004612922847002c30000000","0000000000152000000000000000052252450002245015622202741024420000000000000000000630168035570055a0000000","0000000000187264000000000000041242244140003500472120036300003430000000000000255000762043840180a2000000","000000000002710000000000000004113123515000004001541210025500000000000003345530000572014382018017000000","000000000000000000000000000003102112413220000400024122000255000000000000000000004810025392036007000000","0000000000003000000000000000030021014022415000230003213000003430000000000000000680000253a5051030600000","000000000000030000000000000002000101302231322000300000030000000340000000000002770000023394040040700000","000000000000030000000000000002000000301222110400000000000000000000344321123677100000143622130000160000","000000440000000000000000000000000000000313020220000000000000000000000356776400000000254700700000050000","000030200000000000000000000000000000000303000002200000000000000000000000000000000001727000700030005000","000000000000000000000000000000000000000302000000220000000000000000000000000000000017210005000000004000","000000000000000000000000000000000000000400000000000000000000000000000000000000000262000000000000000400","000000000000000000000000000000000000000300000000000000000000000000000000000000004400000000000000000400","000000000000000000000000000000000000000000000000000000000000000000000000000002330000000000000000000030","000000000000000000000000000000000000000000000000000000000000000000000000022000000000000000000000000030","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"],"lo":["00000000000000000000000000000000000000","00000000000000000001110000000000000000","00000000000000326388887742000000000000","00000000000017440120000004600000000000","00000000000150000246a75433400000000000","00000000000652602bfffffdac800000000000","00000000000460104b9efecedcb00000000000","0000000000028305b644105512900000000000","0000000000059329befdceff47b00000000000","000000000002aa22346cfb7d95a00000000000","00000000000005ca3347de635d300000000000","000000000002b2a9297655548c000000000000","000000000006d11200129ba3d4000000000000","00000000000ca0135300021129000000000000","00000000239a2011143000002b000000000000","00000299aa634632100000006c352000000000","0008943333458aaa653100002b828bc2000000","0013223599844459bb942221133123cbb00000","292029a64489443344467855621354556d1000","84022499a813949436324442854318443e8000","40002222342224277322011000013216443000","00005100002620212544300000000023528500","00005000000124000111120000000051622400","00000000000001340000000000000500840000","00000000000000030000000000342005410000","00000000000000000000000000000041000000","00000000000000000000000000000000000000","00000000000000000000000000000000000000"]},"brim":{"hi":["000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000223578888888776443570000000000000000000000000000000000000000","00000000000000000000000000000000023599aabbaa997654221111001005a400000000000000000000000000000000000000","000000000000000000000000000249bbcbba973322111100011112222211102ba1000000000000000000000000000000000000","000000000000000000000135bcddcb9432211112222233222221111111111112ad500000000000000000000000000000000000","00000000000000000467ddedc64332222233333322222222222221211111111236ed6543332221023458000000000000000000","00000000000000000cfffe865433322222222223332222222222222111112247ceffffecb77acefffffd200000000000000000","000000000000000000259dddcba98655334543322222332332222222235788997442214ceffffffe9520000000000000000000","00000000000000000000002344554332aa24678875332222223456676531000000000235eb9643100000000000000000000000","000000000000000000000000002222343100000223689857753210000000000000001234671000000000000000000000000000","000000000000000000000000000027a433468888887432245566454432222220000012346ef600000000000000000000000000","000000000000000000000000004cec88a99988421000000000001344554432222222223458ffe2000000000000000000000000","000000000000000000000039dffd7666310000000000000000000000000222222111222346afff400000000000000000000000","00000000000000000025bdeb9888addc92000000000000000000000000000111111112223569bff70000000000000000000000","000000000000000356899abffffffdcbb90000000000000000000000000581111122222333568affd000000000000000000000","00000000001457ceffffffffd9654332030000000000000000000000002c41422224344333446bdfff20000000000000000000","00000000009fffffed8643210000000007b000000000000000000043009e00334433444676655579fff3000000000000000000","0000000000012200000000000000000000b40000011221001111006000cd20000001234668abcb8779ff400000000000000000","00000000000000000000000000000000000ee044467652243233200002aa66200000000002337bdfffabf50000000000000000","000000000000000000000000000000000008e22543445356443400021000013920000000000000235cefff3000000000000000","000000000000000000000000000000000000d503456334742130005421000009d2000000000000000000200000000000000000","0000000000000000000000000000000000003f45aa99852000002983320020003c500000000000000000000000000000000000","0000000000000000000000000000000000000b63454200000025a9442224210101cc3123200000000000000000000000000000","00000000000000000000000000000000000000213327a2014678b8332253111121373228a83310000000000000000000000000","000000000000000000000000000000000000022a9833fa06448953333532242112222222126acb300000000000000000000000","00000000000000000000000000000000003cb3a333302423445446735422422475444422222223584200000000000000000000","0000000000000000000000000000000359d52c43439023347676884443342222232222222234326abcb7000000000000000000","000000000000000000000000000005fff904f60d25c06967785575465332243342224543343100000234920000000000000000","0000000000000000000000000002eff7916f60cc08f24a45555665953323589323783346310123468ab95b2000000000000000","000000000000000000000000005ffa4627f60af309e54458764657333377a424ab53353222445420012322a200000000000000","0000000000000000000000004fff64c37f708fe019559b85547753334a47449874475223787410000000002a00000000000000","000000000000000000000003fff53c47fd0dff50657c95454a644444b4636a43489424a9720000000000000880000000000000","00000000000000000000000cff63b57ff19fcf32acb545859744573b4447a236a5429a81002332200000000071000000000000","00000000000000000000000efa36b7ff32faee319744695484559359433a223a46393103898421100000490015000000000000","000000000000000000000008773d9ff506f9fd4694487428564642a5629326634331259ab943221000002ca034000000000000","000000000000000000000004545faf902ee899b43486426a57492389359033632029aa5586322110000003d102300000000000","00000000000000000000002fc3bffe107eb676337a6323a5555928953a3043220275655444223221100002d602400000000000","0000000000000000000000ed55cff403dc65733aa4225a54667329a35801421202a845bba42222111000005e31130000000000","0000000000000000000003c196bf702bc55a33aa303a984495924a7392014203001ab434896322211000005ff2060000000000","00000000000000000000064847ff205b66b32a920ab44744957279447203530200235b423322355432232125a2130000000000","0000000000000000000000b249fd00378b209701bb3255447732774541033300001943668721001100000004c0704000000000","000000000000000000000ad25cf601199008702c71226343482366362004350000009a432255321000000003e3415000000000","000000000000000000000a208ef30029006604c3021253523423433520042400000009a5732352212200004075023000000000","000000000000000000009a00aff2008209905c202213537243243335101523000000102689646421100020205f821300000000","00000000000000000000a2149fd00230ab27b0021114438233243345002523000000340124322221101100000bf31600000000","0000000000000000000001c68fb0032ac24b001113253272222333440034230000022000023422110000000001b30600000000","000000000000000000000cf49f60007c34a0121286253242222232530034240000000000100000002220000004701230000000","000000000000000000000463df5000b53a02324a51253232222232620034440000000484333332240000000017003170000000","000000000000000000000532ef3005a3a13314c61125323421222260004223000000005999aaaa820230000008100060000000","000000000000000000005fc5ee20082834439e8122433224312222600032230000000000237320008a2000020be20024000000","00000000000000000006ff47ed00123957bdd4023263222421222350003224000000003410000027920012422cfe0007000000","0000000000000000004fdc48dc0001b9bcb4102342433225202224400031230000000030002333631157632000176007000000","000000000000000000ee5329db0002bb9200153210332325203214200031230000000000001149856510000000001202500000","00000000000000002df5423aca0005920008700001422424213114200031130000000000002583210002432000787700700000","00000000000000005fe45449c700030002a6000034423423113114100031130000000000044212346665322000231300610000","0000000000000000de842467c50000000710000000322322032114100031130000000000320169843221000000000000170000","000000000000000ee4342075b40000564422200000222321032125100021130000000000000223642222200000002000070000","000000000000000b62329255b30000244675534567222221031025000021120000000000003343222411000000470000043000","0000000000000002a0314594b20000685322211111222221021024000021121000000000033200268822000000043000006000","000000000000000a73800094a20012023344211112211121021023000021122000000000300001110000000000000000003000","000000000000000b18224184a10029aa8995321235111110020023000021122000000000000003786043000000000000000300","000000000000008903111383a1003a589421221223111120020022000021110000000000000223442040000000000000000400","000000000000008111120142800001211255311111111120120032000021111000000000002214541030000000000000000200","000000000000026021000232600000000000122212000110010021000011011000000000000012331120000000000000000000","000000000000041011100221400000022210000001000110000010000001000000000000000011210210000000000000000020","000000000000131211000211300000012222110011000010000010000000000000000000000012210100000000000000000000","000000000000111111000111100000000000000011000000000010000000000000000000000111111100000000000000000000"],"lo":["00000000000000000000000000000000000000","00000000000000000000000000000000000000","00000000000000000000000000000000000000","00000000001246777775422500000000000000","0000004aaa98642222111105b9222381000000","0000005bb93232334333333399bddca1000000","000000000034346764543200004d3000000000","00000014bdec310000000012322bf700000000","00009bdedb7430000000038035347fc0000000","00005310000029034440088100257cfc000000","00000000000009895202410580000026000000","00000000000000437039522077566000000000","00000000000348433497432222226881000000","0000000001cda8676668435464321188400000","000000003f778e65a564487694421000400000","00000000487e6f464464653533582205200000","0000000076f4b8543664832229a62202a10000","000000005da3b3456774922029432210a50000","000000023d4233823434605006954100390000","000000024d23971144234060002321000a3000","000000009c0942523324307000344200011000","0000000acb098a8243231050003734600a3000","0000006c6a0962024313104000003422024100","000002d3790011014213004000015622000000","00000472950362122113003000002430000000","00000551821983121103003000001510000000","00000500720221111102002000003610000000","00001210210010000000001000001200000000"]},"hood":{"hi":["000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","000000000000000000000000000000000000000000036aacddcbbba94220000000000000000000000000000000000000000000","000000000000000000000000000000000005bbcdedddccb85557bcccbbcca42000000000000000000000000000000000000000","0000000000000000000000000000000000ce78eedc533332223333344556bccc72000000000000000000000000000000000000","0000000000000000000000000000000006f6deb5422421122222233454455567ddc40000000000000000000000000000000000","000000000000000000000000000000000eefb43310100002011234333345765667ced400000000000000000000000000000000","00000000000000000000000000000000dfd543210000000000212323444455567667cec3000000000000000000000000000000","0000000000000000000000000000000bf615523100000000000002137532334ac76666cddb0000000000000000000000000000","0000000000000000000000000000003e30672860000000000000000397322266787abbb74ab000000000000000000000000000","000000000000000000000000000002b20773a80000000000000000027832222249a96200008400000000000000000000000000","00000000000000000000000000001a20343b90000000003000000001643225305bcbb400007300000000000000000000000000","0000000000000000000000000001a20143ca0000000002400000000056116347efdbfe00008000000000000000000000000000","000000000000000000000000000920024ca000000000032000000000212238dffcefff30074000000000000000000000000000","00000000000000000000000000870002ba000000000003100000000000147547ffffff70470000000000000000000000000000","0000000000000000000000000480000a90000000000003200000000000053333247fbff1800000000000000000000000000000","0000000000000000000000000a0000a900000000000002200000000000522442004e8c52600000000000000000000000000000","000000000000000000000000a5000b9000000000000002200000000006dc8bd5455f6007000000000000000000000000000000","000000000000000000000003b002c900000000000000023000000000178effffc846e027000000000000000000000000000000","00000000000000000000000b524d8000000000000000023100000000324689ffb554f630000000000000000000000000000000","00000000000000000000003b5cd40000000000000000034200000005124568b529a5af30000000000000000000000000000000","0000000000000000000000c9fe310000000002000000035320000042123568d510123c20000000000000000000000000000000","0000000000000000000007ffa338654000022210000002853200046222379cccbac27100000000000000000000000000000000","000000000000000000004ff7358300000002233200000177621356321254544567d27000000000000000000000000000000000","00000000000000000000eb66330000000000003400000139522680212236a545df131000000000000000000000000000000000","00000000000000000000e973110000000000000000000043156900012344567ee3170000000000000000000000000000000000","000000000000000000004ec7200000000000000000000000228200111237accf70570000000000000000000000000000000000","0000000000000000000003bb92232000000000000000000000700012222235df30740000000000000000000000000000000000","00000000000000000029ca3025bb98543443321000000000005013961001246100810000000000000000000000000000000000","000000000000000019bc303bedb432221001222210000000009303407710000000800000000000000000000000000000000000","0000000000000009b4435dc9212221122222223442100000009db3700aa6201116400000000000000000000000000000000000","00000000000000a904cca2026512347667776534466310001004bbaa944db93478000000000000000000000000000000000000","0000000000000a305b402995024abb9632335846659aa93228a622105524bdeeb0000000000000000000000000000000000000","000000000000a308602ba2004cdb4222026224443344558a323bdcb7233b002300000000000000000000000001bfb000000000","00000000000921820ac3001bd92000022a925babcad66624432125cbdc5fd00000000000000000282000010003daf100000000","0000000000932b10cb0007a91000030189247a969dd69fd4dd785439765ef0000000000000002438b001aaa959dff200000000","000000000380b20b900199200000000792257b75ad75ffd36fcffffff97fb00000000000000198cda0004346db5be000000000","000000000a44809a003820000000008922245a65aa56fc941ffff8fffff6fb00000000000007139c2010025b55564000000000","0000000008e800a00580000000000282112345674347f7a708f979ff49f73fa000000000001225c20289bcc6559f2000000000","0000000002f207606800000000000441002235682238e6b32c976ef806ff63e0000000000073aef224bb54ad77fd0000000000","0000000001a00802900000000000751001223483113bd6835b756e6408ff853a0000000006126cedba842235dff50000000000","000000000a400808200000000000550002223361012ac642a955b5622ebf854490000000040038433333233567f90000000000","000000002b002307000000000023000200234420012bc533a57a46308fbff752c3000000040033222334676533db0000000000","00000000c7009160000000000024000035135400002ba83598522206eebdff632d000000430001123423334333b40000000000","00000001c319b070000000000000000003823200004b95235211109aff8cfff529a00000220012122245334435d30000000000","00000000b338b22000000000000000003226300002ab832252510a77fe9afbfb40a000000100232224643345aa200000000000","000000003a3ba200000000000000000222322000139842222411a768f87aadfe41380000422267423433338a80000000000000","000000000a3c44000002500000000001342100004972233720095b69d568f8fe540722686575443322333aa200000000000000","00000000095c2400001700000000000133200000893259820193a43e6567fb9fc4899822375533354226a70000000000000000","0000000055793300007000000000002243000017622684302935a0bc46d54f7d62092063235333445984000000000000000000","0000000093a3820007300000000002443100004722782401932b16f448da55452220900663433323a800000000000000000000","00000002928090000600000000000001000025212732211940a43db3cc21b61284823600018655564000000000000000000000","0000000932418000600000000000000000026227526700880791b9002cb3030039551720002837200000000000000000000000","0000000902147001700000000000430000310133257008702903b3010029a33002662412000212300000000000000000000000","000000870007000600000000000000000401222688005700811a38019000aa8000363200000300270000000000000000000000","0000009000070006000000000000000400172361101340038049073082001a9200122300000400067000000000000000000000","000005700024006000000000000000001310272000892007106600508300029610101520000002023000000000000000000000","000008000060006000000000000000335000300001780005002700007700006922112540000547000000000000000000000000","000027000060042000000000000000600730000000330000000800002600002922421250005800000000000000000000000000","000081000230060000000000000000000360000000300000000720003600000281832172630000000000000000000000000000","000070000500030000000000000000000000000000300000000550003500000072282288160000000000000000000000000000","000630000400300000000000000000000000000000000000000062003500000026065272026000000000000000000000000000","000700000000400000000000000000000000000000000000000186001600000006027263007000000000000000000000000000","001600004000000000000000000000000000000000000000000099101400000005008374007000000000000000000000000000","006000004000000000000000000000000000000000000000000024221300000002002893006200000000000000000000000000","0040000000000000000000000000000000000000000000000000000223000000020008a2000600000000000000000000000000","0330000000000000000000000000000000000000000000000000000012000000000007a2000600000000000000000000000000","040000020000000000000000000000000000000000000000000000001000000000000293000410000000000000000000000000","020000000000000000000000000000000000000000000000000000001000000000000072000130000000000000000000000000","100000000000000000000000000000000000000000000000000000001000000000000042000020000000000000000000000000","100000000000000000000000000000000000000000000000000000001000000000000011000010000000000000000000000000"],"lo":["00000000000000000000000000000000000000","00000000000000000221000000000000000000","0000000000000abaa99aa99310000000000000","000000000000cd621002349bba200000000000","000000000008a310000038246bb80000000000","000000000042480000001724ec020000000000","00000000021290000000002bff500000000000","0000000002180000000003a44c400000000000","000000003a700000030004de5b200000000000","00000001eb2003000810326647100000000000","0000000ac00000000776136cb0000000000000","00000003834000000021213b20000000000000","00000299684223320029333120000000000000","0000237625953344522744aa30000000024000","00007362880256bcda96aca0000019023bc000","00088222000726a5e6dffed200008a28bb4000","0005223000420332b45a48e300009a645e2000","0008220000202702b4724ff5400002333a2000","00089000000043059223cdfe30022236940000","00079003000350174226a6de35485666100000","000860300003003422499a4332037520000000","00511000000002542238226227002100000000","00400000000023025032111802000000000000","04000000000030020002040452420000000000","04000000000000000007020024410000000000","00000000000000000005400004600000000000","00000000000000000000000002803000000000","00000000000000000000000000201000000000"]}};
+
+    const AGENT_PORTRAIT = {
+      damar:     { key: 'regal', flip: false },
+      puntadewa: { key: 'brim',  flip: false },
+      werkudara: { key: 'hood',  flip: true  },
+      janaka:    { key: 'brim',  flip: true  },
+      nakula:    { key: 'regal', flip: true  },
+      sadewa:    { key: 'hood',  flip: false },
+      user:      { key: 'regal', flip: false }
+    };
+
+    const stageEl = document.getElementById('cinema-stage');
+    const outCanvas = document.getElementById('shader-canvas');
+    const outCtx = outCanvas.getContext('2d');
+
+    const DENSE_RAMP = ' .,:;i1tcuo08#@W';
+    const BG_MATRIX_CHARS = '<;=~:cuoa+r|';
+    const LEVEL_MAP = {
+      '0':0,'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,
+      '8':8,'9':9,'a':10,'b':11,'c':12,'d':13,'e':14,'f':15
+    };
+
+    const EMBER_LUT = [
+      '#120803', '#241005', '#3b1906', '#542307',
+      '#6e2f08', '#8a3c09', '#a64b0a', '#c25d0b',
+      '#d97706', '#ea8c09', '#f59e0b', '#fbbf24',
+      '#fcd34d', '#fde68a', '#fef3c7', '#fffbeb'
+    ];
+
+    const fgGlyphs = Array.from({ length: 34 }, (_, i) => ({
+      x: ((i * 37) % 100) / 100,
+      y: 0.45 + (((i * 53) % 55) / 100),
+      vy: -0.0010 - ((i % 7) * 0.00028),
+      vx: (((i % 9) - 4) * 0.00012),
+      ch: ['o', '0', 'O', 'x', '+', 'z', '*'][i % 7],
+      size: 10 + (i % 5),
+      alpha: 0.25 + ((i % 6) * 0.085)
+    }));
+
+    const shader = { w: 1280, h: 640, cols: 230, rows: 86, cellW: 5.5, cellH: 7.4, lastFrame: 0, shotStartT: 0 };
+
+    function resizeShader() {
+      const rect = stageEl.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      shader.w = Math.max(320, rect.width || 320);
+      shader.h = Math.max(200, rect.height || 200);
+      outCanvas.width = Math.floor(shader.w * dpr);
+      outCanvas.height = Math.floor(shader.h * dpr);
+      outCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      shader.cellW = shader.w < 768 ? 4.6 : 5.5;
+      shader.cellH = shader.w < 768 ? 6.4 : 7.4;
+      shader.cols = Math.max(68, Math.floor(shader.w / shader.cellW));
+      shader.rows = Math.max(30, Math.floor(shader.h / shader.cellH));
     }
 
+    function triggerCameraCut(nextShot) {
+      const resolved = state.camMode === 'AUTO' ? nextShot : state.camMode;
+      if (resolved !== state.currentShot) {
+        state.currentShot = resolved;
+        shader.shotStartT = state.t;
+        const overlay = document.getElementById('cut-overlay');
+        overlay.classList.remove('cut-flash');
+        void overlay.offsetWidth;
+        overlay.classList.add('cut-flash');
+      }
+      const spName = state.activeSpeaker === 'user' ? 'COMMANDER' : (AGENTS[state.activeSpeaker]?.name.toUpperCase() || 'DAMAR');
+      const shotText = state.currentShot === 'CLASH' && state.clashingSpeaker
+        ? `TWO-SHOT CLASH · ${spName} vs ${AGENTS[state.clashingSpeaker]?.name.toUpperCase() || 'PANDAWA'}`
+        : (state.currentShot === 'FOCUS' ? `PORTRAIT FOCUS · ${spName}` : 'WIDE SHOT · RUANG DEWAN');
+      document.getElementById('shot-telemetry').textContent = shotText;
+    }
+
+    function drawCouncilChair(put, cx, cy, scale, rimBoost, lightSide) {
+      const hw = Math.max(4, Math.round(9 * scale));
+      const topH = Math.max(6, Math.round(14 * scale));
+      const botH = Math.max(4, Math.round(8 * scale));
+      const baseLvl = Math.min(13, Math.round(3 + rimBoost * 4));
+      const hiLvl = Math.min(15, baseLvl + 4);
+
+      for (let r = -topH; r <= botH; r++) {
+        const archW = r < -topH + 4
+          ? Math.max(1, Math.round(hw * ((r + topH + 1) / 5)))
+          : hw;
+        for (let c = -archW; c <= archW; c++) {
+          const isEdge = Math.abs(c) >= archW - 1 || r === -topH || r === -topH + 1;
+          const rim = (c * lightSide > 0 && Math.abs(c) >= archW - 2) ? hiLvl : baseLvl;
+          if (isEdge) {
+            const ch = r < -topH + 3 ? (c < 0 ? '/' : (c > 0 ? '\\' : '^')) : (Math.abs(c) === archW ? '|' : '[');
+            put(cx + c, cy + r, ch, rim);
+          } else if (Math.abs(c) % 3 === 0) {
+            put(cx + c, cy + r, ':', Math.max(1, baseLvl - 2));
+          } else if (r % 4 === 0) {
+            put(cx + c, cy + r, '=', Math.max(1, baseLvl - 1));
+          } else {
+            put(cx + c, cy + r, '.', Math.max(1, baseLvl - 3));
+          }
+        }
+      }
+      const armR = cy + Math.round(botH * 0.45);
+      for (let side = -1; side <= 1; side += 2) {
+        const ax = cx + side * (hw + 2);
+        put(ax, armR, '=', hiLvl - 1);
+        put(ax + side, armR, '═', hiLvl);
+        put(ax + side, armR + 1, '|', baseLvl);
+        put(ax + side, armR + 2, '|', baseLvl);
+      }
+    }
+
+    function drawMonumentalPillar(put, pc, topR, botR, halfW, lightDir, hasTorch, t, torchList) {
+      const flicker = 0.85 + 0.15 * Math.sin(t * 11.5 + pc * 0.7) + 0.08 * Math.cos(t * 19.3 + pc);
+
+      for (let dr = 0; dr < 3; dr++) {
+        const cw = halfW + (3 - dr);
+        for (let dx = -cw; dx <= cw; dx++) {
+          const rim = dx * lightDir > 0 ? 7 : 3;
+          const ch = dr === 0 ? '═' : (Math.abs(dx) === cw ? (dx < 0 ? '\\' : '/') : '=');
+          put(pc + dx, topR + dr, ch, rim);
+        }
+      }
+
+      for (let r = topR + 3; r <= botR - 3; r++) {
+        for (let dx = -halfW; dx <= halfW; dx++) {
+          const nx = dx / Math.max(1, halfW);
+          const lit = nx * lightDir;
+          let lvl = Math.round(3.5 + lit * 4.2);
+          const isGroove = (dx + halfW) % 2 === 1;
+          if (isGroove) lvl -= 1;
+          if (Math.abs(dx) === halfW) lvl += (lit > 0 ? 2 : -1);
+          lvl = Math.max(1, Math.min(12, lvl));
+          const ch = Math.abs(dx) === halfW ? '|' : (isGroove ? ':' : (lvl > 6 ? '!' : '|'));
+          put(pc + dx, r, ch, lvl);
+        }
+      }
+
+      for (let dr = 0; dr < 3; dr++) {
+        const bw = halfW + dr + 1;
+        for (let dx = -bw; dx <= bw; dx++) {
+          const rim = dx * lightDir > 0 ? 6 : 2;
+          put(pc + dx, botR - 2 + dr, dr === 2 ? '═' : '=', rim);
+        }
+      }
+
+      if (hasTorch) {
+        const tr = Math.round(topR + (botR - topR) * 0.36);
+        const tc = pc + lightDir * (halfW + 2);
+        put(pc + lightDir * (halfW + 1), tr + 1, '-', 5);
+        put(tc - 1, tr + 1, '\\', 7);
+        put(tc, tr + 1, '_', 8);
+        put(tc + 1, tr + 1, '/', 7);
+        put(tc, tr + 2, '|', 5);
+        const flameChars = ['^', '*', '#', 'o', '~'];
+        const fIdx = Math.floor(t * 10 + pc) % flameChars.length;
+        put(tc, tr, '#', Math.round(14 * flicker));
+        put(tc - 1, tr, ':', Math.round(11 * flicker));
+        put(tc + 1, tr, ':', Math.round(11 * flicker));
+        put(tc + (Math.sin(t * 9 + pc) > 0 ? 1 : 0), tr - 1, flameChars[fIdx], Math.round(15 * flicker));
+        put(tc, tr - 2, '.', Math.round(10 * flicker));
+        torchList.push({ c: tc, r: tr, power: 1.0 * flicker });
+      }
+    }
+
+    function drawChamberArchitecture(put, cols, rows, cx, horizonR, panX, t, shotType, torchList) {
+      for (let r = 3; r < horizonR; r++) {
+        const isMortarRow = (r % 4 === 0);
+        const brickOffset = (Math.floor(r / 4) % 2) * 5;
+        for (let c = 0; c < cols; c++) {
+          const shifted = c + panX;
+          if (isMortarRow && shifted % 2 === 0) put(c, r, '_', 1);
+          else if ((shifted + brickOffset) % 10 === 0) put(c, r, '|', 1);
+          else if ((r + shifted) % 7 === 0) put(c, r, '.', 1);
+        }
+      }
+
+      const winCenters = shotType === 'WIDE'
+        ? [Math.round(cols * 0.27), cx, Math.round(cols * 0.73)]
+        : [Math.round(cols * 0.25) + panX, Math.round(cols * 0.75) + panX];
+      const winW = shotType === 'WIDE' ? Math.max(7, Math.floor(cols * 0.055)) : Math.max(9, Math.floor(cols * 0.08));
+      const winTop = 5;
+      const winBot = Math.max(winTop + 12, horizonR - 3);
+
+      winCenters.forEach((wc) => {
+        for (let r = winTop; r <= winBot; r++) {
+          const archProg = (r - winTop) / 7;
+          const hw = r < winTop + 7 ? Math.max(1, Math.round(winW * Math.sin(archProg * Math.PI * 0.5))) : winW;
+          for (let dx = -hw; dx <= hw; dx++) {
+            const cPos = wc + dx;
+            const isFrame = Math.abs(dx) === hw || r === winBot;
+            const isMullion = dx === 0 || (r - winTop) % 7 === 0;
+            if (isFrame) {
+              put(cPos, r, r === winBot ? '═' : (r < winTop + 5 ? (dx < 0 ? '/' : '\\') : '|'), 4);
+            } else if (isMullion) {
+              put(cPos, r, dx === 0 && (r - winTop) % 7 === 0 ? '+' : (dx === 0 ? '|' : '-'), 3);
+            } else {
+              const paneGlow = 2 + Math.round(2.5 * (1 - (r - winTop) / (winBot - winTop)));
+              if ((r + cPos) % 2 === 0) put(cPos, r, paneGlow > 3 ? ':' : '.', paneGlow);
+            }
+          }
+        }
+      });
+
+      for (let rib = 0; rib < 3; rib++) {
+        const span = Math.floor(cols * (0.28 + rib * 0.14));
+        for (let x = -span; x <= span; x += 2) {
+          const y = Math.round(2 + rib * 2 + (x * x) / (cols * (1.8 + rib * 0.7)));
+          if (y < horizonR * 0.55) put(cx + x + Math.round(panX * 0.4), y, rib === 0 ? '=' : '~', 3 - rib);
+        }
+      }
+
+      for (let c = 0; c < cols; c++) put(c, horizonR, '═', 3);
+      for (let r = horizonR + 1; r < rows - 2; r++) {
+        const depth = (r - horizonR) / Math.max(1, rows - horizonR);
+        const isCourse = (r === horizonR + 3 || r === horizonR + 7 || r === horizonR + 12 || r === horizonR + 19 || r === horizonR + 28);
+        for (let c = 0; c < cols; c++) {
+          if (isCourse && c % 2 === 0) put(c, r, '─', Math.min(4, 1 + Math.round(depth * 2.5)));
+        }
+        for (let ray = -6; ray <= 6; ray++) {
+          const fc = Math.round(cx + panX * 0.3 + ray * (cols * 0.065) * (0.35 + depth * 1.45));
+          if (fc >= 0 && fc < cols) {
+            put(fc, r, ray < 0 ? '/' : (ray > 0 ? '\\' : '|'), Math.min(4, 1 + Math.round(depth * 2)));
+          }
+        }
+      }
+
+      if (shotType === 'WIDE') {
+        drawMonumentalPillar(put, Math.floor(cols * 0.05), 3, rows - 5, 4, 1, true, t, torchList);
+        drawMonumentalPillar(put, Math.floor(cols * 0.17), 5, horizonR + 3, 3, 1, true, t, torchList);
+        drawMonumentalPillar(put, Math.floor(cols * 0.83), 5, horizonR + 3, 3, -1, true, t, torchList);
+        drawMonumentalPillar(put, Math.floor(cols * 0.95), 3, rows - 5, 4, -1, true, t, torchList);
+      } else {
+        drawMonumentalPillar(put, Math.floor(cols * 0.07) + panX, 2, rows - 3, 5, 1, true, t, torchList);
+        drawMonumentalPillar(put, Math.floor(cols * 0.93) + panX, 2, rows - 3, 5, -1, true, t, torchList);
+      }
+    }
+
+    function drawCouncilTable(put, cx, tblR, rx, ry, t, torchList) {
+      const legTop = tblR + Math.floor(ry * 0.72);
+      const legBot = Math.min(shader.rows - 4, tblR + ry + 11);
+      [-Math.floor(rx * 0.52), 0, Math.floor(rx * 0.52)].forEach((lx) => {
+        for (let r = legTop; r <= legBot; r++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const lvl = dx === 0 ? 5 : (Math.abs(dx) === 1 ? 3 : 2);
+            put(cx + lx + dx, r, Math.abs(dx) === 2 ? '|' : 'H', lvl);
+          }
+        }
+        for (let dx = -4; dx <= 4; dx++) put(cx + lx + dx, legBot, '═', 4);
+      });
+
+      for (let c = -rx; c <= rx; c++) {
+        const edgeY = Math.round(ry * Math.sqrt(Math.max(0, 1 - (c * c) / (rx * rx))));
+        for (let thick = 1; thick <= 3; thick++) {
+          const lvl = thick === 1 ? 7 : (thick === 2 ? 4 : 2);
+          put(cx + c, tblR + edgeY + thick, thick === 1 ? '═' : (thick === 2 ? '#' : '─'), lvl);
+        }
+      }
+
+      for (let r = -ry; r <= ry; r++) {
+        const span = Math.floor(rx * Math.sqrt(Math.max(0, 1 - (r * r) / (ry * ry))));
+        for (let c = -span; c <= span; c++) {
+          const dist = Math.sqrt((c / rx) ** 2 + (r / ry) ** 2);
+          if (dist > 0.93) {
+            put(cx + c, tblR + r, '═', 11);
+          } else if (dist > 0.87) {
+            put(cx + c, tblR + r, '=', 7);
+          } else if (dist < 0.22) {
+            const pulse = Math.sin(t * 4.2 - dist * 12);
+            put(cx + c, tblR + r, pulse > 0.2 ? '#' : (pulse > -0.3 ? '0' : 'o'), pulse > 0 ? 15 : 12);
+          } else if (Math.abs(dist - 0.44) < 0.045 || Math.abs(dist - 0.68) < 0.035) {
+            const ang = Math.atan2(r / ry, c / rx) + t * 0.65;
+            const seg = Math.sin(ang * 6) > -0.2;
+            put(cx + c, tblR + r, seg ? 'o' : ':', seg ? 10 : 5);
+          } else if ((c + r) % 2 === 0) {
+            const refl = Math.max(2, Math.round((1 - dist) * 8.5));
+            put(cx + c, tblR + r, DENSE_RAMP[refl], refl);
+          }
+        }
+      }
+
+      for (let h = 1; h <= 9; h++) {
+        const w = Math.max(1, Math.round(3 - h * 0.25));
+        for (let dx = -w; dx <= w; dx++) {
+          if ((h + dx + Math.floor(t * 5)) % 2 === 0) {
+            put(cx + dx, tblR - h, h < 4 ? ':' : '.', Math.max(3, 12 - h));
+          }
+        }
+      }
+
+      const props = [
+        { c: cx - Math.floor(rx * 0.56), r: tblR - Math.floor(ry * 0.28), type: 'lantern' },
+        { c: cx + Math.floor(rx * 0.56), r: tblR - Math.floor(ry * 0.28), type: 'lantern' },
+        { c: cx - Math.floor(rx * 0.35), r: tblR + Math.floor(ry * 0.48), type: 'scroll'  },
+        { c: cx + Math.floor(rx * 0.35), r: tblR + Math.floor(ry * 0.48), type: 'scroll'  }
+      ];
+      props.forEach((p) => {
+        if (p.type === 'lantern') {
+          const fl = 0.85 + 0.15 * Math.sin(t * 13 + p.c);
+          put(p.c, p.r, 'H', 9);
+          put(p.c - 1, p.r, '[', 6);
+          put(p.c + 1, p.r, ']', 6);
+          put(p.c, p.r - 1, '*', Math.round(15 * fl));
+          torchList.push({ c: p.c, r: p.r - 1, power: 0.65 * fl });
+        } else {
+          put(p.c - 2, p.r, '[', 7);
+          put(p.c - 1, p.r, '=', 9);
+          put(p.c,     p.r, ':', 10);
+          put(p.c + 1, p.r, '=', 9);
+          put(p.c + 2, p.r, ']', 7);
+        }
+      });
+    }
+
+    function blitPortrait(gridCh, gridCol, id, centerCol, centerRow, detail, brightnessBoost, flipOverride, t, isActiveSpeaker, dollyScale = 1.0) {
+      const cfg = AGENT_PORTRAIT[id] || AGENT_PORTRAIT.damar;
+      const rows = PORTRAIT_DATA[cfg.key][detail];
+      const pH = rows.length;
+      const pW = rows[0].length;
+      const flip = flipOverride !== null ? flipOverride : cfg.flip;
+      const cols = shader.cols;
+      const maxR = shader.rows;
+
+      const yawPhase = Math.sin(t * 1.1 + centerCol * 0.04);
+      const depthStrength = detail === 'hi' ? 3.0 : 1.1;
+      const lightSweep = Math.sin(t * 1.25);
+      const voicePulse = (isActiveSpeaker && state.streamTimer && !state.isPaused)
+        ? (0.5 + 0.5 * Math.sin(t * 10.5)) * 2.6
+        : 0;
+
+      const outW = Math.round(pW * dollyScale);
+      const outH = Math.round(pH * dollyScale);
+      const startC = Math.round(centerCol - outW / 2);
+      const startR = Math.round(centerRow - outH / 2);
+
+      for (let r = 0; r < outH; r++) {
+        const tr = startR + r;
+        if (tr < 0 || tr >= maxR) continue;
+        const sr = Math.min(pH - 1, Math.floor(r / dollyScale));
+        const rowStr = rows[sr];
+        const rowOff = tr * cols;
+        const normY = r / outH;
+
+        const cloakWave = (detail === 'hi' && normY > 0.65)
+          ? Math.sin(t * 2.1 + normY * 7.5) * (normY - 0.65) * 4.8
+          : 0;
+
+        for (let c = 0; c < outW; c++) {
+          const scBase = Math.min(pW - 1, Math.floor(c / dollyScale));
+          const sc = flip ? (pW - 1 - scBase) : scBase;
+          const rawLvl = LEVEL_MAP[rowStr[sc]] || 0;
+          if (rawLvl === 0) continue;
+
+          const depthOffset = ((rawLvl - 5.5) / 9.5) * yawPhase * depthStrength;
+          const tc = Math.round(startC + c + depthOffset + cloakWave);
+          if (tc < 0 || tc >= cols) continue;
+
+          const normX = (c / outW) * 2 - 1;
+          const rimSweep = normX * lightSweep * 2.1;
+          const underGlow = (normY > 0.28 && normY < 0.78) ? voicePulse * (1 - Math.abs(normX) * 0.5) : 0;
+
+          const lvl = Math.min(15, Math.max(1, Math.round(rawLvl * brightnessBoost + rimSweep + underGlow)));
+          const chIdx = Math.min(DENSE_RAMP.length - 1, Math.max(1, lvl));
+          gridCh[rowOff + tc] = DENSE_RAMP[chIdx];
+          gridCol[rowOff + tc] = lvl;
+        }
+      }
+    }
+
+    function renderShaderFrame(now) {
+      requestAnimationFrame(renderShaderFrame);
+      if (now - shader.lastFrame < 42) return;
+      shader.lastFrame = now;
+
+      if (!state.isPaused) state.t += 0.042 * state.speedMult;
+      const t = state.t;
+
+      const cols = shader.cols;
+      const rows = shader.rows;
+      const cx = Math.floor(cols / 2);
+      const cy = Math.floor(rows * 0.46);
+
+      outCtx.fillStyle = '#08080c';
+      outCtx.fillRect(0, 0, shader.w, shader.h);
+
+      // LAYER 1: Coarse Large-Character Atmospheric Background Matrix
+      outCtx.font = '500 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      outCtx.textBaseline = 'top';
+      outCtx.fillStyle = 'rgba(146, 64, 14, 0.14)';
+      const bgCols = Math.ceil(shader.w / 24);
+      const bgRows = Math.ceil(shader.h / 28);
+      const drift = Math.floor(t * 1.8);
+      for (let r = 0; r < bgRows; r++) {
+        for (let c = 0; c < bgCols; c++) {
+          if ((r * 7 + c * 13) % 3 === 0) continue;
+          const idx = Math.abs(r * 11 + c * 5 + drift) % BG_MATRIX_CHARS.length;
+          outCtx.fillText(BG_MATRIX_CHARS[idx], c * 24, r * 28);
+        }
+      }
+
+      // LAYER 2: Architectural Chamber + Props + Chiaroscuro Portraits
+      const size = cols * rows;
+      const gridCh = new Array(size);
+      const gridCol = new Uint8Array(size);
+      const torchList = [];
+
+      const put = (c, r, ch, lvl) => {
+        const ic = Math.round(c), ir = Math.round(r);
+        if (ic < 0 || ic >= cols || ir < 0 || ir >= rows) return;
+        gridCh[ir * cols + ic] = ch;
+        gridCol[ir * cols + ic] = Math.min(15, Math.max(0, lvl));
+      };
+
+      const panX = Math.round(Math.sin(t * 0.35) * 3);
+      const horizonR = Math.floor(rows * 0.56);
+
+      if (state.currentShot === 'WIDE') {
+        drawChamberArchitecture(put, cols, rows, cx, horizonR, 0, t, 'WIDE', torchList);
+
+        const tblR = cy + Math.floor(rows * 0.12);
+        const rx = Math.floor(cols * 0.28);
+        const ry = Math.max(7, Math.floor(rows * 0.13));
+
+        const backSeats = [
+          { id: 'damar',     c: cx,           r: cy - Math.floor(rows * 0.14), flip: false, lightSide: 0  },
+          { id: 'puntadewa', c: cx - rx - 10, r: tblR - 7,                     flip: false, lightSide: 1  },
+          { id: 'janaka',    c: cx + rx + 10, r: tblR - 7,                     flip: true,  lightSide: -1 }
+        ];
+        backSeats.forEach((s) => {
+          const isSp = state.activeSpeaker === s.id;
+          const isCl = state.clashingSpeaker === s.id;
+          drawCouncilChair(put, s.c, s.r + 2, 0.95, isSp ? 1.2 : 0.45, s.lightSide || 1);
+          blitPortrait(gridCh, gridCol, s.id, s.c, s.r, 'lo', isSp ? 1.18 : (isCl ? 0.96 : 0.68), s.flip, t, isSp);
+        });
+
+        drawCouncilTable(put, cx, tblR, rx, ry, t, torchList);
+
+        const frontSeats = [
+          { id: 'werkudara', c: cx - rx - 12,               r: tblR + 8,      flip: false, lightSide: 1  },
+          { id: 'nakula',    c: cx - Math.floor(rx * 0.48), r: tblR + ry + 6, flip: false, lightSide: 1  },
+          { id: 'sadewa',    c: cx + rx + 12,               r: tblR + 8,      flip: true,  lightSide: -1 }
+        ];
+        frontSeats.forEach((s) => {
+          const isSp = state.activeSpeaker === s.id;
+          const isCl = state.clashingSpeaker === s.id;
+          drawCouncilChair(put, s.c, s.r + 3, 1.05, isSp ? 1.2 : 0.45, s.lightSide);
+          blitPortrait(gridCh, gridCol, s.id, s.c, s.r, 'lo', isSp ? 1.18 : (isCl ? 0.96 : 0.68), s.flip, t, isSp);
+        });
+
+        const allSeats = backSeats.concat(frontSeats);
+        if (state.stream.length > 0) {
+          allSeats.forEach((s) => {
+            if (state.activeSpeaker === s.id && s.id !== 'damar') {
+              for (let k = 1; k < 16; k++) {
+                const u = k / 16;
+                const bx = s.c + (cx - s.c) * u;
+                const by = s.r + (tblR - s.r) * u - Math.sin(u * Math.PI) * 6;
+                put(bx, by, (k - Math.floor(t * 7)) % 3 === 0 ? '#' : ':', 14);
+              }
+            }
+          });
+        }
+      } else if (state.currentShot === 'FOCUS') {
+        const shotAge = Math.max(0, t - shader.shotStartT);
+        const dolly = Math.min(1.13, 1.0 + shotAge * 0.018);
+
+        drawChamberArchitecture(put, cols, rows, cx, horizonR + 6, panX, t, 'FOCUS', torchList);
+        drawCouncilChair(put, cx - Math.round(panX * 0.5), cy + 5, 2.35 * dolly, 0.95, 1);
+
+        const rayShift = Math.sin(t * 0.52) * 18;
+        for (let r = 0; r < rows - 4; r++) {
+          const rayCenter = cx - 26 + r * 0.72 + rayShift;
+          for (let dx = -14; dx <= 14; dx += 2) {
+            const cPos = Math.round(rayCenter + dx);
+            if ((r + cPos) % 3 === 0) {
+              const dist = Math.abs(dx) / 14;
+              const cur = gridCol[r * cols + cPos] || 0;
+              const boost = dist < 0.35 ? 4 : 2;
+              if (cPos >= 0 && cPos < cols) {
+                if (!gridCh[r * cols + cPos]) gridCh[r * cols + cPos] = dist < 0.35 ? ':' : '.';
+                gridCol[r * cols + cPos] = Math.min(15, cur + boost);
+              }
+            }
+          }
+        }
+
+        blitPortrait(gridCh, gridCol, state.activeSpeaker || 'damar', cx, cy + 2, 'hi', 1.12, null, t, true, dolly);
+
+        const fgTblR = rows - 7;
+        for (let c = Math.floor(cols * 0.14); c < Math.floor(cols * 0.86); c++) {
+          put(c, fgTblR, '═', 10);
+          put(c, fgTblR + 1, '=', 6);
+          if (c % 2 === 0) put(c, fgTblR + 2, ':', 3);
+        }
+        const lc = Math.floor(cols * 0.22);
+        const lfl = 0.85 + 0.15 * Math.sin(t * 12);
+        put(lc, fgTblR - 1, 'H', 9);
+        put(lc - 1, fgTblR - 1, '[', 6);
+        put(lc + 1, fgTblR - 1, ']', 6);
+        put(lc, fgTblR - 2, '*', Math.round(15 * lfl));
+        torchList.push({ c: lc, r: fgTblR - 2, power: 0.75 * lfl });
+      } else if (state.currentShot === 'CLASH') {
+        const shotAge = Math.max(0, t - shader.shotStartT);
+        const dolly = Math.min(1.07, 1.0 + shotAge * 0.014);
+        const offC = Math.min(48, Math.floor(cols * 0.23));
+        const leftId = state.clashingSpeaker || 'janaka';
+        const rightId = state.activeSpeaker || 'sadewa';
+
+        drawChamberArchitecture(put, cols, rows, cx, horizonR + 6, Math.round(panX * 0.5), t, 'CLASH', torchList);
+        drawCouncilChair(put, cx - offC - 4, cy + 5, 1.85 * dolly, 0.35, 1);
+        drawCouncilChair(put, cx + offC + 4, cy + 5, 1.85 * dolly, 1.15, -1);
+
+        for (let r = 0; r < rows - 6; r++) {
+          const coneHalf = Math.round(8 + r * 0.52);
+          const coneCenter = cx + offC;
+          for (let dx = -coneHalf; dx <= coneHalf; dx += 2) {
+            if ((r + dx) % 2 === 0) {
+              const cPos = coneCenter + dx;
+              if (cPos >= 0 && cPos < cols) {
+                const fade = 1 - Math.abs(dx) / Math.max(1, coneHalf);
+                const boost = fade > 0.55 ? 5 : 2;
+                if (!gridCh[r * cols + cPos]) gridCh[r * cols + cPos] = fade > 0.55 ? ':' : '.';
+                gridCol[r * cols + cPos] = Math.min(15, (gridCol[r * cols + cPos] || 0) + boost);
+              }
+            }
+          }
+        }
+
+        blitPortrait(gridCh, gridCol, leftId, cx - offC, cy + 2, 'hi', 0.56, false, t, false, dolly);
+        blitPortrait(gridCh, gridCol, rightId, cx + offC, cy + 2, 'hi', 1.22, true, t, true, dolly);
+
+        const horR = rows - 9;
+        for (let c = Math.floor(cols * 0.08); c < Math.floor(cols * 0.92); c++) put(c, horR + 1, '─', 4);
+        const pulseSpan = Math.round(cols * (0.24 + 0.13 * (0.5 + 0.5 * Math.sin(t * 7.5))));
+        for (let dx = -pulseSpan; dx <= pulseSpan; dx++) {
+          const falloff = 1 - Math.abs(dx) / Math.max(1, pulseSpan);
+          const lvl = Math.min(15, Math.max(3, Math.round(falloff * 14)));
+          put(cx + dx, horR, falloff > 0.62 ? '═' : '─', lvl);
+        }
+      }
+
+      if (torchList.length > 0) {
+        const rad = 16;
+        for (let i = 0; i < torchList.length; i++) {
+          const tl = torchList[i];
+          const r0 = Math.max(0, Math.floor(tl.r - rad * 0.7));
+          const r1 = Math.min(rows - 1, Math.ceil(tl.r + rad * 0.7));
+          const c0 = Math.max(0, Math.floor(tl.c - rad));
+          const c1 = Math.min(cols - 1, Math.ceil(tl.c + rad));
+          for (let r = r0; r <= r1; r++) {
+            const dy = (r - tl.r) * 1.45;
+            const rowOff = r * cols;
+            for (let c = c0; c <= c1; c++) {
+              const idx = rowOff + c;
+              if (!gridCh[idx]) continue;
+              const dx = c - tl.c;
+              const d = Math.sqrt(dx * dx + dy * dy);
+              if (d < rad) {
+                const add = Math.round((1 - d / rad) * 5.2 * tl.power);
+                if (add > 0) gridCol[idx] = Math.min(15, gridCol[idx] + add);
+              }
+            }
+          }
+        }
+      }
+
+      outCtx.font = `600 ${Math.round(shader.cellH * 0.96)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      for (let r = 0; r < rows; r++) {
+        const py = r * shader.cellH;
+        const off = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const ch = gridCh[off + c];
+          if (!ch) continue;
+          outCtx.fillStyle = EMBER_LUT[gridCol[off + c]];
+          outCtx.fillText(ch, c * shader.cellW, py);
+        }
+      }
+
+      // Volumetric Bloom Pass
+      outCtx.save();
+      outCtx.globalCompositeOperation = 'lighter';
+      torchList.forEach((tl) => {
+        const gx = tl.c * shader.cellW;
+        const gy = tl.r * shader.cellH;
+        const gr = outCtx.createRadialGradient(gx, gy, 2, gx, gy, 68 * tl.power);
+        gr.addColorStop(0, 'rgba(251, 191, 36, 0.24)');
+        gr.addColorStop(0.45, 'rgba(217, 119, 6, 0.09)');
+        gr.addColorStop(1, 'rgba(217, 119, 6, 0)');
+        outCtx.fillStyle = gr;
+        outCtx.fillRect(gx - 72, gy - 72, 144, 144);
+      });
+      if (state.currentShot === 'WIDE') {
+        const tx = cx * shader.cellW;
+        const ty = (cy + Math.floor(rows * 0.12)) * shader.cellH;
+        const gr = outCtx.createRadialGradient(tx, ty, 6, tx, ty, 145);
+        gr.addColorStop(0, 'rgba(253, 230, 138, 0.22)');
+        gr.addColorStop(0.5, 'rgba(245, 158, 11, 0.08)');
+        gr.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        outCtx.fillStyle = gr;
+        outCtx.fillRect(tx - 150, ty - 150, 300, 300);
+      } else if (state.currentShot === 'CLASH') {
+        const sx = (cx + Math.min(48, Math.floor(cols * 0.23))) * shader.cellW;
+        const sy = cy * shader.cellH;
+        const gr = outCtx.createRadialGradient(sx, sy, 12, sx, sy, 190);
+        gr.addColorStop(0, 'rgba(251, 191, 36, 0.16)');
+        gr.addColorStop(0.6, 'rgba(217, 119, 6, 0.06)');
+        gr.addColorStop(1, 'rgba(217, 119, 6, 0)');
+        outCtx.fillStyle = gr;
+        outCtx.fillRect(sx - 195, sy - 195, 390, 390);
+      }
+      outCtx.restore();
+
+      if (state.currentShot === 'WIDE') {
+        const tblR = cy + Math.floor(rows * 0.12);
+        const rx = Math.floor(cols * 0.28);
+        const ry = Math.max(7, Math.floor(rows * 0.13));
+        const tags = [
+          { id: 'damar',     c: cx,                         r: cy - Math.floor(rows * 0.14) - 16 },
+          { id: 'puntadewa', c: cx - rx - 10,               r: tblR - 23 },
+          { id: 'werkudara', c: cx - rx - 12,               r: tblR + 24 },
+          { id: 'nakula',    c: cx - Math.floor(rx * 0.48), r: tblR + ry + 22 },
+          { id: 'janaka',    c: cx + rx + 10,               r: tblR - 23 },
+          { id: 'sadewa',    c: cx + rx + 12,               r: tblR + 24 }
+        ];
+        outCtx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        outCtx.textAlign = 'center';
+        tags.forEach((tg) => {
+          const isSp = state.activeSpeaker === tg.id && (state.stream.length > 0 || tg.id === 'damar');
+          outCtx.fillStyle = isSp ? '#fffbeb' : 'rgba(253, 230, 138, 0.65)';
+          outCtx.fillText(isSp ? `► ${AGENTS[tg.id].name.toUpperCase()}` : AGENTS[tg.id].name.toUpperCase(), tg.c * shader.cellW, tg.r * shader.cellH);
+        });
+        outCtx.textAlign = 'left';
+      }
+
+      // LAYER 3: Floating Foreground Luminous Ember Glyphs
+      fgGlyphs.forEach((g) => {
+        if (!state.isPaused) {
+          g.x = (g.x + g.vx + 1) % 1;
+          g.y += g.vy;
+          if (g.y < 0.08) { g.y = 0.98; g.x = (g.x + 0.37) % 1; }
+        }
+        outCtx.font = `600 ${g.size}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        outCtx.fillStyle = `rgba(253, 230, 138, ${g.alpha * (0.65 + 0.35 * Math.sin(t * 2.5 + g.x * 10))})`;
+        outCtx.fillText(g.ch, g.x * shader.w, g.y * shader.h);
+      });
+    }
+
+    // =========================================================================
+    // UI RENDERERS (100% Real Core Data or Honest Empty State)
+    // =========================================================================
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    function stopStreaming() {
+      clearInterval(state.streamTimer);
+      state.streamTimer = null;
+    }
+
+    function streamSubtitleText(fullText) {
+      stopStreaming();
+      const subEl = document.getElementById('sub-text');
+      const words = String(fullText || '').trim().split(/\s+/).filter(Boolean);
+      if (!words.length) {
+        subEl.textContent = '';
+        return;
+      }
+      if (state.isPaused) {
+        subEl.textContent = fullText;
+        return;
+      }
+      let idx = 0;
+      subEl.textContent = '';
+      const stepMs = Math.max(32, Math.round(68 / state.speedMult));
+      state.streamTimer = setInterval(() => {
+        if (state.isPaused) return;
+        idx++;
+        subEl.textContent = words.slice(0, idx).join(' ');
+        if (idx >= words.length) stopStreaming();
+      }, stepMs);
+    }
+
+    function getSelectedCase() {
+      const cases = state.mapped?.council?.cases || [];
+      if (!cases.length) return null;
+      if (state.selectedCaseId) {
+        const hit = cases.find(c => c.id === state.selectedCaseId);
+        if (hit) return hit;
+      }
+      return cases[0];
+    }
+
+    function renderStageStepper() {
+      const order = ['research', 'briefing', 'strategy', 'handoff'];
+      const curIdx = order.indexOf(state.stage);
+      document.querySelectorAll('.stage-pill').forEach((el) => {
+        const idx = order.indexOf(el.dataset.stage);
+        el.classList.remove('active', 'done');
+        if (curIdx >= 0 && idx === curIdx) el.classList.add('active');
+        else if (curIdx >= 0 && idx < curIdx) el.classList.add('done');
+      });
+    }
+
+    function updateTelemetryChips() {
+      const m = state.mapped;
+      const council = m?.council;
+      const litCount = council?.dossier?.literature?.length || 0;
+      const hypCount = council?.dossier?.hypotheses?.length || 0;
+      const pkgCount = council?.dossier?.packages?.length || 0;
+      const activeCnt = m?.active?.length || 0;
+      const discCnt = m?.discussions?.length || 0;
+      const streamCnt = council?.stream?.length || 0;
+
+      const recDot = document.getElementById('rec-indicator');
+      recDot.classList.toggle('offline', !state.connected);
+
+      const chip = document.getElementById('readiness-chip');
+      if (!state.connected) {
+        chip.textContent = 'CORE TERPUTUS';
+      } else if (state.stage === 'strategy') {
+        chip.textContent = `STRATEGI ${pkgCount}/5`;
+      } else if (activeCnt > 0 || discCnt > 0 || streamCnt > 0) {
+        chip.textContent = `LIVE · ${activeCnt} RUN · ${discCnt} DISKUSI · ${litCount} LIT · ${hypCount} HIP`;
+      } else {
+        chip.textContent = 'SIAGA · 0 AKTIF';
+      }
+
+      document.getElementById('badge-dossier-count').textContent = String(litCount + hypCount + pkgCount);
+      document.getElementById('badge-history-count').textContent = String(council?.history?.length || 0);
+
+      const cycleEl = document.getElementById('auto-cycle-label');
+      if (!state.connected) {
+        cycleEl.textContent = 'CORE TERPUTUS';
+      } else if (streamCnt > 0) {
+        const curBeat = state.stream[state.stream.length - 1];
+        cycleEl.textContent = `ALIRAN ${String(streamCnt).padStart(2, '0')} · ${state.asOf ? formatAge(state.asOf).toUpperCase() : 'LIVE'}`;
+        if (curBeat && curBeat.cycle && discCnt > 0) {
+          cycleEl.textContent = `RONDE ${String(curBeat.cycle).padStart(2, '0')} · ${streamCnt} CATATAN`;
+        }
+      } else {
+        cycleEl.textContent = state.asOf ? `SIAGA · ${formatAge(state.asOf).toUpperCase()}` : 'SIAGA · TANPA ALIRAN';
+      }
+    }
+
+    function renderGateBanner() {
+      const banner = document.getElementById('gate-banner');
+      const title = document.getElementById('gate-title');
+      const btn = document.getElementById('btn-open-gate');
+      const council = state.mapped?.council;
+      if (council?.project) {
+        banner.classList.remove('hidden');
+        title.textContent = `PROPOSAL PROJECT SIAP: ${council.project.title}`;
+        btn.textContent = 'REVIEW PROJECT';
+      } else if (council?.brief) {
+        banner.classList.remove('hidden');
+        title.textContent = `BRIEF RISET DAMAR SIAP (${council.brief.literature.length} LIT, ${council.brief.hypotheses.length} HIP)`;
+        btn.textContent = 'TINJAU & ACC';
+      } else if ((state.mapped?.pendingApprovals || 0) > 0) {
+        banner.classList.remove('hidden');
+        title.textContent = `${state.mapped.pendingApprovals} PERSETUJUAN OTORITAS MENUNGGU KEPUTUSAN OWNER`;
+        btn.textContent = 'LIHAT BRIEF';
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    function renderSubtitleBeat(beat) {
+      const intStrip = document.getElementById('interrupted-strip');
+      const evRow = document.getElementById('sub-evidence-row');
+
+      if (!beat) {
+        state.activeSpeaker = 'damar';
+        state.clashingSpeaker = null;
+        state.interruptedInfo = null;
+        intStrip.classList.add('hidden');
+        evRow.classList.add('hidden');
+        document.getElementById('sub-speaker').textContent = 'DAMAR';
+        document.getElementById('sub-tag').textContent = state.connected ? 'RUANG DEWAN SIAGA' : 'CORE TERPUTUS';
+        stopStreaming();
+        document.getElementById('sub-text').textContent = state.connected
+          ? 'Ruang Pandawa Council tenang — belum ada diskusi otonom atau misi aktif dari Core.'
+          : 'Tidak terhubung ke DAMAR Core. Aliran diskusi Pandawa Council akan tampil otomatis saat Core aktif.';
+        triggerCameraCut('WIDE');
+        return;
+      }
+
+      const spId = AGENTS[beat.speaker] ? beat.speaker : 'damar';
+      const spName = AGENTS[spId].name.toUpperCase();
+      state.activeSpeaker = spId;
+
+      if (beat.interruptedBy && AGENTS[beat.interruptedBy]) {
+        state.clashingSpeaker = beat.interruptedBy;
+        state.interruptedInfo = { name: AGENTS[beat.interruptedBy].name };
+        document.getElementById('interrupted-who').textContent = `${spName} MENYELA ${AGENTS[beat.interruptedBy].name.toUpperCase()} · SELAAN INSTING`;
+        intStrip.classList.remove('hidden');
+      } else {
+        state.clashingSpeaker = null;
+        state.interruptedInfo = null;
+        intStrip.classList.add('hidden');
+      }
+
+      document.getElementById('sub-speaker').textContent = spName;
+      document.getElementById('sub-tag').textContent = beat.tag || 'DISKUSI PANDAWA';
+
+      if (beat.evidence) {
+        document.getElementById('sub-evidence-text').textContent = beat.evidence;
+        evRow.classList.remove('hidden');
+      } else {
+        evRow.classList.add('hidden');
+      }
+
+      triggerCameraCut(beat.shot || (beat.interruptedBy ? 'CLASH' : 'WIDE'));
+      if (state.lastRenderedBeatId !== beat.id) {
+        state.lastRenderedBeatId = beat.id;
+        streamSubtitleText(beat.text);
+      }
+    }
+
+    function renderHistoryDrawer() {
+      const body = document.getElementById('history-body');
+      const council = state.mapped?.council;
+      const activeCase = getSelectedCase();
+      const history = council?.history || [];
+
+      const activeBlock = activeCase ? `
+        <div class="card-active">
+          <div class="card-meta" style="color:var(--amber-200);">
+            <span>CASE TERPILIH · ${esc(activeCase.domain)}</span>
+            <span>${esc(activeCase.status)}</span>
+          </div>
+          <h4 class="card-title" style="color:var(--amber-50);">${esc(activeCase.title)}</h4>
+          <p class="card-desc">${esc(activeCase.trigger)}</p>
+        </div>
+      ` : '';
+
+      const pastBlocks = history.length ? history.map((h) => `
+        <div class="card-item">
+          <div class="card-meta">
+            <span style="color:var(--amber-300);">${esc(h.status)}</span>
+            <span style="color:rgba(252,211,77,0.55);">${h.at ? esc(formatTime(h.at)) : '-'}</span>
+          </div>
+          <h4 class="card-title">${esc(h.title)}</h4>
+          <p class="card-desc">${esc(h.summary)}</p>
+          <div class="card-foot">
+            <span>${esc(h.source || h.domain)}</span>
+            <span>${h.dispatchId ? esc(h.dispatchId) : `${h.litCount} LIT · ${h.hypCount} HIP`}</span>
+          </div>
+        </div>
+      `).join('') : `
+        <div class="empty-ember">
+          <strong>Riwayat Topik Masih Kosong</strong>
+          Belum ada run Pandawa selesai atau catatan inisiatif otonom yang tercatat dari Core pada sesi ini.
+        </div>
+      `;
+
+      body.innerHTML = activeBlock + pastBlocks;
+    }
+
+    function renderDossierDrawer() {
+      const body = document.getElementById('dossier-body');
+      const council = state.mapped?.council;
+      const activeCase = getSelectedCase();
+      const lit = council?.dossier?.literature || [];
+      const hyp = council?.dossier?.hypotheses || [];
+      const pkgs = council?.dossier?.packages || [];
+
+      const listBlock = (label, arr, emptyMsg) => `
+        <div>
+          <div class="dossier-section-head">
+            <span style="text-transform:uppercase;letter-spacing:0.12em;color:rgba(252,211,77,0.85);">${label}</span>
+            <span style="color:rgba(251,191,36,0.70);">${arr.length}</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${arr.length
+              ? arr.map((x) => `<div class="dossier-quote">${esc(x)}</div>`).join('')
+              : `<div class="empty-ember">${esc(emptyMsg)}</div>`}
+          </div>
+        </div>
+      `;
+
+      const triggerHtml = activeCase ? `
+        <div class="trigger-box font-sans">
+          <span class="modal-kicker" style="letter-spacing:0.14em;">Sinyal Pemicu Otonom (${esc(activeCase.source)})</span>
+          <p class="card-desc" style="color:rgba(254,243,199,0.88);">${esc(activeCase.trigger)}</p>
+        </div>
+      ` : `
+        <div class="empty-ember">
+          <strong>Belum Ada Pemicu Case Aktif</strong>
+          Dossier akan memuat pemicu temuan asli segera setelah Core melaporkan diskusi Pandawa, temuan patroli Cybersec, atau peringatan Mata Dewa.
+        </div>
+      `;
+
+      const pkgHtml = `
+        <div>
+          <div class="dossier-section-head">
+            <span style="text-transform:uppercase;letter-spacing:0.12em;color:rgba(252,211,77,0.85);">Paket Proposal Project</span>
+            <span style="color:rgba(251,191,36,0.70);">${pkgs.length}/5</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${pkgs.length ? pkgs.map((p) => `
+              <div class="card-item" style="background:rgba(245,158,11,0.08);">
+                <div class="card-meta" style="color:var(--amber-300);">
+                  <span>${esc(p.label || p.category || 'Paket Strategi')}</span>
+                  <span>${esc(AGENTS[p.agent]?.name || p.owner || '')}</span>
+                </div>
+                <p class="card-desc" style="color:var(--amber-50);">${esc(p.detail || p.specification || '')}</p>
+              </div>
+            `).join('') : `
+              <div class="empty-ember">Belum ada paket strategi Project dari Core. Paket akan tampil setelah Brief Riset di-ACC dan disusun oleh Pandawa Council di Core.</div>
+            `}
+          </div>
+        </div>
+      `;
+
+      body.innerHTML = triggerHtml
+        + listBlock('Literatur & Referensi Primer', lit, 'Core belum menyertakan daftar literatur terstruktur untuk sesi ini.')
+        + listBlock('Hipotesa & Validasi', hyp, 'Core belum menyertakan hipotesa ilmiah terstruktur untuk sesi ini.')
+        + pkgHtml;
+    }
+
+    function renderLogDrawer() {
+      const body = document.getElementById('log-body');
+      const items = state.stream || [];
+      if (!items.length) {
+        body.innerHTML = `
+          <div class="empty-ember">
+            <strong>Aliran Diskusi &amp; Riset Kosong</strong>
+            Peristiwa diskusi Pandawa dan aktivitas agen asli dari Core akan mengalir di sini secara kronologis tanpa simulasi.
+          </div>
+        `;
+        return;
+      }
+      body.innerHTML = items.map((l) => `
+        <div class="log-card ${l.speaker === 'user' ? 'is-user' : ''}">
+          <div class="card-meta">
+            <span style="color:var(--amber-200);font-weight:700;">${esc(l.speakerName || AGENTS[l.speaker]?.name || 'Damar')} · <span style="color:rgba(251,191,36,0.75);font-weight:400;">${esc(l.tag)}</span></span>
+            <span style="color:rgba(252,211,77,0.50);">${l.at ? esc(formatTime(l.at)) : `S${l.cycle || 1}`}</span>
+          </div>
+          <p class="card-desc" style="color:rgba(255,251,235,0.90);">${esc(l.text)}</p>
+        </div>
+      `).join('');
+      body.scrollTop = body.scrollHeight;
+    }
+
+    function renderCasesGrid() {
+      const grid = document.getElementById('cases-grid');
+      const cases = state.mapped?.council?.cases || [];
+      const selected = getSelectedCase();
+      if (!cases.length) {
+        grid.innerHTML = `
+          <div class="empty-ember" style="grid-column:1/-1;">
+            <strong>Belum Ada Case Otonom Terdeteksi</strong>
+            Radar belum menerima temuan patroli Cybersec, peringatan proaktif Mata Dewa, diskusi Pandawa aktif, atau riwayat persetujuan dari Core.
+          </div>
+        `;
+        return;
+      }
+      grid.innerHTML = cases.map((c) => `
+        <button type="button" data-case-id="${esc(c.id)}" class="case-card-btn ${selected && selected.id === c.id ? 'selected' : ''}">
+          <span style="font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--amber-400);">${esc(c.domain)} · ${esc(c.status)}</span>
+          <h4 class="card-title">${esc(c.title)}</h4>
+          <p class="card-desc">${esc(c.trigger)}</p>
+          <span style="font-family:var(--font-mono);font-size:10px;color:rgba(252,211,77,0.55);margin-top:4px;">${esc(c.source)}${c.at ? ' · ' + esc(formatAge(c.at)) : ''}</span>
+        </button>
+      `).join('');
+      grid.querySelectorAll('[data-case-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedCaseId = btn.dataset.caseId;
+          document.getElementById('modal-cases').classList.add('hidden');
+          const picked = getSelectedCase();
+          if (picked) {
+            document.getElementById('hud-case-title').textContent = picked.title;
+            renderDossierDrawer();
+            renderHistoryDrawer();
+            showToast(`Fokus case: ${picked.title}`);
+          }
+        });
+      });
+    }
+
+    function openBriefingModal() {
+      const brief = state.mapped?.council?.brief || null;
+      const activeCase = getSelectedCase();
+      const litEl = document.getElementById('brief-lit-list');
+      const hypEl = document.getElementById('brief-hyp-list');
+      const hasProposal = Boolean(brief);
+
+      if (hasProposal) {
+        document.getElementById('brief-title').textContent = brief.title;
+        document.getElementById('brief-trigger').textContent = brief.trigger || (activeCase?.trigger || 'Diajukan dari riset otonom Core.');
+        litEl.innerHTML = brief.literature.length
+          ? brief.literature.map(x => `<li class="bullet-item"><span style="color:var(--amber-400);font-family:var(--font-mono);">&gt;</span><span>${esc(x)}</span></li>`).join('')
+          : '<li style="color:rgba(253,230,138,0.55);font-style:italic;">Belum ada literatur terlampir pada brief ini.</li>';
+        hypEl.innerHTML = brief.hypotheses.length
+          ? brief.hypotheses.map(x => `<li class="bullet-item"><span style="color:var(--amber-300);font-family:var(--font-mono);">&gt;</span><span>${esc(x)}</span></li>`).join('')
+          : '<li style="color:rgba(253,230,138,0.55);font-style:italic;">Belum ada hipotesa terlampir pada brief ini.</li>';
+      } else {
+        document.getElementById('brief-title').textContent = 'Belum Ada Pengajuan Brief Riset dari Core';
+        document.getElementById('brief-trigger').textContent = activeCase
+          ? `Case aktif terdeteksi (${activeCase.title}), namun Core belum menerbitkan dokumen Brief Riset Pandawa untuk ditinjau ACC.`
+          : 'Core belum menerbitkan proposal Brief Riset Pandawa Council. Panel ini tidak menampilkan contoh karangan.';
+        litEl.innerHTML = '<li style="color:rgba(253,230,138,0.55);font-style:italic;">Menunggu daftar literatur asli dari proposal Core.</li>';
+        hypEl.innerHTML = '<li style="color:rgba(253,230,138,0.55);font-style:italic;">Menunggu hipotesa ilmiah asli dari proposal Core.</li>';
+      }
+
+      document.getElementById('brief-revision-note').value = '';
+      document.getElementById('btn-brief-reject').disabled = !hasProposal;
+      document.getElementById('btn-brief-revise').disabled = !hasProposal;
+      document.getElementById('btn-brief-acc').disabled = !hasProposal;
+      document.getElementById('modal-briefing').classList.remove('hidden');
+    }
+
+    function buildProjectPayload() {
+      const proj = state.mapped?.council?.project || null;
+      if (!proj) return null;
+      return {
+        event: 'pandawa.project.handoff',
+        version: '1.0',
+        dispatched_at: new Date().toISOString(),
+        source_module: 'PANDAWA_COUNCIL_CHIAROSCURO_ASCII',
+        target_module: 'DAMAR_PROJECT_APP',
+        project: {
+          id: proj.id,
+          title: proj.title,
+          domain: proj.domain,
+          trigger_signal: proj.trigger,
+          literature_sources: proj.literature,
+          validated_hypotheses: proj.hypotheses,
+          mission_packages: proj.packages.map((p) => ({
+            owner: AGENTS[p.agent]?.name || p.owner || p.agent || 'Pandawa',
+            category: p.label || p.category || 'Strategi',
+            specification: p.detail || p.specification || ''
+          }))
+        }
+      };
+    }
+
+    function openProjectModal() {
+      const proj = state.mapped?.council?.project || null;
+      const grid = document.getElementById('proj-packages-grid');
+      const pre = document.getElementById('proj-json-preview');
+      const hasProject = Boolean(proj);
+
+      if (hasProject) {
+        document.getElementById('proj-title').textContent = proj.title;
+        grid.innerHTML = proj.packages.length ? proj.packages.map((p) => `
+          <div class="trigger-box" style="background:rgba(18,14,8,0.55);">
+            <div class="card-meta" style="color:var(--amber-300);font-family:var(--font-mono);">
+              <span style="text-transform:uppercase;">${esc(p.label || p.category || 'Paket')}</span>
+              <span>PIC: ${esc(AGENTS[p.agent]?.name || p.owner || p.agent || 'Pandawa')}</span>
+            </div>
+            <p class="card-desc" style="color:rgba(254,243,199,0.90);">${esc(p.detail || p.specification || '')}</p>
+          </div>
+        `).join('') : '<div class="empty-ember" style="grid-column:1/-1;">Proposal Project tersedia namun paket strategi per agen belum terisi.</div>';
+        pre.textContent = JSON.stringify(buildProjectPayload(), null, 2);
+      } else {
+        document.getElementById('proj-title').textContent = 'Belum Ada Proposal Project Final dari Core';
+        grid.innerHTML = `
+          <div class="empty-ember" style="grid-column:1/-1;">
+            <strong>Proposal Project Belum Tersedia</strong>
+            Core belum menerbitkan proposal Project final Pandawa Council. Paket strategi 5 agen dan payload JSON akan tampil otomatis setelah Brief di-ACC dan strategi selesai disusun Core.
+          </div>
+        `;
+        pre.textContent = '// Belum ada payload Proposal Project dari DAMAR Core.';
+      }
+
+      document.getElementById('proj-revision-note').value = '';
+      document.getElementById('btn-copy-json').disabled = !hasProject;
+      document.getElementById('btn-proj-reject').disabled = !hasProject;
+      document.getElementById('btn-proj-revise').disabled = !hasProject;
+      document.getElementById('btn-proj-approve').disabled = !hasProject;
+      document.getElementById('modal-project').classList.remove('hidden');
+    }
+
+    function closeAllDrawers() {
+      ['drawer-history', 'drawer-dossier', 'drawer-log'].forEach((id) => {
+        document.getElementById(id).classList.remove('open');
+      });
+    }
+    function openDrawer(id) {
+      closeAllDrawers();
+      document.getElementById(id).classList.add('open');
+    }
+
+    // =========================================================================
+    // RENDER ENTRYPOINT FROM PRESENCE BRIDGE (connect('missions', ...))
+    // =========================================================================
     function renderAll(truth) {
       const m = mapMissions(truth, Date.now());
-      const fb = freshnessBadge(m.connected, m.asOf, 30000);
-      const freshEl = document.getElementById('freshBadge');
-      freshEl.className = 'badge ' + fb.cls;
-      freshEl.innerHTML = `<span class="dot"></span>${esc(fb.label)}`;
+      state.mapped = m;
+      state.connected = m.connected;
+      state.asOf = m.asOf;
+      state.stage = m.council.stage;
+      state.stream = m.council.stream;
 
-      const ab = document.getElementById('activeBadge');
-      ab.className = 'badge ' + (m.active.length > 0 ? 'ok' : 'muted');
-      ab.innerHTML = `<span class="dot"></span>${m.active.length} berjalan`;
+      const selectedCase = getSelectedCase();
+      document.getElementById('hud-case-title').textContent = selectedCase
+        ? selectedCase.title
+        : (m.connected ? 'Belum ada case aktif' : 'Core belum terhubung');
 
-      document.getElementById('kRun').textContent = m.connected ? String(m.active.length) : '—';
-      document.getElementById('kQueueSub').textContent = `${m.counts.running} jalan · ${m.counts.queued} antre`;
-      document.getElementById('kTurn').textContent = m.connected ? `${m.counts.activeTurns} / ${m.counts.activeDiscussions}` : '—';
-      document.getElementById('kAppSub').textContent = m.pendingApprovals ? `${m.pendingApprovals} izin menunggu` : '0 izin menunggu';
-      document.getElementById('kRec').textContent = m.connected ? String(m.recent.length) : '—';
-      document.getElementById('kNonAct').textContent = m.connected ? String(m.nonActionCount) : '—';
+      renderStageStepper();
+      updateTelemetryChips();
+      renderGateBanner();
+      renderHistoryDrawer();
+      renderDossierDrawer();
+      renderLogDrawer();
 
-      // Timeline
-      const items = [];
-      for (const r of m.active) {
-        items.push(`<div class="row" style="border-color:rgba(32,229,160,0.45);"><div class="row-top"><span class="row-main">${esc(r.name)}</span><span class="badge ok"><span class="dot"></span>${esc(stateLabel(r.phase))}</span></div><div class="row-sub">${esc(r.model || '-')} · sejak ${esc(formatTime(r.createdAt))}</div></div>`);
+      if (state.stream.length > 0) {
+        const latest = state.stream[state.stream.length - 1];
+        renderSubtitleBeat(latest);
+      } else {
+        state.lastRenderedBeatId = null;
+        renderSubtitleBeat(null);
       }
-      for (const d of m.discussions) {
-        items.push(`<div class="row"><div class="row-top"><span class="row-main">Diskusi Pandawa · Ronde ${d.round ?? '?'}/${d.of ?? '?'}</span><span class="badge info"><span class="dot"></span>${esc(d.state || 'RUNNING')}</span></div><div class="row-sub">ID: ${esc(d.id || '-')}</div></div>`);
-      }
-      for (const r of m.recent) {
-        const cls = r.state === 'FAILED' ? 'crit' : (r.state === 'COMPLETED' ? 'ok' : 'muted');
-        items.push(`<div class="row"><div class="row-top"><span class="row-main">${esc(r.name)}</span><span class="badge ${cls}"><span class="dot"></span>${esc(stateLabel(r.state))}</span></div><div class="row-sub">${r.error ? esc(r.error) + ' · ' : ''}${esc(formatTime(r.updatedAt))}</div></div>`);
-      }
-      document.getElementById('timelineMeta').textContent = `${m.active.length} aktif · ${m.recent.length} selesai`;
-      document.getElementById('timelineList').innerHTML = items.length
-        ? items.join('')
-        : '<div class="empty"><strong>Tidak ada misi aktif saat ini</strong><span>Misi tampil di sini secara langsung saat Pandawa atau giliran agen berjalan di Core.</span></div>';
-
-      // ReAct stream
-      document.getElementById('reactCount').textContent = m.reactStream.length + ' langkah';
-      document.getElementById('reactList').innerHTML = m.reactStream.length
-        ? m.reactStream.slice(0, 20).map(r => `
-            <div class="row">
-              <div class="row-top">
-                <span class="phase ${esc(r.phase)}">${esc(r.phase)}</span>
-                <span class="mono" style="font-size:10px;color:var(--text-muted);">${r.at ? esc(formatTime(r.at)) : ''}</span>
-              </div>
-              <div class="row-main">${esc(r.summary)}</div>
-            </div>
-          `).join('')
-        : '<div class="empty"><strong>Aliran ReAct tenang</strong><span>Thought → Action → Observation mengalir otomatis saat giliran agen bekerja.</span></div>';
-
-      // Horvitz Initiative Ledger
-      document.getElementById('ledgerBadge').innerHTML = `<span class="dot"></span>${m.ledger.length} entri`;
-      document.getElementById('ledgerList').innerHTML = m.ledger.length
-        ? m.ledger.map(l => `
-            <div class="row ${l.kind === 'non-action' ? 'faded' : ''}">
-              <div class="row-top">
-                <span class="init-tag ${esc(l.kind)}">${esc(l.label)}</span>
-                <span class="mono" style="font-size:10px;color:var(--text-muted);">${l.at ? esc(formatTime(l.at)) : ''}</span>
-              </div>
-              <div class="row-main">${esc(l.actor)}</div>
-              <div class="row-sub">${esc(l.reason)} · Sumber: ${esc(l.source)}</div>
-            </div>
-          `).join('')
-        : '<div class="empty"><strong>Buku besar inisiatif masih kosong</strong><span>Tindakan otonom (patroli, brief, peringatan) dan non-tindakan yang disengaja tercatat di sini dari data Core asli.</span></div>';
-
-      document.getElementById('provMeta').textContent = m.asOf ? `Sinkron ${formatAge(m.asOf)}` : 'Menunggu snapshot';
     }
 
-    connect('missions', renderAll);
+    // =========================================================================
+    // EVENTS & BRIDGE WIRING
+    // =========================================================================
+    const bridge = connect('missions', renderAll);
+
+    function initEvents() {
+      document.getElementById('btn-cam-mode').addEventListener('click', () => {
+        const modes = ['AUTO', 'WIDE', 'FOCUS'];
+        const next = modes[(modes.indexOf(state.camMode) + 1) % modes.length];
+        state.camMode = next;
+        document.getElementById('cam-mode-label').textContent = next;
+        triggerCameraCut(next === 'AUTO' ? 'WIDE' : next);
+        showToast(`Sudut kamera: ${next}`);
+      });
+
+      document.getElementById('btn-speed').addEventListener('click', () => {
+        state.speedMult = state.speedMult === 1 ? 2 : 1;
+        document.getElementById('btn-speed').textContent = `${state.speedMult}x`;
+        showToast(`Kecepatan visual: ${state.speedMult}x`);
+      });
+
+      document.getElementById('btn-pause-auto').addEventListener('click', () => {
+        state.isPaused = !state.isPaused;
+        document.getElementById('btn-pause-auto').textContent = state.isPaused ? 'LANJUT' : 'JEDA';
+        showToast(state.isPaused ? 'Panggung dijeda' : 'Panggung dilanjutkan');
+      });
+
+      document.getElementById('btn-drawer-history').addEventListener('click', () => openDrawer('drawer-history'));
+      document.getElementById('btn-drawer-dossier').addEventListener('click', () => openDrawer('drawer-dossier'));
+      document.getElementById('btn-drawer-log').addEventListener('click', () => openDrawer('drawer-log'));
+      document.querySelectorAll('[data-close-drawer]').forEach((btn) => {
+        btn.addEventListener('click', closeAllDrawers);
+      });
+
+      document.getElementById('btn-open-cases').addEventListener('click', () => {
+        renderCasesGrid();
+        document.getElementById('modal-cases').classList.remove('hidden');
+      });
+      document.getElementById('btn-close-cases').addEventListener('click', () => {
+        document.getElementById('modal-cases').classList.add('hidden');
+      });
+
+      document.getElementById('btn-open-gate').addEventListener('click', () => {
+        if (state.mapped?.council?.project) openProjectModal();
+        else openBriefingModal();
+      });
+      document.getElementById('btn-quick-brief').addEventListener('click', () => {
+        if (state.mapped?.council?.project) openProjectModal();
+        else openBriefingModal();
+      });
+
+      document.getElementById('btn-close-brief').addEventListener('click', () => {
+        document.getElementById('modal-briefing').classList.add('hidden');
+      });
+      document.getElementById('btn-close-proj').addEventListener('click', () => {
+        document.getElementById('modal-project').classList.add('hidden');
+      });
+
+      const sendBriefDecision = (decision) => {
+        const brief = state.mapped?.council?.brief;
+        if (!brief) return;
+        const note = document.getElementById('brief-revision-note').value.trim();
+        bridge.postAction('council-brief-decision', { briefId: brief.id, decision, note });
+        document.getElementById('modal-briefing').classList.add('hidden');
+        showToast(`Keputusan Brief (${decision}) diteruskan ke Core`);
+      };
+      document.getElementById('btn-brief-acc').addEventListener('click', () => sendBriefDecision('approve'));
+      document.getElementById('btn-brief-revise').addEventListener('click', () => sendBriefDecision('revise'));
+      document.getElementById('btn-brief-reject').addEventListener('click', () => sendBriefDecision('reject'));
+
+      const sendProjectDecision = (decision) => {
+        const proj = state.mapped?.council?.project;
+        if (!proj) return;
+        const note = document.getElementById('proj-revision-note').value.trim();
+        bridge.postAction('council-project-decision', { projectId: proj.id, decision, note });
+        document.getElementById('modal-project').classList.add('hidden');
+        showToast(`Keputusan Project (${decision}) diteruskan ke Core`);
+      };
+      document.getElementById('btn-proj-approve').addEventListener('click', () => sendProjectDecision('approve'));
+      document.getElementById('btn-proj-revise').addEventListener('click', () => sendProjectDecision('revise'));
+      document.getElementById('btn-proj-reject').addEventListener('click', () => sendProjectDecision('reject'));
+
+      document.getElementById('btn-copy-json').addEventListener('click', () => {
+        const payload = buildProjectPayload();
+        if (!payload) return;
+        const txt = JSON.stringify(payload, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => showToast('JSON Payload Project disalin'));
+        } else {
+          showToast('Salin JSON tidak tersedia di konteks ini');
+        }
+      });
+
+      document.getElementById('commander-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = document.getElementById('commander-input');
+        const val = inp.value.trim();
+        if (!val) return;
+        inp.value = '';
+        const lower = val.toLowerCase();
+        if (lower === '/laporan' || lower === '/brief') { openBriefingModal(); return; }
+        if (lower === '/project') { openProjectModal(); return; }
+        if (lower === '/riwayat') { openDrawer('drawer-history'); return; }
+        if (lower === '/dossier') { openDrawer('drawer-dossier'); return; }
+        if (lower === '/aliran' || lower === '/log') { openDrawer('drawer-log'); return; }
+        if (lower === '/case') {
+          renderCasesGrid();
+          document.getElementById('modal-cases').classList.remove('hidden');
+          return;
+        }
+        if (lower === '/jeda') { document.getElementById('btn-pause-auto').click(); return; }
+        if (!state.connected) {
+          showToast('DAMAR Core belum terhubung.');
+          return;
+        }
+        bridge.postAction('council-command', { text: val });
+        showToast('Perintah diteruskan ke induk Presence (tanpa simulasi lokal).');
+      });
+
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => resizeShader());
+        ro.observe(stageEl);
+      }
+      window.addEventListener('resize', resizeShader);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      resizeShader();
+      initEvents();
+      requestAnimationFrame(renderShaderFrame);
+    });
   </script>
 </body>
 </html>

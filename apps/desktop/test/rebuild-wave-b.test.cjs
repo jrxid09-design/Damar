@@ -90,7 +90,90 @@ test('Wave B #8 Missions: maps real mission timeline, ReAct stream, and Horvitz 
   assert.equal(card.tone, 'ok');
 
   assert.equal(rendererFiles.resolve('damar-presence://app/modules/missions.html').status, 200);
-  assertHtmlInlineScriptsValid(path.resolve(__dirname, '../src/presence/renderer/modules/missions.html'));
+  const missionsHtml = assertHtmlInlineScriptsValid(path.resolve(__dirname, '../src/presence/renderer/modules/missions.html'));
+  assert.ok(!/https?:\/\//i.test(missionsHtml), 'Pandawa Council stage must not contain any external CDN URLs');
+  assert.ok(missionsHtml.includes('PANDAWA COUNCIL'), 'Pandawa Council title must be preserved');
+  assert.ok(missionsHtml.includes('PORTRAIT_DATA') && missionsHtml.includes('shader-canvas'), 'Owner Chiaroscuro ASCII Cinema stage must be preserved');
+  assert.ok(!missionsHtml.includes('AUTONOMOUS_CASES') && !missionsHtml.includes('INITIAL_HISTORY'), 'Demo prototype scripts must not remain in LIVE missions.html');
+});
+
+test('Pandawa Council: maps real discussions, concurrent SELAAN INSTING, real cases, and honest empty states', () => {
+  const now = 1764850000000;
+
+  // 1. Pandawa speaker alias normalization
+  assert.equal(mappers.resolveCouncilAgent('yudistira'), 'puntadewa');
+  assert.equal(mappers.resolveCouncilAgent('bima'), 'werkudara');
+  assert.equal(mappers.resolveCouncilAgent('arjuna'), 'janaka');
+  assert.equal(mappers.resolveCouncilAgent('nakula'), 'nakula');
+  assert.equal(mappers.resolveCouncilAgent('sadewa'), 'sadewa');
+  assert.equal(mappers.resolveCouncilAgent('damar'), 'damar');
+
+  // 2. Real discussions + concurrent Pandawa runs + Cybersec/Mata Dewa/Authority cases
+  const liveTruth = {
+    status: 'CONNECTED',
+    presence: { asOf: new Date(now - 1000).toISOString() },
+    missionsLive: {
+      asOf: new Date(now - 1000).toISOString(),
+      active: [
+        { id: 'r1', worker: 'arjuna', name: 'Pandawa Arjuna', model: 'claude-sonnet', phase: 'RUNNING', createdAt: now - 5000 },
+        { id: 'r2', worker: 'sadewa', name: 'Pandawa Sadewa', model: 'gpt-4o', phase: 'RUNNING', createdAt: now - 2000 },
+      ],
+      recent: [
+        { id: 'r0', worker: 'bima', name: 'Pandawa Bima', state: 'COMPLETED', updatedAt: now - 30000 },
+      ],
+      discussions: [
+        { id: 'disc-42', round: 2, of: 4, state: 'RUNNING', speaker: 'nakula', topic: 'Audit Latensi', literature: ['Paper A'], hypotheses: ['H01'] },
+      ],
+      alerts: [
+        { at: new Date(now - 15000).toISOString(), severity: 'high', location: 'Bandung', message: 'Anomali cuaca terdeteksi' },
+      ],
+      counts: { running: 2, queued: 0, activeTurns: 1, activeDiscussions: 1 },
+      pendingApprovals: 0,
+    },
+    cyber: {
+      patroli: [{ runId: 'pat-1', kind: 'jaringan', state: 'COMPLETED', error: null, updatedAt: now - 25000 }],
+      alerts: [{ id: 'cyb-1', title: 'Port mencurigakan', severity: 'warn', at: now - 12000 }],
+    },
+    approvalHistory: [
+      { permissionId: 'perm-9', tool: 'shell_exec', detail: 'rm -rf tmp', decision: 'deny', at: now - 40000, answeredAt: now - 38000 },
+    ],
+    activityEvents: [
+      { seq: 10, kind: 'discussion', discussionId: 'disc-42', round: 2, of: 4, state: 'RUNNING', at: now - 4000 },
+    ],
+  };
+
+  const m = mappers.mapMissions(liveTruth, now);
+  assert.equal(m.council.stage, 'research');
+  assert.ok(m.council.stream.length >= 4, 'stream combines real discussions, active runs, and activity events');
+  assert.ok(m.council.stream.some(b => b.speaker === 'nakula' && b.source === 'Diskusi Pandawa'));
+  assert.ok(m.council.stream.some(b => b.speaker === 'sadewa' && b.interruptedBy === 'janaka' && b.shot === 'CLASH'), 'concurrent Pandawa runs trigger honest CLASH');
+  assert.ok(m.council.cases.some(c => c.domain === 'Cyber Defense'));
+  assert.ok(m.council.cases.some(c => c.domain === 'Patroli Cybersec'));
+  assert.ok(m.council.cases.some(c => c.domain === 'Mata Dewa'));
+  assert.ok(m.council.cases.some(c => c.domain === 'Authority Gate'));
+  assert.deepEqual(m.council.dossier.literature, ['Paper A']);
+  assert.deepEqual(m.council.dossier.hypotheses, ['H01']);
+  assert.equal(m.council.brief, null, 'brief remains honestly null when Core provides no proposal');
+  assert.equal(m.council.project, null, 'project remains honestly null when Core provides no proposal');
+  assert.ok(m.council.history.length >= 2);
+
+  // 3. Honest empty state when Core is connected with zero discussions/runs/cases
+  const emptyTruth = {
+    status: 'CONNECTED',
+    presence: { asOf: new Date(now - 500).toISOString() },
+    missionsLive: { asOf: new Date(now - 500).toISOString(), active: [], recent: [], discussions: [], alerts: [], counts: { running: 0, queued: 0, activeTurns: 0, activeDiscussions: 0 }, pendingApprovals: 0 },
+    cyber: { patroli: [], alerts: [] },
+    approvalHistory: [],
+    activityEvents: [],
+  };
+  const emptyMapped = mappers.mapMissions(emptyTruth, now);
+  assert.equal(emptyMapped.council.empty, true);
+  assert.equal(emptyMapped.council.stage, 'idle');
+  assert.equal(emptyMapped.council.stream.length, 0);
+  assert.equal(emptyMapped.council.cases.length, 0);
+  assert.equal(emptyMapped.council.history.length, 0);
+  assert.equal(emptyMapped.council.brief, null);
+  assert.equal(emptyMapped.council.project, null);
 });
 
 test('Wave B #9 Automation: maps real daily brief schedules, next run time, and deliberate non-actions', () => {

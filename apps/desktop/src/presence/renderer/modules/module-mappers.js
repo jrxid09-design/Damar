@@ -922,8 +922,31 @@
   }
 
   // =========================================================================
-  // WAVE B — MODULE 8: MISSIONS (Timeline + Live ReAct + Horvitz Initiative Ledger)
+  // WAVE B — MODULE 8: PANDAWA COUNCIL / MISSIONS
+  // (Autonomous Discussion Stream + Real Cases + Dossier + Brief/Project + Horvitz Ledger)
   // =========================================================================
+  const COUNCIL_AGENT_META = Object.freeze({
+    damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Orchestrator' },
+    puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategy' },
+    werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Execution' },
+    janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Architecture' },
+    nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Literature' },
+    sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Risk & Proof' },
+    user:      { id: 'user',      name: 'Commander', code: 'OWN',  role: 'Owner' },
+  });
+
+  function resolveCouncilAgent(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return 'damar';
+    if (s.includes('puntadewa') || s.includes('yudistira') || s.includes('yudhistira') || s === 'p01') return 'puntadewa';
+    if (s.includes('werkudara') || s.includes('bima') || s === 'p02') return 'werkudara';
+    if (s.includes('janaka') || s.includes('arjuna') || s === 'p03') return 'janaka';
+    if (s.includes('nakula') || s === 'p04') return 'nakula';
+    if (s.includes('sadewa') || s === 'p05') return 'sadewa';
+    if (s === 'user' || s === 'owner' || s === 'commander' || s === 'pemilik') return 'user';
+    return 'damar';
+  }
+
   function mapMissions(truth, now = Date.now()) {
     const connected = truth?.status === 'CONNECTED';
     const ml = truth?.missionsLive || null;
@@ -932,7 +955,8 @@
     const recent = Array.isArray(ml?.recent) ? ml.recent : [];
     const discussions = Array.isArray(ml?.discussions) ? ml.discussions : [];
     const alerts = Array.isArray(ml?.alerts) ? ml.alerts : [];
-    const reactStream = mapReActStream(truth?.activityEvents || []);
+    const rawActivity = Array.isArray(truth?.activityEvents) ? truth.activityEvents : [];
+    const reactStream = mapReActStream(rawActivity);
 
     // Horvitz Initiative Ledger: autonomous actions, deferrals, and deliberate non-actions from real sources
     const ledger = [];
@@ -981,6 +1005,301 @@
     }
     ledger.sort((a, b) => (b.at || 0) - (a.at || 0));
 
+    // ---- Pandawa Council Real Data Mapping (zero demo/fabricated data) ----
+    const stream = [];
+    const literature = [];
+    const hypotheses = [];
+    const pushUnique = (arr, v) => {
+      const s = typeof v === 'string' ? v.trim() : '';
+      if (s && !arr.includes(s)) arr.push(s);
+    };
+
+    // 1. Real Pandawa discussions from presenceTruth.missionsLive.discussions
+    discussions.forEach((d, idx) => {
+      if (!d || typeof d !== 'object') return;
+      if (Array.isArray(d.literature)) d.literature.forEach(x => pushUnique(literature, x));
+      if (Array.isArray(d.hypotheses)) d.hypotheses.forEach(x => pushUnique(hypotheses, x));
+      if (Array.isArray(d.messages) && d.messages.length > 0) {
+        d.messages.forEach((msg, mIdx) => {
+          const sp = resolveCouncilAgent(msg.speaker || msg.agent || msg.worker);
+          const intr = msg.interruptedBy || msg.cutInFrom ? resolveCouncilAgent(msg.interruptedBy || msg.cutInFrom) : null;
+          if (msg.literature) pushUnique(literature, msg.literature);
+          if (msg.hypothesis) pushUnique(hypotheses, msg.hypothesis);
+          stream.push({
+            id: `disc-${d.id || idx}-m-${mIdx}`,
+            speaker: sp,
+            speakerName: COUNCIL_AGENT_META[sp]?.name || 'Damar',
+            tag: String(msg.tag || (intr ? 'SELAAN INSTING' : 'DISKUSI PANDAWA')).toUpperCase(),
+            evidence: msg.evidence || (d.topic ? `Topik: ${d.topic}` : null),
+            text: String(msg.text || msg.content || ''),
+            interruptedBy: intr,
+            shot: msg.shot || (intr ? 'CLASH' : 'FOCUS'),
+            cycle: Number.isSafeInteger(msg.round) ? msg.round : (Number.isSafeInteger(d.round) ? d.round : mIdx + 1),
+            at: parseTs(msg.at || d.updatedAt) || asOf,
+            source: 'Diskusi Pandawa',
+          });
+        });
+      } else {
+        const sp = resolveCouncilAgent(d.speaker || d.worker || 'damar');
+        const intr = d.interruptedBy ? resolveCouncilAgent(d.interruptedBy) : null;
+        const roundStr = d.round != null ? `ronde ${d.round}${d.of != null ? ' dari ' + d.of : ''}` : 'berjalan';
+        stream.push({
+          id: `disc-${d.id || idx}`,
+          speaker: sp,
+          speakerName: COUNCIL_AGENT_META[sp]?.name || 'Damar',
+          tag: intr ? 'SELAAN INSTING' : (d.state === 'RUNNING' ? 'DISKUSI PANDAWA AKTIF' : `DISKUSI · ${String(d.state || 'STATUS').toUpperCase()}`),
+          evidence: d.topic ? `Topik: ${d.topic}` : `ID ${d.id || '-'} · ${roundStr}`,
+          text: d.text || d.summary || `Diskusi Pandawa ${d.id || ''} sedang ${roundStr} (${d.state || 'RUNNING'}).`,
+          interruptedBy: intr,
+          shot: intr ? 'CLASH' : 'WIDE',
+          cycle: Number.isSafeInteger(d.round) ? d.round : 1,
+          at: parseTs(d.updatedAt || d.at) || asOf,
+          source: 'Diskusi Pandawa',
+        });
+      }
+    });
+
+    // 2. Real active Pandawa runs (concurrent distinct agents trigger honest CLASH two-shot)
+    let prevActiveAgent = null;
+    active.forEach((r, idx) => {
+      const sp = resolveCouncilAgent(r.worker || r.name);
+      const isConcurrentClash = Boolean(prevActiveAgent && prevActiveAgent !== sp);
+      stream.push({
+        id: `run-active-${r.id || idx}`,
+        speaker: sp,
+        speakerName: COUNCIL_AGENT_META[sp]?.name || (r.name || 'Pandawa'),
+        tag: isConcurrentClash ? 'SELAAN INSTING · PARALEL' : (r.phase === 'RUNNING' ? 'EKSEKUSI PANDAWA' : 'ANTREAN PANDAWA'),
+        evidence: r.model ? `Model: ${r.model}` : `Run ${r.id || '-'}`,
+        text: `${r.name || COUNCIL_AGENT_META[sp]?.name || 'Pandawa'} sedang ${r.phase === 'RUNNING' ? 'bekerja aktif di Core' : 'menunggu antrean eksekusi'}${r.model ? ' menggunakan ' + r.model : ''}.`,
+        interruptedBy: isConcurrentClash ? prevActiveAgent : null,
+        shot: isConcurrentClash ? 'CLASH' : 'FOCUS',
+        cycle: idx + 1,
+        at: parseTs(r.createdAt) || asOf,
+        source: 'Run Pandawa',
+      });
+      prevActiveAgent = sp;
+    });
+
+    // 3. Real activity feed events (window.__activityLog)
+    rawActivity.slice(-40).forEach((ev, idx) => {
+      if (!ev || typeof ev !== 'object') return;
+      const kind = String(ev.kind || '');
+      const sp = resolveCouncilAgent(ev.speaker || ev.agent || ev.worker || (kind === 'permission_answer' ? 'user' : 'damar'));
+      let tag = 'AKTIVITAS CORE';
+      let text = '';
+      let evidence = null;
+      if (kind === 'discussion') {
+        tag = 'DISKUSI PANDAWA';
+        evidence = ev.discussionId ? `ID ${ev.discussionId} · Ronde ${ev.round ?? '?'}/${ev.of ?? '?'}` : null;
+        text = ev.text || `Progres diskusi Pandawa: ronde ${ev.round ?? '?'} dari ${ev.of ?? '?'} (${ev.state || 'RUNNING'}).`;
+      } else if (kind === 'turn_start') {
+        tag = 'INISIASI GILIRAN';
+        text = 'Giliran penalaran agen dimulai di Core.';
+      } else if (kind === 'read' || kind === 'edit' || kind === 'run' || kind === 'shell') {
+        tag = kind === 'read' ? 'KAJIAN BERKAS' : (kind === 'edit' ? 'MUTASI BERKAS' : 'EKSEKUSI TOOL');
+        const target = ev.tool || kind;
+        const filePart = ev.file ? ` · ${ev.file}` : '';
+        const diffPart = (ev.added != null || ev.removed != null) ? ` (+${ev.added ?? 0}/-${ev.removed ?? 0})` : '';
+        evidence = `${target}${filePart}`;
+        text = `Menjalankan ${target}${filePart}${diffPart}.`;
+      } else if (kind === 'permission') {
+        tag = 'GERBANG OTORITAS';
+        evidence = ev.tool ? `Tool: ${ev.tool}` : null;
+        text = `Menunggu keputusan pemilik untuk ${ev.tool || 'tindakan'}${ev.file ? ' pada ' + ev.file : ''}.`;
+      } else if (kind === 'permission_answer') {
+        tag = 'KEPUTUSAN OWNER';
+        text = `Owner memberikan keputusan izin: ${ev.decision || ev.status || 'terjawab'}.`;
+      } else if (kind === 'alert') {
+        tag = 'SINYAL MATA DEWA';
+        evidence = ev.source ? `Sumber: ${ev.source}` : null;
+        text = ev.label || 'Peringatan masuk dari Mata Dewa.';
+      } else if (kind === 'final') {
+        tag = 'GILIRAN SELESAI';
+        text = ev.status === 'COMPLETED' ? 'Giliran agen selesai dengan status COMPLETED.' : `Giliran berakhir dengan status ${ev.status || 'UNKNOWN'}.`;
+      } else {
+        text = ev.label || ev.status || kind || 'Peristiwa Core tercatat.';
+      }
+      stream.push({
+        id: `act-${ev.seq ?? idx}-${kind}`,
+        speaker: sp,
+        speakerName: COUNCIL_AGENT_META[sp]?.name || 'Damar',
+        tag,
+        evidence,
+        text,
+        interruptedBy: null,
+        shot: kind === 'discussion' ? 'WIDE' : 'FOCUS',
+        cycle: Number.isSafeInteger(ev.round) ? ev.round : (idx + 1),
+        at: parseTs(ev.at),
+        source: 'Activity Core',
+      });
+    });
+
+    stream.sort((a, b) => (a.at || 0) - (b.at || 0));
+    const trimmedStream = stream.slice(-80);
+
+    // 4. Real detected cases (Cybersec patrol/alerts + Mata Dewa alerts + Discussions + Active runs + Approval history)
+    const cases = [];
+    for (const ca of (truth?.cyber?.alerts || [])) {
+      cases.push({
+        id: `cyber-alert-${ca.id || cases.length}`,
+        title: ca.title || ca.summary || 'Insiden Keamanan Cybersec',
+        domain: 'Cyber Defense',
+        trigger: ca.summary || ca.detail || ca.title || 'Sinyal insiden aktif dari Damar Cyber.',
+        status: ca.severity ? String(ca.severity).toUpperCase() : 'AKTIF',
+        source: 'Damar Cyber',
+        speaker: 'werkudara',
+        at: parseTs(ca.at || ca.updatedAt),
+      });
+    }
+    for (const p of (truth?.cyber?.patroli || [])) {
+      const hasFinding = Boolean(p.error || p.state === 'FAILED' || p.outputPreview);
+      cases.push({
+        id: `cyber-patrol-${p.runId || p.kind || cases.length}`,
+        title: `Patroli Cybersec · ${p.kind || 'Sistem'}`,
+        domain: 'Patroli Cybersec',
+        trigger: p.error || p.outputPreview || (p.state === 'COMPLETED' ? 'Patroli selesai bersih tanpa insiden kritis.' : `Status patroli: ${p.state || 'RUNNING'}`),
+        status: hasFinding ? 'TEMUAN' : (p.state || 'SELESAI'),
+        source: 'Werkudara Patroli',
+        speaker: 'werkudara',
+        at: parseTs(p.updatedAt || p.createdAt),
+      });
+    }
+    for (const a of alerts) {
+      cases.push({
+        id: `mdw-alert-${a.at || cases.length}`,
+        title: a.location ? `Peringatan Mata Dewa · ${a.location}` : 'Peringatan Proaktif Mata Dewa',
+        domain: 'Mata Dewa',
+        trigger: a.message || a.location || 'Peringatan proaktif terdeteksi oleh Mata Dewa.',
+        status: a.severity ? String(a.severity).toUpperCase() : 'PERINGATAN',
+        source: 'Mata Dewa Proaktif',
+        speaker: 'sadewa',
+        at: parseTs(a.at),
+      });
+    }
+    for (const d of discussions) {
+      cases.push({
+        id: `disc-case-${d.id || cases.length}`,
+        title: d.topic || `Diskusi Pandawa · ${d.id || 'Aktif'}`,
+        domain: 'Diskusi Pandawa',
+        trigger: d.summary || `Diskusi aktif ronde ${d.round ?? '?'}/${d.of ?? '?'} (${d.state || 'RUNNING'}).`,
+        status: d.state || 'RUNNING',
+        source: 'Pandawa Council',
+        speaker: resolveCouncilAgent(d.speaker || 'damar'),
+        at: parseTs(d.updatedAt || d.at) || asOf,
+      });
+    }
+    for (const r of active) {
+      cases.push({
+        id: `run-case-${r.id || cases.length}`,
+        title: `${r.name || 'Pandawa'} · ${r.phase === 'RUNNING' ? 'Berjalan' : 'Antre'}`,
+        domain: 'Misi Pandawa',
+        trigger: `Run Pandawa ${r.id || '-'} (${r.model || 'model default'}) sedang ${r.phase === 'RUNNING' ? 'berjalan' : 'dalam antrean'}.`,
+        status: r.phase || 'RUNNING',
+        source: 'Core Run Registry',
+        speaker: resolveCouncilAgent(r.worker || r.name),
+        at: parseTs(r.createdAt) || asOf,
+      });
+    }
+    for (const h of (truth?.approvalHistory || []).slice(-10)) {
+      cases.push({
+        id: `appr-case-${h.permissionId || cases.length}`,
+        title: `Keputusan Otoritas · ${h.tool || 'Tindakan Agen'}`,
+        domain: 'Authority Gate',
+        trigger: `Keputusan: ${h.decision || 'terjawab'} — ${h.file || h.detail || 'tanpa detail tambahan'}.`,
+        status: String(h.decision || 'TERJAWAB').toUpperCase(),
+        source: 'Authority Gate',
+        speaker: 'user',
+        at: parseTs(h.answeredAt || h.at),
+      });
+    }
+    cases.sort((a, b) => (b.at || 0) - (a.at || 0));
+
+    // 5. Real topic/mission history (recent completed Pandawa runs + ledger entries)
+    const history = [];
+    for (const r of recent) {
+      history.push({
+        id: `recent-${r.id || history.length}`,
+        title: r.name || 'Run Pandawa',
+        domain: r.model || 'Pandawa Core',
+        status: r.state === 'COMPLETED' ? 'SELESAI' : (r.state === 'FAILED' ? 'GAGAL' : String(r.state || 'SELESAI')),
+        summary: r.error ? `Berakhir dengan galat: ${r.error}` : `Run ${r.id || '-'} selesai tercatat di registri Core.`,
+        at: parseTs(r.updatedAt || r.createdAt),
+        cycles: 1,
+        litCount: 0,
+        hypCount: 0,
+        dispatchId: null,
+        source: 'Registri Run Core',
+      });
+    }
+    for (const l of ledger.slice(0, 12)) {
+      history.push({
+        id: `ledger-${l.source}-${l.at || history.length}`,
+        title: `${l.label} · ${l.actor}`,
+        domain: l.source,
+        status: l.kind === 'non-action' ? 'NON-TINDAKAN' : 'OTONOM',
+        summary: l.reason,
+        at: l.at,
+        cycles: 1,
+        litCount: 0,
+        hypCount: 0,
+        dispatchId: null,
+        source: l.source,
+      });
+    }
+    history.sort((a, b) => (b.at || 0) - (a.at || 0));
+
+    // 6. Real Brief & Project proposals from Core (only when Core actually supplies them)
+    const rawBrief = ml?.briefProposal || ml?.proposals?.brief || null;
+    const rawProject = ml?.projectProposal || ml?.proposals?.project || null;
+    const brief = rawBrief && typeof rawBrief === 'object' ? {
+      id: rawBrief.id || null,
+      title: String(rawBrief.title || 'Brief Riset Pandawa'),
+      trigger: String(rawBrief.trigger || ''),
+      literature: Array.isArray(rawBrief.literature) ? rawBrief.literature : literature,
+      hypotheses: Array.isArray(rawBrief.hypotheses) ? rawBrief.hypotheses : hypotheses,
+      status: rawBrief.status || 'PENDING',
+      at: parseTs(rawBrief.at) || asOf,
+    } : null;
+    const project = rawProject && typeof rawProject === 'object' ? {
+      id: rawProject.id || null,
+      title: String(rawProject.title || 'Proposal Project Pandawa'),
+      domain: String(rawProject.domain || 'Pandawa Council'),
+      trigger: String(rawProject.trigger || ''),
+      packages: Array.isArray(rawProject.packages) ? rawProject.packages : [],
+      literature: Array.isArray(rawProject.literature) ? rawProject.literature : literature,
+      hypotheses: Array.isArray(rawProject.hypotheses) ? rawProject.hypotheses : hypotheses,
+      status: rawProject.status || 'PENDING',
+      at: parseTs(rawProject.at) || asOf,
+    } : null;
+
+    if (brief) {
+      brief.literature.forEach(x => pushUnique(literature, x));
+      brief.hypotheses.forEach(x => pushUnique(hypotheses, x));
+    }
+    const packages = project ? project.packages : (Array.isArray(ml?.strategyPackages) ? ml.strategyPackages : []);
+
+    let councilStage = 'idle';
+    if (project) councilStage = 'handoff';
+    else if (packages.length > 0) councilStage = 'strategy';
+    else if (brief || (ml?.pendingApprovals || 0) > 0) councilStage = 'briefing';
+    else if (discussions.length > 0 || active.length > 0 || trimmedStream.length > 0) councilStage = 'research';
+
+    const council = {
+      stage: councilStage,
+      stream: trimmedStream,
+      cases: cases.slice(0, 24),
+      history: history.slice(0, 24),
+      dossier: {
+        trigger: cases[0]?.trigger || null,
+        literature,
+        hypotheses,
+        packages,
+      },
+      brief,
+      project,
+      empty: trimmedStream.length === 0 && cases.length === 0 && history.length === 0 && !brief && !project,
+    };
+
     return {
       connected,
       asOf,
@@ -994,7 +1313,8 @@
       reactStream,
       ledger: ledger.slice(0, 24),
       nonActionCount: ledger.filter(x => x.kind === 'non-action').length,
-      empty: active.length === 0 && recent.length === 0 && discussions.length === 0 && ledger.length === 0,
+      council,
+      empty: active.length === 0 && recent.length === 0 && discussions.length === 0 && ledger.length === 0 && council.empty,
     };
   }
 
@@ -1258,6 +1578,7 @@
     mapVoice,
     cardSummaryVoice,
     mapMissions,
+    resolveCouncilAgent,
     cardSummaryMissions,
     mapAutomation,
     cardSummaryAutomation,
