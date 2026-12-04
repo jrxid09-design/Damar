@@ -335,6 +335,24 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
     }
+    // Werkudara redispatch: a policy denial against one tool must not kill a
+    // turn that was otherwise working. When a pass dies on POLICY_DENIED, the
+    // supervisor re-dispatches the task once with the denied category named
+    // as off-limits, so the model finishes with the tools that remain. A
+    // second denial fails the turn as before.
+    let redispatches = 0;
+    if (turn.error === 'POLICY_DENIED' && !turn.abort.signal.aborted && !turn.executionExpired) {
+      redispatches = 1;
+      turn.error = null;
+      try {
+        await pump([...msgs, { role: 'user', content: 'Percobaan sebelumnya dihentikan oleh kebijakan keamanan karena satu alat yang kamu panggil ditolak (kategori tindakan yang memerlukan persetujuan eksplisit, misalnya computer use). Jangan panggil alat kategori itu lagi dalam turn ini. Lanjutkan tugas dari permintaan awal sampai tuntas dengan alat lain yang tersedia, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir.' }]);
+        if (!text.trim() && toolNames.length > 0) {
+          await pump([...msgs, { role: 'user', content: 'Pesan terakhirmu kosong: kamu berhenti sesudah menjalankan alat tanpa menulis hasil apa pun, dan itu tidak diterima. Lanjutkan tugas dari permintaan awal sampai tuntas memakai alat yang kamu perlukan selain kategori yang ditolak tadi, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir. Jangan berhenti tanpa teks.' }]);
+        }
+      } catch (error) {
+        turn.error = String(error?.code || error?.message || error).slice(0, 200);
+      }
+    }
     // An aborted provider request settles in the ledger (CLIENT_ABORTED) a moment after the abort.
     if (turn.abort.signal.aborted) await new Promise(r => setTimeout(r, 250));
     if (turn.executionExpired) turn.error = 'Turn execution deadline exceeded';
@@ -345,7 +363,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // computed before the factual closing below rewrites an empty text.
     const emptyClose = turn.status === 'COMPLETED' && !text.trim();
     const verdict = turn.status !== 'COMPLETED' ? turn.status
-      : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
+      : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : redispatches > 0 ? 'RECOVERED_BY_REDISPATCH' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
       : (toolNames.length > 0 ? 'EMPTY_AFTER_WORK' : 'EMPTY_NO_WORK');
     // A completed turn must never close with a void: when the model ends after
     // tool work without any closing text, record an honest factual closing so
@@ -378,8 +396,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     clearTimeout(execution);
     for (const resolve of turn.pending.values()) resolve('deny');
     turn.pending.clear();
-    note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo, escalationError });
-    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
+    note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo, escalationError, redispatches });
+    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
     push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length } });
     bySession.delete(turn.key);
