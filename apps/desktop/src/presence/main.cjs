@@ -277,6 +277,7 @@ async function hostMetrics() {
       disk, uptimeText: upText, osText: (typeof os.version === 'function' ? os.version() : os.type()) + ' ' + os.arch(),
     },
     damar: { corePort, coreBound: !!core, daemon3000: daemon },
+    sampledAt: Date.now(),
   };
 }
 

@@ -68,17 +68,41 @@ function project(core, { notificationPrivacy = 'redacted' } = {}) {
 // allowlisted to status fields only - no base URLs and no key material ever cross into the surface.
 function projectProviders(data) {
   if (!data || typeof data !== 'object') return null;
-  const rows = (Array.isArray(data.providers) ? data.providers : []).map(p => ({
-    id: text(p.id, 40), label: text(p.label, 60), kind: text(p.kind, 20),
-    baseUrl: text(p.baseUrl, 120),
-    model: text(p.model, 80), executable: p.executable === true,
-    grantStatus: text(p.grantStatus, 20), grantModel: text(p.grant?.model, 80),
-    authorizedModels: (Array.isArray(p.authorizedModels) ? p.authorizedModels : []).map(m => text(m, 80)).filter(Boolean).slice(0, 8),
-  }));
+  const rows = (Array.isArray(data.providers) ? data.providers : []).map(p => {
+    const cs = p.catalogSync && typeof p.catalogSync === 'object' ? {
+      syncedAt: Number.isFinite(p.catalogSync.syncedAt) ? p.catalogSync.syncedAt : null,
+      lastAttemptAt: Number.isFinite(p.catalogSync.lastAttemptAt) ? p.catalogSync.lastAttemptAt : null,
+      stale: p.catalogSync.stale === true,
+      snapshotAgeMs: Number.isFinite(p.catalogSync.snapshotAgeMs) ? p.catalogSync.snapshotAgeMs : null,
+      lastError: text(p.catalogSync.lastError, 120),
+      upstreamCount: Number.isSafeInteger(p.catalogSync.upstreamCount) ? p.catalogSync.upstreamCount : 0,
+    } : null;
+    const keys = Array.isArray(p.keys) ? p.keys : [];
+    const healthyKeys = keys.filter(k => k && k.enabled !== false && k.status !== 'cooldown' && k.status !== 'dead').length;
+    return {
+      id: text(p.id, 40), label: text(p.label, 60), kind: text(p.kind, 20),
+      baseUrl: text(p.baseUrl, 120),
+      model: text(p.model, 80), executable: p.executable === true,
+      grantStatus: text(p.grantStatus, 20), grantModel: text(p.grant?.model, 80),
+      authorizedModels: (Array.isArray(p.authorizedModels) ? p.authorizedModels : []).map(m => text(m, 80)).filter(Boolean).slice(0, 16),
+      extraModels: (Array.isArray(p.extraModels) ? p.extraModels : []).map(m => text(m, 80)).filter(Boolean).slice(0, 16),
+      aliases: p.aliases && typeof p.aliases === 'object' ? Object.keys(p.aliases).map(k => text(k, 60)).filter(Boolean).slice(0, 16) : [],
+      keyCount: keys.length,
+      healthyKeys,
+      catalogSync: cs,
+    };
+  });
   const activeId = text(data.active, 40);
   const activeRow = rows.find(r => r.id === activeId) || null;
+  const combos = (Array.isArray(data.combos) ? data.combos : []).slice(0, 12).map(c => ({
+    id: text(c.id, 60),
+    targets: (Array.isArray(c.available) ? c.available : []).map(t => text(t, 80)).filter(Boolean).slice(0, 8),
+  }));
   return { active: activeId, model: activeRow?.model || '', executable: activeRow?.executable === true,
-    liveInference: data.liveInferenceAuthorized === true, providers: rows };
+    liveInference: data.liveInferenceAuthorized === true,
+    activeModelMissing: data.activeModelMissing ? { connection: text(data.activeModelMissing.connection, 40), model: text(data.activeModelMissing.model, 80) } : null,
+    combos,
+    providers: rows };
 }
 
 // Mata Dewa for the Presence portal: watch points + general public feeds
@@ -120,6 +144,7 @@ function projectMataDewa(m) {
     flights: m.feeds?.flights ? { count: feedCount(m.feeds.flights) } : null,
     imagery: m.feeds?.imagery ? { attribution: text(m.feeds.imagery.attribution, 90), items: imageryItems, ...(chipChanged ? { chip: 'data:image/jpeg;base64,' + chip.jpeg, chipFor: imageryItems[0]?.name || '' } : {}) } : null,
     alerts: m.proactive ? { enabled: m.proactive.status?.enabled === true, items: (Array.isArray(m.proactive.recent) ? m.proactive.recent : []).slice(0, 5).map(x => ({ at: text(x.at, 30), severity: text(x.severity, 12), location: text(x.location, 60), message: text(x.message, 140) })) } : null,
+    fetchedAt: Number.isFinite(m.fetchedAt) ? m.fetchedAt : Date.now(),
   };
 }
 

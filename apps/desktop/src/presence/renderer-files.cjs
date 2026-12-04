@@ -9,7 +9,7 @@ const ROOT = path.join(__dirname, 'renderer');
 const SCHEME = 'damar-presence';
 const ENTRY = `${SCHEME}://app/idle_present`;
 const OWNER_SHA256 = '744d2065290df2721d0f947191c5de8867f2dfdbf8eb83c3a6c9d5e595b25e5b';
-const INJECT = ['presence-i18n.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'damar-notch-video-character.js', 'presence-voice-capture.js', 'presence-adapter.js', 'presence-onboarding.js']
+const INJECT = ['presence-i18n.js', 'modules/module-mappers.js', 'damar-island-fsm.js', 'argon-character-engine.js', 'vendor/three.min.js', 'vendor/GLTFLoader.js', 'vendor/SkeletonUtils.js', 'damar-notch-3d.js', 'damar-notch-behavior.js', 'damar-island.js', 'damar-notch-moci.js', 'damar-notch-video-character.js', 'presence-voice-capture.js', 'presence-adapter.js', 'presence-onboarding.js']
   .map(f => `<script src="/${f}" defer></script>`).join('');
 const FILES = Object.freeze({
   '/damar-island-fsm.js': 'damar-island-fsm.js', '/argon-character-engine.js': 'argon-character-engine.js',
@@ -55,11 +55,26 @@ const FILES = Object.freeze({
   // Cinzel / Cinzel Decorative bundled locally (SIL OFL 1.1, licenses next to the fonts) instead of Google Fonts.
   '/fonts/Cinzel-VariableFont_wght.ttf': 'fonts/Cinzel-VariableFont_wght.ttf', '/fonts/CinzelDecorative-Bold.ttf': 'fonts/CinzelDecorative-Bold.ttf',
   '/damaricon-clean.PNG': 'damaricon-clean.png', '/damaricon-clean.png': 'damaricon-clean.png',
+  // Rebuilt Presence module stages (served on damar-presence://app/modules/* with strict connect-src 'none').
+  '/modules/module-shell.css': 'modules/module-shell.css',
+  '/modules/module-shell.js': 'modules/module-shell.js',
+  '/modules/module-mappers.js': 'modules/module-mappers.js',
+  '/modules/memory.html': 'modules/memory.html',
+  '/modules/authority.html': 'modules/authority.html',
+  '/modules/models.html': 'modules/models.html',
+  '/modules/capabilities.html': 'modules/capabilities.html',
+  '/modules/devices.html': 'modules/devices.html',
+  '/modules/diagnostics.html': 'modules/diagnostics.html',
+  '/modules/voice.html': 'modules/voice.html',
+  '/modules/missions.html': 'modules/missions.html',
+  '/modules/automation.html': 'modules/automation.html',
+  '/modules/finance.html': 'modules/finance.html',
+  '/modules/code.html': 'modules/code.html',
 });
-const TYPES = { '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 // No network from the renderer: all Core data arrives over the allowlisted IPC bridge. The Owner page's own Google
 // Fonts <link> is blocked here on purpose (privacy/offline); the same families are served from /fonts.
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src http://127.0.0.1:*; object-src 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self' http://127.0.0.1:*; object-src 'none'";
 const HEADERS = Object.freeze({ 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
 
 function ownerPage() { return fs.readFileSync(path.join(ROOT, 'idle_present.html'), 'utf8').replace(/<\/body\s*>/i, `${INJECT}</body>`); }

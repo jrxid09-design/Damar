@@ -237,6 +237,10 @@
         const amp = Math.min(1.0, rms * 4.2);
         session.peakAmp = Math.max(session.peakAmp, amp);
         if (amp > 0.004) session.nonZeroFrames++;
+        if (!session.waveSamples) session.waveSamples = [];
+        if (session.waveSamples.length < 64 && (session.nonZeroFrames % 2 === 1 || amp > 0.05)) {
+          session.waveSamples.push(Math.round(amp * 1000) / 1000);
+        }
         if (typeof voiceAmp !== 'undefined') voiceAmp = Math.max(voiceAmp * 0.6, amp);
         if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = amp;
         if (amp > 0.26 && typeof pulseWave !== 'undefined' && pulseWave < 0.45) pulseWave = 0.85;
@@ -443,11 +447,40 @@
     }
     const snap = session.telemetry();
     window.__DAMAR_VOICE_LAST__ = snap;
+    try {
+      window.dispatchEvent(new CustomEvent('damar-voice-event', {
+        detail: {
+          kind: 'tts',
+          engine: snap.engine || 'supertonic',
+          preset: snap.voice || null,
+          fallbackUsed: false,
+          peakAmp: snap.peakAmp,
+          durationMs: snap.totalDoneMs,
+          waveform: Array.isArray(session.waveSamples) ? session.waveSamples.slice(0, 64) : [],
+          at: Date.now(),
+        },
+      }));
+    } catch {}
     activeSession = null;
     session.resolve?.(snap);
   }
 
   function runFallbackSpeech(session, fullText, errCode) {
+    try {
+      window.dispatchEvent(new CustomEvent('damar-voice-event', {
+        detail: {
+          kind: 'tts',
+          engine: 'speechSynthesis',
+          preset: session.voice || null,
+          fallbackUsed: true,
+          fallbackReason: String(errCode || 'CORE_TTS_FAILED'),
+          peakAmp: null,
+          durationMs: null,
+          waveform: [],
+          at: Date.now(),
+        },
+      }));
+    } catch {}
     if (session.cancelled || activeSession?.runId !== session.runId) return;
     session.fallbackUsed = true;
     session.engine = 'speechSynthesis-fallback';

@@ -6,8 +6,11 @@
 // decision on a pending permission from the notch (decide()), media control (mediaControl()), and the first-run
 // onboarding writes (saveOnboarding(), connectProvider(), onboardingChat() - see presence-onboarding.js).
 const fs = require('node:fs'), path = require('node:path');
+const { execFile } = require('node:child_process');
 const { coreEndpoint } = require('../cli/core-endpoint.cjs');
 const { boundedResponse } = require('../cli/service.cjs');
+const { resolvePersistentMemoryDb } = require('../core-host/memory-consolidator.cjs');
+const { readMemoryDbSnapshot } = require('./memory-db-reader.cjs');
 
 const READS = Object.freeze(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/presence/settings', '/api/r9/cli/settings', '/api/r9/activity', '/api/r9/media', '/api/r9/provider', '/api/r9/mata-dewa/status']);
 const readAllowed = route => READS.includes(route) || /^\/api\/r9\/activity\?from=\d{1,9}$/.test(route) || /^\/api\/r9\/mata-dewa\/feeds\/[a-zA-Z]{1,32}$/.test(route) || /^\/api\/r9\/mata-dewa\/imagery\/chip\?point=[a-z0-9-]{1,24}&day=\d{4}-\d{2}-\d{2}&product=(?:S30|L30)$/.test(route);
@@ -276,7 +279,11 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     // a bounce placeholder. Same stores Control reads. Cached 20 s.
     async extras() {
       if (extrasCache.value && Date.now() - extrasCache.at < 20000) return extrasCache.value;
-      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity] = await Promise.all([
+      const memDbPath = resolvePersistentMemoryDb({
+        dataRoot: dataRoot(),
+        settingsFile: path.join(dataRoot(), 'profile', 'core-settings.json'),
+      });
+      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity, memGraph, settingsR, kapR] = await Promise.all([
         ownerGet('/api/r9/provider/budget').catch(() => null),
         ownerGet('/api/r9/gateway').catch(() => null),
         ownerGet('/api/r9/sessions').catch(() => null),
@@ -284,9 +291,12 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         consoleGet('/api/v1/console/mcp/servers').catch(() => null),
         consoleGet('/api/v1/console/plugins').catch(() => null),
         consoleGet('/api/v1/console/mcp/productivity').catch(() => null),
+        readMemoryDbSnapshot(memDbPath).catch(() => ({ available: false, reason: 'READ_ERROR', fetchedAt: Date.now() })),
+        ownerGet('/api/r9/settings').catch(() => null),
+        ownerGet('/api/r9/kapabilitas').catch(() => null),
       ]);
       const d = r => (r && r.ok && r.body?.success === true ? r.body.data : null);
-      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity);
+      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity), setd = d(settingsR), kapd = d(kapR);
       const sessions = d(sessionsR)?.sessions || [];
       const cwds = new Map();
       for (const s2 of sessions) {
@@ -296,14 +306,91 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         e.sessions++; if (!s2.closed) e.open++;
         cwds.set(c, e);
       }
+      const projectsList = [...cwds.values()].slice(0, 6);
+      const runGit = (cwd, args) => new Promise(resolve => {
+        try {
+          if (!cwd || !fs.existsSync(cwd)) { resolve(null); return; }
+          execFile('git', args, { cwd, windowsHide: true, timeout: 2000, maxBuffer: 512 * 1024 }, (err, stdout) => {
+            resolve(err ? null : String(stdout || ''));
+          });
+        } catch { resolve(null); }
+      });
+      const codeWorkspaces = await Promise.all(projectsList.slice(0, 4).map(async p => {
+        const statusOut = await runGit(p.cwd, ['status', '--porcelain=v1', '-b']);
+        if (statusOut == null) return { ...p, isRepo: false, branch: null, changedFiles: [], commits: [], sampledAt: Date.now() };
+        const lines = statusOut.split(/\r?\n/).filter(Boolean);
+        let branch = null;
+        const changedFiles = [];
+        for (const ln of lines) {
+          if (ln.startsWith('## ')) { branch = ln.slice(3).split('...')[0].trim().slice(0, 60); continue; }
+          const code = ln.slice(0, 2).trim() || 'M';
+          const file = ln.slice(3).trim().slice(0, 140);
+          if (file) changedFiles.push({ code, file });
+        }
+        const logOut = await runGit(p.cwd, ['log', '-n', '5', '--format=%h\x1f%ct\x1f%an\x1f%s']);
+        const commits = (logOut || '').split(/\r?\n/).filter(Boolean).map(row => {
+          const [hash, tsSec, author, subject] = row.split('\x1f');
+          return { hash: (hash || '').slice(0, 12), at: Number(tsSec) ? Number(tsSec) * 1000 : null, author: (author || '').slice(0, 40), subject: (subject || '').slice(0, 120) };
+        });
+        return { ...p, isRepo: true, branch, changedFiles: changedFiles.slice(0, 30), changedCount: changedFiles.length, commits, sampledAt: Date.now() };
+      }));
       const prodServers = Array.isArray(prod?.servers) ? prod.servers : [];
       const connected = prodServers.filter(x => x.connected === true || x.status === 'connected' || x.state === 'connected').length;
       const value = {
         usage: b ? { attempts: b.attempts ?? null, totalTokens: b.totalTokens ?? null, limitTokens: b.limits?.totalTokens ?? null, blocked: !!b.blocked } : null,
-        devices: { gateway: g ? { enabled: !!g.settings?.enabled, port: g.settings?.port ?? null, keys: Array.isArray(g.keys) ? g.keys.length : 0 } : null },
-        projects: [...cwds.values()].slice(0, 6),
+        devices: {
+          gateway: g ? {
+            enabled: !!g.settings?.enabled,
+            port: g.settings?.port ?? null,
+            keys: Array.isArray(g.keys) ? g.keys.length : 0,
+            clients: (Array.isArray(g.keys) ? g.keys : []).filter(k => k && !k.revokedAt).slice(0, 12).map(k => ({
+              label: typeof k.label === 'string' ? k.label.slice(0, 40) : 'Klien Gateway',
+              requests: Number.isSafeInteger(k.usage?.requests) ? k.usage.requests : 0,
+              lastUsed: typeof k.usage?.lastUsed === 'string' ? k.usage.lastUsed : null,
+            })),
+          } : null,
+        },
+        projects: projectsList,
+        codeWorkspaces,
         memory: memd ? { memories: memd.memories?.total ?? null, entities: memd.entities?.total ?? null, documents: memd.documents?.total ?? null, embeddings: !!memd.embeddings?.available } : null,
+        memoryGraph: memGraph || null,
         capabilities: (mcpd || plugd || prod) ? { toolsExposed: mcpd?.server?.exposed ?? null, toolsTotal: mcpd?.server?.total ?? null, clientsRunning: mcpd?.clients?.running ?? null, plugins: plugd?.total ?? null, mcpServers: prodServers.length || null, mcpConnected: connected } : null,
+        kapabilitas: kapd ? {
+          mcpServers: (Array.isArray(kapd.mcp?.servers) ? kapd.mcp.servers : []).slice(0, 24).map(s => ({
+            id: String(s.id || ''), running: s.running === true, transport: 'stdio',
+            tools: Array.isArray(s.tools) ? s.tools.slice(0, 24).map(String) : [],
+            lastError: s.lastError ? String(s.lastError).slice(0, 120) : null,
+          })),
+          plugins: (Array.isArray(kapd.plugins?.items) ? kapd.plugins.items : []).slice(0, 24).map(p => ({
+            id: String(p.id || p.name || ''), name: String(p.name || p.id || ''),
+            category: String(p.category || 'general'), toolCount: Number(p.toolCount || 0),
+            loaded: p.loaded === true, source: String(p.source || 'builtin'),
+          })),
+          skills: (Array.isArray(kapd.skills?.items) ? kapd.skills.items : []).slice(0, 32).map(sk => ({
+            name: String(sk.name || ''), enabled: sk.enabled !== false, valid: sk.valid !== false,
+          })),
+          productivity: prodServers.slice(0, 16).map(ps => ({
+            id: String(ps.id || ps.name || ''), name: String(ps.name || ps.id || ''),
+            connected: ps.connected === true || ps.status === 'connected' || ps.state === 'connected',
+            transport: String(ps.transport || 'http'),
+          })),
+        } : null,
+        settings: setd ? {
+          autonomy: typeof setd.autonomy === 'string' ? setd.autonomy : null,
+          voice: setd.voice && typeof setd.voice === 'object' ? {
+            mode: setd.voice.mode || 'local',
+            providerId: setd.voice.providerId || '',
+            providerTtsModel: setd.voice.providerTtsModel || '',
+            providerTtsVoice: setd.voice.providerTtsVoice || '',
+            providerSttModel: setd.voice.providerSttModel || '',
+            preset: setd.voice.preset || 'supertonic-M2',
+            pitchSemitones: typeof setd.voice.pitchSemitones === 'number' ? setd.voice.pitchSemitones : 0,
+            style: setd.voice.style || 'normal',
+          } : null,
+          pandawa: setd.pandawa && typeof setd.pandawa === 'object' ? setd.pandawa : null,
+          tokenBudget: setd.tokenBudget || null,
+          updatedAt: setd.updatedAt || null,
+        } : null,
       };
       extrasCache = { at: Date.now(), value };
       return value;

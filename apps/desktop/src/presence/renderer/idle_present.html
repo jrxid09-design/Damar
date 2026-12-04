@@ -223,6 +223,16 @@
       color: var(--gold-bright); margin-left: 3px; vertical-align: middle;
     }
     #cardPresMode { display: table; margin: 3px 0 0; font-size: 9.5px; line-height: 1.4; text-transform: capitalize; }
+    .card-glance { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; font-size: clamp(9px, 0.68vw, 10.5px); line-height: 1.25; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-glance-val { color: #f9e498; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .card-glance-trend { color: rgba(166, 157, 142, 0.88); overflow: hidden; text-overflow: ellipsis; }
+    .card-glance-dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; background: #6e6659; }
+    .card-glance-dot.ok { background: #20E5A0; box-shadow: 0 0 6px rgba(32, 229, 160, 0.55); }
+    .card-glance-dot.warn { background: #e5c158; }
+    .card-glance-dot.alert { background: #FF8738; }
+    .card-glance-dot.crit { background: #FF454F; box-shadow: 0 0 6px rgba(255, 69, 79, 0.55); }
+    .card-glance-dot.info { background: #39C6ED; }
+    .card-glance-dot.muted { background: #6e6659; }
     #micWaveCanvas { width: 68px; height: 26px; flex-shrink: 0; pointer-events: none; }
 
     /* CONTAINER TENGAH */
@@ -734,7 +744,7 @@
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round"><defs><radialGradient id="gLtgt" cx="0.42" cy="0.4" r="0.8"><stop offset="0" stop-color="#ffeeb5"/><stop offset="1" stop-color="#b08d2e"/></radialGradient></defs><circle class="ws-anim-ring-spin" cx="12" cy="12" r="9.2" stroke="#d4af37" stroke-width="1.2" stroke-dasharray="4.5 3"/><circle cx="12" cy="12" r="6.4" fill="rgba(212,175,55,0.13)" stroke="#f9e498" stroke-width="1.3"/><circle cx="12" cy="12" r="3.6" fill="url(#gLtgt)" stroke="#6e5514" stroke-width="0.7"/><path d="M12 1.4v2.8M12 19.8v2.8M1.4 12h2.8M19.8 12h2.8" stroke="#f9e498" stroke-width="1.4"/><circle class="ws-anim-sonar" cx="12" cy="12" r="1.4" fill="#fff6d6"/></svg>
             </div>
             <div class="widget-info">
-              <h4>Missions</h4>
+              <h4>Pandawa Council</h4>
             </div>
           </div>
         </div>
@@ -1026,11 +1036,12 @@
         return result;
       },
       async refresh() {
+        const __t0 = performance.now();
         const [presence, approvals, missions, notifications] = await Promise.all([
           this.request('/api/ui/presence/state'), this.request('/api/ui/approvals'), this.request('/api/ui/missions'), this.request('/api/ui/notifications')
         ]);
         const failed = [presence, approvals, missions, notifications].find(r => !r.ok);
-        if (failed) { presenceTruth.reason = failed.error?.message || 'Canonical DAMAR runtime is unavailable.'; if (!this._retry) this._retry = setTimeout(() => { this._retry = null; this.refresh(); }, 5000); return false; }
+        if (failed) { const hb = window.__coreHeartbeat || (window.__coreHeartbeat = []); hb.push({ t: Date.now(), ok: false, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: null, ram: null }); if (hb.length > 48) hb.shift(); presenceTruth.reason = failed.error?.message || 'Canonical DAMAR runtime is unavailable.'; if (!this._retry) this._retry = setTimeout(() => { this._retry = null; this.refresh(); }, 5000); return false; }
         presenceTruth.status = presence.data?.data?.simulated === true ? 'SIMULATED' : 'CONNECTED'; presenceTruth.reason = '';
         presenceTruth.presence = presence.data?.data || null;
         const prov = await this.request('/api/ui/presence/providers');
@@ -1048,13 +1059,20 @@
         const ex = await this.request('/api/ui/presence/extras');
         if (ex.ok) presenceTruth.extras = ex.data?.data || null;
         if (presenceTruth.host?.host) { const hg = window.__hostHist || (window.__hostHist = []); hg.push({ cpu: presenceTruth.host.host.cpuLoadPct ?? null, ram: presenceTruth.host.host.ramUsedPct ?? null }); if (hg.length > 24) hg.shift(); }
+        const hbOk = window.__coreHeartbeat || (window.__coreHeartbeat = []); hbOk.push({ t: Date.now(), ok: true, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: presenceTruth.host?.host?.cpuLoadPct ?? null, ram: presenceTruth.host?.host?.ramUsedPct ?? null }); if (hbOk.length > 48) hbOk.shift();
         presenceTruth.approvals = approvals.data?.data || []; presenceTruth.missions = missions.data?.data || []; presenceTruth.notifications = notifications.data?.data || [];
         document.getElementById('promptInput').placeholder = 'Ketik pesan untuk DAMAR';
         if (window.__damarReconnectBannerActive && typeof clearReconnectBanner === 'function') clearReconnectBanner();
         // An open portal re-renders from the fresh snapshot (Owner
         // 2026-11-28): a portal must never sit on a stale first paint
         // (e.g. the Mata Dewa weather widget) while new data has arrived.
-        if (typeof currentWorkspace === 'string' && currentWorkspace) renderWorkspaceContent(currentWorkspace);
+        if (typeof ensureModuleBridge === 'function') ensureModuleBridge();
+        if (typeof updateCardGlances === 'function') updateCardGlances();
+        if (typeof currentWorkspace === 'string' && currentWorkspace) {
+          if (!(typeof pushModuleData === 'function' && pushModuleData(currentWorkspace))) {
+            renderWorkspaceContent(currentWorkspace);
+          }
+        }
         if (currentWorkspace === 'dcd') {
           const cybFrame = document.getElementById('cybersecFrame');
           if (cybFrame && cybFrame.contentWindow) {
@@ -2806,7 +2824,7 @@
 
     function openWorkspace(key, cardEl) {
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
-      if (key === 'presence') { returnToOrb(); return; }
+      if (key === 'presence' && currentWorkspace === 'presence') { returnToOrb(); return; }
       playAcoustic('chime');
       document.getElementById('settingsPopover').classList.remove('open');
       if (currentWorkspace === key) { returnToOrb(); return; }
@@ -2967,9 +2985,159 @@
         sub('tren contoh', D.x - 26, D.y + 30);
       });
     }
+    function buildModuleTruthSnapshot() {
+      return {
+        status: presenceTruth.status,
+        reason: presenceTruth.reason,
+        presence: presenceTruth.presence,
+        approvals: presenceTruth.approvals,
+        missions: presenceTruth.missions,
+        missionsLive: presenceTruth.missionsLive,
+        notifications: presenceTruth.notifications,
+        providers: presenceTruth.providers,
+        matadewa: presenceTruth.matadewa,
+        cyber: presenceTruth.cyber,
+        otomasi: presenceTruth.otomasi,
+        host: presenceTruth.host,
+        hostHist: window.__hostHist || [],
+        coreHeartbeat: window.__coreHeartbeat || [],
+        extras: presenceTruth.extras,
+        permission: window.__permNow || null,
+        approvalHistory: window.__approvalHistory || [],
+        activityEvents: window.__activityLog || [],
+        workers: window.__workersNow || [],
+        voiceEvents: window.__voiceEvents || [],
+        voiceConfig: window.__voiceConfig || null,
+        voiceEnabled: window.__voiceEnabled === true,
+      };
+    }
+    function ensureModuleBridge() {
+      if (window.__damarModuleBridgeBound) return;
+      window.__damarModuleBridgeBound = true;
+      window.addEventListener('damar-presence-activity', (ev) => {
+        if (!ev.detail) return;
+        const log = window.__activityLog || (window.__activityLog = []);
+        log.push(ev.detail);
+        if (log.length > 80) log.shift();
+        if (currentWorkspace) pushModuleData(currentWorkspace);
+      });
+      window.addEventListener('damar-presence-workers', (ev) => {
+        window.__workersNow = Array.isArray(ev.detail) ? ev.detail : [];
+        if (currentWorkspace) pushModuleData(currentWorkspace);
+      });
+      window.addEventListener('damar-presence-mic', (ev) => {
+        window.__voiceEnabled = ev.detail === true;
+        if (currentWorkspace === 'presence') pushModuleData('presence');
+      });
+      window.addEventListener('damar-voice-event', (ev) => {
+        if (!ev.detail) return;
+        const list = window.__voiceEvents || (window.__voiceEvents = []);
+        list.push(ev.detail);
+        if (list.length > 40) list.shift();
+        if (currentWorkspace === 'presence') pushModuleData('presence');
+        updateCardGlances();
+      });
+      window.addEventListener('message', async (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        if (!ev.data || typeof ev.data !== 'object') return;
+        if (ev.data.type === 'damar-module-request') {
+          const target = ev.source || document.getElementById('damarModuleFrame')?.contentWindow;
+          if (target && typeof target.postMessage === 'function') {
+            try { target.postMessage({ type: 'damar-module-data', module: ev.data.module || currentWorkspace, truth: buildModuleTruthSnapshot(), sentAt: Date.now() }, window.location.origin); } catch {}
+          }
+          return;
+        }
+        if (ev.data.type === 'damar-module-action' && ev.data.action === 'authority-decide') {
+          const { permissionId, decision } = ev.data.payload || {};
+          let ok = false;
+          try {
+            const r = await window.damarDesktop?.decidePermission?.({ permissionId, decision });
+            ok = Boolean(r && r.ok);
+            if (ok) setTimeout(() => canonicalAdapter.refresh(), 500);
+          } catch {}
+          try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'authority-decide', ok, permissionId }, window.location.origin); } catch {}
+        }
+      });
+    }
+    function pushModuleData(key) {
+      const fr = document.getElementById('damarModuleFrame');
+      if (!fr || fr.dataset.moduleKey !== key || !fr.contentWindow) return false;
+      try {
+        fr.contentWindow.postMessage({ type: 'damar-module-data', module: key, truth: buildModuleTruthSnapshot(), sentAt: Date.now() }, window.location.origin);
+        return true;
+      } catch { return false; }
+    }
+    function mountModuleFrame(stage, key, srcPath, title) {
+      ensureModuleBridge();
+      const existing = stage.querySelector('#damarModuleFrame');
+      if (existing && existing.dataset.moduleKey === key && existing.getAttribute('src') === srcPath) {
+        pushModuleData(key);
+        return;
+      }
+      stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;"><div style="flex:1;min-height:0;display:flex;"><iframe id="damarModuleFrame" data-module-key="${key}" src="${srcPath}" title="${title}" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#070709;"></iframe></div></div></div>`;
+      const nf = stage.querySelector('#damarModuleFrame');
+      if (nf) {
+        nf.addEventListener('load', () => pushModuleData(key));
+      }
+    }
+    function updateCardGlances() {
+      const M = window.DamarModuleMappers;
+      if (!M) return;
+      const snap = buildModuleTruthSnapshot();
+      const mapFn = {
+        memory: M.cardSummaryMemory,
+        authority: M.cardSummaryAuthority,
+        models: M.cardSummaryModels,
+        capabilities: M.cardSummaryCapabilities,
+        devices: M.cardSummaryDevices,
+        diagnostics: M.cardSummaryDiagnostics,
+        presence: M.cardSummaryVoice,
+        missions: M.cardSummaryMissions,
+        otomasi: M.cardSummaryAutomation,
+        money: M.cardSummaryFinance,
+        developer: M.cardSummaryCode,
+        matadewa: M.cardSummaryMataDewa,
+      };
+      for (const [cardKey, fn] of Object.entries(mapFn)) {
+        if (typeof fn !== 'function') continue;
+        const card = document.querySelector(`.interactive-card[data-card="${cardKey}"]`);
+        const info = card?.querySelector('.widget-info');
+        if (!info) continue;
+        const summary = fn(snap, Date.now());
+        if (!summary) continue;
+        let el = info.querySelector('.card-glance');
+        if (!el) {
+          const hiddenP = info.querySelector('p[aria-hidden="true"]');
+          if (hiddenP) hiddenP.remove();
+          el = document.createElement('div');
+          el.className = 'card-glance';
+          info.appendChild(el);
+        }
+        const escG = v => String(v ?? '').replace(/[<>&"]/g, '');
+        el.title = `${summary.primary} · ${summary.trend} · ${summary.status}`;
+        el.innerHTML = `<span class="card-glance-dot ${escG(summary.tone || 'muted')}"></span><span class="card-glance-val">${escG(summary.primary)}</span><span class="card-glance-trend">· ${escG(summary.trend)}</span>`;
+      }
+    }
     function renderWorkspaceContent(key) {
       const esc = v => String(v ?? '').replace(/[<>&"]/g, '');
       const stage = document.getElementById('moduleStage');
+      const REBUILT_MODULES = {
+        memory: ['/modules/memory.html', 'Memory'],
+        authority: ['/modules/authority.html', 'Authority'],
+        models: ['/modules/models.html', 'Models'],
+        capabilities: ['/modules/capabilities.html', 'Capabilities'],
+        devices: ['/modules/devices.html', 'Devices'],
+        diagnostics: ['/modules/diagnostics.html', 'Diagnostics'],
+        presence: ['/modules/voice.html', 'Voice'],
+        missions: ['/modules/missions.html', 'Pandawa Council'],
+        otomasi: ['/modules/automation.html', 'Automation'],
+        money: ['/modules/finance.html', 'Finance'],
+        developer: ['/modules/code.html', 'Code'],
+      };
+      if (REBUILT_MODULES[key]) {
+        mountModuleFrame(stage, key, REBUILT_MODULES[key][0], REBUILT_MODULES[key][1]);
+        return;
+      }
       if (key === 'missions' && presenceTruth.missionsLive != null) {
         const ml = presenceTruth.missionsLive;
         const mState = st => st === 'COMPLETED' ? 'Selesai' : st === 'FAILED' ? 'Gagal' : st === 'CANCELLED' ? 'Dibatalkan' : 'Hasil belum diketahui';
@@ -2980,7 +3148,7 @@
         const discRows = ml.discussions.map(d => `<div class="mdw-row mdw-row-stack"><div class="mdw-row-main">Diskusi Pandawa${d.round ? ' \u00b7 ronde ' + d.round + (d.of ? ' dari ' + d.of : '') : ''}</div><div class="mdw-row-sub">${esc(d.state || '')}</div></div>`).join('');
         const sceneHtml = ml.active.length ? `<canvas class="sim-flow" id="missionLive"></canvas><div class="mdw-note">Tiap aliran adalah satu run Pandawa yang sedang berjalan di Core dan denyutnya mengikuti keadaan run itu. Run yang selesai keluar dari visualisasi dan tercatat di daftar Baru selesai.</div>` : '';
         const calmNote = ml.active.length ? '' : `<div class="mdw-note">${(ml.recent.length || ml.discussions.length || ml.alerts.length) ? 'Tidak ada misi yang sedang berjalan saat ini.' : 'Tidak ada misi berjalan. Misi tampil di sini saat Pandawa bekerja di Core.'}</div>`;
-        stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>Missions</h2></div></div><div class="mod-content"><div class="mdw-grid">`
+        stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>Pandawa Council</h2></div></div><div class="mod-content"><div class="mdw-grid">`
           + `<div class="mdw-widget" style="grid-column:1/-1;"><div class="mdw-wtitle">Aktivitas misi</div>${sceneHtml}${activeRows}${calmNote}`
           + (ml.pendingApprovals ? `<div class="mdw-wtitle" style="margin-top:6px;">Persetujuan menunggu</div><div class="mdw-hero">${ml.pendingApprovals}</div><div class="mdw-note">Menunggu keputusan pemilik di Gerbang Otoritas. Putuskan di portal Authority.</div>` : '')
           + (ml.discussions.length ? `<div class="mdw-wtitle" style="margin-top:6px;">Diskusi Pandawa</div>${discRows}` : '')
@@ -3201,7 +3369,7 @@
       const connectedNow = presenceTruth.presence != null || presenceTruth.providers != null;
       const portals = {
         matadewa: { title: 'Mata Dewa', detail: 'Belum ada sumber persepsi yang terhubung ke Presence.' },
-        missions: { title: 'Missions', detail: 'Data misi belum terbaca dari Core.' },
+        missions: { title: 'Pandawa Council', detail: 'Data misi belum terbaca dari Core.' },
         dcd: { title: 'Cybersec', detail: 'Belum ada notifikasi keamanan dari Core.' },
         otomasi: { title: 'Otomasi', detail: 'Keadaan otomasi belum terbaca dari Core.' },
         money: { title: 'Finance', detail: 'Data pemakaian provider belum termuat dari Core.' },

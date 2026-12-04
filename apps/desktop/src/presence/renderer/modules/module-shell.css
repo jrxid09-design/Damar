@@ -1,0 +1,337 @@
+/* =========================================================================
+   DAMAR MODULE SHELL — EMBER HOLOGRAPHIC DESIGN SYSTEM
+   Aligned with apps/desktop/src/presence/cybersec.html
+   Fluid CSS, Obsidian Glass, Ember Gold, Honest Status & Provenance
+   ========================================================================= */
+:root {
+  --bg-obsidian: #070709;
+  --bg-deep: #0d0d11;
+  --surface-graphite: #131217;
+  --surface-elevated: #1a1820;
+  --bronze-dark: #5C3812;
+  --ember-dark: #b38728;
+  --ember-orange: #e5a83b;
+  --gold-ember: #d4af37;
+  --gold-imperial: #e5c158;
+  --gold-pale: #f9e498;
+  --text-primary: #faf6ee;
+  --text-secondary: #a69d8e;
+  --text-muted: #6e6659;
+
+  --sec-secure: #20E5A0;
+  --sec-monitoring: #39C6ED;
+  --sec-warning: #e5c158;
+  --sec-suspicious: #FF8738;
+  --sec-critical: #FF454F;
+  --sec-offline: #6e6659;
+
+  --panel-bg: linear-gradient(160deg, rgba(19, 18, 23, 0.88) 0%, rgba(10, 10, 13, 0.92) 58%, rgba(7, 7, 9, 0.96) 100%);
+  --panel-border: rgba(212, 175, 55, 0.24);
+  --panel-border-bright: rgba(249, 228, 152, 0.54);
+  --panel-shadow: 0 10px 26px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(249, 228, 152, 0.09);
+  --radius-panel: 12px;
+  --radius-sm: 6px;
+
+  --t-micro: 140ms;
+  --t-panel: 240ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --font-sans: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: clamp(11px, 0.86vw, 13px);
+  line-height: 1.42;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Ambient holographic backdrop */
+.env-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 42% at 50% 42%, rgba(212, 175, 55, 0.10) 0%, rgba(166, 83, 8, 0.04) 40%, rgba(6, 7, 8, 0) 76%),
+    radial-gradient(ellipse 36% 18% at 50% 90%, rgba(229, 193, 88, 0.09) 0%, rgba(92, 56, 18, 0.03) 45%, rgba(6, 7, 8, 0) 78%),
+    radial-gradient(circle at 50% 50%, #090B0E 0%, #060708 100%);
+}
+.env-grid {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.20;
+  background-image:
+    linear-gradient(rgba(229, 193, 88, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(229, 193, 88, 0.05) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(ellipse 82% 76% at 50% 50%, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0.12) 72%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 82% 76% at 50% 50%, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0.12) 72%, transparent 100%);
+}
+
+/* Main viewport shell */
+.shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(10px, 1.2vw, 16px);
+  gap: clamp(8px, 1vw, 12px);
+  overflow: hidden;
+}
+
+/* Top Provenance & Freshness Header (Hullman) */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--panel-shadow);
+  flex-shrink: 0;
+}
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.topbar-title {
+  font-size: clamp(13px, 1.15vw, 16px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-pale);
+}
+.topbar-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 44vw;
+}
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Honest Status Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  background: rgba(19, 18, 23, 0.85);
+  color: var(--gold-pale);
+  white-space: nowrap;
+}
+.badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gold-imperial); flex-shrink: 0; }
+.badge.ok { border-color: rgba(32, 229, 160, 0.45); color: #9cf5d5; }
+.badge.ok .dot { background: var(--sec-secure); box-shadow: 0 0 8px rgba(32, 229, 160, 0.6); }
+.badge.warn { border-color: rgba(229, 193, 88, 0.55); color: var(--gold-pale); }
+.badge.warn .dot { background: var(--sec-warning); }
+.badge.alert { border-color: rgba(255, 135, 56, 0.55); color: #ffc69e; }
+.badge.alert .dot { background: var(--sec-suspicious); }
+.badge.crit { border-color: rgba(255, 69, 79, 0.55); color: #ffb3b7; }
+.badge.crit .dot { background: var(--sec-critical); box-shadow: 0 0 8px rgba(255, 69, 79, 0.6); }
+.badge.muted { border-color: rgba(110, 102, 89, 0.4); color: var(--text-secondary); }
+.badge.muted .dot { background: var(--sec-offline); }
+.badge.info { border-color: rgba(57, 198, 237, 0.45); color: #a7e8fa; }
+.badge.info .dot { background: var(--sec-monitoring); }
+
+/* Fluid Workspace Grid */
+.grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: clamp(8px, 1vw, 12px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+.grid-2 { grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-auto { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+
+/* Glass Panel */
+.panel {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--panel-shadow);
+  padding: clamp(10px, 1.1vw, 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.panel-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold-imperial);
+}
+.panel-sub { font-size: 11px; color: var(--text-secondary); }
+
+/* KPI Strip */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+.kpi {
+  background: rgba(13, 13, 17, 0.85);
+  border: 1px solid rgba(212, 175, 55, 0.18);
+  border-radius: 9px;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.kpi-val {
+  font-size: clamp(16px, 1.5vw, 22px);
+  font-weight: 700;
+  color: var(--gold-pale);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-lbl { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
+.kpi-sub { font-size: 10.5px; color: var(--text-muted); }
+
+/* Canvas stage box */
+.canvas-box {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 220px;
+  border-radius: 9px;
+  border: 1px solid rgba(212, 175, 55, 0.18);
+  background: radial-gradient(circle at 50% 50%, rgba(26, 24, 32, 0.55) 0%, rgba(7, 7, 9, 0.94) 100%);
+  overflow: hidden;
+}
+.canvas-box canvas { width: 100%; height: 100%; display: block; }
+
+/* Scrollable lists */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 3px;
+}
+.row {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(19, 18, 23, 0.78);
+  border: 1px solid rgba(212, 175, 55, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color var(--t-micro) var(--ease-out), background var(--t-micro) var(--ease-out);
+}
+.row:hover { border-color: rgba(249, 228, 152, 0.36); background: rgba(26, 24, 32, 0.9); }
+.row.faded { opacity: 0.52; border-style: dashed; }
+.row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.row-main { font-size: 12px; font-weight: 600; color: var(--text-primary); word-break: break-word; }
+.row-sub { font-size: 11px; color: var(--text-secondary); word-break: break-word; }
+
+/* Buttons & Controls */
+.btn {
+  appearance: none;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background: rgba(212, 175, 55, 0.10);
+  color: var(--gold-pale);
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--t-micro) var(--ease-out);
+}
+.btn:hover:not(:disabled) { border-color: var(--gold-pale); background: rgba(212, 175, 55, 0.22); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.danger { border-color: rgba(255, 69, 79, 0.45); background: rgba(255, 69, 79, 0.12); color: #ffb3b7; }
+.btn.danger:hover:not(:disabled) { border-color: var(--sec-critical); background: rgba(255, 69, 79, 0.24); }
+.btn.ok { border-color: rgba(32, 229, 160, 0.45); background: rgba(32, 229, 160, 0.12); color: #a8f7dc; }
+
+input[type="range"] {
+  accent-color: var(--gold-imperial);
+  cursor: pointer;
+}
+
+/* Honest Empty State */
+.empty {
+  padding: 18px 16px;
+  border-radius: 10px;
+  border: 1px dashed rgba(212, 175, 55, 0.26);
+  background: rgba(13, 13, 17, 0.72);
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.empty strong { color: var(--gold-pale); font-size: 12.5px; }
+
+/* Provenance footer */
+.prov-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 6px 12px;
+  border-top: 1px solid rgba(212, 175, 55, 0.12);
+  flex-shrink: 0;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: rgba(7, 7, 9, 0.4); }
+::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.26); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(249, 228, 152, 0.45); }
+
+/* Responsive collapse (narrow stage / resized Presence window) */
+@media (max-width: 960px) {
+  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  .topbar-sub { max-width: 100%; }
+}
+@media (max-width: 600px) {
+  .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
