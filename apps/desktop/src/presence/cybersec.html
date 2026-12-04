@@ -2059,19 +2059,19 @@
     </div>
   </div>
 
-  <!-- Human Approval Dialog for Sensitive Security Actions -->
-  <div class="modal-backdrop" id="approvalBackdrop" role="dialog" aria-modal="true" aria-label="Persetujuan Tindakan Keamanan">
+  <!-- Local Operator Confirmation Dialog -->
+  <div class="modal-backdrop" id="approvalBackdrop" role="dialog" aria-modal="true" aria-label="Konfirmasi Catatan Lokal">
     <div class="approval-box">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-        <span class="status-pill suspicious">OTORISASI DIPERLUKAN</span>
-        <span class="mono" style="font-size:11px;color:var(--text-muted);" id="approvalFlowTag">Request -> Validate -> Authorize</span>
+        <span class="status-pill monitoring">CATATAN LOKAL</span>
+        <span class="mono" style="font-size:11px;color:var(--text-muted);" id="approvalFlowTag">Status Lokal -> Log Audit Sesi</span>
       </div>
-      <h3 style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:6px;" id="approvalTitle">Konfirmasi Tindakan</h3>
+      <h3 style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:6px;" id="approvalTitle">Konfirmasi Catatan Lokal</h3>
       <p style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;" id="approvalDesc"></p>
       <div class="kv-card" style="margin-bottom:12px;font-size:11px;color:var(--gold-pale);" id="approvalScope"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button class="ember-btn" id="btnApprovalCancel">Batalkan (Fail-Closed)</button>
-        <button class="ember-btn active" id="btnApprovalConfirm">Setujui &amp; Eksekusi</button>
+        <button class="ember-btn" id="btnApprovalCancel">Batalkan</button>
+        <button class="ember-btn active" id="btnApprovalConfirm">Simpan Catatan Lokal</button>
       </div>
     </div>
   </div>
@@ -2321,6 +2321,13 @@
         return Math.floor(h / 24) + " hari lalu";
       }
 
+      const SIM_AUDIT_LOG = [
+        { time: "13:35:00", actor: "Werkudara Supervisory (Simulasi)", action: "Verifikasi batas baca-saja (Read-Only Default)", result: "OK" },
+        { time: "13:38:15", actor: "DAMAR Policy Engine (Simulasi)", action: "Pencatatan insiden simulasi tanpa mutasi otomatis", result: "Recorded" }
+      ];
+
+      const CLOSED_INCIDENT_STATUSES = new Set(["Resolved", "False Positive", "Contained"]);
+
       const state = {
         dataMode: "LIVE",
         quality: "high",
@@ -2376,10 +2383,8 @@
         },
 
         incidents: INITIAL_INCIDENTS.map(i => ({ ...i })),
-        auditLog: [
-          { time: "13:35:00", actor: "Werkudara Supervisory", action: "Verifikasi batas baca-saja (Read-Only Default)", result: "OK" },
-          { time: "13:38:15", actor: "DAMAR Policy Engine", action: "Pencatatan insiden EVT-2026-8841 tanpa mutasi otomatis", result: "Recorded" }
-        ],
+        liveStatusOverrides: new Map(),
+        auditLog: [],
         windows: new Map(),
         zCounter: 55,
         fps: 60
@@ -2702,6 +2707,10 @@
             isLocal: false
           });
         });
+        out.forEach((item) => {
+          const override = state.liveStatusOverrides.get(item.eventId);
+          if (override) item.status = override;
+        });
         return out;
       }
 
@@ -2831,6 +2840,144 @@
           timeline,
           findingsList
         };
+      }
+
+      function getLiveHostConnections() {
+        const core = state.live.core;
+        if (!core) return { rows: [], source: null, at: null };
+        const candidates = [];
+        if (Array.isArray(core.connections) && core.connections.length) {
+          candidates.push({ rows: core.connections, source: "Core Cyber", at: core.generatedAt });
+        }
+        const netLatest = core.patroliTerbaru?.jaringan;
+        if (netLatest && Array.isArray(netLatest.connections) && netLatest.connections.length) {
+          candidates.push({ rows: netLatest.connections, source: netLatest.source || "Patroli Jaringan Core", at: netLatest.createdAt || core.generatedAt });
+        }
+        if (Array.isArray(core.patroli)) {
+          for (const r of core.patroli) {
+            if (r && Array.isArray(r.connections) && r.connections.length) {
+              candidates.push({ rows: r.connections, source: r.source || `Patroli ${r.kind || "jaringan"}`, at: r.createdAt || core.generatedAt });
+              break;
+            }
+          }
+        }
+        if (!candidates.length) return { rows: [], source: null, at: null };
+        const picked = candidates[0];
+        const rows = picked.rows
+          .filter(c => c && typeof c === "object")
+          .map(c => ({
+            time: c.time || (c.at ? formatWibClock(c.at) : (picked.at ? formatWibClock(picked.at) : "--:--")),
+            local: String(c.local || c.localAddress || c.src || "-"),
+            remote: String(c.remote || c.remoteAddress || c.dst || "-"),
+            proto: String(c.proto || c.protocol || "TCP"),
+            state: String(c.state || c.status || "-"),
+            info: String(c.process || c.info || c.summary || "-")
+          }));
+        return { rows, source: picked.source, at: picked.at };
+      }
+
+      function getLiveRiskyPortFindings() {
+        const core = state.live.core;
+        if (!core) return [];
+        const out = [];
+        const portOrRiskRe = /\b(port|tcp|udp|listener|listen|terbuka|terekspos|open\s+port|kerentanan|rentan|risiko|berisiko|cve-\d{4}-\d+|ssh|rdp|smb|telnet|ftp|3389|445|22|23)\b/i;
+        const riskCueRe = /\b(risiko|berisiko|rentan|kerentanan|terekspos|terbuka|anomali|bahaya|peringatan|cve-\d{4}-\d+|critical|kritis|high|tinggi|medium|sedang|warning|suspicious)\b/i;
+        const benignOnlyRe = /\b(tidak\s+ada\s+(temuan|anomali|port\s+berisiko|kerentanan)|aman|normal|bersih|no\s+(issues|findings|open\s+risky\s+ports))\b/i;
+        const records = Array.isArray(core.patroli) ? core.patroli : [];
+        records.forEach((r) => {
+          if (!r || typeof r !== "object") return;
+          const kind = String(r.kind || "umum").toLowerCase();
+          const sourceLabel = r.engine === "llm" ? `Patroli ${kind} (LLM)` : `Patroli ${kind} (Core)`;
+          if (Array.isArray(r.findings) && r.findings.length) {
+            r.findings.forEach((f) => {
+              const text = typeof f === "string" ? f : (f?.summary || f?.title || JSON.stringify(f));
+              if (kind === "jaringan" || portOrRiskRe.test(text)) {
+                const m = mapRiskToSeverity(typeof f === "object" ? (f.severity || f.riskLevel) : "medium");
+                out.push({
+                  at: r.createdAt,
+                  source: sourceLabel,
+                  category: (typeof f === "object" && f.category) ? String(f.category) : (kind === "jaringan" ? "Port / Jaringan" : "Temuan Patroli"),
+                  severity: m.sev,
+                  sevLabel: m.label,
+                  summary: text
+                });
+              }
+            });
+          } else {
+            const preview = String(r.summary || r.outputPreview || "").trim();
+            if (preview && kind === "jaringan" && portOrRiskRe.test(preview) && riskCueRe.test(preview) && !benignOnlyRe.test(preview)) {
+              out.push({
+                at: r.createdAt,
+                source: sourceLabel,
+                category: "Port / Jaringan",
+                severity: "medium",
+                sevLabel: "Sedang",
+                summary: preview
+              });
+            }
+          }
+        });
+        const dcd = core.dcd;
+        if (dcd && Array.isArray(dcd.incidents)) {
+          dcd.incidents.forEach((inc) => {
+            const txt = String(inc?.summary || inc?.title || inc?.detail || "");
+            if (txt && portOrRiskRe.test(txt)) {
+              const m = mapRiskToSeverity(inc.riskLevel || inc.severity || "medium");
+              out.push({
+                at: inc.createdAt || core.generatedAt,
+                source: "DCD Daemon",
+                category: inc.sourceKind || inc.category || "Deteksi DCD",
+                severity: m.sev,
+                sevLabel: m.label,
+                summary: txt
+              });
+            }
+          });
+        }
+        return out;
+      }
+
+      function getLiveLogEntries() {
+        const rows = [];
+        state.auditLog.forEach((a) => {
+          rows.push({
+            ts: a.time || "--:--:--",
+            sev: "info",
+            src: "Audit Operator (Sesi Ini)",
+            msg: `${a.actor || "Operator"}: ${a.action || ""} [${a.result || "Recorded"}]`
+          });
+        });
+        const records = Array.isArray(state.live.core?.patroli) ? state.live.core.patroli : [];
+        records.forEach((r) => {
+          if (!r || typeof r !== "object") return;
+          const kind = r.kind || "umum";
+          const eng = r.engine === "llm" ? `LLM${r.model ? " · " + r.model : ""}` : "Deterministik";
+          const detail = r.summary || r.outputPreview || r.error || r.state || "-";
+          const sev = r.state === "FAILED" ? "critical" : (Array.isArray(r.findings) && r.findings.length ? "medium" : "info");
+          rows.push({
+            ts: formatWibClock(r.createdAt) + " WIB",
+            sev,
+            src: `Patroli Core (${kind})`,
+            msg: `[${eng}] ${r.task || "Patroli"} — ${detail}`
+          });
+        });
+        return rows;
+      }
+
+      function getDockBadgeCount(appId) {
+        if (appId === "response") {
+          if (state.dataMode === "LIVE") {
+            return getLiveIncidents().filter(i => i.isLocal && !CLOSED_INCIDENT_STATUSES.has(i.status)).length;
+          }
+          return state.incidents.filter(i => !CLOSED_INCIDENT_STATUSES.has(i.status)).length;
+        }
+        if (appId === "vuln") {
+          if (state.dataMode === "LIVE") {
+            return getLiveRiskyPortFindings().length;
+          }
+          return 3;
+        }
+        return 0;
       }
 
       function getLiveSeriesFiltered() {
@@ -2976,6 +3123,7 @@
           }
         }
         syncGlobeFlowLegend();
+        renderDock();
       }
 
       function formatWibDateTime(iso) {
@@ -4519,19 +4667,19 @@
          12. FLOATING APPLICATION DOCK & LAUNCHER (13 Modules)
          ======================================================================= */
       const APP_CATALOG = [
-        { id: "terminal", name: "Terminal", full: "Cyber Terminal", dock: true, badge: 0, icon: `<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>` },
-        { id: "packet", name: "Packet Lab", full: "Packet Analyzer", dock: true, badge: 0, icon: `<polyline points="2 12 6 12 9 4 15 20 18 12 22 12"/>` },
-        { id: "vuln", name: "Vuln Scanner", full: "Vulnerability Scanner", dock: true, badge: 3, icon: `<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/><circle cx="12" cy="11" r="2.5"/>` },
-        { id: "intel", name: "Threat Intel", full: "Threat Intelligence", dock: true, badge: 0, icon: `<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/>` },
-        { id: "forensics", name: "Forensik Suite", full: "Digital Forensics", dock: true, badge: 0, icon: `<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>` },
-        { id: "sandbox", name: "Sandbox Lab", full: "Sandbox Laboratory", dock: true, badge: 0, icon: `<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>` },
-        { id: "response", name: "Response", full: "Incident Response", dock: true, badge: 2, icon: `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>` },
-        { id: "logs", name: "Log Explorer", full: "Log Explorer", dock: true, badge: 0, icon: `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>` },
-        { id: "assets", name: "Asset Discovery", full: "Asset Discovery", dock: false, badge: 0, icon: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>` },
-        { id: "topology", name: "Network Topology", full: "Network Topology", dock: false, badge: 0, icon: `<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><line x1="12" y1="7" x2="6" y2="17"/><line x1="12" y1="7" x2="18" y2="17"/>` },
-        { id: "policy", name: "Security Policy", full: "Security Policy & Audit", dock: false, badge: 0, icon: `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>` },
-        { id: "reports", name: "Security Reports", full: "Security Reports", dock: false, badge: 0, icon: `<path d="M4 19V5M4 19h16M8 14l3-4 4 3 4-6"/>` },
-        { id: "ai", name: "DAMAR AI", full: "DAMAR AI & Werkudara Supervisory", dock: false, badge: 0, icon: `<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/>` }
+        { id: "terminal", name: "Terminal", full: "Cyber Terminal", dock: true, icon: `<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>` },
+        { id: "packet", name: "Packet Lab", full: "Packet Analyzer", dock: true, icon: `<polyline points="2 12 6 12 9 4 15 20 18 12 22 12"/>` },
+        { id: "vuln", name: "Vuln Scanner", full: "Vulnerability Scanner", dock: true, icon: `<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/><circle cx="12" cy="11" r="2.5"/>` },
+        { id: "intel", name: "Threat Intel", full: "Threat Intelligence", dock: true, icon: `<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/>` },
+        { id: "forensics", name: "Forensik Suite", full: "Digital Forensics", dock: true, icon: `<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>` },
+        { id: "sandbox", name: "Sandbox Lab", full: "Sandbox Laboratory", dock: true, icon: `<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>` },
+        { id: "response", name: "Response", full: "Incident Response", dock: true, icon: `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>` },
+        { id: "logs", name: "Log Explorer", full: "Log Explorer", dock: true, icon: `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>` },
+        { id: "assets", name: "Asset Discovery", full: "Asset Discovery", dock: false, icon: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>` },
+        { id: "topology", name: "Network Topology", full: "Network Topology", dock: false, icon: `<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><line x1="12" y1="7" x2="6" y2="17"/><line x1="12" y1="7" x2="18" y2="17"/>` },
+        { id: "policy", name: "Security Policy", full: "Security Policy & Audit", dock: false, icon: `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>` },
+        { id: "reports", name: "Security Reports", full: "Security Reports", dock: false, icon: `<path d="M4 19V5M4 19h16M8 14l3-4 4 3 4-6"/>` },
+        { id: "ai", name: "DAMAR AI", full: "DAMAR AI & Werkudara Supervisory", dock: false, icon: `<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/>` }
       ];
 
       function renderDock() {
@@ -4539,9 +4687,10 @@
         const dockApps = APP_CATALOG.filter(a => a.dock);
         dock.innerHTML = dockApps.map(app => {
           const isRunning = state.windows.has(app.id);
+          const badgeCount = getDockBadgeCount(app.id);
           return `
             <button class="dock-item ${isRunning ? "running" : ""}" data-app="${app.id}" title="${app.full}">
-              ${app.badge ? `<span class="dock-badge">${app.badge}</span>` : ""}
+              ${badgeCount > 0 ? `<span class="dock-badge">${badgeCount}</span>` : ""}
               <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">${app.icon}</svg>
               <span class="dock-label">${app.name}</span>
             </button>`;
@@ -4700,7 +4849,7 @@
       function requestHumanApproval({ title, desc, scope, onApprove }) {
         document.getElementById("approvalTitle").textContent = title;
         document.getElementById("approvalDesc").textContent = desc;
-        document.getElementById("approvalScope").textContent = "Cakupan Tervalidasi: " + scope;
+        document.getElementById("approvalScope").textContent = "Cakupan: " + scope;
         pendingApprovalCb = onApprove;
         document.getElementById("approvalBackdrop").classList.add("open");
       }
@@ -4708,7 +4857,7 @@
       document.getElementById("btnApprovalCancel").addEventListener("click", () => {
         document.getElementById("approvalBackdrop").classList.remove("open");
         pendingApprovalCb = null;
-        showToast("Tindakan dibatalkan (kebijakan fail-closed).");
+        showToast("Catatan lokal dibatalkan.");
       });
 
       document.getElementById("btnApprovalConfirm").addEventListener("click", () => {
@@ -4793,54 +4942,157 @@
           });
           container.querySelector("#termClearBtn").addEventListener("click", () => { out.innerHTML = ""; });
         } else if (appId === "packet") {
-          const packets = [
-            { time: "13:40:38.112", src: "10.20.1.1", dst: "172.16.8.4", proto: "TLSv1.3", size: "1,284 B", info: "Telemetry Sync (Metadata Only)" },
-            { time: "13:40:37.904", src: "185.220.101.8", dst: "10.20.2.21", proto: "SSH", size: "96 B", info: "Auth Retry Blocked by Firewall" },
-            { time: "13:40:36.418", src: "10.20.2.15", dst: "198.51.100.22", proto: "TCP", size: "512 B", info: "Outbound Port 8443 Anomaly" },
-            { time: "13:40:35.022", src: "10.20.4.12", dst: "198.51.100.22", proto: "DNS", size: "78 B", info: "Standard Query A newly-reg.example" },
-            { time: "13:40:34.775", src: "10.20.1.9", dst: "10.20.3.20", proto: "UDP", size: "420 B", info: "Immutable Log Replication" }
-          ];
-          container.innerHTML = `
-            <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-              <select class="ember-select" id="pktIface"><option>eth0 (Authorized DMZ)</option><option>wg0 (Encrypted Mesh)</option></select>
-              <input class="app-input" id="pktFilter" placeholder="Filter protokol / IP..." style="flex:1;"/>
-              <button class="ember-btn active" id="pktExport">Ekspor JSON</button>
-            </div>
-            <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Kebijakan privasi aktif: payload sensitif tidak ditangkap secara default (hanya metadata paket).</div>
-            <table class="app-table">
-              <thead><tr><th>Waktu</th><th>Sumber</th><th>Tujuan</th><th>Protokol</th><th>Ukuran</th><th>Ringkasan</th></tr></thead>
-              <tbody id="pktBody"></tbody>
-            </table>`;
-          const renderPkts = (q) => {
-            const rows = packets.filter(p => !q || JSON.stringify(p).toLowerCase().includes(q.toLowerCase()));
-            container.querySelector("#pktBody").innerHTML = rows.map(p => `
-              <tr><td class="mono">${p.time}</td><td class="mono">${p.src}</td><td class="mono">${p.dst}</td><td><span class="status-pill monitoring">${p.proto}</span></td><td class="mono">${p.size}</td><td>${p.info}</td></tr>
-            `).join("");
-          };
-          renderPkts("");
-          container.querySelector("#pktFilter").addEventListener("input", (e) => renderPkts(e.target.value));
-          container.querySelector("#pktExport").addEventListener("click", () => {
-            downloadJson("damar-packet-metadata.json", { dataMode: state.dataMode, packets });
-            showToast("Metadata paket diekspor.");
-          });
+          if (state.dataMode === "LIVE") {
+            const snap = getLiveHostConnections();
+            if (snap.rows.length > 0) {
+              const stamp = snap.at ? `${formatWibClock(snap.at)} WIB` : "waktu tidak tersedia";
+              container.innerHTML = `
+                <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+                  <span class="status-pill secure">Sumber: ${escHtml(snap.source || "Core Cyber")} · ${escHtml(stamp)}</span>
+                  <input class="app-input" id="pktFilter" placeholder="Filter alamat / protokol / status..." style="flex:1;"/>
+                  <button class="ember-btn active" id="pktExport">Ekspor JSON</button>
+                </div>
+                <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Snapshot koneksi host dari proyeksi Core (bukan penangkapan paket mentah).</div>
+                <table class="app-table">
+                  <thead><tr><th>Waktu</th><th>Lokal</th><th>Remote</th><th>Protokol</th><th>Status</th><th>Keterangan</th></tr></thead>
+                  <tbody id="pktBody"></tbody>
+                </table>`;
+              let currentRows = snap.rows.slice();
+              const renderLiveConns = (q) => {
+                currentRows = snap.rows.filter(p => !q || JSON.stringify(p).toLowerCase().includes(q.toLowerCase()));
+                container.querySelector("#pktBody").innerHTML = currentRows.length
+                  ? currentRows.map(p => `
+                      <tr><td class="mono">${escHtml(p.time)}</td><td class="mono">${escHtml(p.local)}</td><td class="mono">${escHtml(p.remote)}</td><td><span class="status-pill monitoring">${escHtml(p.proto)}</span></td><td class="mono">${escHtml(p.state)}</td><td>${escHtml(p.info)}</td></tr>
+                    `).join("")
+                  : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Tidak ada koneksi yang cocok dengan filter.</td></tr>`;
+              };
+              renderLiveConns("");
+              container.querySelector("#pktFilter").addEventListener("input", (e) => renderLiveConns(e.target.value));
+              container.querySelector("#pktExport").addEventListener("click", () => {
+                downloadJson("damar-host-connections-live.json", { dataMode: "LIVE", source: snap.source, capturedAt: snap.at, connections: currentRows });
+                showToast("Snapshot koneksi host diekspor.");
+              });
+            } else {
+              const uniqueIps = Number(state.live.intel?.totals?.uniqueIps || 0);
+              const latestCount = Array.isArray(state.live.intel?.latest) ? state.live.intel.latest.length : 0;
+              const intelAt = state.live.intel?.generatedAt ? `${formatWibClock(state.live.intel.generatedAt)} WIB` : "belum dimuat";
+              const patrolView = getLivePatrolView();
+              container.innerHTML = `
+                <div class="kv-grid">
+                  <div class="kv-card"><div class="kv-label">Penangkapan Paket</div><div class="kv-value" style="color:var(--text-secondary);">Tidak tersedia</div></div>
+                  <div class="kv-card"><div class="kv-label">Indikator Threat Intel</div><div class="kv-value mono">${uniqueIps > 0 ? uniqueIps.toLocaleString("id-ID") : latestCount} IP</div></div>
+                  <div class="kv-card"><div class="kv-label">Catatan Patroli Core</div><div class="kv-value mono">${patrolView.findingsList.length} Catatan</div></div>
+                </div>
+                <div class="kv-card" style="margin-bottom:10px;">
+                  <div class="kv-label">Status Data LIVE</div>
+                  <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
+                    Damar tidak menangkap paket jaringan mentah (packet capture) dan proyeksi Core saat ini tidak mengirim daftar koneksi host terstruktur.
+                  </p>
+                  <p style="font-size:11px;margin-top:6px;color:var(--text-secondary);line-height:1.5;">
+                    Ringkasan yang tersedia saat ini: ${uniqueIps > 0 ? uniqueIps.toLocaleString("id-ID") : latestCount} indikator Threat Intel publik (per ${escHtml(intelAt)}) serta ${patrolView.findingsList.length} catatan patroli dari Core.
+                  </p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="ember-btn active" id="btnPktOpenIntel">Buka Threat Intel</button>
+                  <button class="ember-btn" id="btnPktOpenFindings">Buka Temuan Patroli</button>
+                </div>`;
+              container.querySelector("#btnPktOpenIntel").addEventListener("click", () => openAppWindow("intel"));
+              container.querySelector("#btnPktOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
+            }
+          } else {
+            // SIMULATION mode only
+            const packets = [
+              { time: "13:40:38.112", src: "10.20.1.1", dst: "172.16.8.4", proto: "TLSv1.3", size: "1,284 B", info: "Telemetry Sync (Metadata Only)" },
+              { time: "13:40:37.904", src: "185.220.101.8", dst: "10.20.2.21", proto: "SSH", size: "96 B", info: "Auth Retry Blocked by Firewall" },
+              { time: "13:40:36.418", src: "10.20.2.15", dst: "198.51.100.22", proto: "TCP", size: "512 B", info: "Outbound Port 8443 Anomaly" },
+              { time: "13:40:35.022", src: "10.20.4.12", dst: "198.51.100.22", proto: "DNS", size: "78 B", info: "Standard Query A newly-reg.example" },
+              { time: "13:40:34.775", src: "10.20.1.9", dst: "10.20.3.20", proto: "UDP", size: "420 B", info: "Immutable Log Replication" }
+            ];
+            container.innerHTML = `
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+                <span class="status-pill warning">SIMULASI</span>
+                <select class="ember-select" id="pktIface"><option>eth0 (Authorized DMZ)</option><option>wg0 (Encrypted Mesh)</option></select>
+                <input class="app-input" id="pktFilter" placeholder="Filter protokol / IP..." style="flex:1;"/>
+                <button class="ember-btn active" id="pktExport">Ekspor JSON</button>
+              </div>
+              <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Data pratinjau simulasi (bukan tangkapan paket live).</div>
+              <table class="app-table">
+                <thead><tr><th>Waktu</th><th>Sumber</th><th>Tujuan</th><th>Protokol</th><th>Ukuran</th><th>Ringkasan</th></tr></thead>
+                <tbody id="pktBody"></tbody>
+              </table>`;
+            let currentRows = packets.slice();
+            const renderPkts = (q) => {
+              currentRows = packets.filter(p => !q || JSON.stringify(p).toLowerCase().includes(q.toLowerCase()));
+              container.querySelector("#pktBody").innerHTML = currentRows.map(p => `
+                <tr><td class="mono">${p.time}</td><td class="mono">${p.src}</td><td class="mono">${p.dst}</td><td><span class="status-pill monitoring">${p.proto}</span></td><td class="mono">${p.size}</td><td>${p.info}</td></tr>
+              `).join("");
+            };
+            renderPkts("");
+            container.querySelector("#pktFilter").addEventListener("input", (e) => renderPkts(e.target.value));
+            container.querySelector("#pktExport").addEventListener("click", () => {
+              downloadJson("damar-packet-metadata-sim.json", { dataMode: state.dataMode, packets: currentRows });
+              showToast("Metadata paket simulasi diekspor.");
+            });
+          }
         } else if (appId === "vuln") {
-          const vulns = [
-            { cve: "CVE-2026-1042", asset: "SRV-AUTH-02", cvss: "7.8", sev: "high", fix: "Perbarui paket OpenSSH ke versi 9.9p2" },
-            { cve: "CVE-2026-0819", asset: "SRV-DB-03", cvss: "6.4", sev: "medium", fix: "Nonaktifkan cipher TLS lama pada listener 8443" },
-            { cve: "CVE-2025-9411", asset: "GW-CORE-01", cvss: "4.3", sev: "info", fix: "Terapkan header pembatasan HTTP/2 stream" }
-          ];
-          container.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-              <span style="font-size:11.5px;color:var(--text-secondary);">Cakupan Sah: <strong style="color:var(--gold-pale);">10.20.0.0/16 (Non-Exploitative Audit)</strong></span>
-              <button class="ember-btn active" id="btnRunVuln">Jalankan Audit Pasif</button>
-            </div>
-            <table class="app-table">
-              <thead><tr><th>Referensi CVE</th><th>Aset</th><th>CVSS</th><th>Severity</th><th>Rekomendasi Remediasi</th></tr></thead>
-              <tbody>${vulns.map(v => `
-                <tr><td class="mono" style="color:var(--gold-imperial);">${v.cve}</td><td class="mono">${v.asset}</td><td class="mono">${v.cvss}</td><td><span class="status-pill ${v.sev === "high" ? "suspicious" : (v.sev === "medium" ? "warning" : "monitoring")}">${v.sev}</span></td><td>${v.fix}</td></tr>
-              `).join("")}</tbody>
-            </table>`;
-          container.querySelector("#btnRunVuln").addEventListener("click", () => showToast("Audit kerentanan pasif dijadwalkan pada cakupan terotorisasi."));
+          if (state.dataMode === "LIVE") {
+            const liveFindings = getLiveRiskyPortFindings();
+            if (liveFindings.length > 0) {
+              container.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:11.5px;color:var(--text-secondary);">Temuan port/risiko asli dari catatan patroli Core (${liveFindings.length} temuan). Belum ada pemindai CVE terintegrasi.</span>
+                  <button class="ember-btn" id="btnVulnOpenFindings">Buka Temuan Patroli</button>
+                </div>
+                <table class="app-table">
+                  <thead><tr><th>Waktu</th><th>Sumber</th><th>Kategori</th><th>Severity</th><th>Ringkasan Temuan</th></tr></thead>
+                  <tbody>${liveFindings.map(v => `
+                    <tr>
+                      <td class="mono">${escHtml(formatWibClock(v.at))} WIB</td>
+                      <td class="mono">${escHtml(v.source)}</td>
+                      <td>${escHtml(v.category)}</td>
+                      <td><span class="status-pill ${v.severity === "critical" ? "critical" : (v.severity === "high" ? "suspicious" : (v.severity === "medium" ? "warning" : "monitoring"))}">${escHtml(v.sevLabel)}</span></td>
+                      <td>${escHtml(v.summary)}</td>
+                    </tr>
+                  `).join("")}</tbody>
+                </table>`;
+              container.querySelector("#btnVulnOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
+            } else {
+              container.innerHTML = `
+                <div class="kv-grid">
+                  <div class="kv-card"><div class="kv-label">Pemindai Kerentanan</div><div class="kv-value" style="color:var(--text-secondary);">Belum terintegrasi</div></div>
+                  <div class="kv-card"><div class="kv-label">Temuan Port Berisiko (Patroli)</div><div class="kv-value mono">0</div></div>
+                </div>
+                <div class="kv-card" style="margin-bottom:10px;">
+                  <div class="kv-label">Status Data LIVE</div>
+                  <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
+                    Belum ada pemindai kerentanan (CVE scanner) terintegrasi di Damar, dan tidak ada temuan port berisiko pada catatan patroli jaringan Core saat ini.
+                  </p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button class="ember-btn" disabled title="Pemindai kerentanan belum terintegrasi">Audit Pasif (Belum Tersedia)</button>
+                  <button class="ember-btn active" id="btnVulnOpenFindings">Buka Temuan Patroli</button>
+                </div>`;
+              container.querySelector("#btnVulnOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
+            }
+          } else {
+            // SIMULATION mode only
+            const vulns = [
+              { cve: "CVE-2026-1042", asset: "SRV-AUTH-02", cvss: "7.8", sev: "high", fix: "Perbarui paket OpenSSH ke versi 9.9p2" },
+              { cve: "CVE-2026-0819", asset: "SRV-DB-03", cvss: "6.4", sev: "medium", fix: "Nonaktifkan cipher TLS lama pada listener 8443" },
+              { cve: "CVE-2025-9411", asset: "GW-CORE-01", cvss: "4.3", sev: "info", fix: "Terapkan header pembatasan HTTP/2 stream" }
+            ];
+            container.innerHTML = `
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:11.5px;color:var(--text-secondary);"><span class="status-pill warning" style="margin-right:6px;">SIMULASI</span>Cakupan Pratinjau: <strong style="color:var(--gold-pale);">10.20.0.0/16 (Non-Exploitative Audit)</strong></span>
+                <button class="ember-btn" disabled title="Mode simulasi — tidak menjalankan pemindaian nyata">Audit Pasif (Simulasi)</button>
+              </div>
+              <table class="app-table">
+                <thead><tr><th>Referensi CVE</th><th>Aset</th><th>CVSS</th><th>Severity</th><th>Rekomendasi Remediasi</th></tr></thead>
+                <tbody>${vulns.map(v => `
+                  <tr><td class="mono" style="color:var(--gold-imperial);">${v.cve}</td><td class="mono">${v.asset}</td><td class="mono">${v.cvss}</td><td><span class="status-pill ${v.sev === "high" ? "suspicious" : (v.sev === "medium" ? "warning" : "monitoring")}">${v.sev}</span></td><td>${v.fix}</td></tr>
+                `).join("")}</tbody>
+              </table>`;
+          }
         } else if (appId === "intel") {
           const iocs = state.dataMode === "LIVE"
             ? (state.live.intel?.latest || []).map(x => ({
@@ -4878,37 +5130,77 @@
           draw("");
           container.querySelector("#iocSearch").addEventListener("input", (e) => draw(e.target.value));
         } else if (appId === "forensics") {
-          container.innerHTML = `
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Mode Akuisisi</div><div class="kv-value" style="color:var(--sec-secure);">Read-Only</div></div>
-              <div class="kv-card"><div class="kv-label">Bukti Terkatalog</div><div class="kv-value mono">4 Artefak</div></div>
-              <div class="kv-card"><div class="kv-label">Verifikasi Hash</div><div class="kv-value" style="color:var(--sec-secure);">100% Valid</div></div>
-            </div>
-            <table class="app-table">
-              <thead><tr><th>ID Bukti</th><th>Artefak</th><th>SHA-256 (Ringkas)</th><th>Chain of Custody</th></tr></thead>
-              <tbody>
-                <tr><td class="mono">EVD-SSH-9941</td><td>auth.log snapshot</td><td class="mono">9f86d081884c...</td><td>Tersegel (13:38 WIB)</td></tr>
-                <tr><td class="mono">EVD-NET-4410</td><td>netflow-db03.json</td><td class="mono">4b227777d4dd...</td><td>Tersegel (13:34 WIB)</td></tr>
-                <tr><td class="mono">EVD-DNS-2091</td><td>dns-resolver.log</td><td class="mono">ef2d127de37b...</td><td>Tersegel (13:13 WIB)</td></tr>
-              </tbody>
-            </table>`;
-        } else if (appId === "sandbox") {
-          container.innerHTML = `
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Status Isolasi</div><div class="kv-value" style="color:var(--sec-warning);">MicroVM Terisolasi (Simulasi)</div></div>
-              <div class="kv-card"><div class="kv-label">Jaringan Sandbox</div><div class="kv-value">Air-Gapped Virtual</div></div>
-              <div class="kv-card"><div class="kv-label">Batas Resource</div><div class="kv-value mono">2 vCPU / 1 GB RAM</div></div>
-            </div>
-            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:10px;">Host OS tidak pernah digunakan sebagai pengganti sandbox. Eksekusi artefak memerlukan isolasi terverifikasi.</div>
-            <div class="kv-card">
-              <div class="kv-label">Analisis Terakhir: sample-script-04.ps1 (Simulated)</div>
-              <div class="mono" style="font-size:11px;margin-top:6px;color:var(--text-primary);line-height:1.6;">
-                [00:00.12] Process Spawn: pwsh.exe (PID 1042) -> Read-only probe<br/>
-                [00:00.48] Filesystem: 0 perubahan permanen pada direktori sistem<br/>
-                [00:01.05] Network Attempt: Blocked outbound TCP 8443 (Air-gap policy)<br/>
-                [00:01.20] Verdict: Suspicious Behavior (Confidence 0.82)
+          if (state.dataMode === "LIVE") {
+            const patrolView = getLivePatrolView();
+            container.innerHTML = `
+              <div class="kv-grid">
+                <div class="kv-card"><div class="kv-label">Katalog Bukti Forensik</div><div class="kv-value" style="color:var(--text-secondary);">Belum tersedia</div></div>
+                <div class="kv-card"><div class="kv-label">Catatan Patroli Asli</div><div class="kv-value mono">${patrolView.findingsList.length} Catatan</div></div>
               </div>
-            </div>`;
+              <div class="kv-card" style="margin-bottom:10px;">
+                <div class="kv-label">Status Data LIVE</div>
+                <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
+                  Damar belum memiliki katalog bukti forensik atau akuisisi artefak terhash pada versi ini. Catatan asli yang tersedia saat ini berasal dari riwayat Temuan Patroli Core.
+                </p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="ember-btn active" id="btnForensicsOpenFindings">Buka Temuan Patroli</button>
+              </div>`;
+            container.querySelector("#btnForensicsOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
+          } else {
+            // SIMULATION mode only
+            container.innerHTML = `
+              <div style="margin-bottom:8px;"><span class="status-pill warning">SIMULASI</span> <span style="font-size:11px;color:var(--text-secondary);">Katalog bukti pratinjau simulasi (bukan artefak live).</span></div>
+              <div class="kv-grid">
+                <div class="kv-card"><div class="kv-label">Mode Akuisisi</div><div class="kv-value" style="color:var(--sec-secure);">Read-Only (Simulasi)</div></div>
+                <div class="kv-card"><div class="kv-label">Bukti Terkatalog</div><div class="kv-value mono">3 Artefak (Simulasi)</div></div>
+                <div class="kv-card"><div class="kv-label">Verifikasi Hash</div><div class="kv-value" style="color:var(--sec-warning);">Simulasi</div></div>
+              </div>
+              <table class="app-table">
+                <thead><tr><th>ID Bukti</th><th>Artefak</th><th>SHA-256 (Ringkas)</th><th>Chain of Custody</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">EVD-SSH-9941</td><td>auth.log snapshot</td><td class="mono">9f86d081884c...</td><td>Tersegel (13:38 WIB · Simulasi)</td></tr>
+                  <tr><td class="mono">EVD-NET-4410</td><td>netflow-db03.json</td><td class="mono">4b227777d4dd...</td><td>Tersegel (13:34 WIB · Simulasi)</td></tr>
+                  <tr><td class="mono">EVD-DNS-2091</td><td>dns-resolver.log</td><td class="mono">ef2d127de37b...</td><td>Tersegel (13:13 WIB · Simulasi)</td></tr>
+                </tbody>
+              </table>`;
+          }
+        } else if (appId === "sandbox") {
+          if (state.dataMode === "LIVE") {
+            const sb = state.live.core?.sandbox || null;
+            const isoStatus = sb && sb.status ? String(sb.status) : "Belum tersedia";
+            const netStatus = sb && sb.network ? String(sb.network) : "Belum tersedia";
+            container.innerHTML = `
+              <div class="kv-grid">
+                <div class="kv-card"><div class="kv-label">Status Isolasi</div><div class="kv-value" style="color:var(--text-secondary);">${escHtml(isoStatus)}</div></div>
+                <div class="kv-card"><div class="kv-label">Jaringan Sandbox</div><div class="kv-value" style="color:var(--text-secondary);">${escHtml(netStatus)}</div></div>
+              </div>
+              <div class="kv-card">
+                <div class="kv-label">Status Data LIVE</div>
+                <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
+                  Data isolasi sandbox belum tersedia pada proyeksi Core saat ini. Damar tidak menjalankan analisis artefak di host OS dan tidak menampilkan log simulasi pada mode LIVE.
+                </p>
+              </div>`;
+          } else {
+            // SIMULATION mode only
+            container.innerHTML = `
+              <div style="margin-bottom:8px;"><span class="status-pill warning">SIMULASI</span> <span style="font-size:11px;color:var(--text-secondary);">Konten pratinjau simulasi (bukan eksekusi sandbox live).</span></div>
+              <div class="kv-grid">
+                <div class="kv-card"><div class="kv-label">Status Isolasi</div><div class="kv-value" style="color:var(--sec-warning);">MicroVM Terisolasi (Simulasi)</div></div>
+                <div class="kv-card"><div class="kv-label">Jaringan Sandbox</div><div class="kv-value">Air-Gapped Virtual (Simulasi)</div></div>
+                <div class="kv-card"><div class="kv-label">Batas Resource</div><div class="kv-value mono">2 vCPU / 1 GB RAM</div></div>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:10px;">Host OS tidak pernah digunakan sebagai pengganti sandbox. Eksekusi artefak memerlukan isolasi terverifikasi.</div>
+              <div class="kv-card">
+                <div class="kv-label">Analisis Terakhir: sample-script-04.ps1 (Simulated)</div>
+                <div class="mono" style="font-size:11px;margin-top:6px;color:var(--text-primary);line-height:1.6;">
+                  [00:00.12] Process Spawn: pwsh.exe (PID 1042) -> Read-only probe<br/>
+                  [00:00.48] Filesystem: 0 perubahan permanen pada direktori sistem<br/>
+                  [00:01.05] Network Attempt: Blocked outbound TCP 8443 (Air-gap policy)<br/>
+                  [00:01.20] Verdict: Suspicious Behavior (Confidence 0.82)
+                </div>
+              </div>`;
+          }
         } else if (appId === "patrolFindings") {
           const lv = getLivePatrolView();
           const list = lv.findingsList || [];
@@ -4950,60 +5242,97 @@
               <p style="font-size:12px;margin-top:4px;color:var(--gold-pale);">${inc.recommendedAction}</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="ember-btn active" id="btnContainAction">Ajukan Containment (Butuh Otorisasi)</button>
+              <button class="ember-btn active" id="btnContainAction">Tandai Contained (catatan lokal)</button>
               <button class="ember-btn" id="btnOpenAiFromResp">Analisis dengan DAMAR AI</button>
             </div>`;
           container.querySelector("#respStatusSel").addEventListener("change", (e) => {
             inc.status = e.target.value;
+            if (state.dataMode === "LIVE") state.liveStatusOverrides.set(inc.eventId, inc.status);
             renderIncidents();
             computeAndRenderGauge();
-            state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator", action: `Ubah status ${inc.eventId} -> ${inc.status}`, result: "Recorded" });
-            showToast(`Status ${inc.eventId} diperbarui menjadi ${inc.status}.`);
+            renderDock();
+            state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator (Catatan Lokal)", action: `Ubah status lokal ${inc.eventId} -> ${inc.status}`, result: "Local Note" });
+            showToast(`Status lokal ${inc.eventId} diperbarui menjadi ${inc.status}.`);
           });
           container.querySelector("#btnContainAction").addEventListener("click", () => {
             requestHumanApproval({
-              title: "Otorisasi Containment: " + inc.eventId,
-              desc: "Tindakan ini akan mengajukan aturan blokir sementara pada firewall perimeter untuk sumber " + inc.source + " dan mencatatnya pada log audit.",
-              scope: `Asset ${inc.assetId} | Source ${inc.source} (${state.dataMode})`,
+              title: "Tandai Contained (Catatan Lokal): " + inc.eventId,
+              desc: "Tindakan ini hanya menandai status insiden sebagai Contained di catatan lokal halaman dan log audit sesi ini. Tidak ada perubahan firewall atau sistem eksternal yang dijalankan.",
+              scope: `Catatan lokal sesi (${state.dataMode}) | ${inc.eventId}`,
               onApprove: () => {
                 inc.status = "Contained";
+                if (state.dataMode === "LIVE") state.liveStatusOverrides.set(inc.eventId, "Contained");
                 renderIncidents();
                 computeAndRenderGauge();
-                state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator (Approved)", action: `Containment dieksekusi untuk ${inc.eventId}`, result: "Verified" });
+                renderDock();
+                state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator (Catatan Lokal)", action: `Tandai Contained (catatan lokal) untuk ${inc.eventId} — tanpa tindakan eksternal`, result: "Local Note" });
                 populateWindowContent("response", container, { incident: inc });
-                showToast(`Containment disetujui & diverifikasi untuk ${inc.eventId}.`);
+                showToast(`${inc.eventId} ditandai Contained sebagai catatan lokal operator (tanpa tindakan eksternal).`);
               }
             });
           });
           container.querySelector("#btnOpenAiFromResp").addEventListener("click", () => openAppWindow("ai", { incident: inc }));
         } else if (appId === "logs") {
-          const logs = [
-            { ts: "13:40:38", sev: "info", src: "DAMAR-CORE", msg: "Telemetry ring buffer healthy (128/256 frames)" },
-            { ts: "13:38:12", sev: "critical", src: "SSHD-AUTH", msg: "Failed password for [REDACTED_USER] from 185.220.101.8 port 49122" },
-            { ts: "13:33:45", sev: "high", src: "NET-FLOW", msg: "Unexpected egress connection SRV-DB-03 -> 198.51.100.22:8443" },
-            { ts: "13:25:04", sev: "info", src: "PATCH-MGR", msg: "Security advisory CVE-2026-1042 matched 8 Linux hosts" },
-            { ts: "13:12:51", sev: "medium", src: "DNS-MON", msg: "Query for newly registered domain from 10.20.4.12" }
-          ];
-          container.innerHTML = `
-            <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-              <input class="app-input" id="logSearch" style="flex:1;" placeholder="Cari log (redaksi field sensitif aktif)..."/>
-              <button class="ember-btn active" id="logExport">Ekspor Log</button>
-            </div>
-            <table class="app-table">
-              <thead><tr><th>Timestamp</th><th>Severity</th><th>Sumber</th><th>Pesan Terstruktur</th></tr></thead>
-              <tbody id="logBody"></tbody>
-            </table>`;
-          const draw = (q) => {
-            container.querySelector("#logBody").innerHTML = logs.filter(l => !q || (l.msg + l.src + l.sev).toLowerCase().includes(q.toLowerCase())).map(l => `
-              <tr><td class="mono">${l.ts}</td><td><span class="status-pill ${l.sev === "critical" ? "critical" : (l.sev === "high" ? "suspicious" : (l.sev === "medium" ? "warning" : "monitoring"))}">${l.sev}</span></td><td class="mono">${l.src}</td><td class="mono" style="font-size:11px;">${l.msg}</td></tr>
-            `).join("");
-          };
-          draw("");
-          container.querySelector("#logSearch").addEventListener("input", (e) => draw(e.target.value));
-          container.querySelector("#logExport").addEventListener("click", () => {
-            downloadJson("damar-logs-redacted.json", { dataMode: state.dataMode, logs });
-            showToast("Log terstruktur diekspor.");
-          });
+          if (state.dataMode === "LIVE") {
+            const liveLogs = getLiveLogEntries();
+            container.innerHTML = `
+              <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
+                <input class="app-input" id="logSearch" style="flex:1;" placeholder="Cari log audit operator & catatan patroli..."/>
+                <button class="ember-btn active" id="logExport">Ekspor Log</button>
+              </div>
+              <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Menampilkan log audit aksi operator sesi ini dan catatan patroli asli Core (${liveLogs.length} entri).</div>
+              <table class="app-table">
+                <thead><tr><th>Timestamp</th><th>Severity</th><th>Sumber</th><th>Pesan Terstruktur</th></tr></thead>
+                <tbody id="logBody"></tbody>
+              </table>`;
+            let displayedLogs = liveLogs.slice();
+            const drawLiveLogs = (q) => {
+              displayedLogs = liveLogs.filter(l => !q || (l.msg + " " + l.src + " " + l.sev).toLowerCase().includes(q.toLowerCase()));
+              container.querySelector("#logBody").innerHTML = displayedLogs.length
+                ? displayedLogs.map(l => `
+                    <tr><td class="mono">${escHtml(l.ts)}</td><td><span class="status-pill ${l.sev === "critical" ? "critical" : (l.sev === "high" ? "suspicious" : (l.sev === "medium" ? "warning" : "monitoring"))}">${escHtml(l.sev)}</span></td><td class="mono">${escHtml(l.src)}</td><td class="mono" style="font-size:11px;">${escHtml(l.msg)}</td></tr>
+                  `).join("")
+                : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Belum ada log audit operator atau catatan patroli pada sesi ini.</td></tr>`;
+            };
+            drawLiveLogs("");
+            container.querySelector("#logSearch").addEventListener("input", (e) => drawLiveLogs(e.target.value));
+            container.querySelector("#logExport").addEventListener("click", () => {
+              downloadJson("damar-logs-live.json", { dataMode: "LIVE", exportedAt: new Date().toISOString(), count: displayedLogs.length, logs: displayedLogs });
+              showToast(`Log yang ditampilkan (${displayedLogs.length} entri) diekspor.`);
+            });
+          } else {
+            // SIMULATION mode only
+            const logs = [
+              { ts: "13:40:38", sev: "info", src: "DAMAR-CORE", msg: "Telemetry ring buffer healthy (128/256 frames)" },
+              { ts: "13:38:12", sev: "critical", src: "SSHD-AUTH", msg: "Failed password for [REDACTED_USER] from 185.220.101.8 port 49122" },
+              { ts: "13:33:45", sev: "high", src: "NET-FLOW", msg: "Unexpected egress connection SRV-DB-03 -> 198.51.100.22:8443" },
+              { ts: "13:25:04", sev: "info", src: "PATCH-MGR", msg: "Security advisory CVE-2026-1042 matched 8 Linux hosts" },
+              { ts: "13:12:51", sev: "medium", src: "DNS-MON", msg: "Query for newly registered domain from 10.20.4.12" }
+            ];
+            container.innerHTML = `
+              <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
+                <span class="status-pill warning">SIMULASI</span>
+                <input class="app-input" id="logSearch" style="flex:1;" placeholder="Cari log simulasi..."/>
+                <button class="ember-btn active" id="logExport">Ekspor Log</button>
+              </div>
+              <table class="app-table">
+                <thead><tr><th>Timestamp</th><th>Severity</th><th>Sumber</th><th>Pesan Terstruktur</th></tr></thead>
+                <tbody id="logBody"></tbody>
+              </table>`;
+            let displayedLogs = logs.slice();
+            const draw = (q) => {
+              displayedLogs = logs.filter(l => !q || (l.msg + l.src + l.sev).toLowerCase().includes(q.toLowerCase()));
+              container.querySelector("#logBody").innerHTML = displayedLogs.map(l => `
+                <tr><td class="mono">${l.ts}</td><td><span class="status-pill ${l.sev === "critical" ? "critical" : (l.sev === "high" ? "suspicious" : (l.sev === "medium" ? "warning" : "monitoring"))}">${l.sev}</span></td><td class="mono">${l.src}</td><td class="mono" style="font-size:11px;">${l.msg}</td></tr>
+              `).join("");
+            };
+            draw("");
+            container.querySelector("#logSearch").addEventListener("input", (e) => draw(e.target.value));
+            container.querySelector("#logExport").addEventListener("click", () => {
+              downloadJson("damar-logs-sim.json", { dataMode: state.dataMode, count: displayedLogs.length, logs: displayedLogs });
+              showToast(`Log simulasi yang ditampilkan (${displayedLogs.length} entri) diekspor.`);
+            });
+          }
         } else if (appId === "assets") {
           const topo = getActiveLocalTopology();
           const seenAt = state.dataMode === "LIVE" ? (state.live.core?.generatedAt ? formatWibClock(state.live.core.generatedAt) + " WIB" : "Menunggu Core") : "13:40 WIB";
@@ -5034,15 +5363,19 @@
             showToast("Globe 3D dialihkan ke mode Topologi Jaringan Lokal.");
           });
         } else if (appId === "policy") {
+          const auditRows = state.dataMode === "LIVE" ? state.auditLog : [...state.auditLog, ...SIM_AUDIT_LOG];
           container.innerHTML = `
             <div class="kv-grid">
               <div class="kv-card"><div class="kv-label">Default Mode</div><div class="kv-value" style="color:var(--sec-secure);">Read-Only Passive</div></div>
               <div class="kv-card"><div class="kv-label">Mutasi Otomatis</div><div class="kv-value" style="color:var(--sec-warning);">Fail-Closed</div></div>
-              <div class="kv-card"><div class="kv-label">Audit Record</div><div class="kv-value mono">${state.auditLog.length} Entri</div></div>
+              <div class="kv-card"><div class="kv-label">Audit Record</div><div class="kv-value mono">${auditRows.length} Entri</div></div>
             </div>
             <table class="app-table">
               <thead><tr><th>Waktu</th><th>Aktor</th><th>Aktivitas Otorisasi</th><th>Hasil</th></tr></thead>
-              <tbody>${state.auditLog.map(a => `<tr><td class="mono">${a.time}</td><td>${a.actor}</td><td>${a.action}</td><td><span class="status-pill secure">${a.result}</span></td></tr>`).join("")}</tbody>
+              <tbody>${auditRows.length
+                ? auditRows.map(a => `<tr><td class="mono">${escHtml(a.time)}</td><td>${escHtml(a.actor)}</td><td>${escHtml(a.action)}</td><td><span class="status-pill secure">${escHtml(a.result)}</span></td></tr>`).join("")
+                : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Belum ada catatan audit operator pada sesi ini.</td></tr>`
+              }</tbody>
             </table>`;
         } else if (appId === "reports") {
           const p = computeSecurityPosture();
@@ -5252,6 +5585,7 @@
         renderIncidents();
         renderMiniCharts();
         syncGlobeFlowLegend();
+        renderDock();
         const disc = document.getElementById("tmapDisclaimer");
         if (disc) disc.textContent = `Geolokasi IP indikatif (${mode})`;
         showToast("Mode sumber data diubah ke " + mode + ".");

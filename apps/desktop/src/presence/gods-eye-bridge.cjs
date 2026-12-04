@@ -4107,10 +4107,10 @@ async function resolveCybersecHome(opts = {}) {
   const fetchFn = opts.fetchImpl || globalThis.fetch;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
 
-  // a. User config file: %LOCALAPPDATA%\DAMAR\cybersec-home.json
+  // a. User config file: %LOCALAPPDATA%\DAMAR\cybersec-home.json (strip UTF-8 BOM if present)
   if (configFile) {
     try {
-      const raw = fs.readFileSync(configFile, 'utf8');
+      const raw = fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && validHomeLatLon(parsed.lat, parsed.lon)) {
         const label = (typeof parsed.label === 'string' && parsed.label.trim()) ? parsed.label.trim().slice(0, 80) : 'Home';
