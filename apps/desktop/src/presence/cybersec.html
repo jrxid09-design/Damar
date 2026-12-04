@@ -5482,7 +5482,7 @@
         cmds.push({ label: "Mulai Patroli Terotorisasi", cat: "Patroli", run: () => { state.patrol.status = "RUNNING"; renderPatrol(); showToast("Patroli aktif dijalankan."); } });
         cmds.push({ label: "Jeda Patroli", cat: "Patroli", run: () => { state.patrol.status = "PAUSED"; renderPatrol(); showToast("Patroli dijeda."); } });
         cmds.push({ label: "Reset Kamera Globe ke Indonesia", cat: "Globe", run: () => resetGlobeCamera() });
-        state.incidents.forEach(inc => cmds.push({ label: `Investigasi ${inc.eventId}: ${inc.title}`, cat: "Insiden", run: () => openAppWindow("response", { incident: inc }) }));
+        getActiveIncidents().forEach(inc => cmds.push({ label: `Investigasi ${inc.eventId}: ${inc.title}`, cat: "Insiden", run: () => openAppWindow("response", { incident: inc }) }));
         return cmds;
       }
 

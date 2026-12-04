@@ -605,6 +605,7 @@ test('cybersec-dock: prototype literals stay strictly inside SIMULATION branches
   assert.equal(cyberHtml.includes('aturan blokir sementara pada firewall perimeter'), false, 'Response modal must not promise firewall rules');
   assert.equal(cyberHtml.includes('Containment disetujui & diverifikasi'), false, 'Response toast must not claim verified external containment');
   assert.equal(cyberHtml.includes('Audit kerentanan pasif dijadwalkan pada cakupan terotorisasi'), false, 'Vuln Scanner must not show fake passive audit toast');
+  assert.ok(cyberHtml.includes('getActiveIncidents().forEach(inc => cmds.push('), 'Command Palette must list active incidents, not hardcoded SIMULATION state.incidents');
 });
 
 test('cybersec-home: resolveCybersecHome tolerates UTF-8 BOM in cybersec-home.json', async () => {
