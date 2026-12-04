@@ -242,6 +242,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     const provider = activeProvider(), ledgerStart = provider?.ledger?.length ?? 0;
     const checkIdentity = cogMod.isIdentityQuestion(turn.text);
     let text = '', sawModelEvent = false, identityBuf = '', identityChecked = !checkIdentity, identityReplaced = false;
+    const toolNames = [];
     // Session fencing: work runs only while the starting CLI holds the session lease. When the lease expires (the CLI
     // stopped heartbeating) or another client attached, the turn is interrupted (LEASE_LOST): no further model call,
     // tool or permission card for the stale client.
@@ -291,7 +292,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         // Reasoning (the provider's own field, or <think> inline in the content) is its own event, never the answer.
         if (typeof chunk?.reasoning === 'string' && chunk.reasoning) push(turn, { type: 'reasoning', text: chunk.reasoning });
         if (chunk?.delta) emitText(split.feed(chunk.delta));
-        if (Array.isArray(chunk?.toolCalls) && chunk.toolCalls.length && !chunk.done) for (const c of chunk.toolCalls) push(turn, { type: 'tool_call', name: c.name ?? c.function?.name ?? null });
+        if (Array.isArray(chunk?.toolCalls) && chunk.toolCalls.length && !chunk.done) for (const c of chunk.toolCalls) { const nm = c.name ?? c.function?.name ?? null; if (nm) toolNames.push(nm); push(turn, { type: 'tool_call', name: nm }); }
       }
       emitText(split.flush());
       flushIdentityGuard(true);
@@ -304,6 +305,16 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (!turn.abort.signal.aborted && !turn.error && !sawModelEvent) turn.error = 'EMPTY_PROVIDER_STREAM';
     turn.status = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
     if (turn.status !== 'FAILED') turn.error = null;
+    // A completed turn must never close with a void: when the model ends after
+    // tool work without any closing text, record an honest factual closing so
+    // every surface shows what the turn actually did instead of an empty box.
+    if (turn.status === 'COMPLETED' && !text.trim()) {
+      const names = [...new Set(toolNames)].slice(0, 8);
+      text = names.length
+        ? 'Turn selesai tanpa teks jawaban dari model. Alat yang dijalankan: ' + names.join(', ') + '.'
+        : 'Turn selesai tanpa teks jawaban dari model.';
+      push(turn, { type: 'delta', text });
+    }
     // Token receipts from the provider's own ledger for this turn, keyed by the CLI session (no estimation): only the
     // tool-bearing requests tagged with this turn's id (concurrent turns of other sessions never claim each other's).
     const entries = (provider?.ledger?.slice(ledgerStart) || []).filter(e => e.turnId === turn.id && e.tools > 0);

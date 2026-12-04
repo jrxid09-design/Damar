@@ -2776,7 +2776,7 @@
       let answer = canonicalDisplayText(result);
       const turns = await canonicalAdapter.history(presenceTruth.conversationId);
       const lastAssistant = Array.isArray(turns) ? [...turns].reverse().find(turn => turn?.role === 'assistant' && typeof turn.content === 'string') : null;
-      if (lastAssistant) answer = lastAssistant.content;
+      if (lastAssistant && lastAssistant.content.trim()) answer = lastAssistant.content;
       // Failure record (Owner 2026-11-28): when the turn failed, the snippet's
       // final lines ARE the failure log (last steps + which step failed + the
       // actual cause, ellipsis-cut) and replace the generic notice text; the
@@ -2789,7 +2789,8 @@
         renderSteps(true);
         answer = failLines.join(' ');
         document.getElementById('aiStreamText').textContent = '';
-      } else { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); document.getElementById('aiStreamText').scrollTop = 0; }
+      } else if (String(answer || '').trim()) { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); document.getElementById('aiStreamText').scrollTop = 0; }
+      else { document.getElementById('aiStreamText').textContent = 'Turn selesai tanpa jawaban teks dari DAMAR. Langkah kerja tercatat di atas.'; }
       capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
