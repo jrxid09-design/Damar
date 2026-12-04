@@ -1,0 +1,396 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const {
+  HOME_NODE,
+  THREAT_INTEL_FEEDS,
+  COUNTRY_CENTROIDS,
+  parseIpLines,
+  parseDshieldJson,
+  parseSpamhausDrop,
+  parseCloudflareRadarPairs,
+  classifyThreatSeverity,
+  aggregateThreatFeeds,
+  createThreatIntelFetcher,
+} = require('../src/presence/gods-eye-bridge.cjs');
+
+test('threat-intel: HOME_NODE and 7 public feeds defined', () => {
+  assert.equal(HOME_NODE.name, 'Bogor');
+  assert.equal(HOME_NODE.lat, -6.59);
+  assert.equal(HOME_NODE.lon, 106.79);
+  assert.equal(THREAT_INTEL_FEEDS.length, 7);
+});
+
+test('threat-intel: parseIpLines parses plain, commented, and IPsum tab-delimited lines', () => {
+  const fixture = [
+    '# comment line',
+    '; semicolon comment',
+    '',
+    '198.51.100.10',
+    '203.0.113.42\t5',
+    '198.51.100.10',
+    '127.0.0.1',
+    '999.1.1.1',
+    'not-an-ip',
+    '45.148.10.92 3',
+  ].join('\n');
+  assert.deepEqual(parseIpLines(fixture), ['198.51.100.10', '203.0.113.42', '45.148.10.92']);
+});
+
+test('threat-intel: parseDshieldJson normalizes leading-zero IPs and sorts by rank', () => {
+  const fixture = JSON.stringify([
+    { rank: 5, source: '045.148.010.092', reports: 1200, targets: 400 },
+    { rank: 1, source: '198.51.100.10', reports: 9500, targets: 2100 },
+    { rank: 2, source: 'invalid-ip', reports: 10, targets: 1 },
+  ]);
+  const parsed = parseDshieldJson(fixture);
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0], { rank: 1, ip: '198.51.100.10', reports: 9500, targets: 2100 });
+  assert.deepEqual(parsed[1], { rank: 5, ip: '45.148.10.92', reports: 1200, targets: 400 });
+  assert.deepEqual(parseDshieldJson('{broken'), []);
+});
+
+test('threat-intel: parseSpamhausDrop extracts valid CIDRs and skips comments', () => {
+  const fixture = [
+    '; Spamhaus DROP List',
+    '1.10.16.0/20 ; SBL256894',
+    '5.188.10.0/23 ; SBL412345',
+    '1.10.16.0/20 ; duplicate',
+    '300.1.2.0/24 ; invalid octet',
+    '1.2.3.4/99 ; invalid prefix',
+  ].join('\n');
+  assert.deepEqual(parseSpamhausDrop(fixture), ['1.10.16.0/20', '5.188.10.0/23']);
+});
+
+test('threat-intel: classifyThreatSeverity follows documented priority rules', () => {
+  assert.equal(classifyThreatSeverity({ categories: ['c2', 'ssh'] }), 'critical');
+  assert.equal(classifyThreatSeverity({ categories: ['scanner'], dshieldRank: 10 }), 'high');
+  assert.equal(classifyThreatSeverity({ categories: ['ssh'] }), 'high');
+  assert.equal(classifyThreatSeverity({ categories: ['bots'] }), 'high');
+  assert.equal(classifyThreatSeverity({ categories: ['compromised'] }), 'medium');
+  assert.equal(classifyThreatSeverity({ categories: ['scanner'] }), 'medium');
+  assert.equal(classifyThreatSeverity({ categories: ['scanner'], dshieldRank: 40 }), 'medium');
+  assert.equal(classifyThreatSeverity({ categories: ['aggregated'] }), 'low');
+});
+
+test('threat-intel: aggregateThreatFeeds merges IPs across feeds and handles down feeds', () => {
+  const res = aggregateThreatFeeds([
+    {
+      id: 'dshield',
+      ok: true,
+      count: 2,
+      records: [
+        { rank: 1, ip: '198.51.100.10', reports: 5000, targets: 800 },
+        { rank: 30, ip: '203.0.113.50', reports: 400, targets: 120 },
+      ],
+    },
+    {
+      id: 'blocklist_de',
+      ok: true,
+      count: 2,
+      byList: {
+        ssh: ['198.51.100.10'],
+        bots: ['198.51.100.20'],
+        all: ['198.51.100.10', '198.51.100.20', '198.51.100.99'],
+      },
+    },
+    { id: 'cins_army', ok: false, count: 0, error: 'TIMEOUT' },
+    { id: 'feodo_c2', ok: true, count: 1, category: 'c2', ips: ['192.0.2.77'] },
+    { id: 'ipsum_l3', ok: true, count: 1, category: 'aggregated', ips: ['198.51.100.99'] },
+    { id: 'spamhaus_drop', ok: true, count: 2, cidrs: ['1.10.16.0/20', '5.188.10.0/23'] },
+  ]);
+
+  assert.equal(res.totals.uniqueIps, 5);
+  assert.equal(res.totals.dropCidrs, 2);
+  assert.equal(res.totals.byFeed.cins_army, 0);
+  assert.equal(res.totals.byCategory.c2, 1);
+  assert.equal(res.totals.byCategory.ssh, 1);
+  assert.equal(res.totals.byCategory.bots, 1);
+
+  // Priority order: dshield rank 1, dshield rank 30, c2, then blocklist_de
+  assert.equal(res.entries[0].ip, '198.51.100.10');
+  assert.equal(res.entries[0].severity, 'high');
+  assert.ok(res.entries[0].categories.includes('ssh'));
+  assert.ok(res.entries[0].categories.includes('scanner'));
+  assert.equal(res.entries[0].dshieldReports, 5000);
+
+  const c2Entry = res.entries.find(e => e.ip === '192.0.2.77');
+  assert.equal(c2Entry.severity, 'critical');
+
+  const aggOnly = res.entries.find(e => e.ip === '198.51.100.99');
+  assert.equal(aggOnly.severity, 'low');
+});
+
+test('threat-intel: createThreatIntelFetcher caches, geolocates, persists, and tolerates single feed failure', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damar-ti-'));
+  const geoFile = path.join(tmpDir, 'gev-threat-geo.json');
+  const seriesFile = path.join(tmpDir, 'gev-threat-series.json');
+
+  let geoCalls = 0;
+  let dshieldCalls = 0;
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('ip-api.com/batch')) {
+      geoCalls += 1;
+      const ips = JSON.parse(init.body);
+      const rows = ips.map((ip, idx) => ({
+        status: 'success',
+        country: idx % 2 === 0 ? 'Germany' : 'United States',
+        countryCode: idx % 2 === 0 ? 'DE' : 'US',
+        city: idx % 2 === 0 ? 'Frankfurt' : 'Ashburn',
+        lat: idx % 2 === 0 ? 50.11 : 39.04,
+        lon: idx % 2 === 0 ? 8.68 : -77.48,
+        query: ip,
+      }));
+      return { ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) };
+    }
+    if (u.includes('isc.sans.edu')) {
+      dshieldCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{ rank: 1, source: '045.148.010.092', reports: 4321, targets: 650 }]),
+      };
+    }
+    if (u.includes('lists.blocklist.de/lists/ssh.txt')) {
+      return { ok: true, status: 200, text: async () => '45.148.10.92\n198.51.100.11\n' };
+    }
+    if (u.includes('lists.blocklist.de/lists/')) {
+      return { ok: true, status: 200, text: async () => '' };
+    }
+    if (u.includes('cinsscore.com')) {
+      // Simulate one feed down
+      return { ok: false, status: 500, text: async () => 'error' };
+    }
+    if (u.includes('emergingthreats.net')) {
+      return { ok: true, status: 200, text: async () => '203.0.113.21\n' };
+    }
+    if (u.includes('ipsum')) {
+      return { ok: true, status: 200, text: async () => '# header\n203.0.113.22\t4\n' };
+    }
+    if (u.includes('feodotracker')) {
+      return { ok: true, status: 200, text: async () => '# Feodo\n192.0.2.88\n' };
+    }
+    if (u.includes('spamhaus.org')) {
+      return { ok: true, status: 200, text: async () => '; DROP\n1.10.16.0/20 ; SBL1\n' };
+    }
+    return { ok: false, status: 404, text: async () => '' };
+  };
+
+  let fakeNow = 1796360000000;
+  const fetcher = createThreatIntelFetcher({
+    fetchImpl: mockFetch,
+    geoFile,
+    seriesFile,
+    ttlMs: 15 * 60 * 1000,
+    now: () => fakeNow,
+    loadRadarToken: () => null,
+  });
+
+  const r1 = await fetcher.get();
+  assert.equal(r1.ok, true);
+  assert.equal(r1.cache, 'miss');
+  const data = JSON.parse(r1.body.toString('utf8'));
+  assert.equal(data.ok, true);
+  assert.equal(data.feeds.length, 7);
+  assert.equal(data.feeds.find(f => f.id === 'cins_army').ok, false);
+  assert.equal(data.feeds.find(f => f.id === 'feodo_c2').ok, true);
+  assert.equal(data.totals.uniqueIps, 5);
+  assert.equal(data.totals.dropCidrs, 1);
+  assert.equal(data.points.length, 5);
+  assert.ok(data.countries.length >= 1);
+  assert.equal(data.series.length, 1);
+  assert.equal(geoCalls, 1);
+  assert.equal(dshieldCalls, 1);
+
+  // F1: points & latest carry DShield reports/targets and firstSeenAt/lastSeenAt
+  const dsPt = data.points.find(p => p.ip === '45.148.10.92');
+  assert.equal(dsPt.reports, 4321);
+  assert.equal(dsPt.targets, 650);
+  assert.equal(dsPt.firstSeenAt, data.generatedAt);
+  assert.equal(dsPt.lastSeenAt, data.generatedAt);
+
+  // F1: flows gracefully reports missing token without failing threat-intel
+  assert.equal(data.flows.ok, false);
+  assert.equal(data.flows.reason, 'token belum dipasang');
+  assert.deepEqual(data.flows.pairs, []);
+
+  // Persisted geo + series files written
+  assert.ok(fs.existsSync(geoFile));
+  assert.ok(fs.existsSync(seriesFile));
+
+  // Second call within TTL hits cache without refetching
+  const r2 = await fetcher.get();
+  assert.equal(r2.cache, 'hit');
+  assert.equal(dshieldCalls, 1);
+  assert.equal(geoCalls, 1);
+
+  // After TTL expires, feeds refetch but geo cache prevents redundant ip-api call
+  const t1Iso = data.generatedAt;
+  fakeNow += 16 * 60 * 1000;
+  const r3 = await fetcher.get();
+  assert.equal(r3.cache, 'miss');
+  assert.equal(dshieldCalls, 2);
+  assert.equal(geoCalls, 1);
+  const data3 = JSON.parse(r3.body.toString('utf8'));
+  assert.equal(data3.series.length, 2);
+  const dsPt3 = data3.points.find(p => p.ip === '45.148.10.92');
+  assert.equal(dsPt3.firstSeenAt, t1Iso, 'firstSeenAt must stay at initial observation time');
+  assert.equal(dsPt3.lastSeenAt, data3.generatedAt, 'lastSeenAt must advance to latest cycle');
+
+  // Bridge restart simulation: new fetcher instance loads persisted firstSeenAt from geoFile
+  fakeNow += 16 * 60 * 1000;
+  const restarted = createThreatIntelFetcher({
+    fetchImpl: mockFetch,
+    geoFile,
+    seriesFile,
+    ttlMs: 15 * 60 * 1000,
+    now: () => fakeNow,
+    loadRadarToken: () => null,
+  });
+  const r4 = await restarted.get();
+  const data4 = JSON.parse(r4.body.toString('utf8'));
+  const dsPt4 = data4.points.find(p => p.ip === '45.148.10.92');
+  assert.equal(dsPt4.firstSeenAt, t1Iso, 'firstSeenAt must persist across bridge restarts');
+  assert.equal(dsPt4.lastSeenAt, data4.generatedAt);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('threat-intel F1: COUNTRY_CENTROIDS has >= 80 countries and parseCloudflareRadarPairs parses & counts skippedNoCentroid', () => {
+  assert.ok(Object.keys(COUNTRY_CENTROIDS).length >= 80, 'must have at least 80 country centroids');
+  const fixture = {
+    success: true,
+    result: {
+      top_0: [
+        { originCountryAlpha2: 'US', originCountryName: 'United States', targetCountryAlpha2: 'ID', targetCountryName: 'Indonesia', value: '14.256' },
+        { originCountryAlpha2: 'CN', originCountryName: 'China', targetCountryAlpha2: 'DE', targetCountryName: 'Germany', value: '9.5' },
+        { originCountryAlpha2: 'ZZ', originCountryName: 'Unknownland', targetCountryAlpha2: 'US', targetCountryName: 'United States', value: '3.1' },
+      ],
+    },
+  };
+  const parsed = parseCloudflareRadarPairs(fixture, 'L3');
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.pairs.length, 2);
+  assert.equal(parsed.skippedNoCentroid, 1);
+  assert.equal(parsed.pairs[0].originCc, 'US');
+  assert.equal(parsed.pairs[0].targetCc, 'ID');
+  assert.equal(parsed.pairs[0].valuePct, 14.26);
+  assert.equal(parsed.pairs[0].layer, 'L3');
+  assert.equal(parsed.pairs[0].originLat, COUNTRY_CENTROIDS.US[0]);
+  assert.equal(parsed.pairs[0].targetLon, COUNTRY_CENTROIDS.ID[1]);
+
+  const errRes = parseCloudflareRadarPairs({ success: false, errors: [{ message: 'Invalid token' }] }, 'L7');
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.error, 'Invalid token');
+});
+
+test('threat-intel F1: Cloudflare Radar flows fetches L3/L7 with Bearer token and never serves stale pairs on failure', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damar-radar-'));
+  const geoFile = path.join(tmpDir, 'gev-threat-geo.json');
+  const seriesFile = path.join(tmpDir, 'gev-threat-series.json');
+
+  let failRadar = false;
+  let sawAuthHeader = null;
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('api.cloudflare.com/client/v4/radar/attacks/layer3')) {
+      sawAuthHeader = init?.headers?.Authorization || null;
+      if (failRadar) return { ok: false, status: 503, text: async () => 'unavailable' };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          success: true,
+          result: {
+            top_0: [
+              { originCountryAlpha2: 'US', originCountryName: 'United States', targetCountryAlpha2: 'DE', targetCountryName: 'Germany', value: '18.4' },
+              { originCountryAlpha2: 'XX', originCountryName: 'Nowhere', targetCountryAlpha2: 'DE', targetCountryName: 'Germany', value: '2.0' },
+            ],
+          },
+        }),
+      };
+    }
+    if (u.includes('api.cloudflare.com/client/v4/radar/attacks/layer7')) {
+      if (failRadar) return { ok: false, status: 503, text: async () => 'unavailable' };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          success: true,
+          result: {
+            top_0: [
+              { originCountryAlpha2: 'SG', originCountryName: 'Singapore', targetCountryAlpha2: 'ID', targetCountryName: 'Indonesia', value: '11.2' },
+            ],
+          },
+        }),
+      };
+    }
+    if (u.includes('isc.sans.edu')) return { ok: true, status: 200, text: async () => '[]' };
+    if (u.includes('spamhaus.org')) return { ok: true, status: 200, text: async () => '' };
+    return { ok: true, status: 200, text: async () => '' };
+  };
+
+  let fakeNow = 1796365000000;
+  const fetcher = createThreatIntelFetcher({
+    fetchImpl: mockFetch,
+    geoFile,
+    seriesFile,
+    ttlMs: 1000,
+    now: () => fakeNow,
+    disableGeo: true,
+    loadRadarToken: () => 'test-secret-token-xyz',
+  });
+
+  const r1 = await fetcher.get();
+  const bodyStr1 = r1.body.toString('utf8');
+  assert.ok(!bodyStr1.includes('test-secret-token-xyz'), 'token must NEVER appear in response JSON');
+  assert.equal(sawAuthHeader, 'Bearer test-secret-token-xyz');
+  const d1 = JSON.parse(bodyStr1);
+  assert.equal(d1.flows.ok, true);
+  assert.equal(d1.flows.source, 'cloudflare-radar');
+  assert.equal(d1.flows.window, '1d');
+  assert.equal(d1.flows.pairs.length, 2);
+  assert.equal(d1.flows.skippedNoCentroid, 1);
+  assert.equal(d1.flows.pairs[0].layer, 'L3');
+  assert.equal(d1.flows.pairs[1].layer, 'L7');
+
+  // Next cycle: Radar API fails -> ok=false, pairs=[], never serve stale pairs
+  failRadar = true;
+  fakeNow += 5000;
+  const r2 = await fetcher.get();
+  const d2 = JSON.parse(r2.body.toString('utf8'));
+  assert.equal(d2.flows.ok, false);
+  assert.equal(d2.flows.error, 'HTTP_503');
+  assert.deepEqual(d2.flows.pairs, []);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('cybersec integration: cybersec.html and idle_present.html wiring and script syntax', () => {
+  const cyberHtml = fs.readFileSync(path.resolve(__dirname, '../src/presence/cybersec.html'), 'utf8');
+  assert.ok(cyberHtml.includes('<option value="LIVE" selected>'), 'LIVE must be default option');
+  assert.ok(cyberHtml.includes('/damar-data/threat-intel.json'), 'must fetch threat-intel endpoint');
+  assert.ok(cyberHtml.includes('damar-cyber-request'), 'must request Core data via postMessage');
+  assert.ok(cyberHtml.includes('damar-cyber-data'), 'must accept Core data via postMessage');
+  assert.ok(!cyberHtml.includes('berstatus Not Connected hingga dihubungkan'), 'old Not Connected simulation notice must be removed');
+  assert.ok(cyberHtml.includes('ResizeObserver'), 'F2: must observe stage/canvas resize via ResizeObserver');
+  assert.ok(cyberHtml.includes('Segoe UI Variable Display'), 'F2: must align typography with Idle Presence');
+  assert.ok(cyberHtml.includes('Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar'), 'F3: must include honest Cloudflare Radar legend');
+  assert.ok(cyberHtml.includes('globePointCard'), 'F3: must include clickable point detail card');
+  assert.ok(cyberHtml.includes('reconcileLivePointBirths'), 'F3: must track consecutive snapshots for birth animation');
+  const cyberScripts = [...cyberHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(cyberScripts.length >= 1);
+  for (const m of cyberScripts) {
+    assert.doesNotThrow(() => new Function(m[1]), 'cybersec.html inline script must be syntactically valid');
+  }
+
+  const idleHtml = fs.readFileSync(path.resolve(__dirname, '../src/presence/renderer/idle_present.html'), 'utf8');
+  assert.ok(idleHtml.includes('http://127.0.0.1:5199/cybersec'), 'idle_present must embed /cybersec iframe');
+  assert.ok(idleHtml.includes('damar-cyber-request'), 'idle_present must listen for damar-cyber-request');
+  assert.ok(idleHtml.includes('damar-cyber-data'), 'idle_present must send damar-cyber-data');
+});

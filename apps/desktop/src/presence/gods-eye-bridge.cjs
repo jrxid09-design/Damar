@@ -3702,7 +3702,798 @@ async function resolveWatchLink(rawInput) {
   return { ok: true, lat: coords.lat, lon: coords.lon, name, finalUrl };
 }
 
-function createGodsEyeBridge() {
+// ---------------------------------------------------------------------------
+// Threat Intelligence Aggregator (WS1 — Cybersec Live Feeds)
+// ---------------------------------------------------------------------------
+const HOME_NODE = Object.freeze({ name: 'Bogor', lat: -6.59, lon: 106.79 });
+const THREAT_USER_AGENT = 'Damar-Cybersec-ThreatIntel/1.0 (+https://damar.local)';
+const THREAT_CACHE_TTL_MS = 15 * 60 * 1000;
+const THREAT_FEED_TIMEOUT_MS = 8000;
+const THREAT_GEO_BATCH_SIZE = 100;
+const THREAT_GEO_MAX_BATCHES = 4;
+const THREAT_MAX_POINTS = 400;
+const THREAT_MAX_LATEST = 40;
+const THREAT_MAX_COUNTRIES = 20;
+const THREAT_MAX_SERIES = 96;
+const THREAT_GEO_URL = 'http://ip-api.com/batch?fields=status,country,countryCode,city,lat,lon,query';
+const RADAR_VAULT_ID = 'cybersec-radar';
+const RADAR_L3_URL = 'https://api.cloudflare.com/client/v4/radar/attacks/layer3/top/attacks?limit=20&dateRange=1d';
+const RADAR_L7_URL = 'https://api.cloudflare.com/client/v4/radar/attacks/layer7/top/attacks?limit=20&dateRange=1d';
+
+// Static country centroids (1 decimal place, >= 100 countries) for Cloudflare Radar
+// inter-country attack flow arcs (ADDENDUM 3).
+const COUNTRY_CENTROIDS = Object.freeze({
+  US: [39.8, -98.6], CA: [56.1, -106.3], MX: [23.6, -102.6], BR: [-14.2, -51.9],
+  AR: [-38.4, -63.6], CL: [-35.7, -71.5], CO: [4.6, -74.3], PE: [-9.2, -75.0],
+  VE: [6.4, -66.6], EC: [-1.8, -78.2], UY: [-32.5, -55.8], PY: [-23.4, -58.4],
+  BO: [-16.3, -63.6], CR: [9.7, -83.8], PA: [8.5, -80.8], DO: [18.7, -70.2],
+  GT: [15.8, -90.2], PR: [18.2, -66.6],
+  GB: [55.4, -3.4], IE: [53.1, -7.7], FR: [46.2, 2.2], DE: [51.2, 10.5],
+  NL: [52.1, 5.3], BE: [50.5, 4.5], LU: [49.8, 6.1], CH: [46.8, 8.2],
+  AT: [47.5, 14.6], ES: [40.5, -3.7], PT: [39.4, -8.2], IT: [41.9, 12.6],
+  PL: [51.9, 19.1], CZ: [49.8, 15.5], SK: [48.7, 19.7], HU: [47.2, 19.5],
+  RO: [45.9, 25.0], BG: [42.7, 25.5], GR: [39.1, 21.8], SE: [60.1, 18.6],
+  NO: [60.5, 8.5], FI: [61.9, 25.7], DK: [56.3, 9.5], IS: [65.0, -19.0],
+  EE: [58.6, 25.0], LV: [56.9, 24.6], LT: [55.2, 23.9], UA: [48.4, 31.2],
+  BY: [53.7, 27.9], MD: [47.4, 28.4], RU: [61.5, 105.3], RS: [44.0, 21.0],
+  HR: [45.1, 15.2], SI: [46.2, 14.9], BA: [43.9, 17.7], AL: [41.2, 20.2],
+  MK: [41.6, 21.7], CY: [35.1, 33.4], MT: [35.9, 14.4],
+  TR: [39.0, 35.2], IL: [31.0, 34.9], SA: [23.9, 45.1], AE: [23.4, 53.8],
+  QA: [25.4, 51.2], KW: [29.3, 47.5], OM: [21.5, 55.9], BH: [26.0, 50.6],
+  JO: [30.6, 36.2], LB: [33.9, 35.9], IQ: [33.2, 43.7], IR: [32.4, 53.7],
+  AZ: [40.1, 47.6], GE: [42.3, 43.4], AM: [40.1, 45.0],
+  KZ: [48.0, 66.9], UZ: [41.4, 64.6], PK: [30.4, 69.3], IN: [20.6, 78.9],
+  BD: [23.7, 90.4], LK: [7.9, 80.8], NP: [28.4, 84.1],
+  CN: [35.9, 104.2], HK: [22.3, 114.2], TW: [23.7, 121.0], JP: [36.2, 138.3],
+  KR: [35.9, 127.8], MN: [46.9, 103.8],
+  ID: [-2.5, 118.0], SG: [1.4, 103.8], MY: [4.2, 102.0], TH: [15.9, 101.0],
+  VN: [14.1, 108.3], PH: [12.9, 121.8], MM: [21.9, 96.0], KH: [12.6, 105.0],
+  LA: [19.9, 102.5], BN: [4.5, 114.7],
+  AU: [-25.3, 133.8], NZ: [-40.9, 174.9],
+  ZA: [-30.6, 22.9], EG: [26.8, 30.8], MA: [31.8, -7.1], DZ: [28.0, 1.7],
+  TN: [33.9, 9.5], NG: [9.1, 8.7], KE: [-0.0, 37.9], GH: [7.9, -1.0],
+  ET: [9.1, 40.5], TZ: [-6.4, 34.9], AO: [-11.2, 17.9], CM: [7.4, 12.4],
+  SN: [14.5, -14.5], CI: [7.5, -5.5], UG: [1.4, 32.3],
+});
+
+function loadVaultKey(keyId) {
+  try {
+    const ksDir = process.env.DAMAR_KEY_STORE
+      || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'DAMAR', 'provider-keys');
+    let python = process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null;
+    if (!python) {
+      for (const dir of String(process.env.PATH || '').split(';')) {
+        if (!dir || /WindowsApps/i.test(dir)) continue;
+        const exe = path.join(dir, 'python.exe');
+        if (fs.existsSync(exe)) { python = exe; break; }
+      }
+    }
+    const ks = require('../core-host/key-store.cjs').createKeyStore({ dir: ksDir, python });
+    const val = ks.load(keyId);
+    return typeof val === 'string' && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseCloudflareRadarPairs(parsed, layer) {
+  const out = { ok: false, pairs: [], skippedNoCentroid: 0, error: null };
+  if (!parsed || typeof parsed !== 'object') {
+    out.error = 'INVALID_JSON';
+    return out;
+  }
+  if (parsed.success === false) {
+    const firstErr = Array.isArray(parsed.errors) && parsed.errors[0]
+      ? (parsed.errors[0].message || parsed.errors[0].code || 'API_ERROR')
+      : 'API_ERROR';
+    out.error = String(firstErr).slice(0, 100);
+    return out;
+  }
+  const result = parsed.result;
+  let rows = null;
+  if (Array.isArray(result)) rows = result;
+  else if (result && typeof result === 'object') {
+    if (Array.isArray(result.top_0)) rows = result.top_0;
+    else if (Array.isArray(result.main)) rows = result.main;
+    else if (Array.isArray(result.attacks)) rows = result.attacks;
+    else {
+      for (const v of Object.values(result)) {
+        if (Array.isArray(v)) { rows = v; break; }
+      }
+    }
+  }
+  if (!Array.isArray(rows)) {
+    out.error = 'EMPTY_RESULT';
+    return out;
+  }
+  out.ok = true;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const originCc = String(row.originCountryAlpha2 || row.originCountry || row.origin || '').trim().toUpperCase();
+    const targetCc = String(row.targetCountryAlpha2 || row.targetCountry || row.target || '').trim().toUpperCase();
+    if (!originCc || !targetCc) continue;
+    const oCoord = COUNTRY_CENTROIDS[originCc];
+    const tCoord = COUNTRY_CENTROIDS[targetCc];
+    if (!oCoord || !tCoord) {
+      out.skippedNoCentroid += 1;
+      continue;
+    }
+    const val = Number(row.value);
+    const valuePct = Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : 0;
+    out.pairs.push({
+      originCc,
+      originName: String(row.originCountryName || originCc).trim() || originCc,
+      targetCc,
+      targetName: String(row.targetCountryName || targetCc).trim() || targetCc,
+      valuePct,
+      layer,
+      originLat: oCoord[0],
+      originLon: oCoord[1],
+      targetLat: tCoord[0],
+      targetLon: tCoord[1],
+    });
+  }
+  return out;
+}
+
+const BLOCKLIST_DE_CATEGORIES = ['ssh', 'ftp', 'mail', 'apache', 'imap', 'sip', 'bots', 'all'];
+
+const THREAT_INTEL_FEEDS = Object.freeze([
+  { id: 'dshield', label: 'DShield/ISC Top Attackers', url: 'https://isc.sans.edu/api/topips?json', kind: 'dshield' },
+  {
+    id: 'blocklist_de',
+    label: 'blocklist.de (48j per layanan)',
+    kind: 'blocklist_de',
+    lists: BLOCKLIST_DE_CATEGORIES.map(cat => ({
+      category: cat,
+      url: `https://lists.blocklist.de/lists/${cat}.txt`,
+    })),
+  },
+  { id: 'cins_army', label: 'CINS Army List', url: 'https://cinsscore.com/list/ci-badguys.txt', kind: 'iplist', category: 'scanner' },
+  { id: 'emerging_threats', label: 'Emerging Threats Compromised', url: 'https://rules.emergingthreats.net/blockrules/compromised-ips.txt', kind: 'iplist', category: 'compromised' },
+  { id: 'ipsum_l3', label: 'IPsum Level 3', url: 'https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt', kind: 'iplist', category: 'aggregated' },
+  { id: 'feodo_c2', label: 'Feodo Tracker C2', url: 'https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt', kind: 'iplist', category: 'c2' },
+  { id: 'spamhaus_drop', label: 'Spamhaus DROP', url: 'https://www.spamhaus.org/drop/drop.txt', kind: 'drop' },
+]);
+
+function normalizeIpv4(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+  if (a === 0 || a === 127) return null;
+  return `${a}.${b}.${c}.${d}`;
+}
+
+function parseIpLines(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const seen = new Set();
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const token = line.split(/[\s,;]+/)[0];
+    const ip = normalizeIpv4(token);
+    if (ip) seen.add(ip);
+  }
+  return Array.from(seen);
+}
+
+function parseDshieldJson(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return []; }
+  const rows = Array.isArray(parsed)
+    ? parsed
+    : (parsed && typeof parsed === 'object' ? Object.values(parsed) : []);
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== 'object') continue;
+    const ip = normalizeIpv4(String(r.source || r.ip || ''));
+    if (!ip || seen.has(ip)) continue;
+    seen.add(ip);
+    const rankNum = Number(r.rank);
+    const reportsNum = Number(r.reports ?? r.count ?? 0);
+    const targetsNum = Number(r.targets ?? r.attacks ?? 0);
+    out.push({
+      rank: Number.isFinite(rankNum) && rankNum > 0 ? rankNum : (out.length + 1),
+      ip,
+      reports: Number.isFinite(reportsNum) && reportsNum >= 0 ? reportsNum : 0,
+      targets: Number.isFinite(targetsNum) && targetsNum >= 0 ? targetsNum : 0,
+    });
+  }
+  out.sort((a, b) => a.rank - b.rank);
+  return out;
+}
+
+function parseSpamhausDrop(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const seen = new Set();
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith(';') || line.startsWith('#')) continue;
+    const cidr = line.split(';')[0].trim();
+    const m = cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!m) continue;
+    const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]), pfx = Number(m[5]);
+    if (a > 255 || b > 255 || c > 255 || d > 255 || pfx > 32) continue;
+    seen.add(`${a}.${b}.${c}.${d}/${pfx}`);
+  }
+  return Array.from(seen);
+}
+
+// Severity classification rules for merged threat-intel indicators:
+// - critical: botnet C2 (Feodo Tracker 'c2')
+// - high (suspicious): DShield top-25 rank OR active brute-force/bot categories ('ssh', 'bots')
+// - medium (monitoring): 'compromised', 'scanner', other specific attack services
+//   ('ftp', 'mail', 'apache', 'imap', 'sip'), or DShield rank > 25
+// - low: 'aggregated' reputation only (IPsum L3 / blocklist.de all.txt without service attribution)
+function classifyThreatSeverity(entry) {
+  const cats = Array.isArray(entry?.categories) ? entry.categories : [];
+  if (cats.includes('c2')) return 'critical';
+  const rank = Number(entry?.dshieldRank);
+  if ((Number.isFinite(rank) && rank > 0 && rank <= 25) || cats.includes('ssh') || cats.includes('bots')) {
+    return 'high';
+  }
+  if (
+    cats.includes('compromised') ||
+    cats.includes('scanner') ||
+    cats.includes('ftp') ||
+    cats.includes('mail') ||
+    cats.includes('apache') ||
+    cats.includes('imap') ||
+    cats.includes('sip') ||
+    (Number.isFinite(rank) && rank > 0)
+  ) {
+    return 'medium';
+  }
+  return 'low';
+}
+
+function deterministicIpHash(ip) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < ip.length; i++) {
+    h ^= ip.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function aggregateThreatFeeds(feedResults) {
+  const ipMap = new Map();
+  const byFeed = {};
+  const byCategory = {
+    ssh: 0,
+    ftp: 0,
+    mail: 0,
+    apache: 0,
+    imap: 0,
+    sip: 0,
+    bots: 0,
+    scanner: 0,
+    compromised: 0,
+    c2: 0,
+    aggregated: 0,
+  };
+  let dropCidrs = 0;
+
+  function ensureEntry(ip) {
+    let e = ipMap.get(ip);
+    if (!e) {
+      e = { ip, catSet: new Set(), feedSet: new Set(), dshieldRank: null, dshieldReports: null, dshieldTargets: null };
+      ipMap.set(ip, e);
+    }
+    return e;
+  }
+
+  for (const fr of feedResults) {
+    if (!fr) continue;
+    byFeed[fr.id] = fr.ok ? (fr.count || 0) : 0;
+    if (!fr.ok) continue;
+
+    if (fr.id === 'spamhaus_drop') {
+      dropCidrs = Array.isArray(fr.cidrs) ? fr.cidrs.length : (fr.count || 0);
+      continue;
+    }
+
+    if (fr.id === 'dshield' && Array.isArray(fr.records)) {
+      for (const r of fr.records) {
+        const e = ensureEntry(r.ip);
+        e.feedSet.add('dshield');
+        e.catSet.add('scanner');
+        if (e.dshieldRank == null || r.rank < e.dshieldRank) e.dshieldRank = r.rank;
+        e.dshieldReports = Math.max(e.dshieldReports || 0, r.reports || 0);
+        e.dshieldTargets = Math.max(e.dshieldTargets || 0, r.targets || 0);
+      }
+      continue;
+    }
+
+    if (fr.id === 'blocklist_de' && fr.byList && typeof fr.byList === 'object') {
+      const specificCats = ['ssh', 'ftp', 'mail', 'apache', 'imap', 'sip', 'bots'];
+      for (const cat of specificCats) {
+        const ips = Array.isArray(fr.byList[cat]) ? fr.byList[cat] : [];
+        for (const ip of ips) {
+          const e = ensureEntry(ip);
+          e.feedSet.add('blocklist_de');
+          e.catSet.add(cat);
+        }
+      }
+      const allIps = Array.isArray(fr.byList.all) ? fr.byList.all : [];
+      for (const ip of allIps) {
+        const e = ensureEntry(ip);
+        e.feedSet.add('blocklist_de');
+        if (e.catSet.size === 0) e.catSet.add('aggregated');
+      }
+      continue;
+    }
+
+    if (Array.isArray(fr.ips)) {
+      const cat = fr.category || 'aggregated';
+      for (const ip of fr.ips) {
+        const e = ensureEntry(ip);
+        e.feedSet.add(fr.id);
+        e.catSet.add(cat);
+      }
+    }
+  }
+
+  const entries = [];
+  for (const e of ipMap.values()) {
+    const categories = Array.from(e.catSet);
+    const feeds = Array.from(e.feedSet);
+    const item = {
+      ip: e.ip,
+      categories,
+      feeds,
+      severity: classifyThreatSeverity({ categories, dshieldRank: e.dshieldRank }),
+    };
+    if (e.dshieldRank != null) item.dshieldRank = e.dshieldRank;
+    if (e.dshieldReports != null) item.dshieldReports = e.dshieldReports;
+    if (e.dshieldTargets != null) item.dshieldTargets = e.dshieldTargets;
+    for (const c of categories) {
+      if (Object.prototype.hasOwnProperty.call(byCategory, c)) byCategory[c] += 1;
+    }
+    entries.push(item);
+  }
+
+  // Priority ordering: dshield by rank, then c2, then deterministic hash of IP.
+  entries.sort((a, b) => {
+    const aDs = a.dshieldRank != null ? 0 : 1;
+    const bDs = b.dshieldRank != null ? 0 : 1;
+    if (aDs !== bDs) return aDs - bDs;
+    if (aDs === 0 && a.dshieldRank !== b.dshieldRank) return a.dshieldRank - b.dshieldRank;
+    const aC2 = a.categories.includes('c2') ? 0 : 1;
+    const bC2 = b.categories.includes('c2') ? 0 : 1;
+    if (aC2 !== bC2) return aC2 - bC2;
+    const aBl = a.feeds.includes('blocklist_de') ? 0 : 1;
+    const bBl = b.feeds.includes('blocklist_de') ? 0 : 1;
+    if (aBl !== bBl) return aBl - bBl;
+    return deterministicIpHash(a.ip) - deterministicIpHash(b.ip);
+  });
+
+  return {
+    entries,
+    totals: {
+      uniqueIps: entries.length,
+      byCategory,
+      byFeed,
+      dropCidrs,
+    },
+  };
+}
+
+function createThreatIntelFetcher(opts = {}) {
+  const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : THREAT_CACHE_TTL_MS;
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : THREAT_FEED_TIMEOUT_MS;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  const geoFile = opts.geoFile !== undefined ? opts.geoFile : path.join(__dirname, 'gev-threat-geo.json');
+  const seriesFile = opts.seriesFile !== undefined ? opts.seriesFile : path.join(__dirname, 'gev-threat-series.json');
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const disableGeo = Boolean(opts.disableGeo);
+  const loadRadarToken = typeof opts.loadRadarToken === 'function'
+    ? opts.loadRadarToken
+    : () => loadVaultKey(RADAR_VAULT_ID);
+
+  let geoCache = {};
+  let seenCache = {};
+  let series = [];
+  let cachedBuf = null;
+  let cachedAt = 0;
+  let inflight = null;
+
+  function loadPersisted() {
+    if (geoFile) {
+      try {
+        const raw = fs.readFileSync(geoFile, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          if (parsed.__seen && typeof parsed.__seen === 'object' && !Array.isArray(parsed.__seen)) {
+            seenCache = parsed.__seen;
+          }
+          geoCache = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (k === '__seen') continue;
+            geoCache[k] = v;
+          }
+        }
+      } catch {}
+    }
+    if (seriesFile) {
+      try {
+        const raw = fs.readFileSync(seriesFile, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) series = parsed.slice(-THREAT_MAX_SERIES);
+      } catch {}
+    }
+  }
+
+  function saveGeoCache() {
+    if (!geoFile) return;
+    try {
+      const keys = Object.keys(geoCache);
+      if (keys.length > 5000) {
+        const trimmed = {};
+        for (const k of keys.slice(-4000)) trimmed[k] = geoCache[k];
+        geoCache = trimmed;
+      }
+      const seenKeys = Object.keys(seenCache);
+      if (seenKeys.length > 5000) {
+        seenKeys.sort((a, b) => {
+          const ta = Date.parse(seenCache[a]?.lastSeenAt || '') || 0;
+          const tb = Date.parse(seenCache[b]?.lastSeenAt || '') || 0;
+          return ta - tb;
+        });
+        const trimmedSeen = {};
+        for (const k of seenKeys.slice(-4000)) trimmedSeen[k] = seenCache[k];
+        seenCache = trimmedSeen;
+      }
+      fs.writeFileSync(geoFile, JSON.stringify({ ...geoCache, __seen: seenCache }), 'utf8');
+    } catch {}
+  }
+
+  function saveSeries() {
+    if (!seriesFile) return;
+    try {
+      fs.writeFileSync(seriesFile, JSON.stringify(series.slice(-THREAT_MAX_SERIES)), 'utf8');
+    } catch {}
+  }
+
+  loadPersisted();
+
+  async function fetchFeedText(url, accept = 'text/plain, application/json, */*') {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+    try {
+      const res = await fetchFn(url, {
+        headers: { 'User-Agent': THREAT_USER_AGENT, 'Accept': accept },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!res || !res.ok) {
+        return { ok: false, status: res ? res.status : 0, text: '', error: `HTTP_${res ? res.status : 0}` };
+      }
+      const text = await res.text();
+      return { ok: true, status: res.status, text };
+    } catch (err) {
+      return { ok: false, status: 0, text: '', error: err?.name === 'AbortError' ? 'TIMEOUT' : String(err?.message || 'FETCH_ERROR').slice(0, 80) };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function fetchOneFeed(def) {
+    const fetchedAt = new Date(nowFn()).toISOString();
+    if (def.kind === 'dshield') {
+      const r = await fetchFeedText(def.url, 'application/json, */*');
+      if (!r.ok) return { id: def.id, label: def.label, ok: false, count: 0, fetchedAt, error: r.error };
+      const records = parseDshieldJson(r.text);
+      return { id: def.id, label: def.label, ok: true, count: records.length, fetchedAt, records };
+    }
+    if (def.kind === 'blocklist_de') {
+      const results = await Promise.all(def.lists.map(async l => {
+        const r = await fetchFeedText(l.url, 'text/plain, */*');
+        return { category: l.category, ok: r.ok, ips: r.ok ? parseIpLines(r.text) : [], error: r.error };
+      }));
+      const byList = {};
+      const uniq = new Set();
+      let okLists = 0;
+      const errors = [];
+      for (const item of results) {
+        if (item.ok) {
+          okLists += 1;
+          byList[item.category] = item.ips;
+          for (const ip of item.ips) uniq.add(ip);
+        } else {
+          byList[item.category] = [];
+          errors.push(`${item.category}:${item.error}`);
+        }
+      }
+      if (okLists === 0) {
+        return { id: def.id, label: def.label, ok: false, count: 0, fetchedAt, error: errors[0] || 'ALL_LISTS_FAILED' };
+      }
+      const out = { id: def.id, label: def.label, ok: true, count: uniq.size, fetchedAt, byList };
+      if (errors.length) out.error = `Sebagian daftar gagal (${errors.length}/${def.lists.length})`;
+      return out;
+    }
+    if (def.kind === 'drop') {
+      const r = await fetchFeedText(def.url, 'text/plain, */*');
+      if (!r.ok) return { id: def.id, label: def.label, ok: false, count: 0, fetchedAt, error: r.error };
+      const cidrs = parseSpamhausDrop(r.text);
+      return { id: def.id, label: def.label, ok: true, count: cidrs.length, fetchedAt, cidrs };
+    }
+    const r = await fetchFeedText(def.url, 'text/plain, */*');
+    if (!r.ok) return { id: def.id, label: def.label, ok: false, count: 0, fetchedAt, error: r.error };
+    const ips = parseIpLines(r.text);
+    return { id: def.id, label: def.label, ok: true, count: ips.length, fetchedAt, category: def.category, ips };
+  }
+
+  async function geolocateSample(sampleIps) {
+    if (disableGeo || !sampleIps.length) return;
+    const missing = [];
+    for (const ip of sampleIps) {
+      if (!Object.prototype.hasOwnProperty.call(geoCache, ip)) missing.push(ip);
+    }
+    if (!missing.length) return;
+    let updated = false;
+    const maxIps = THREAT_GEO_BATCH_SIZE * THREAT_GEO_MAX_BATCHES;
+    const toQuery = missing.slice(0, maxIps);
+    for (let i = 0; i < toQuery.length; i += THREAT_GEO_BATCH_SIZE) {
+      const batch = toQuery.slice(i, i + THREAT_GEO_BATCH_SIZE);
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+      try {
+        const res = await fetchFn(THREAT_GEO_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': THREAT_USER_AGENT },
+          body: JSON.stringify(batch),
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (!res || !res.ok) continue;
+        const rows = await res.json();
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (!row || typeof row.query !== 'string') continue;
+          if (row.status === 'success' && Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lon))) {
+            geoCache[row.query] = {
+              lat: Number(row.lat),
+              lon: Number(row.lon),
+              country: String(row.countryCode || '').toUpperCase() || null,
+              countryName: String(row.country || '') || null,
+              city: String(row.city || '') || null,
+            };
+          } else {
+            geoCache[row.query] = null;
+          }
+          updated = true;
+        }
+      } catch {
+        // Skip failed geo batch; IPs without geo still count in totals.
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (updated) saveGeoCache();
+  }
+
+  async function fetchRadarFlows() {
+    const fetchedAt = new Date(nowFn()).toISOString();
+    const token = loadRadarToken();
+    if (!token) {
+      return {
+        ok: false,
+        source: 'cloudflare-radar',
+        window: '1d',
+        fetchedAt,
+        reason: 'token belum dipasang',
+        pairs: [],
+        skippedNoCentroid: 0,
+      };
+    }
+
+    async function fetchLayer(url, layer) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+      try {
+        const res = await fetchFn(url, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'User-Agent': THREAT_USER_AGENT,
+            'Accept': 'application/json',
+          },
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (!res || !res.ok) {
+          return { ok: false, pairs: [], skippedNoCentroid: 0, error: `HTTP_${res ? res.status : 0}` };
+        }
+        const text = await res.text();
+        let parsed;
+        try { parsed = JSON.parse(text); } catch {
+          return { ok: false, pairs: [], skippedNoCentroid: 0, error: 'INVALID_JSON' };
+        }
+        return parseCloudflareRadarPairs(parsed, layer);
+      } catch (err) {
+        return {
+          ok: false,
+          pairs: [],
+          skippedNoCentroid: 0,
+          error: err?.name === 'AbortError' ? 'TIMEOUT' : String(err?.message || 'FETCH_ERROR').slice(0, 80),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    const [l3, l7] = await Promise.all([
+      fetchLayer(RADAR_L3_URL, 'L3'),
+      fetchLayer(RADAR_L7_URL, 'L7'),
+    ]);
+
+    if (!l3.ok && !l7.ok) {
+      return {
+        ok: false,
+        source: 'cloudflare-radar',
+        window: '1d',
+        fetchedAt,
+        error: l7.error || l3.error || 'RADAR_API_FAILED',
+        pairs: [],
+        skippedNoCentroid: 0,
+      };
+    }
+
+    const pairs = [...(l3.ok ? l3.pairs : []), ...(l7.ok ? l7.pairs : [])]
+      .sort((a, b) => b.valuePct - a.valuePct);
+    const skippedNoCentroid = (l3.ok ? l3.skippedNoCentroid : 0) + (l7.ok ? l7.skippedNoCentroid : 0);
+    const out = {
+      ok: true,
+      source: 'cloudflare-radar',
+      window: '1d',
+      fetchedAt,
+      pairs,
+      skippedNoCentroid,
+    };
+    if (!l3.ok || !l7.ok) {
+      out.partialError = !l3.ok ? `L3:${l3.error}` : `L7:${l7.error}`;
+    }
+    return out;
+  }
+
+  async function refresh() {
+    const [feedResults, flows] = await Promise.all([
+      Promise.all(THREAT_INTEL_FEEDS.map(fetchOneFeed)),
+      fetchRadarFlows(),
+    ]);
+    const okFeeds = feedResults.filter(f => f.ok).length;
+    const generatedAt = new Date(nowFn()).toISOString();
+    const { entries, totals } = aggregateThreatFeeds(feedResults);
+
+    const prioritySample = entries.slice(0, THREAT_MAX_POINTS);
+    const trackedIps = new Set();
+    for (const e of prioritySample) trackedIps.add(e.ip);
+    for (const e of entries.slice(0, THREAT_MAX_LATEST)) trackedIps.add(e.ip);
+    let seenDirty = false;
+    for (const ip of trackedIps) {
+      const prev = seenCache[ip];
+      if (prev && prev.firstSeenAt) {
+        if (prev.lastSeenAt !== generatedAt) {
+          seenCache[ip] = { firstSeenAt: prev.firstSeenAt, lastSeenAt: generatedAt };
+          seenDirty = true;
+        }
+      } else {
+        seenCache[ip] = { firstSeenAt: generatedAt, lastSeenAt: generatedAt };
+        seenDirty = true;
+      }
+    }
+
+    await geolocateSample(prioritySample.map(e => e.ip));
+    if (seenDirty) saveGeoCache();
+
+    const points = [];
+    const countryCounts = new Map();
+    for (const e of prioritySample) {
+      const g = geoCache[e.ip];
+      if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lon)) continue;
+      const seen = seenCache[e.ip] || { firstSeenAt: generatedAt, lastSeenAt: generatedAt };
+      const pt = {
+        ip: e.ip,
+        lat: g.lat,
+        lon: g.lon,
+        country: g.country || '',
+        countryName: g.countryName || g.country || '',
+        city: g.city || '',
+        severity: e.severity,
+        categories: e.categories,
+        feeds: e.feeds,
+        firstSeenAt: seen.firstSeenAt,
+        lastSeenAt: seen.lastSeenAt,
+      };
+      if (e.dshieldReports != null) pt.reports = e.dshieldReports;
+      if (e.dshieldTargets != null) pt.targets = e.dshieldTargets;
+      points.push(pt);
+      if (g.country) {
+        const prev = countryCounts.get(g.country);
+        if (prev) prev.count += 1;
+        else countryCounts.set(g.country, { code: g.country, name: g.countryName || g.country, count: 1 });
+      }
+    }
+
+    const countries = Array.from(countryCounts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, THREAT_MAX_COUNTRIES);
+
+    const latest = entries.slice(0, THREAT_MAX_LATEST).map(e => {
+      const g = geoCache[e.ip];
+      const seen = seenCache[e.ip] || { firstSeenAt: generatedAt, lastSeenAt: generatedAt };
+      const item = {
+        ip: e.ip,
+        severity: e.severity,
+        categories: e.categories,
+        feeds: e.feeds,
+        firstSeenAt: seen.firstSeenAt,
+        lastSeenAt: seen.lastSeenAt,
+      };
+      if (e.dshieldReports != null) item.reports = e.dshieldReports;
+      if (e.dshieldTargets != null) item.targets = e.dshieldTargets;
+      if (g && Number.isFinite(g.lat) && Number.isFinite(g.lon)) {
+        item.lat = g.lat;
+        item.lon = g.lon;
+        if (g.country) item.country = g.country;
+        if (g.countryName) item.countryName = g.countryName;
+        if (g.city) item.city = g.city;
+      }
+      return item;
+    });
+
+    if (okFeeds > 0) {
+      series.push({
+        at: generatedAt,
+        uniqueIps: totals.uniqueIps,
+        byCategory: { ...totals.byCategory },
+      });
+      if (series.length > THREAT_MAX_SERIES) series = series.slice(-THREAT_MAX_SERIES);
+      saveSeries();
+    }
+
+    const payload = {
+      ok: okFeeds > 0,
+      generatedAt,
+      homeNode: HOME_NODE,
+      feeds: feedResults.map(f => {
+        const meta = { id: f.id, label: f.label, ok: f.ok, count: f.count, fetchedAt: f.fetchedAt };
+        if (f.error) meta.error = f.error;
+        return meta;
+      }),
+      totals,
+      countries,
+      points,
+      latest,
+      flows,
+      series: series.slice(-THREAT_MAX_SERIES),
+    };
+    const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+    cachedBuf = buf;
+    cachedAt = nowFn();
+    return { ok: payload.ok, status: 200, body: buf, cache: 'miss', payload };
+  }
+
+  async function get() {
+    const now = nowFn();
+    if (cachedBuf && (now - cachedAt) < ttlMs) {
+      return { ok: true, status: 200, body: cachedBuf, cache: 'hit' };
+    }
+    if (!inflight) {
+      inflight = refresh().finally(() => { inflight = null; });
+    }
+    return inflight;
+  }
+
+  return { get, refresh };
+}
+
+function createGodsEyeBridge(opts = {}) {
   let child = null;
   let childUrl = null;
   let proxy = null;
@@ -3710,13 +4501,49 @@ function createGodsEyeBridge() {
   const riverData = createRiverDataFetcher();
   const railData = createRailDataFetcher();
   const lightningData = createLightningDataFetcher();
+  const threatIntelData = createThreatIntelFetcher();
 
   function ensureProxy(targetPort) {
-    if (proxy && proxyTargetPort === targetPort) return;
-    if (proxy) { try { proxy.close(); } catch {} proxy = null; }
-    proxyTargetPort = targetPort;
+    if (targetPort != null) proxyTargetPort = targetPort;
+    if (proxy) return;
     proxy = http.createServer((req, res) => {
       const reqPath = String(req.url || '').split('?')[0];
+      if (req.method === 'GET' && reqPath === '/cybersec') {
+        try {
+          const htmlBuf = fs.readFileSync(path.join(__dirname, 'cybersec.html'));
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-length': htmlBuf.length,
+            'cache-control': 'no-cache',
+          });
+          res.end(htmlBuf);
+        } catch {
+          const msg = Buffer.from('Cybersec dashboard belum tersedia.', 'utf8');
+          res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'content-length': msg.length });
+          res.end(msg);
+        }
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/threat-intel.json') {
+        threatIntelData.get()
+          .then(result => {
+            res.writeHead(result.status, {
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': result.body.length,
+              'cache-control': 'no-cache',
+              'x-damar-cache': result.cache,
+            });
+            res.end(result.body);
+          })
+          .catch(() => {
+            const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'THREAT_INTEL_UNAVAILABLE' }), 'utf8');
+            try {
+              res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
+              res.end(errBuf);
+            } catch {}
+          });
+        return;
+      }
       if (req.method === 'GET' && reqPath === '/assets/id-damar.js') {
         const catalog = loadIdCatalog();
         if (catalog) {
@@ -3844,9 +4671,16 @@ function createGodsEyeBridge() {
           return;
         }
       }
+      if (!proxyTargetPort) {
+        const msg = Buffer.from('Upstream Mata Dewa belum berjalan.', 'utf8');
+        res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'content-length': msg.length });
+        res.end(msg);
+        return;
+      }
+      const activePort = proxyTargetPort;
       const upstream = http.request({
-        host: '127.0.0.1', port: targetPort, path: req.url, method: req.method,
-        headers: { ...req.headers, host: `127.0.0.1:${targetPort}`, 'accept-encoding': 'identity' },
+        host: '127.0.0.1', port: activePort, path: req.url, method: req.method,
+        headers: { ...req.headers, host: `127.0.0.1:${activePort}`, 'accept-encoding': 'identity' },
       }, up => {
         const headers = rewriteFramingHeaders(up.headers);
         const type = String(up.headers['content-type'] || '');
@@ -3879,10 +4713,12 @@ function createGodsEyeBridge() {
       req.pipe(upstream);
     });
     proxy.on('upgrade', (req, socket, head) => {
-      const upstream = net.connect(targetPort, '127.0.0.1', () => {
+      if (!proxyTargetPort) { try { socket.destroy(); } catch {} return; }
+      const activePort = proxyTargetPort;
+      const upstream = net.connect(activePort, '127.0.0.1', () => {
         const lines = [`${req.method} ${req.url} HTTP/1.1`];
         for (const [k, v] of Object.entries(req.headers)) {
-          lines.push(`${k}: ${k.toLowerCase() === 'host' ? `127.0.0.1:${targetPort}` : v}`);
+          lines.push(`${k}: ${k.toLowerCase() === 'host' ? `127.0.0.1:${activePort}` : v}`);
         }
         upstream.write(lines.join('\r\n') + '\r\n\r\n');
         if (head && head.length) upstream.write(head);
@@ -3996,7 +4832,28 @@ function createGodsEyeBridge() {
     }
   }
 
+  if (opts.autoListen !== false) ensureProxy(null);
+
   return { status, start, stop };
 }
 
-module.exports = { createGodsEyeBridge, findRepoDir, createRiverDataFetcher, createRailDataFetcher, createLightningDataFetcher, LIGHTNING_CENTERS, decodeRailPayload, decodePolyline };
+module.exports = {
+  createGodsEyeBridge,
+  findRepoDir,
+  createRiverDataFetcher,
+  createRailDataFetcher,
+  createLightningDataFetcher,
+  LIGHTNING_CENTERS,
+  decodeRailPayload,
+  decodePolyline,
+  HOME_NODE,
+  THREAT_INTEL_FEEDS,
+  COUNTRY_CENTROIDS,
+  parseIpLines,
+  parseDshieldJson,
+  parseSpamhausDrop,
+  parseCloudflareRadarPairs,
+  classifyThreatSeverity,
+  aggregateThreatFeeds,
+  createThreatIntelFetcher,
+};
