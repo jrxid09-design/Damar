@@ -745,7 +745,7 @@
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linejoin="round"><defs><linearGradient id="gLcyb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fca5a5"/><stop offset="0.55" stop-color="#dc2626"/><stop offset="1" stop-color="#7f1d1d"/></linearGradient></defs><path d="M12 2.4L4.2 5.9v5.9c0 5 3.3 8.6 7.8 9.8 4.5-1.2 7.8-4.8 7.8-9.8V5.9L12 2.4z" fill="url(#gLcyb)" stroke="#fecaca" stroke-width="0.9"/><path d="M12 4.7L6.1 7.4v4.5c0 3.8 2.4 6.6 5.9 7.6 3.5-1 5.9-3.8 5.9-7.6V7.4l-5.9-2.7z" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="0.8"/><line class="ws-anim-shield-scan" x1="6.8" y1="12" x2="17.2" y2="12" stroke="#fde68a" stroke-width="1.2"/><path d="M9.3 11.1l1.9 1.9 3.6-3.9" stroke="#fff6d6" stroke-width="1.7" stroke-linecap="round"/><path d="M8.4 16.5h2.3M13.3 16.5h2.3" stroke="rgba(254,226,226,0.8)" stroke-width="0.8" stroke-linecap="round"/><circle cx="12" cy="16.5" r="0.85" fill="#fecaca"/></svg>
             </div>
             <div class="widget-info">
-              <h4>Cyber Defense</h4>
+              <h4>Cybersec</h4>
             </div>
           </div>
         </div>
@@ -3023,7 +3023,7 @@
           : 'Patroli berjalan atas permintaan; belum ada jadwal berkala di backend saat ini.';
         const latestHtml = latestRow('Sistem', cy.patroliTerbaru?.sistem) + latestRow('Jaringan', cy.patroliTerbaru?.jaringan) + latestRow('Umum', cy.patroliTerbaru?.umum) + `<div class="mdw-note">${modeNote}</div>`;
         const wkHtml = wk.totalRuns ? `<div class="mdw-row mdw-row-stack"><div class="mdw-row-main">${wk.totalRuns} tugas tercatat · ${wk.completed} selesai · ${wk.failed} gagal</div><div class="mdw-row-sub">Terakhir: ${when(wk.lastRunAt)}</div></div>` + runRows((wk.runs || []).slice(0, 4)) : '<div class="mdw-note">Belum ada tugas Werkudara tercatat pada sesi Core ini.</div>';
-        stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>Cyber Defense</h2></div></div><div class="mod-content"><div class="mdw-grid"><div class="mdw-widget"><div class="mdw-wtitle">Status DCD</div><div class="mdw-hero">${dcd.available ? (dcd.counts?.active ?? 0) + ' insiden aktif' : 'Belum terbaca'}</div><div class="mdw-note">${dcdNote}</div></div><div class="mdw-widget"><div class="mdw-wtitle">Patroli terakhir</div>${latestHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Patroli Werkudara</div>${patrolHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Kejadian pertahanan</div>${incidentHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Aktivitas Werkudara</div>${wkHtml}</div></div></div>`;
+        stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>Cybersec</h2></div></div><div class="mod-content"><div class="mdw-grid"><div class="mdw-widget"><div class="mdw-wtitle">Status DCD</div><div class="mdw-hero">${dcd.available ? (dcd.counts?.active ?? 0) + ' insiden aktif' : 'Belum terbaca'}</div><div class="mdw-note">${dcdNote}</div></div><div class="mdw-widget"><div class="mdw-wtitle">Patroli terakhir</div>${latestHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Patroli Werkudara</div>${patrolHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Kejadian pertahanan</div>${incidentHtml}</div><div class="mdw-widget"><div class="mdw-wtitle">Aktivitas Werkudara</div>${wkHtml}</div></div></div>`;
         return;
       }
       if (key === 'otomasi' && presenceTruth.otomasi != null) {
@@ -3039,8 +3039,8 @@
       if (key === 'dcd' && presenceTruth.notifications != null) {
         const relevant = (presenceTruth.notifications || []).find(n => n.source_ref?.entity_type === 'security_incident');
         stage.innerHTML = relevant
-          ? `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Cyber Defense</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid\"><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Notifikasi keamanan</div><div class=\"mdw-note\" style=\"color:var(--text-ivory);font-size:13px;\">${esc(relevant.summary)}</div><button id=\"dismissCanonicalNotification\" class=\"toggle-pill\" style=\"align-self:flex-start;\">Tutup notifikasi</button></div></div></div>`
-          : `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Cyber Defense</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid\"><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Status pantauan</div><div class=\"mdw-hero\">Tidak ada insiden</div><div class=\"mdw-note\">Tidak ada notifikasi keamanan dari Core saat ini. Temuan keamanan tampil di sini sebagai notifikasi saat Core melaporkannya.</div></div><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Insiden aktif</div><div class=\"mdw-hero\">0</div><div class=\"mdw-note\">Sumber: notifikasi keamanan Core.</div></div></div></div>`;
+          ? `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Cybersec</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid\"><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Notifikasi keamanan</div><div class=\"mdw-note\" style=\"color:var(--text-ivory);font-size:13px;\">${esc(relevant.summary)}</div><button id=\"dismissCanonicalNotification\" class=\"toggle-pill\" style=\"align-self:flex-start;\">Tutup notifikasi</button></div></div></div>`
+          : `<div class=\"mod-header\"><div class=\"mod-title-group\"><h2>Cybersec</h2></div></div><div class=\"mod-content\"><div class=\"mdw-grid\"><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Status pantauan</div><div class=\"mdw-hero\">Tidak ada insiden</div><div class=\"mdw-note\">Tidak ada notifikasi keamanan dari Core saat ini. Temuan keamanan tampil di sini sebagai notifikasi saat Core melaporkannya.</div></div><div class=\"mdw-widget\"><div class=\"mdw-wtitle\">Insiden aktif</div><div class=\"mdw-hero\">0</div><div class=\"mdw-note\">Sumber: notifikasi keamanan Core.</div></div></div></div>`;
         const dismiss = document.getElementById('dismissCanonicalNotification');
         if (dismiss && !relevant?.notification_id) dismiss.disabled = true;
         else if (dismiss) dismiss.addEventListener('click', async () => { const outcome = await canonicalAdapter.request(`/api/ui/notifications/${relevant.notification_id}/dismiss`, 'POST'); if (outcome.ok) { await canonicalAdapter.refresh(); renderWorkspaceContent('dcd'); } else showToast(`Notifikasi: ${outcome.error.message}`); });
@@ -3190,7 +3190,7 @@
       const portals = {
         matadewa: { title: 'Mata Dewa', detail: 'Belum ada sumber persepsi yang terhubung ke Presence.' },
         missions: { title: 'Missions', detail: 'Data misi belum terbaca dari Core.' },
-        dcd: { title: 'Cyber Defense', detail: 'Belum ada notifikasi keamanan dari Core.' },
+        dcd: { title: 'Cybersec', detail: 'Belum ada notifikasi keamanan dari Core.' },
         otomasi: { title: 'Otomasi', detail: 'Keadaan otomasi belum terbaca dari Core.' },
         money: { title: 'Finance', detail: 'Data pemakaian provider belum termuat dari Core.' },
         developer: { title: 'Projects', detail: 'Data ruang kerja belum termuat dari Core.' },
