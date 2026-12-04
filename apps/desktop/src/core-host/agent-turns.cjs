@@ -250,7 +250,6 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     fence.unref?.();
     const execution = setTimeout(() => { if (turn.status === 'RUNNING' && !turn.abort.signal.aborted) { turn.executionExpired = true; turn.abort.abort(); } }, deadlines?.view().executionMs ?? 1800000);
     execution.unref?.();
-    const split = createReasoningSplitter();
     const flushIdentityGuard = force => {
       if (identityChecked || identityReplaced) return;
       if (leaksUpstreamIdentity(identityBuf, provider)) {
@@ -277,9 +276,11 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       }
       text += answer; push(turn, { type: 'delta', text: answer });
     };
-    try {
+    // One provider stream pass, with a fresh reasoning splitter per pass.
+    const pump = async (streamMsgs) => {
+      const split = createReasoningSplitter();
       // Explicit candidates (Core's G1 path): still filtered by Core's disclosure/authorization gate, never a bypass.
-      const stream = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => aiRuntime.stream({ messages: msgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: offeredTools(),
+      const stream = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: offeredTools(),
         exec: { role: turn.role, channelType: 'cli', channelId: turn.cliSession.slice(0, 64), sessionId: turn.key } }));
       // A cancel or a lost lease ends the wait at once, even while the provider is silent (the request is aborted too).
       const it = stream[Symbol.asyncIterator](), stopped = new Promise(r => { if (turn.abort.signal.aborted) r({ stop: true }); turn.abort.signal.addEventListener('abort', () => r({ stop: true }), { once: true }); });
@@ -296,6 +297,21 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       }
       emitText(split.flush());
       flushIdentityGuard(true);
+    };
+    // The harness, never the model, guarantees a turn cannot close on a void:
+    // when a pass ends after tool work with no answer text, the model is
+    // re-invoked with a continuation order (bounded), whatever its size. If
+    // every continuation still returns empty, the factual closing below
+    // records what the turn actually did.
+    let continuations = 0;
+    try {
+      let streamMsgs = msgs;
+      for (;;) {
+        await pump(streamMsgs);
+        if (turn.error || turn.abort.signal.aborted || text.trim() || toolNames.length === 0 || continuations >= 2) break;
+        continuations += 1;
+        streamMsgs = [...msgs, { role: 'user', content: 'Pesan terakhirmu kosong: kamu berhenti sesudah menjalankan alat tanpa menulis hasil apa pun, dan itu tidak diterima. Lanjutkan tugas dari permintaan awal sampai tuntas memakai alat yang kamu perlukan, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir. Jangan berhenti tanpa teks.' }];
+      }
     } catch (error) {
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
     }
@@ -336,7 +352,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     clearTimeout(execution);
     for (const resolve of turn.pending.values()) resolve('deny');
     turn.pending.clear();
-    note({ type: 'END', turnId: turn.id, status: turn.status, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
+    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
     push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length } });
     bySession.delete(turn.key);
