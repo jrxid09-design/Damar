@@ -525,6 +525,7 @@
             return;
           }
           next.state = 'failed';
+          pumpSynthesis(session);
           pumpPlayback(session);
           return;
         }
@@ -628,10 +629,8 @@
   }
 
   let suppressDismissStop = false;
-  if (typeof window.dismissDialogueCapsule === 'function') {
-    const baseDismiss = window.dismissDialogueCapsule.bind(window);
-    window.dismissDialogueCapsule = (...args) => { if (!suppressDismissStop) stopCoreSpeech(); return baseDismiss(...args); };
-  }
+  // Menutup kapsul TIDAK menghentikan suara (owner 2026-12-05): TTS berhenti
+  // hanya saat turn baru dimulai, stop eksplisit, atau selesai alami.
   if (typeof window.stopLiveVoicePresence === 'function') {
     const baseStopLive = window.stopLiveVoicePresence.bind(window);
     window.stopLiveVoicePresence = (...args) => { if (!suppressDismissStop) stopCoreSpeech(); return baseStopLive(...args); };

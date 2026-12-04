@@ -509,13 +509,16 @@
     }
     .greeting p { font-family: var(--font-body); font-size: clamp(11px, 0.9vw, 13.5px); font-weight: 400; color: #c8bfb0; letter-spacing: 0.01em; }
 
-    .ai-dialogue-capsule { display: none; position: relative; margin-top: -4px; width: 94%; max-width: 670px; background: rgba(8, 8, 11, 0.95); border: 1px solid rgba(212, 175, 55, 0.30); border-radius: 12px; padding: 10px 15px 13px; text-align: left; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.9); overflow: hidden; z-index: 5; }
-    .ai-dialogue-capsule.visible { display: block; }
+    .ai-dialogue-capsule { display: none; position: absolute; left: 50%; transform: translateX(-50%); bottom: 84px; margin-top: 0; width: 94%; max-width: 670px; max-height: 400px; background: rgba(8, 8, 11, 0.95); border: 1px solid rgba(212, 175, 55, 0.30); border-radius: 12px; padding: 10px 15px 13px; text-align: left; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.9); overflow: hidden; z-index: 8; }
+    .ai-dialogue-capsule.visible { display: flex; flex-direction: column; }
+    .capsule-top-row { flex: none; }
     .capsule-top-row { display: flex; justify-content: flex-end; align-items: center; margin-bottom: 6px; }
     .capsule-close { background: none; border: none; color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; cursor: pointer; }
     .capsule-close:hover { color: var(--gold-bright); }
-    .ai-stream-text { font-size: 12px; line-height: 1.48; color: var(--text-ivory); white-space: pre-line; }
-    .ai-stream-steps { display: flex; flex-direction: column; gap: 2px; margin-bottom: 5px; }
+    .ai-stream-text { font-size: 12px; line-height: 1.48; color: var(--text-ivory); white-space: pre-line; overflow-y: auto; max-height: 288px; min-height: 0; flex: 1 1 auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(212, 175, 55, 0.45) transparent; }
+    .ai-stream-text::-webkit-scrollbar { width: 5px; }
+    .ai-stream-text::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.45); border-radius: 3px; }
+    .ai-stream-steps { display: flex; flex-direction: column; gap: 2px; margin-bottom: 5px; max-height: 104px; overflow: hidden; flex: none; }
     .ai-stream-steps:empty { display: none; }
     .ai-step-line { font-size: 11px; line-height: 1.45; color: rgba(243,229,187,.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ai-step-line.fail { color: #f0b9a8; }
@@ -1672,41 +1675,76 @@
     // ============================================================================
     // 4. INTRO, OUTRO & VOCAL REACTIVITY (PERSIS SEPERTI v12/v14.0!)
     // ============================================================================
+    let speechSession = 0, speechWatchdog = null;
+    function stopSpeech() {
+      speechSession++;
+      if (speechWatchdog) { clearInterval(speechWatchdog); speechWatchdog = null; }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      damarIsSpeaking = false;
+    }
+
     function speakWithOrbReactivity(textToSpeak, verbatim) {
+      stopSpeech();
+      const session = speechSession;
       damarIsSpeaking = true;
       setDamarState('EXECUTING', 'Menjawab');
 
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const cleanSpeech = verbatim ? textToSpeak : textToSpeak.replace(/\[.*?\]/g, '').replace(/[•≠]/g, ' ');
-        const u = new SpeechSynthesisUtterance(cleanSpeech);
+      if (!('speechSynthesis' in window)) {
+        setTimeout(() => {
+          if (session !== speechSession) return;
+          damarIsSpeaking = false;
+          targetSiriSpectrumAmp = 0.0;
+          if (damarState === 'EXECUTING') setDamarState('IDLE');
+          resetIdleTimer();
+        }, 3500);
+        return;
+      }
+      const cleanSpeech = verbatim ? String(textToSpeak) : String(textToSpeak).replace(/\[.*?\]/g, '').replace(/[•≠]/g, ' ');
+      // Utterance tunggal panjang selalu mati di tengah pada Chromium:
+      // potong per kalimat (maks ~180 karakter) dan antrekan berurutan.
+      const chunks = [];
+      const parts = cleanSpeech.match(/[^.!?\n]+[.!?\n]*/g) || [cleanSpeech];
+      let buf = '';
+      for (const p of parts) {
+        if ((buf + p).length > 180 && buf) { chunks.push(buf.trim()); buf = ''; }
+        buf += p;
+      }
+      if (buf.trim()) chunks.push(buf.trim());
+      if (!chunks.length) { damarIsSpeaking = false; return; }
+      let idx = 0;
+      const finish = () => {
+        if (session !== speechSession) return;
+        if (speechWatchdog) { clearInterval(speechWatchdog); speechWatchdog = null; }
+        damarIsSpeaking = false;
+        targetSiriSpectrumAmp = 0.0;
+        if (damarState === 'EXECUTING') setDamarState('IDLE');
+        resetIdleTimer();
+      };
+      const next = () => {
+        if (session !== speechSession) return;
+        if (idx >= chunks.length) { finish(); return; }
+        const u = new SpeechSynthesisUtterance(chunks[idx++]);
         u.lang = 'id-ID';
         u.rate = 1.02;
         u.pitch = 0.95;
         u.onboundary = () => {
           pulseWave = 0.9;
           voiceAmp = 1.0;
-          // Picu lonjakan halus pada pita spektrum Standby Siri-Orb!
           sBands[0] = Math.min(1.0, sBands[0] + 0.35);
           sBands[1] = Math.min(1.0, sBands[1] + 0.42);
           sBands[2] = Math.min(1.0, sBands[2] + 0.38);
           targetSiriSpectrumAmp = 0.85;
         };
-        u.onend = () => {
-          damarIsSpeaking = false;
-          targetSiriSpectrumAmp = 0.0;
-          if (damarState === 'EXECUTING') setDamarState('IDLE');
-          resetIdleTimer();
-        };
+        u.onend = next;
+        u.onerror = next;
         window.speechSynthesis.speak(u);
-      } else {
-        setTimeout(() => {
-          damarIsSpeaking = false;
-          targetSiriSpectrumAmp = 0.0;
-          if (damarState === 'EXECUTING') setDamarState('IDLE');
-          resetIdleTimer();
-        }, 3500);
-      }
+      };
+      // Watchdog macet Chromium: paksa resume berkala selama sesi bicara hidup.
+      speechWatchdog = setInterval(() => {
+        if (session !== speechSession) { clearInterval(speechWatchdog); speechWatchdog = null; return; }
+        if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) window.speechSynthesis.resume();
+      }, 8000);
+      next();
     }
 
     function ensureAudioCtx() {
@@ -2566,10 +2604,9 @@
       // The x on a live turn cancels the UI turn back to idle (Owner
       // 2026-11-28); the Core turn itself is never killed from here.
       if (window.__damarCancelTurn) { try { window.__damarCancelTurn(); } catch {} }
-      damarIsSpeaking = false;
-      targetVoiceAmp = 0.0;
-      targetSiriSpectrumAmp = 0.0;
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      // Menutup kapsul TIDAK menghentikan suara: TTS berjalan sampai selesai
+      // atau sampai turn baru dimulai (stopSpeech dipanggil di awal turn baru).
+      if (!damarIsSpeaking) { targetVoiceAmp = 0.0; targetSiriSpectrumAmp = 0.0; }
       clearTimeout(responseDismissTimer); clearTimeout(responseStartTimer); clearInterval(window._streamInt);
       document.getElementById('aiDialogueCapsule').classList.remove('visible');
       const stepsEl0 = document.getElementById('aiStreamSteps'); if (stepsEl0) stepsEl0.replaceChildren();
@@ -2597,8 +2634,10 @@
 
         window._streamInt = setInterval(() => {
           if (i < responseText.length) {
+            const stick = textEl.scrollHeight - textEl.scrollTop - textEl.clientHeight < 48;
             textEl.textContent += responseText.slice(i, i + 4);
             i += 4;
+            if (stick) textEl.scrollTop = textEl.scrollHeight;
             if (i % 24 === 0) pulseWave = Math.max(pulseWave, 0.55);
           } else {
             clearInterval(window._streamInt);
@@ -2616,7 +2655,10 @@
     function start60sCountdown() {
       // Retain the existing dismissal policy without presenting duration as answer content.
       clearTimeout(responseDismissTimer);
-      responseDismissTimer = setTimeout(() => dismissDialogueCapsule(true), 60000);
+      responseDismissTimer = setTimeout(() => {
+        if (damarIsSpeaking || turnInFlight) { start60sCountdown(); return; }
+        dismissDialogueCapsule(true);
+      }, 60000);
     }
 
     function presentTruthUnavailable(subject, detail) {
@@ -2663,21 +2705,22 @@
       // membawa isi (titik tunggu tanpa kata, lalu teks jawaban yang mengalir),
       // tidak ada pembaca status kedua yang bisa berbeda pendapat.
       turnInFlight = true;
-      dismissDialogueCapsule(true); setDamarState('PLANNING', 'Mengirim');
+      window.__turnCloseKind = null;
+      stopSpeech(); dismissDialogueCapsule(true); setDamarState('PLANNING', 'Mengirim');
       returnToOrb();
       const capsule0 = document.getElementById('aiDialogueCapsule');
       const streamEl = document.getElementById('aiStreamText');
       streamEl.textContent = '\u2026';
       capsule0.classList.add('visible'); syncGreetingVisibility();
-      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = capsuleDisplayText(e.detail); setDamarState('EXECUTING', 'Menjawab'); armSilence(); } };
+      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = capsuleDisplayText(e.detail); streamEl.scrollTop = streamEl.scrollHeight; setDamarState('EXECUTING', 'Menjawab'); resetIdleTimer(); armSilence(); } };
       // Snippet (Owner 2026-11-28): live lines from the turn's REAL Core
       // events, max 5 visible. Keyed lines (reasoning, plan) update in place;
       // the rest roll. A failed turn's last lines become its failure record.
       const stepsEl = document.getElementById('aiStreamSteps');
       const stepLines = [];
       const renderSteps = fail => { if (!stepsEl) return; stepsEl.replaceChildren(...stepLines.slice(-5).map(x => { const d = document.createElement('div'); d.className = 'ai-step-line' + (fail && x.fail ? ' fail' : ''); d.textContent = x.text; return d; })); };
-      const onStep = e => { if (turnClosed) return; const d = e.detail || {}; if (typeof d.step !== 'string' || !d.step) return; if (d.key) { const i = stepLines.findIndex(x => x.key === d.key); const item = { key: d.key, text: d.step }; if (i >= 0) stepLines[i] = item; else stepLines.push(item); } else stepLines.push({ key: null, text: d.step }); renderSteps(false); armSilence(); };
-      const onPhase = e => { if (turnClosed) return; if (e.detail === 'berpikir') { setDamarState('PLANNING', 'Berpikir'); armSilence(); } else if (e.detail === 'bertindak') { setDamarState('EXECUTING', 'Bertindak'); armSilence(); } };
+      const onStep = e => { if (turnClosed) return; const d = e.detail || {}; if (typeof d.step !== 'string' || !d.step) return; if (d.key) { const i = stepLines.findIndex(x => x.key === d.key); const item = { key: d.key, text: d.step }; if (i >= 0) stepLines[i] = item; else stepLines.push(item); } else stepLines.push({ key: null, text: d.step }); renderSteps(false); resetIdleTimer(); armSilence(); };
+      const onPhase = e => { if (turnClosed) return; if (e.detail === 'berpikir') { setDamarState('PLANNING', 'Berpikir'); resetIdleTimer(); armSilence(); } else if (e.detail === 'bertindak') { setDamarState('EXECUTING', 'Bertindak'); resetIdleTimer(); armSilence(); } };
       // Bounded turn watchdog (Owner 2026-11-28): 180 s without ANY progress
       // signal ends the UI turn with an honest in-conversation note; the x on
       // the capsule clears it to idle at once. The Core turn is never killed
@@ -2686,6 +2729,7 @@
       function armSilence() { clearTimeout(silenceTimer); silenceTimer = setTimeout(() => closeTurn('timeout'), 180000); }
       function closeTurn(kind) {
         if (turnClosed) return; turnClosed = true;
+        window.__turnCloseKind = kind;
         clearTimeout(silenceTimer);
         window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep);
         window.__damarCancelTurn = null; turnInFlight = false;
@@ -2707,7 +2751,7 @@
       let result;
       try { result = await canonicalAdapter.request('/api/ui/conversations/messages', 'POST', { text, channel: 'console' }); }
       finally { window.removeEventListener('damar-chat-delta', onDelta); window.removeEventListener('damar-chat-phase', onPhase); window.removeEventListener('damar-chat-step', onStep); clearTimeout(silenceTimer); window.__damarCancelTurn = null; turnInFlight = false; }
-      if (turnClosed) return; // watchdog/cancel closed the UI turn; a late answer stays in Core history
+      if (turnClosed && window.__turnCloseKind !== 'timeout') return; // cancel menutup turn; jawaban telat sesudah timeout tetap ditampilkan saat tiba
       if (!result.ok) {
         const err = result.error || {};
         if (err.kind === 'CONNECTING' || err.code === 'CORE_CONNECTING') {
@@ -2745,7 +2789,7 @@
         renderSteps(true);
         answer = failLines.join(' ');
         document.getElementById('aiStreamText').textContent = '';
-      } else { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); }
+      } else { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); document.getElementById('aiStreamText').scrollTop = 0; }
       capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
