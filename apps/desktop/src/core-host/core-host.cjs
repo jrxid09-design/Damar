@@ -17,6 +17,12 @@ const { spawn } = require('node:child_process');
 // Installed product: DAMAR_DATA_ROOT (absolute, e.g. %LOCALAPPDATA%\DAMAR) replaces the development scratch root.
 const DATA_ROOT = process.env.DAMAR_DATA_ROOT && path.isAbsolute(process.env.DAMAR_DATA_ROOT) ? path.resolve(process.env.DAMAR_DATA_ROOT) : null;
 const CANDIDATE = path.resolve(__dirname, '../..');
+// Product root for loadSrcModule/installRoot consumers (core-mcp, cyber,
+// otomasi, mcp-productivity, mcp-workers): in the repo layout CANDIDATE is
+// apps/desktop and the root is two levels above; in the installed (flat)
+// layout CANDIDATE already IS the product root (<install>/src/core-host
+// sits two levels below it). Detect by the staged root src/mcp tree.
+const INSTALL_ROOT = fs.existsSync(path.join(CANDIDATE, 'src', 'mcp')) ? CANDIDATE : path.resolve(CANDIDATE, '..', '..');
 // Development fallback: the r7r3-scratch folder two levels above the candidate checkout (no machine path in shipped code).
 const SCRATCH = DATA_ROOT || path.resolve(CANDIDATE, '../../r7r3-scratch');
 // A fresh development checkout has no scratch root yet; create it (the installed product uses DATA_ROOT).
@@ -690,12 +696,12 @@ async function child(directory, resume, recovered = false) {
       dataRoot: DATA_ROOT,
       scratch: SCRATCH,
       port: PORT,
-      installRoot: path.resolve(CANDIDATE, '..', '..'),
+      installRoot: INSTALL_ROOT,
       copyRoot,
     });
     const mcpProductivity = require('./mcp-productivity.cjs').createMcpProductivityBinding({
       copyRoot,
-      installRoot: path.resolve(CANDIDATE, '..', '..'),
+      installRoot: INSTALL_ROOT,
       dataDir: path.join(path.dirname(settingsFile), 'mcp-productivity'),
       stateFile: path.join(path.dirname(settingsFile), 'mcp-productivity', 'state.json'),
     });
@@ -705,14 +711,14 @@ async function child(directory, resume, recovered = false) {
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
       // only; the engine itself is never composed here.
-      cyber: require('./cyber.cjs').createCyberBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
+      cyber: require('./cyber.cjs').createCyberBinding({ installRoot: INSTALL_ROOT }),
       // Otomasi binding (F10): read-only status projection of the daemon's
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.
-      otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: path.resolve(CANDIDATE, '..', '..') }),
+      otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: INSTALL_ROOT }),
       // Core-owned MCP server (Fondasi24 WS1): single source of truth on port 29623 (/mcp),
       // using persistent MCP token stored in the main data root.
-      mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: path.resolve(CANDIDATE, '..', '..'), coreMcp }),
+      mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: INSTALL_ROOT, coreMcp }),
       // Pusat Kapabilitas binding: guided Add flows over the canonical MCP
       // registry + client manager, the canonical plugin loader, and the
       // profile skills directory. Composition only; those owners stay single.
