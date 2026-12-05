@@ -488,7 +488,7 @@
     provider: '/api/r9/provider', budget: '/api/r9/provider/budget', grant: '/api/r9/provider/model-grant', padmin: '/api/r9/provider-admin/state', oauth: '/api/r9/oauth',
     lifecycle: '/api/r9/lifecycle', sandbox: '/api/r9/sandbox', runs: '/api/r9/pandawa/runs', sessions: '/api/r9/sessions',
     tools: '/api/v1/console/tools', plugins: '/api/v1/console/plugins', mcp: '/api/v1/console/mcp/servers',
-    presence: '/api/r9/presence/settings', cliSettings: '/api/r9/cli/settings', discussions: '/api/r9/pandawa/discussions', agents: '/api/v1/console/agents', safety: '/api/v1/console/safety', memoryStats: '/api/v1/console/memory/stats', context: '/api/v1/console/context', activityFeed: '/api/r9/activity'
+    presence: '/api/r9/presence/settings', cliSettings: '/api/r9/cli/settings', discussions: '/api/r9/pandawa/discussions', councilProjects: '/api/r9/pandawa/projects', councilProposals: '/api/r9/pandawa/proposals', agents: '/api/v1/console/agents', safety: '/api/v1/console/safety', memoryStats: '/api/v1/console/memory/stats', context: '/api/v1/console/context', activityFeed: '/api/r9/activity'
   };
   var UNAVAILABLE = {
     matadewa: { title: 'Mata Dewa', kicker: 'DAMAR INTELLIGENCE • SYSTEM OBSERVABILITY', why: 'Tampilan Mata Dewa belum termuat. Data Mata Dewa disajikan Core lewat tampilannya sendiri; muat ulang halaman ini.' },
@@ -1030,7 +1030,39 @@
   // ---- Council projects (born from Pandawa Council briefs approved by the Owner) ----
   function renderProjectsView() {
     var html = pageHeader('DAMAR INTELLIGENCE • PANDAWA COUNCIL', 'Projects', 'Projects born from Pandawa Council discussions, approved by the Owner.');
-    html += panel('Projects', '<div style="padding:14px;font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('No projects yet. Approved Council projects will appear here.')) + '</div>', { flush: true });
+    var pj = LIVE.d('councilProjects');
+    var pr = LIVE.d('councilProposals');
+    var projects = pj && Array.isArray(pj.projects) ? pj.projects : [];
+    var pending = pr && Array.isArray(pr.pending) ? pr.pending : [];
+    if (pending.length) {
+      html += panel('Pengajuan Menunggu ACC Owner (' + pending.length + ')', table(['Judul', 'Domain', 'Diskusi', 'Dibuat'], pending.map(function (p) {
+        return [
+          '<span style="color:var(--text-ivory);">' + escapeHtml(String(p.title || '-').slice(0, 90)) + '</span>',
+          escapeHtml(p.domain || 'Pandawa Council'),
+          mono(p.discussionId || '-'),
+          p.createdAt ? escapeHtml(new Date(p.createdAt).toLocaleString('id-ID')) : '-'
+        ];
+      }), 'Tidak ada pengajuan menunggu.'), { flush: true });
+    }
+    if (!projects.length) {
+      html += panel('Projects', '<div style="padding:14px;font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('No projects yet. Approved Council projects will appear here.')) + '</div>', { flush: true });
+      return html;
+    }
+    html += panel('Projects (' + projects.length + ')', '<div style="display:flex;flex-direction:column;gap:12px;padding:14px;">' + projects.map(function (p) {
+      var kindLabel = p.projectKind === 'improvement' ? 'Perbaikan Project' : 'Project Baru';
+      var strat = Array.isArray(p.strategy) ? p.strategy : [];
+      var reqs = Array.isArray(p.dataRequirements) ? p.dataRequirements : [];
+      return '<div style="border:1px solid var(--border-subtle);border-radius:10px;padding:12px 14px;background:rgba(255,255,255,0.02);">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+          '<div style="font-size:14px;font-weight:600;color:var(--text-ivory);">' + escapeHtml(p.title || 'Project Council') + '</div>' +
+          '<div style="display:flex;gap:6px;align-items:center;">' + statusBadgeHtml(p.status || 'ACTIVE') + '<span style="font-size:11px;color:var(--gold-champagne);font-family:var(--font-mono);">' + escapeHtml(kindLabel) + '</span></div>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:4px;">Folder: ' + escapeHtml(p.targetDir || '-') + '</div>' +
+        '<div style="font-size:12.5px;color:var(--text-secondary);margin-top:8px;white-space:pre-wrap;"><strong>Misi:</strong> ' + escapeHtml(p.mission || '-') + '</div>' +
+        (strat.length ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:6px;"><strong>Strategi (' + strat.length + '):</strong> ' + strat.map(function (s) { return escapeHtml((s.agent || s.label || 'Pandawa') + ': ' + String(s.detail || '').slice(0, 140)); }).join(' · ') + '</div>' : '') +
+        (reqs.length ? '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;"><strong>Kebutuhan Data:</strong> ' + reqs.map(function (r) { return escapeHtml(String(r)); }).join(' · ') + '</div>' : '') +
+      '</div>';
+    }).join('') + '</div>', { flush: true });
     return html;
   }
   // ---- Pandawa team discussions (Core: /api/r9/pandawa/discussions) ----
@@ -1047,6 +1079,7 @@
         '<div style="font-size:11px;color:var(--damar-accent);font-family:var(--font-mono);">' + escapeHtml(who) + ' · ' + escapeHtml(meta) + '</div>' +
         '<div style="max-width:94%;border:1px solid ' + (own ? 'var(--gold-champagne)' : 'var(--border-subtle)') + ';border-radius:10px;padding:8px 12px;margin-top:3px;font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;">' + escapeHtml(String(e.text || '')) + '</div></div>';
     }
+    if (e.type === 'tool_step') return '<div style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);margin:4px 0 4px 12px;border-left:2px solid var(--damar-accent);padding-left:8px;">[' + escapeHtml(String(e.member || 'pandawa')) + ' · tool ' + escapeHtml(String(e.tool || '-')) + '] ' + escapeHtml(String(e.summary || (e.ok ? 'ok' : 'error'))) + '</div>';
     if (e.type === 'member_error') return '<div style="font-size:11.5px;color:var(--status-critical);margin:6px 0;">' + escapeHtml(String(e.member || '?')) + ' ' + escapeHtml(L('did not reply')) + ' (' + escapeHtml(e.error || '') + ')</div>';
     if (e.type === 'synthesis') return '<div style="border:1px solid var(--gold-bright);border-radius:10px;padding:10px 14px;margin:12px 0;"><div style="font-size:11px;color:var(--gold-bright);font-family:var(--font-mono);">DAMAR · ' + escapeHtml(L("DAMAR's decision")) + '</div><div style="font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;margin-top:4px;">' + escapeHtml(String(e.text || '')) + '</div></div>';
     if (e.type === 'final') { var reasons = { CONSENSUS: 'Konvergen', DEADLOCK: 'Buntu substantif', SAFETY_CEILING: 'Batas pengaman siklus tercapai', TOKEN_BUDGET_REACHED: 'Anggaran token tercapai', NO_MEMBER_REPLIED: 'Tidak ada anggota yang menjawab', MEMBERS_UNREACHABLE: 'Anggota tidak terjangkau', CORE_RESTARTED: 'Core dimulai ulang' };

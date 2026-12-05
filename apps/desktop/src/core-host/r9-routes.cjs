@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -219,6 +219,10 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
         return json(200, { success: true, data: await werkudaraReview.reviewNow() });
       }
       if (team && p.startsWith('/api/r9/pandawa/discussions')) return await team.handle(req, res, url, { who, json, body, sessions });
+      if (council && (p.startsWith('/api/r9/pandawa/cases') || p.startsWith('/api/r9/pandawa/proposals') || p.startsWith('/api/r9/pandawa/projects'))) {
+        const handled = await council.handle(req, res, url, { who, json, body, sessions });
+        if (handled !== false) return handled;
+      }
       // Router-grade provider admin (keys, rotation, tests, catalog, combos) and the DAMAR /v1 gateway admin: Owner only.
       if (providerAdmin && (p.startsWith('/api/r9/provider-admin/') || p === '/api/r9/gateway')) return await providerAdmin.handle(req, res, url, { who, json, body, enqueue });
       // OAuth account login for providers (OpenRouter PKCE + 9router subscription parity): Owner only.

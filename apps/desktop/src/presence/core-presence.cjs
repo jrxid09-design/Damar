@@ -135,6 +135,36 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   let extrasCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
   let slowPollInFlight = false;
+  let councilCache = { at: 0, cases: null, proposals: null, projects: null, discussions: null };
+  let councilPollInFlight = false;
+  function triggerCouncilPoll(force = false) {
+    if (councilPollInFlight && !force) return;
+    councilPollInFlight = true;
+    (async () => {
+      const [csR, prR, pjR, dsR] = await Promise.all([
+        ownerGet('/api/r9/pandawa/cases').catch(() => null),
+        ownerGet('/api/r9/pandawa/proposals').catch(() => null),
+        ownerGet('/api/r9/pandawa/projects').catch(() => null),
+        ownerGet('/api/r9/pandawa/discussions').catch(() => null),
+      ]);
+      const dOf = r => (r && r.ok && r.body?.success === true ? r.body.data : null);
+      const cases = dOf(csR);
+      const proposals = dOf(prR);
+      const projects = dOf(pjR);
+      const discList = dOf(dsR)?.discussions || [];
+      const detailed = [];
+      const latest = discList.slice(-2).reverse();
+      for (const item of latest) {
+        if (!item?.discussionId) continue;
+        try {
+          const g = await ownerGet('/api/r9/pandawa/discussions/' + item.discussionId);
+          if (g.ok && g.body?.success === true && g.body.data) detailed.push(g.body.data);
+          else detailed.push(item);
+        } catch { detailed.push(item); }
+      }
+      councilCache = { at: Date.now(), cases, proposals, projects, discussions: detailed };
+    })().catch(() => {}).finally(() => { councilPollInFlight = false; });
+  }
   // Temuan 8: decouple heavy Mata Dewa / Cyber / Otomasi polling from the 1s snapshot() loop.
   function triggerSlowPoll() {
     if (slowPollInFlight) return;
@@ -180,8 +210,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         }
         const nowMs = Date.now();
         if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 15000) triggerSlowPoll();
+        if (councilCache.at === 0 || nowMs - councilCache.at >= 4000) triggerCouncilPoll();
         const { mataDewa, cyber, otomasi } = slowPollCache;
         return { reachable: true, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
+          councilCases: councilCache.cases, councilProposals: councilCache.proposals, councilProjects: councilCache.projects, councilDiscussions: councilCache.discussions,
           sessions: sessions.ok ? sessions.body?.data?.sessions || [] : null, runs: runs.ok ? runs.body?.data?.runs || [] : null,
           media: media.ok && media.body?.success === true ? media.body.data : null,
           providers: provider.ok && provider.body?.success === true ? provider.body.data : null,
@@ -283,7 +315,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         dataRoot: dataRoot(),
         settingsFile: path.join(dataRoot(), 'profile', 'core-settings.json'),
       });
-      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity, memGraph, settingsR, kapR] = await Promise.all([
+      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity, memGraph, settingsR, kapR, councilProjR] = await Promise.all([
         ownerGet('/api/r9/provider/budget').catch(() => null),
         ownerGet('/api/r9/gateway').catch(() => null),
         ownerGet('/api/r9/sessions').catch(() => null),
@@ -294,9 +326,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         readMemoryDbSnapshot(memDbPath).catch(() => ({ available: false, reason: 'READ_ERROR', fetchedAt: Date.now() })),
         ownerGet('/api/r9/settings').catch(() => null),
         ownerGet('/api/r9/kapabilitas').catch(() => null),
+        ownerGet('/api/r9/pandawa/projects').catch(() => null),
       ]);
       const d = r => (r && r.ok && r.body?.success === true ? r.body.data : null);
-      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity), setd = d(settingsR), kapd = d(kapR);
+      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity), setd = d(settingsR), kapd = d(kapR), councilProjd = d(councilProjR);
       const sessions = d(sessionsR)?.sessions || [];
       const cwds = new Map();
       for (const s2 of sessions) {
@@ -351,6 +384,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           } : null,
         },
         projects: projectsList,
+        councilProjects: Array.isArray(councilProjd?.projects) ? councilProjd.projects : [],
         codeWorkspaces,
         memory: memd ? { memories: memd.memories?.total ?? null, entities: memd.entities?.total ?? null, documents: memd.documents?.total ?? null, embeddings: !!memd.embeddings?.available } : null,
         memoryGraph: memGraph || null,
@@ -774,6 +808,89 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       return null;
     },
     conversationHistory() { return chatState.history.slice(); },
+    // Pandawa Council actions (Owner-authenticated in main process, same /api/r9/pandawa/* path as Control).
+    async startCouncilDiscussion({ topic, mode = 'debate', caseId = null } = {}) {
+      const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 4000) : '';
+      if (!cleanTopic) return { ok: false, status: 400, error: 'TOPIC_REQUIRED', message: 'Topik diskusi tidak boleh kosong.' };
+      let cliSession;
+      try { cliSession = await this.ensureChatSession(); }
+      catch (err) { return { ok: false, status: 503, error: 'CORE_UNREACHABLE', message: 'DAMAR Core belum terhubung.' }; }
+      const payload = { cliSession, client: CHAT_CLIENT, mode: mode === 'delegate' ? 'delegate' : 'debate', topic: cleanTopic, ...(caseId ? { caseId } : {}) };
+      let r;
+      try { r = await ownerPost('/api/r9/pandawa/discussions', payload, 20000); }
+      catch { return { ok: false, status: 503, error: 'CORE_UNREACHABLE', message: 'DAMAR Core tidak terjangkau.' }; }
+      if (!r.ok && ['SESSION_NOT_ATTACHED', 'SESSION_NOT_FOUND', 'SESSION_CLOSED'].includes(r.body?.error)) {
+        chatState.sessionId = null; chatState.attachedAt = 0;
+        try { cliSession = await this.ensureChatSession(); r = await ownerPost('/api/r9/pandawa/discussions', { ...payload, cliSession }, 20000); }
+        catch { return { ok: false, status: 503, error: 'CORE_UNREACHABLE', message: 'Gagal menyambungkan sesi ke DAMAR Core.' }; }
+      }
+      if (!r.ok || r.body?.success !== true) {
+        const code = r.body?.error || 'DISCUSSION_START_FAILED';
+        const map = {
+          DISCUSSION_ALREADY_RUNNING: 'Diskusi lain sedang berjalan pada sesi ini.',
+          QUEUE_FULL: 'Batas maksimal 2 diskusi berjalan sudah penuh.',
+          LIVE_INFERENCE_NOT_AUTHORIZED: 'Provider model aktif belum diotorisasi untuk inferensi.',
+          TOPIC_REQUIRED: 'Topik diskusi tidak boleh kosong.',
+        };
+        return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal memulai diskusi (${code}).` };
+      }
+      councilCache.at = 0;
+      triggerCouncilPoll(true);
+      return { ok: true, status: 202, discussion: r.body.data, message: 'Diskusi Pandawa Council dimulai di Core.' };
+    },
+    async startCaseDiscussion(caseId) {
+      if (typeof caseId !== 'string' || !/^case_[a-z0-9_]{6,48}$/.test(caseId)) {
+        return { ok: false, status: 400, error: 'CASE_INVALID', message: 'ID case tidak valid.' };
+      }
+      let cliSession = null;
+      try { cliSession = await this.ensureChatSession(); } catch {}
+      let r;
+      try { r = await ownerPost('/api/r9/pandawa/cases/' + encodeURIComponent(caseId) + '/discuss', cliSession ? { cliSession, client: CHAT_CLIENT } : {}, 20000); }
+      catch { return { ok: false, status: 503, error: 'CORE_UNREACHABLE', message: 'DAMAR Core tidak terjangkau.' }; }
+      if (!r.ok || r.body?.success !== true) {
+        const code = r.body?.error || 'CASE_DISCUSS_FAILED';
+        const map = {
+          DISCUSSION_ALREADY_RUNNING: 'Diskusi lain sedang berjalan pada sesi ini.',
+          QUEUE_FULL: 'Batas maksimal 2 diskusi berjalan sudah penuh.',
+          CASE_NOT_FOUND: 'Case tidak lagi ditemukan di Radar Core.',
+          LIVE_INFERENCE_NOT_AUTHORIZED: 'Provider model aktif belum diotorisasi.',
+        };
+        return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal membuka diskusi case (${code}).` };
+      }
+      councilCache.at = 0;
+      triggerCouncilPoll(true);
+      return { ok: true, status: 202, data: r.body.data, message: 'Diskusi case dimulai di Pandawa Council.' };
+    },
+    async decideCouncilProposal({ proposalId, decision, note = '', projectKind = 'new', targetDir = null, existingProjectId = null } = {}) {
+      if (typeof proposalId !== 'string' || !/^prop_[a-f0-9]{8,40}$/.test(proposalId)) {
+        return { ok: false, status: 400, error: 'PROPOSAL_INVALID', message: 'ID pengajuan tidak valid.' };
+      }
+      let r;
+      try {
+        r = await ownerPost('/api/r9/pandawa/proposals/' + encodeURIComponent(proposalId) + '/decide', {
+          decision, note, projectKind, targetDir, existingProjectId,
+        }, 20000);
+      } catch {
+        return { ok: false, status: 503, error: 'CORE_UNREACHABLE', message: 'DAMAR Core tidak terjangkau.' };
+      }
+      if (!r.ok || r.body?.success !== true) {
+        const code = r.body?.error || 'DECIDE_FAILED';
+        const map = {
+          TARGET_FOLDER_REQUIRED: 'Pilih lokasi folder project terlebih dahulu lewat pemilih folder.',
+          TARGET_FOLDER_NOT_FOUND: 'Folder tujuan tidak ditemukan.',
+          TARGET_FOLDER_NOT_DIRECTORY: 'Lokasi yang dipilih bukan folder.',
+          TARGET_FOLDER_PROTECTED: 'Folder yang dipilih adalah lokasi sistem terlindungi.',
+          EXISTING_PROJECT_NOT_FOUND: 'Project asal tidak ditemukan.',
+          PROPOSAL_NOT_FOUND: 'Pengajuan tidak ditemukan di Core.',
+        };
+        return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal memproses keputusan (${code}).` };
+      }
+      extrasCache.at = 0;
+      councilCache.at = 0;
+      triggerCouncilPoll(true);
+      const label = decision === 'approve' ? 'Pengajuan disetujui dan masuk ke daftar Project.' : (decision === 'revise' ? 'Pengajuan dikembalikan untuk kajian ulang.' : 'Pengajuan ditolak.');
+      return { ok: true, status: 200, data: r.body.data, message: label };
+    },
     // 404 (route not mounted yet) or any failure -> prototype defaults; source says which.
     async settings() {
       try {

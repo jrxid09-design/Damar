@@ -58,6 +58,14 @@
 
     <div class="ws-tabs" id="wsTabs"></div>
 
+    <section class="panel" id="councilProjectsPanel" style="display:none;margin-bottom:10px;">
+      <div class="panel-head">
+        <span class="panel-title">Project Disetujui Pandawa Council</span>
+        <span class="panel-sub" id="councilProjectsCount">0 project</span>
+      </div>
+      <div class="list" id="councilProjectsList"></div>
+    </section>
+
     <main class="grid grid-2">
       <!-- Left: Working Tree Changed Files -->
       <section class="panel">
@@ -174,9 +182,47 @@
         b.addEventListener('click', () => {
           selectedIdx = Number(b.dataset.idx);
           tabs.querySelectorAll('.ws-btn').forEach(x => x.classList.toggle('active', x === b));
-          renderSelected();
+          const cpPanel = document.getElementById('councilProjectsPanel');
+      const cpList = document.getElementById('councilProjectsList');
+      const cpCount = document.getElementById('councilProjectsCount');
+      const cProjs = Array.isArray(model.councilProjects) ? model.councilProjects : [];
+      if (cpPanel && cpList && cpCount) {
+        cpPanel.style.display = cProjs.length ? '' : 'none';
+        cpCount.textContent = `${cProjs.length} project`;
+        cpList.innerHTML = cProjs.map(p => `
+          <div class="row">
+            <div class="row-top">
+              <span class="row-main">${esc(p.title || 'Project Council')}</span>
+              <span class="mono" style="font-size:10.5px;color:var(--gold-imperial);">${esc(p.projectKind === 'improvement' ? 'PERBAIKAN' : 'PROJECT BARU')}</span>
+            </div>
+            <div class="row-sub mono" style="font-size:10.5px;">${esc(p.targetDir || '-')}</div>
+            <div class="row-sub">${esc(String(p.mission || '').slice(0, 220))}</div>
+          </div>
+        `).join('');
+      }
+
+      renderSelected();
         });
       });
+
+      const cpPanel = document.getElementById('councilProjectsPanel');
+      const cpList = document.getElementById('councilProjectsList');
+      const cpCount = document.getElementById('councilProjectsCount');
+      const cProjs = Array.isArray(model.councilProjects) ? model.councilProjects : [];
+      if (cpPanel && cpList && cpCount) {
+        cpPanel.style.display = cProjs.length ? '' : 'none';
+        cpCount.textContent = `${cProjs.length} project`;
+        cpList.innerHTML = cProjs.map(p => `
+          <div class="row">
+            <div class="row-top">
+              <span class="row-main">${esc(p.title || 'Project Council')}</span>
+              <span class="mono" style="font-size:10.5px;color:var(--gold-imperial);">${esc(p.projectKind === 'improvement' ? 'PERBAIKAN' : 'PROJECT BARU')}</span>
+            </div>
+            <div class="row-sub mono" style="font-size:10.5px;">${esc(p.targetDir || '-')}</div>
+            <div class="row-sub">${esc(String(p.mission || '').slice(0, 220))}</div>
+          </div>
+        `).join('');
+      }
 
       renderSelected();
       document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf)}` : 'Menunggu snapshot';

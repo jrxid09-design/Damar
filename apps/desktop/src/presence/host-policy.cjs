@@ -27,7 +27,7 @@ function windowOptions({ bounds, icon, show = true }) {
 
 // Renderer -> main IPC channels (everything else is ignored). Preload exposes exactly these.
 const CHANNELS = Object.freeze({
-  invoke: ['damar-runtime-request', 'damar-navigate-surface', 'launch-damar-cli', 'damar-presence-get', 'damar-ensure-core', 'permission-decision', 'damar-onboarding-save', 'damar-onboarding-connect', 'damar-onboarding-chat', 'damar-voice-synthesize', 'damar-voice-transcribe'],
+  invoke: ['damar-runtime-request', 'damar-navigate-surface', 'launch-damar-cli', 'damar-presence-get', 'damar-ensure-core', 'permission-decision', 'damar-onboarding-save', 'damar-onboarding-connect', 'damar-onboarding-chat', 'damar-voice-synthesize', 'damar-voice-transcribe', 'damar-council-action', 'damar-pick-folder'],
   send: ['set-ignore-mouse', 'set-standby-mode', 'window-control'],
   // main -> renderer
   events: ['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'damar-presence'],

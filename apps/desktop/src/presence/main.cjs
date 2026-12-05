@@ -5,7 +5,7 @@
 // here in main with the owner credential: a decision on a pending permission from the notch (IPC 'permission-decision')
 // and the first-run onboarding writes (IPC 'damar-onboarding-*'); the renderer never sees a credential.
 // Usage: electron src/presence [--session "<Core session dir>"] [--profile "<CLI profile dir>"]
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -425,6 +425,48 @@ ipcMain.handle('damar-voice-transcribe', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
   try { return await core.transcribeVoice(request || {}); }
   catch (e) { return { ok: false, error: e?.message || 'VOICE_TRANSCRIBE_FAILED' }; }
+});
+ipcMain.handle('damar-pick-folder', async (event, opts) => {
+  if (!fromMain(event)) return { ok: false, canceled: true, error: 'NOT_ALLOWED' };
+  try {
+    const title = typeof opts?.title === 'string' && opts.title.trim() ? opts.title.trim().slice(0, 120) : 'Pilih Folder Tujuan Project';
+    const r = await dialog.showOpenDialog(win, { title, properties: ['openDirectory', 'createDirectory'] });
+    return { ok: true, canceled: Boolean(r.canceled), path: r.canceled ? null : (r.filePaths?.[0] || null) };
+  } catch (e) {
+    return { ok: false, canceled: true, error: e?.message || 'FOLDER_PICKER_FAILED' };
+  }
+});
+ipcMain.handle('damar-council-action', async (event, request) => {
+  if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED', message: 'Aksi tidak diizinkan.' };
+  if (!core || !coreState?.reachable) {
+    bindCore(true);
+    if (!core) return { ok: false, error: 'CORE_UNREACHABLE', message: 'DAMAR Core belum terhubung.' };
+  }
+  const action = String(request?.action || '');
+  const payload = request?.payload && typeof request.payload === 'object' ? request.payload : {};
+  try {
+    let res;
+    if (action === 'council-command') {
+      res = await core.startCouncilDiscussion({ topic: payload.text || payload.topic, mode: payload.mode || 'debate', caseId: payload.caseId || null });
+    } else if (action === 'council-case-start') {
+      res = await core.startCaseDiscussion(payload.caseId);
+    } else if (action === 'council-brief-decision' || action === 'council-project-decision') {
+      res = await core.decideCouncilProposal({
+        proposalId: payload.proposalId || payload.projectId || payload.briefId,
+        decision: payload.decision,
+        note: payload.note || '',
+        projectKind: payload.projectKind || 'new',
+        targetDir: payload.targetDir || null,
+        existingProjectId: payload.existingProjectId || null,
+      });
+    } else {
+      return { ok: false, error: 'ACTION_UNKNOWN', message: 'Aksi Council tidak dikenali.' };
+    }
+    if (res?.ok) { setTimeout(() => { try { watcher?.pollState?.(); } catch {} }, 250); }
+    return res;
+  } catch (e) {
+    return { ok: false, error: 'COUNCIL_ACTION_FAILED', message: e?.message || 'Gagal memproses aksi Council.' };
+  }
 });
 // First-run onboarding (presence-onboarding.js). Save: Core composes the config update + completion flag;
 // a 409 (already completed) is success-shaped here - the watcher push then closes the flow with fresh config.

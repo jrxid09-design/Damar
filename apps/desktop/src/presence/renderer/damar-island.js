@@ -1519,6 +1519,40 @@
   }
   window.addEventListener('damar-presence-workers', e => { workers = Array.isArray(e.detail) ? e.detail : []; renderWorkers(); });
 
+  // Council pending proposal notifications (Owner decision 2026-12-04 23:17):
+  // Consumes the existing /api/ui/notifications surface (dispatched by canonicalAdapter.refresh()).
+  // Only surfaces in Notch when the user is outside Presence (standby / notch active).
+  const seenCouncilProposalNotifs = new Set();
+  window.addEventListener('damar-presence-notifications', e => {
+    const list = Array.isArray(e.detail) ? e.detail : [];
+    const councilNotifs = list.filter(n => n && n.source_ref?.entity_type === 'council_proposal');
+    if (!councilNotifs.length) return;
+    const fresh = councilNotifs.find(n => !seenCouncilProposalNotifs.has(String(n.source_ref?.entity_id || n.summary || '')));
+    if (!fresh) return;
+    const key = String(fresh.source_ref?.entity_id || fresh.summary || '');
+    seenCouncilProposalNotifs.add(key);
+    const outsidePresence = document.body.classList.contains('siri-dock-active')
+      || fsm.state === 'compact' || fsm.state === 'expanded' || (fsm.state === 'hidden' && orbPhaseDone);
+    if (!outsidePresence || !notchEnabled || voiceActive) return;
+    const card = island.querySelector('.di-view-notice .di-card');
+    const dot = island.querySelector('.di-view-notice .di-who-dot');
+    const kindEl = island.querySelector('.di-notice-kind');
+    const lineEl = island.querySelector('.di-notice-line');
+    if (card) card.dataset.wash = 'amber';
+    if (dot) dot.style.background = '#F5A524';
+    if (kindEl) kindEl.textContent = 'PENGAJUAN DAMAR';
+    if (lineEl) lineEl.textContent = String(fresh.summary || 'Pengajuan Damar siap ditinjau di Pandawa Council.');
+    noticeView = { kind: 'council_proposal', id: key };
+    slot.invoke('setEmote', 'siaga');
+    slot.invoke('reactQuestion');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { noticeView = null; syncIslandView(); }, 9000);
+    if (fsm.state === 'hidden') fsm.reveal();
+    if (fsm.state === 'compact') fsm.transition('expanded');
+    syncIslandView();
+    window.dispatchEvent(new CustomEvent('damar-presence-motion-pulse'));
+  });
+
   // Drag & Drop (Coucou UploadView -> ChooseView)
   const droppedEl = island.querySelector('.di-dropped');
   function setDropActive(v) {

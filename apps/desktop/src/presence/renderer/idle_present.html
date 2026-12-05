@@ -1064,6 +1064,7 @@
         if (presenceTruth.host?.host) { const hg = window.__hostHist || (window.__hostHist = []); hg.push({ cpu: presenceTruth.host.host.cpuLoadPct ?? null, ram: presenceTruth.host.host.ramUsedPct ?? null }); if (hg.length > 24) hg.shift(); }
         const hbOk = window.__coreHeartbeat || (window.__coreHeartbeat = []); hbOk.push({ t: Date.now(), ok: true, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: presenceTruth.host?.host?.cpuLoadPct ?? null, ram: presenceTruth.host?.host?.ramUsedPct ?? null }); if (hbOk.length > 48) hbOk.shift();
         presenceTruth.approvals = approvals.data?.data || []; presenceTruth.missions = missions.data?.data || []; presenceTruth.notifications = notifications.data?.data || [];
+        try { window.dispatchEvent(new CustomEvent('damar-presence-notifications', { detail: presenceTruth.notifications })); } catch {}
         document.getElementById('promptInput').placeholder = 'Ketik pesan untuk DAMAR';
         if (window.__damarReconnectBannerActive && typeof clearReconnectBanner === 'function') clearReconnectBanner();
         // An open portal re-renders from the fresh snapshot (Owner
@@ -3101,6 +3102,31 @@
             if (ok) setTimeout(() => canonicalAdapter.refresh(), 500);
           } catch {}
           try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'authority-decide', ok, permissionId }, window.location.origin); } catch {}
+          return;
+        }
+        if (ev.data.type === 'damar-module-action' && ev.data.action === 'council-pick-folder') {
+          let res = { ok: false, canceled: true, path: null, error: 'BRIDGE_UNAVAILABLE' };
+          try {
+            if (window.damarDesktop?.pickFolder) res = await window.damarDesktop.pickFolder(ev.data.payload || {});
+          } catch (err) { res = { ok: false, canceled: true, path: null, error: err?.message || 'FOLDER_PICKER_FAILED' }; }
+          try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'council-pick-folder', ...res }, window.location.origin); } catch {}
+          return;
+        }
+        if (ev.data.type === 'damar-module-action' && ['council-command', 'council-case-start', 'council-brief-decision', 'council-project-decision'].includes(ev.data.action)) {
+          const action = ev.data.action;
+          const payload = ev.data.payload || {};
+          let res;
+          if (!window.damarDesktop?.councilAction) {
+            res = { ok: false, error: 'BRIDGE_UNAVAILABLE', message: 'Jembatan desktop Council tidak tersedia.' };
+          } else {
+            try { res = await window.damarDesktop.councilAction({ action, payload }); }
+            catch (err) { res = { ok: false, error: 'COUNCIL_ERROR', message: err?.message || 'Gagal menghubungi DAMAR Core.' }; }
+          }
+          const msg = res?.message || (res?.ok ? 'Aksi Pandawa Council diproses Core.' : `Gagal: ${res?.error || 'Core tidak merespons.'}`);
+          try { if (typeof showToast === 'function') showToast(msg); } catch {}
+          try { ev.source?.postMessage({ type: 'damar-module-action-result', action, ok: Boolean(res?.ok), error: res?.error || null, message: msg, data: res?.discussion || res?.data || null }, window.location.origin); } catch {}
+          if (res?.ok) setTimeout(() => { try { canonicalAdapter.refresh(); } catch {} }, 400);
+          return;
         }
       });
     }

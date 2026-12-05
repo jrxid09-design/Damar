@@ -27,6 +27,14 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   getNotchModel: () => ipcRenderer.invoke('damar-notch-model'),
   // Names the currently pending permission + a decision; main validates it and authenticates as Owner.
   decidePermission: request => ipcRenderer.invoke('permission-decision', { permissionId: String(request?.permissionId || ''), decision: String(request?.decision || '') }),
+  // Pandawa Council actions (start discussion, case trigger, proposal/project ACC) & native folder picker.
+  councilAction: request => ipcRenderer.invoke('damar-council-action', {
+    action: String(request?.action || '').slice(0, 64),
+    payload: request?.payload && typeof request.payload === 'object' ? request.payload : {},
+  }),
+  pickFolder: opts => ipcRenderer.invoke('damar-pick-folder', {
+    title: typeof opts?.title === 'string' ? opts.title.slice(0, 120) : undefined,
+  }),
   // Now-playing controls from the notch media pill; main validates the action against the SMTC allowlist.
   mediaControl: action => ipcRenderer.invoke('damar-media-control', { action: String(action || '') }),
   // Local Supertonic TTS synthesis through Core (Owner-authenticated in main).

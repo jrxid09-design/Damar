@@ -1029,6 +1029,21 @@
             </div>
             <pre id="proj-json-preview"></pre>
           </div>
+          <div class="sub-panel font-sans" id="proj-folder-box">
+            <span class="modal-kicker" style="letter-spacing:0.12em;">Tujuan Lokasi Folder Project (Wajib via Pemilih Folder)</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <button id="btn-kind-new" class="hud-btn accent" type="button">Project Baru</button>
+              <button id="btn-kind-improve" class="hud-btn" type="button">Perbaikan Project Ada</button>
+            </div>
+            <div id="proj-folder-new-row" style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
+              <button id="btn-pick-folder" class="btn-outline-gold" type="button">PILIH FOLDER...</button>
+              <span id="proj-picked-folder" class="font-mono" style="font-size:11px;color:rgba(253,230,138,0.82);word-break:break-all;">Belum ada folder dipilih</span>
+            </div>
+            <div id="proj-folder-improve-row" class="hidden" style="margin-top:10px;">
+              <select id="proj-existing-select" class="modal-input" style="margin-top:0;"></select>
+              <div id="proj-existing-path" class="font-mono" style="font-size:11px;color:rgba(253,230,138,0.75);margin-top:6px;word-break:break-all;"></div>
+            </div>
+          </div>
           <div>
             <input id="proj-revision-note" class="modal-input" type="text" placeholder="Catatan revisi jika perlu kaji ulang sebelum dikirim ke Aplikasi Project..." />
           </div>
@@ -2072,16 +2087,20 @@
         return;
       }
       grid.innerHTML = cases.map((c) => `
-        <button type="button" data-case-id="${esc(c.id)}" class="case-card-btn ${selected && selected.id === c.id ? 'selected' : ''}">
+        <div class="case-card-btn ${selected && selected.id === c.id ? 'selected' : ''}" data-case-id="${esc(c.id)}">
           <span style="font-family:var(--font-mono);font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--amber-400);">${esc(c.domain)} · ${esc(c.status)}</span>
           <h4 class="card-title">${esc(c.title)}</h4>
           <p class="card-desc">${esc(c.trigger)}</p>
-          <span style="font-family:var(--font-mono);font-size:10px;color:rgba(252,211,77,0.55);margin-top:4px;">${esc(c.source)}${c.at ? ' · ' + esc(formatAge(c.at)) : ''}</span>
-        </button>
+          <div class="card-foot" style="margin-top:8px;">
+            <span>${esc(c.source)}${c.at ? ' · ' + esc(formatAge(c.at)) : ''}</span>
+            ${c.coreCase ? `<button type="button" class="hud-btn accent" data-discuss-case="${esc(c.id)}">DISKUSIKAN</button>` : ''}
+          </div>
+        </div>
       `).join('');
-      grid.querySelectorAll('[data-case-id]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.selectedCaseId = btn.dataset.caseId;
+      grid.querySelectorAll('[data-case-id]').forEach((card) => {
+        card.addEventListener('click', (ev) => {
+          if (ev.target.closest('[data-discuss-case]')) return;
+          state.selectedCaseId = card.dataset.caseId;
           document.getElementById('modal-cases').classList.add('hidden');
           const picked = getSelectedCase();
           if (picked) {
@@ -2090,6 +2109,15 @@
             renderHistoryDrawer();
             showToast(`Fokus case: ${picked.title}`);
           }
+        });
+      });
+      grid.querySelectorAll('[data-discuss-case]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const caseId = btn.dataset.discussCase;
+          document.getElementById('modal-cases').classList.add('hidden');
+          bridge.postAction('council-case-start', { caseId });
+          showToast('Membuka diskusi Pandawa Council untuk case ini...');
         });
       });
     }
@@ -2181,11 +2209,41 @@
       }
 
       document.getElementById('proj-revision-note').value = '';
+      state.projectKind = 'new';
+      state.pickedTargetDir = null;
+      syncProjectFolderUi();
       document.getElementById('btn-copy-json').disabled = !hasProject;
       document.getElementById('btn-proj-reject').disabled = !hasProject;
       document.getElementById('btn-proj-revise').disabled = !hasProject;
       document.getElementById('btn-proj-approve').disabled = !hasProject;
       document.getElementById('modal-project').classList.remove('hidden');
+    }
+
+    function syncProjectFolderUi() {
+      const kind = state.projectKind === 'improvement' ? 'improvement' : 'new';
+      const btnNew = document.getElementById('btn-kind-new');
+      const btnImp = document.getElementById('btn-kind-improve');
+      const rowNew = document.getElementById('proj-folder-new-row');
+      const rowImp = document.getElementById('proj-folder-improve-row');
+      const pickedEl = document.getElementById('proj-picked-folder');
+      const selEl = document.getElementById('proj-existing-select');
+      const pathEl = document.getElementById('proj-existing-path');
+      const approved = state.mapped?.council?.approvedProjects || [];
+      if (btnNew) btnNew.classList.toggle('accent', kind === 'new');
+      if (btnImp) btnImp.classList.toggle('accent', kind === 'improvement');
+      if (rowNew) rowNew.classList.toggle('hidden', kind !== 'new');
+      if (rowImp) rowImp.classList.toggle('hidden', kind !== 'improvement');
+      if (pickedEl) pickedEl.textContent = state.pickedTargetDir || 'Belum ada folder dipilih';
+      if (selEl) {
+        const proj = state.mapped?.council?.project;
+        const opts = approved.map(p => `<option value="${esc(p.projectId)}" data-dir="${esc(p.targetDir || '')}">${esc(p.title)} (${esc(p.targetDir || '-')})</option>`);
+        if (!opts.length && proj?.suggestedRoot) {
+          opts.push(`<option value="" data-dir="${esc(proj.suggestedRoot)}">Workspace saat ini (${esc(proj.suggestedRoot)})</option>`);
+        }
+        selEl.innerHTML = opts.length ? opts.join('') : '<option value="">Belum ada project tersimpan</option>';
+        const curOpt = selEl.selectedOptions?.[0];
+        if (pathEl) pathEl.textContent = curOpt?.dataset?.dir ? `Path project (tetap): ${curOpt.dataset.dir}` : 'Belum ada project sebelumnya.';
+      }
     }
 
     function closeAllDrawers() {
@@ -2474,17 +2532,68 @@
       document.getElementById('btn-brief-revise').addEventListener('click', () => sendBriefDecision('revise'));
       document.getElementById('btn-brief-reject').addEventListener('click', () => sendBriefDecision('reject'));
 
+      document.getElementById('btn-kind-new').addEventListener('click', () => { state.projectKind = 'new'; syncProjectFolderUi(); });
+      document.getElementById('btn-kind-improve').addEventListener('click', () => { state.projectKind = 'improvement'; syncProjectFolderUi(); });
+      document.getElementById('btn-pick-folder').addEventListener('click', () => {
+        bridge.postAction('council-pick-folder', { title: 'Pilih Folder Tujuan Project Baru' });
+      });
+      document.getElementById('proj-existing-select').addEventListener('change', (ev) => {
+        const opt = ev.target.selectedOptions?.[0];
+        const pathEl = document.getElementById('proj-existing-path');
+        if (pathEl) pathEl.textContent = opt?.dataset?.dir ? `Path project (tetap): ${opt.dataset.dir}` : '';
+      });
+
       const sendProjectDecision = (decision) => {
         const proj = state.mapped?.council?.project;
         if (!proj) return;
         const note = document.getElementById('proj-revision-note').value.trim();
-        bridge.postAction('council-project-decision', { projectId: proj.id, decision, note });
+        const projectKind = state.projectKind === 'improvement' ? 'improvement' : 'new';
+        let targetDir = null;
+        let existingProjectId = null;
+        if (decision === 'approve') {
+          if (projectKind === 'new') {
+            if (!state.pickedTargetDir) {
+              showToast('Pilih folder tujuan project terlebih dahulu lewat tombol PILIH FOLDER.');
+              return;
+            }
+            targetDir = state.pickedTargetDir;
+          } else {
+            const sel = document.getElementById('proj-existing-select');
+            const opt = sel?.selectedOptions?.[0];
+            existingProjectId = sel?.value || null;
+            targetDir = opt?.dataset?.dir || proj.suggestedRoot || null;
+            if (!existingProjectId && !targetDir) {
+              showToast('Belum ada project lama untuk diperbaiki; pilih Project Baru dan tentukan foldernya.');
+              return;
+            }
+          }
+        }
+        bridge.postAction('council-project-decision', { proposalId: proj.id, projectId: proj.id, decision, note, projectKind, targetDir, existingProjectId });
         document.getElementById('modal-project').classList.add('hidden');
-        showToast(`Keputusan Project (${decision}) diteruskan ke Core`);
+        showToast(`Mengirim keputusan Project (${decision}) ke Core...`);
       };
       document.getElementById('btn-proj-approve').addEventListener('click', () => sendProjectDecision('approve'));
       document.getElementById('btn-proj-revise').addEventListener('click', () => sendProjectDecision('revise'));
       document.getElementById('btn-proj-reject').addEventListener('click', () => sendProjectDecision('reject'));
+
+      window.addEventListener('message', (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        const d = ev.data;
+        if (!d || d.type !== 'damar-module-action-result') return;
+        if (d.action === 'council-pick-folder') {
+          if (d.ok && !d.canceled && d.path) {
+            state.pickedTargetDir = d.path;
+            syncProjectFolderUi();
+            showToast(`Folder dipilih: ${d.path}`);
+          } else if (d.error) {
+            showToast(`Pemilih folder gagal: ${d.error}`);
+          }
+          return;
+        }
+        if (['council-command', 'council-case-start', 'council-brief-decision', 'council-project-decision'].includes(d.action)) {
+          if (d.message) showToast(d.message);
+        }
+      });
 
       document.getElementById('btn-copy-json').addEventListener('click', () => {
         const payload = buildProjectPayload();
@@ -2520,7 +2629,7 @@
           return;
         }
         bridge.postAction('council-command', { text: val });
-        showToast('Perintah diteruskan ke induk Presence (tanpa simulasi lokal).');
+        showToast('Mengirim topik diskusi ke Pandawa Council Core...');
       });
 
       if (typeof ResizeObserver === 'function') {

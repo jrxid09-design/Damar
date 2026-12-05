@@ -1137,10 +1137,31 @@
     stream.sort((a, b) => (a.at || 0) - (b.at || 0));
     const trimmedStream = stream.slice(-80);
 
-    // 4. Real detected cases (Cybersec patrol/alerts + Mata Dewa alerts + Discussions + Active runs + Approval history)
+    // 4. Real detected cases (Core Council Radar + Cybersec patrol/alerts + Mata Dewa alerts + Discussions + Active runs + Approval history)
     const cases = [];
+    const seenCaseIds = new Set();
+    const pushCase = (c) => {
+      if (!c || !c.id || seenCaseIds.has(c.id)) return;
+      seenCaseIds.add(c.id);
+      cases.push(c);
+    };
+    for (const rc of (Array.isArray(ml?.cases) ? ml.cases : [])) {
+      if (!rc || typeof rc !== 'object') continue;
+      pushCase({
+        id: rc.id || `core-case-${cases.length}`,
+        title: rc.title || 'Case Otonom Core',
+        domain: rc.domain || 'Core Radar',
+        trigger: rc.trigger || rc.title || 'Sinyal otonom terdeteksi di Core.',
+        status: rc.discussed ? 'DIDISKUSIKAN' : (rc.severity ? String(rc.severity).toUpperCase() : 'AKTIF'),
+        source: rc.source || 'Core Radar',
+        speaker: resolveCouncilAgent(rc.actor || 'damar'),
+        at: parseTs(rc.at) || asOf,
+        coreCase: true,
+        discussed: rc.discussed === true,
+      });
+    }
     for (const ca of (truth?.cyber?.alerts || [])) {
-      cases.push({
+      pushCase({
         id: `cyber-alert-${ca.id || cases.length}`,
         title: ca.title || ca.summary || 'Insiden Keamanan Cybersec',
         domain: 'Cyber Defense',
@@ -1261,16 +1282,23 @@
       at: parseTs(rawBrief.at) || asOf,
     } : null;
     const project = rawProject && typeof rawProject === 'object' ? {
-      id: rawProject.id || null,
+      id: rawProject.id || rawProject.proposalId || null,
+      discussionId: rawProject.discussionId || null,
       title: String(rawProject.title || 'Proposal Project Pandawa'),
       domain: String(rawProject.domain || 'Pandawa Council'),
       trigger: String(rawProject.trigger || ''),
+      mission: String(rawProject.mission || ''),
+      basis: String(rawProject.basis || ''),
+      dissent: String(rawProject.dissent || ''),
+      suggestedRoot: rawProject.suggestedRoot || null,
       packages: Array.isArray(rawProject.packages) ? rawProject.packages : [],
+      dataRequirements: Array.isArray(rawProject.dataRequirements) ? rawProject.dataRequirements : [],
       literature: Array.isArray(rawProject.literature) ? rawProject.literature : literature,
       hypotheses: Array.isArray(rawProject.hypotheses) ? rawProject.hypotheses : hypotheses,
-      status: rawProject.status || 'PENDING',
+      status: rawProject.status || 'PENDING_OWNER',
       at: parseTs(rawProject.at) || asOf,
     } : null;
+    const approvedProjects = Array.isArray(ml?.approvedProjects) ? ml.approvedProjects : (Array.isArray(truth?.extras?.councilProjects) ? truth.extras.councilProjects : []);
 
     if (brief) {
       brief.literature.forEach(x => pushUnique(literature, x));
@@ -1297,6 +1325,7 @@
       },
       brief,
       project,
+      approvedProjects,
       empty: trimmedStream.length === 0 && cases.length === 0 && history.length === 0 && !brief && !project,
     };
 
@@ -1513,16 +1542,18 @@
     const totalRepos = workspaces.filter(w => w.isRepo).length;
     const latestCommit = workspaces.flatMap(w => w.commits || []).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
 
+    const councilProjects = Array.isArray(truth?.extras?.councilProjects) ? truth.extras.councilProjects : [];
     return {
       connected,
       asOf,
       ageMs: ageMs(asOf, now),
       workspaces,
+      councilProjects,
       fileEdits,
       totalChanged,
       totalRepos,
       latestCommit,
-      empty: workspaces.length === 0,
+      empty: workspaces.length === 0 && councilProjects.length === 0,
     };
   }
 

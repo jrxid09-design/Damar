@@ -643,8 +643,12 @@ async function child(directory, resume, recovered = false) {
       registry: process.env.DAMAR_SANDBOX_REGISTRY && path.isAbsolute(process.env.DAMAR_SANDBOX_REGISTRY) ? process.env.DAMAR_SANDBOX_REGISTRY : path.join(SCRATCH, 'damar-sandbox-registry.jsonl') });
     const swept = sandboxLifecycle.register();
     fs.writeFileSync(path.join(directory, 'sandbox-sweep.json'), JSON.stringify({ t: new Date().toISOString(), ...swept }));
+    const discussionToolContexts = new Map();
+    const sharedBroker = {
+      context: id => turns.broker.context(id) || discussionToolContexts.get(id) || null,
+    };
     const tools = require('./workspace-tools.cjs').createWorkspaceTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')),
-      authority, broker: turns.broker, protectedRoots: PROTECTED, exes: { python, node: process.execPath }, childEnv, checkpoints, projectMemory, settings: coreSettings, pandawa: { workers: require('./r9-routes.cjs').WORKERS, start: x => r9.pandawa.start(x), view: id => r9.pandawa.view(id), cancel: id => r9.pandawa.cancel(id) } });
+      authority, broker: sharedBroker, protectedRoots: PROTECTED, exes: { python, node: process.execPath }, childEnv, checkpoints, projectMemory, settings: coreSettings, pandawa: { workers: require('./r9-routes.cjs').WORKERS, start: x => r9.pandawa.start(x), view: id => r9.pandawa.view(id), cancel: id => r9.pandawa.cancel(id) } });
     // F-P1 (Owner 2026-11-30): consequential Core plugin tools reach the agent only through the Authority Gate wrapper.
     require('./workspace-tools.cjs').gatePluginBridge({ aiRuntime, tools, coreSrc: path.join(copyRoot, 'src') });
     // Computer-Use: the shared Core-owned desktop broker (same authority bridge as the workspace tools).
@@ -667,16 +671,27 @@ async function child(directory, resume, recovered = false) {
       } } : null });
     // Skills: built-in catalog shipped with Damar + the Owner's own skills, reached through skill_search / skill_load.
     const skillCatalog = require('./skill-catalog.cjs').createSkillCatalog({ settings: coreSettings });
-    const skillTools = require('./skill-catalog.cjs').createSkillTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')), catalog: skillCatalog, broker: turns.broker });
+    const skillTools = require('./skill-catalog.cjs').createSkillTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')), catalog: skillCatalog, broker: sharedBroker });
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
     aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools, ...skillTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();
     await authority.init();
-    // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions; members keep their canonical roles, no tools.
+    // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions with governed research/read tools.
     const identity = require(path.join(copyRoot, 'src/services/pandawaIdentity.js'));
     const pandawaMemory = require('./pandawa-memory.cjs').createPandawaMemory({ file: path.join(path.dirname(settingsFile), 'pandawa-memory.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
+    const councilMod = require('./council-engine.cjs');
+    const discussionToolExecutor = councilMod.createDiscussionToolExecutor({
+      getTools: () => [...tools, ...skillTools, ...aiRuntime.bridgePluginTools()],
+      settings: coreSettings,
+      registerContext: (k, c) => discussionToolContexts.set(k, c),
+      unregisterContext: k => discussionToolContexts.delete(k),
+      defaultRoot: INSTALL_ROOT,
+    });
+    let councilEngine = null;
     const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: path.join(directory, 'discussions.jsonl'),
       appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal, supervisorNotes: member => (werkudaraReview ? werkudaraReview.takeDirectives(member) : []), memberMemory: pandawaMemory,
+      toolExecutor: discussionToolExecutor,
+      onDiscussionComplete: (disc, synText) => { try { councilEngine?.createProposalFromDiscussion(disc, synText); } catch {} },
       roleOf: m => m === 'damar' ? { label: 'DAMAR (lead)', mandate: 'You lead the Pandawa team: weigh the members proposals on evidence and decide.' } : identity.roleProfile(m) });
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.
@@ -752,13 +767,32 @@ async function child(directory, resume, recovered = false) {
       dataDir: path.join(path.dirname(settingsFile), 'mcp-productivity'),
       stateFile: path.join(path.dirname(settingsFile), 'mcp-productivity', 'state.json'),
     });
+    const cyberBinding = require('./cyber.cjs').createCyberBinding({ installRoot: INSTALL_ROOT });
+    let latestCyberPosture = null;
+    const refreshCyberCache = () => cyberBinding.daemonPosture().then(p => { if (p && typeof p === 'object') latestCyberPosture = p; }).catch(() => {});
+    refreshCyberCache();
+    councilEngine = councilMod.createCouncilEngine({
+      activityJournal,
+      cyberProvider: () => latestCyberPosture,
+      team,
+      settings: coreSettings,
+      proposalsFile: path.join(path.dirname(settingsFile), 'council-proposals.jsonl'),
+      projectsFile: path.join(path.dirname(settingsFile), 'council-projects.jsonl'),
+      stateFile: path.join(path.dirname(settingsFile), 'council-state.json'),
+      appendDurable: require('./r9-routes.cjs').appendDurable,
+      readJsonl: require('./r9-routes.cjs').readJsonl,
+      isProtectedRoot: p => isProtected(p, PROTECTED),
+      defaultRoot: INSTALL_ROOT,
+    });
+    const councilTimer = setInterval(() => { refreshCyberCache().finally(() => { try { councilEngine.tickAutonomous(); } catch {} }); }, 2 * 60 * 1000);
+    councilTimer.unref?.();
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
       // only; the engine itself is never composed here.
-      cyber: require('./cyber.cjs').createCyberBinding({ installRoot: INSTALL_ROOT }),
+      cyber: cyberBinding,
       // Otomasi binding (F10): read-only status projection of the daemon's
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.

@@ -38,11 +38,24 @@ function project(core, { notificationPrivacy = 'redacted' } = {}) {
     const label = cyberAlerts[0]?.title || cyberAlerts[0]?.summary || `${openInc || cyberAlerts.length} insiden keamanan aktif di Damar Cyber.`;
     raw.push({ kind: 'security_incident', summary: text(label, 120), privacy_sensitivity: 'NORMAL', urgency: 'HIGH' });
   }
+  // Council pending proposals (Owner decision 2026-12-04 23:17): surface on the existing /api/ui/notifications
+  // feed so Notch notifies the Owner whenever a Damar proposal awaits ACC outside Presence.
+  const pendingProposals = Array.isArray(core.councilProposals?.pending) ? core.councilProposals.pending : [];
+  for (const p of pendingProposals.slice(0, 4)) {
+    if (!p || typeof p !== 'object') continue;
+    raw.push({
+      kind: 'council_proposal',
+      entityId: text(p.proposalId, 60) || 'proposal',
+      summary: text(`Pengajuan Damar siap ditinjau: ${p.title || 'Brief Council'}`, 120),
+      privacy_sensitivity: 'NORMAL',
+      urgency: 'HIGH',
+    });
+  }
   const notifications = privacy === 'hidden' ? [] : raw.map((x, i) => ({
     notification_id: null, // no Core dismiss route: Presence cannot dismiss
-    source_ref: { entity_type: x.kind, entity_id: String(i) },
-    target_surfaces: ['idle_presence'], urgency: x.urgency, privacy_sensitivity: x.privacy_sensitivity,
-    summary: privacy === 'counts-only' ? (x.kind === 'permission_request' ? 'Permission waiting' : 'Notification')
+    source_ref: { entity_type: x.kind, entity_id: String(x.entityId || i) },
+    target_surfaces: ['idle_presence', 'notch'], urgency: x.urgency, privacy_sensitivity: x.privacy_sensitivity,
+    summary: privacy === 'counts-only' ? (x.kind === 'permission_request' ? 'Permission waiting' : (x.kind === 'council_proposal' ? 'Pengajuan Damar menunggu' : 'Notification'))
       : x.privacy_sensitivity !== 'NORMAL' ? 'Sensitive notification' : x.summary,
   }));
   const sessions = Array.isArray(core.sessions) ? core.sessions : [];
@@ -353,18 +366,87 @@ function projectMissions(core, privacy = 'redacted', now = Date.now()) {
     const prev = byDiscussion.get(a.discussionId);
     if (!prev || (a.seq || 0) >= (prev.seq || 0)) byDiscussion.set(a.discussionId, a);
   }
-  const discussions = [...byDiscussion.values()]
+  const discussionsFromActivity = [...byDiscussion.values()]
     .filter(a => !TERMINAL_RUN_STATES.has(a.state))
     .map(a => ({ id: text(a.discussionId, 60), round: intOrNull(a.round), of: intOrNull(a.of), state: text(a.state, 20) }))
     .slice(-3).reverse();
+  const detailedDiscs = Array.isArray(core.councilDiscussions) ? core.councilDiscussions : [];
+  const discussions = detailedDiscs.length ? detailedDiscs.map(d => {
+    const evs = Array.isArray(d.events) ? d.events : [];
+    const messages = privacy === 'redacted' ? evs.filter(e => ['message', 'tool_step', 'owner', 'synthesis'].includes(e.type)).slice(-40).map(e => ({
+      speaker: e.type === 'owner' ? 'user' : (e.type === 'synthesis' ? 'damar' : (text(e.member, 24) || 'damar')),
+      tag: e.type === 'tool_step' ? `RISET TOOL · ${text(e.tool, 40) || 'TOOL'}` : (e.type === 'synthesis' ? 'KEPUTUSAN DAMAR' : (e.type === 'owner' ? 'INTERVENSI OWNER' : 'DISKUSI PANDAWA')),
+      text: text(e.summary || e.text || '', 600) || '',
+      evidence: e.type === 'tool_step' ? `Tool: ${text(e.tool, 40) || '-'} (${e.ok ? 'OK' : 'GAGAL'})` : (d.topic ? text('Topik: ' + d.topic, 140) : null),
+      round: intOrNull(e.round) || intOrNull(d.round) || 1,
+      at: intOrNull(e.t) || intOrNull(d.updatedAt),
+    })) : [];
+    return {
+      id: text(d.discussionId, 60),
+      topic: privacy === 'redacted' ? text(d.topic, 200) : null,
+      round: intOrNull(d.round),
+      of: intOrNull(d.maxRounds),
+      state: text(d.state, 20),
+      autonomous: d.autonomous === true,
+      caseId: text(d.caseId, 60),
+      updatedAt: intOrNull(d.updatedAt),
+      messages,
+    };
+  }) : discussionsFromActivity;
+  const cases = Array.isArray(core.councilCases?.cases) ? core.councilCases.cases.slice(0, 24).map(c => ({
+    id: text(c.id, 60),
+    source: text(c.source, 40),
+    domain: text(c.domain, 60),
+    severity: text(c.severity, 20),
+    title: text(c.title, 140),
+    trigger: privacy === 'redacted' ? text(c.trigger, 300) : null,
+    actor: text(c.actor, 30),
+    at: intOrNull(c.at),
+    discussed: c.discussed === true,
+  })) : [];
+  const pendingProps = Array.isArray(core.councilProposals?.pending) ? core.councilProposals.pending : [];
+  const firstPending = pendingProps[0] || null;
+  const projectProposal = firstPending ? {
+    id: text(firstPending.proposalId, 60),
+    discussionId: text(firstPending.discussionId, 60),
+    title: text(firstPending.title, 160),
+    domain: text(firstPending.domain, 60),
+    trigger: text(firstPending.trigger, 360),
+    mission: text(firstPending.mission, 800),
+    basis: text(firstPending.basis, 600),
+    dissent: text(firstPending.dissent, 400),
+    suggestedRoot: text(firstPending.suggestedRoot, 320),
+    literature: Array.isArray(firstPending.literature) ? firstPending.literature.slice(0, 12).map(x => text(x, 220)).filter(Boolean) : [],
+    hypotheses: Array.isArray(firstPending.hypotheses) ? firstPending.hypotheses.slice(0, 8).map(x => text(x, 260)).filter(Boolean) : [],
+    packages: Array.isArray(firstPending.packages) ? firstPending.packages.slice(0, 5).map(p => ({
+      agent: text(p.agent, 24),
+      label: text(p.label, 80),
+      detail: text(p.detail, 320),
+    })) : [],
+    dataRequirements: Array.isArray(firstPending.dataRequirements) ? firstPending.dataRequirements.slice(0, 8).map(x => text(x, 260)).filter(Boolean) : [],
+    status: text(firstPending.status, 30),
+    at: intOrNull(firstPending.createdAt),
+  } : null;
+  const approvedProjects = Array.isArray(core.councilProjects?.projects) ? core.councilProjects.projects.slice(0, 32).map(p => ({
+    projectId: text(p.projectId, 60),
+    title: text(p.title, 160),
+    domain: text(p.domain, 60),
+    projectKind: text(p.projectKind, 20),
+    targetDir: text(p.targetDir, 320),
+    mission: text(p.mission, 600),
+    status: text(p.status, 24),
+    approvedAt: intOrNull(p.approvedAt),
+  })) : [];
   const alerts = privacy === 'hidden' ? [] : (Array.isArray(core.mataDewa?.proactive?.recent) ? core.mataDewa.proactive.recent : []).slice(0, 4)
     .map(x => privacy === 'counts-only'
       ? { at: text(x.at, 30), severity: text(x.severity, 12), location: null, message: null }
       : { at: text(x.at, 30), severity: text(x.severity, 12), location: text(x.location, 60), message: text(x.message, 140) });
   return {
-    active, recent, discussions, alerts,
+    active, recent, discussions, cases, alerts,
+    projectProposal,
+    approvedProjects,
     counts: { running: active.filter(r => r.phase === 'RUNNING').length, queued: active.filter(r => r.phase === 'ACCEPTED').length,
-      activeTurns: n('activeTurns'), activeDiscussions: n('activeDiscussions') },
+      activeTurns: n('activeTurns'), activeDiscussions: n('activeDiscussions'), pendingProposals: pendingProps.length },
     pendingApprovals: n('pendingPermissions'),
     asOf: core.asOf || null,
   };
