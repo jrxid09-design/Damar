@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3 }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -203,6 +203,13 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
       // Mata Dewa: public feeds read by requester or owner; keys, own cameras and ALPR are Owner-only (enforced in the module).
       if (mataDewa && p.startsWith('/api/r9/mata-dewa/')) return await mataDewa.handle(req, res, url, json, { who, body });
       // Pandawa team discussions (pandawa-team.cjs): Owner writes with the CLI lease; requester reads are redacted.
+      // Werkudara unified activity journal (Owner mandate 2026-12-05): the supervisor's single
+      // read over Damar turns, Pandawa discussions and MCP worker traffic. Owner only.
+      if (p === '/api/r9/werkudara/activity' && req.method === 'GET') {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        const lim = Number(url.searchParams.get('limit'));
+        return json(200, { success: true, data: activityJournal ? activityJournal.recent(Number.isSafeInteger(lim) && lim > 0 ? lim : 100) : [] });
+      }
       if (team && p.startsWith('/api/r9/pandawa/discussions')) return await team.handle(req, res, url, { who, json, body, sessions });
       // Router-grade provider admin (keys, rotation, tests, catalog, combos) and the DAMAR /v1 gateway admin: Owner only.
       if (providerAdmin && (p.startsWith('/api/r9/provider-admin/') || p === '/api/r9/gateway')) return await providerAdmin.handle(req, res, url, { who, json, body, enqueue });

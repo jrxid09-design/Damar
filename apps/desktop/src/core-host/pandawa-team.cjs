@@ -56,7 +56,7 @@ const answerOnly = text => { const s = createReasoningSplitter(); let out = ''; 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN']);
 const REPLY_CHARS = 4000;
 
-function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null }) {
+function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null, activityJournal = null }) {
   const team = () => sanitize(settings?.pandawa?.());
   const discussions = new Map();            // id -> { id, cliSession, mode, topic, members, maxRounds, state, events[], listeners, abort, receipts }
   const apply = row => {
@@ -74,6 +74,7 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
   // No replay after a restart: an unfinished discussion's outcome is unknown.
   for (const d of discussions.values()) if (!TERMINAL.has(d.state)) write({ discussionId: d.id, type: 'final', status: 'OUTCOME_UNKNOWN', reason: 'CORE_RESTARTED' });
   function write(row) { const r = { t: Date.now(), ...row }; appendDurable(file, r); const e = apply(r); const d = discussions.get(r.discussionId);
+    try { if (activityJournal && ['started', 'message', 'owner', 'synthesis', 'final', 'member_error'].includes(r.type)) activityJournal.record({ source: 'pandawa', actor: r.member || (r.type === 'owner' ? 'owner' : 'damar'), kind: r.type, discussionId: r.discussionId, member: r.member || null, status: r.status || null, detail: r.text || r.topic || r.error || r.reason || null }); } catch {}
     if (e && d) for (const l of [...d.listeners]) l(e); return e; }
 
   // Which connection + model serves a member: its assignment, else DAMAR's, else the active selection.

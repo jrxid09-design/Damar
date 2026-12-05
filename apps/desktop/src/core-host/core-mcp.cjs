@@ -97,7 +97,7 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
-function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, copyRoot, workerHub } = {}) {
+function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, copyRoot, workerHub, activityJournal = null } = {}) {
   const { token: persistentToken, file: tokenFile } = ensurePersistentMcpToken({ dataRoot, scratch });
   const { createMcpHandler } = loadSrcModule(installRoot, 'mcp/mcpHandler.js');
   const { createWorkerHub, ALLOWED_NOTIFICATION_KINDS, ALLOWED_DELEGATION_STATUSES } = loadSrcModule(installRoot, 'mcp/workerHub.js');
@@ -165,24 +165,7 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
   ]);
   const WORKER_TOOL_IDS = new Set(WORKER_TOOL_DESCRIPTORS.map((t) => t.id));
 
-  const handler = createMcpHandler({
-    disclosureFilter: (tools, exec) => {
-      const keep = new Set();
-      if (baseDisclosure) {
-        try {
-          for (const t of baseDisclosure(tools, exec)) keep.add(t.name);
-        } catch {}
-      }
-      for (const t of tools) {
-        const tid = t.name ?? t.id;
-        if (WORKER_TOOL_IDS.has(tid)) keep.add(tid);
-      }
-      return tools.filter((t) => keep.has(t.name ?? t.id));
-    },
-    registry: {
-      describe: () => [...(ToolRegistry ? ToolRegistry.describe() : []), ...WORKER_TOOL_DESCRIPTORS],
-      has: (id) => (ToolRegistry ? ToolRegistry.has(id) : false) || WORKER_TOOL_IDS.has(id),
-      execute: (id, args, ctx) => {
+  function executeWorkerTool(id, args, ctx) {
         if (WORKER_TOOL_IDS.has(id)) {
           const sid = ctx?.exec?.mcpSessionId || ctx?.exec?.sessionId || null;
           if (!sid) {
@@ -217,6 +200,29 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
         err.code = 'LEGACY_ACTION_ROUTE_DISABLED';
         err.status = 503;
         throw err;
+  }
+
+  const handler = createMcpHandler({
+    disclosureFilter: (tools, exec) => {
+      const keep = new Set();
+      if (baseDisclosure) {
+        try {
+          for (const t of baseDisclosure(tools, exec)) keep.add(t.name);
+        } catch {}
+      }
+      for (const t of tools) {
+        const tid = t.name ?? t.id;
+        if (WORKER_TOOL_IDS.has(tid)) keep.add(tid);
+      }
+      return tools.filter((t) => keep.has(t.name ?? t.id));
+    },
+    registry: {
+      describe: () => [...(ToolRegistry ? ToolRegistry.describe() : []), ...WORKER_TOOL_DESCRIPTORS],
+      has: (id) => (ToolRegistry ? ToolRegistry.has(id) : false) || WORKER_TOOL_IDS.has(id),
+      execute: (id, args, ctx) => {
+        const actor = (ctx && ctx.exec && (ctx.exec.mcpSessionId || ctx.exec.sessionId)) || null;
+        try { const out = executeWorkerTool(id, args, ctx); try { if (activityJournal) activityJournal.record({ source: 'mcp', actor, kind: 'tool_call', tool: id, status: 'ok' }); } catch {} return out; }
+        catch (e) { try { if (activityJournal) activityJournal.record({ source: 'mcp', actor, kind: 'tool_call', tool: id, status: 'error', error: (e && (e.code || e.message)) || String(e) }); } catch {} throw e; }
       },
     },
     isDestructive: (id) => !!riskOf(id),
@@ -228,6 +234,7 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
         protocolVersion: params?.protocolVersion || '2024-11-05',
         authRole: ctx?.exec?.role || 'user',
       });
+      try { if (activityJournal) activityJournal.record({ source: 'mcp', actor: registered.sessionId || null, kind: 'session_start', sessionId: registered.sessionId || null, detail: (params?.clientInfo && (params.clientInfo.name || params.clientInfo.title)) || null }); } catch {}
       if (ctx?.exec) ctx.exec.mcpSessionId = registered.sessionId;
       return registered;
     },
