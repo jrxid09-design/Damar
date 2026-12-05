@@ -5046,6 +5046,88 @@ function createThreatIntelFetcher(opts = {}) {
   return { get, refresh };
 }
 
+const BANDUNG_CCTV_API_URL = 'https://pelindung.bandung.go.id:8443/api/cek';
+const BANDUNG_PACK_REFRESH_MS = 24 * 60 * 60 * 1000;
+const BANDUNG_PACK_FIRST_DELAY_MS = 60 * 1000;
+
+function mapBandungRow(row) {
+  const lat = Number.parseFloat(row && row.lat);
+  const lon = Number.parseFloat(row && row.lng);
+  if (!row || !row.id || !row.cctv_name || !row.stream_cctv || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (!/\.m3u8($|\?)/i.test(String(row.stream_cctv))) return null;
+  return {
+    id: 'id-bdg-' + row.id,
+    name: String(row.cctv_name).trim(),
+    city: 'Bandung',
+    cityId: 'bandung',
+    provider: 'Diskominfo Kota Bandung (Pelindung)',
+    lat,
+    lon,
+    feedType: 'hls',
+    url: String(row.stream_cctv),
+    sourceUrl: 'https://pelindung.bandung.go.id/',
+    sourceKind: 'configured',
+    credit: 'Pemerintah Kota Bandung, Diskominfo (Pelindung)',
+  };
+}
+
+function createBandungPackRefresher(deps = {}) {
+  const packFile = deps.packFile;
+  const apiUrl = deps.apiUrl || BANDUNG_CCTV_API_URL;
+  const fetchImpl = deps.fetchImpl || fetch;
+  const log = deps.log || (() => {});
+  let running = false;
+  let timer = null;
+  let interval = null;
+
+  async function refreshNow() {
+    if (running) return { skipped: 'IN_PROGRESS' };
+    running = true;
+    try {
+      let pack;
+      try { pack = JSON.parse(fs.readFileSync(packFile, 'utf8')); } catch { return { skipped: 'PACK_UNREADABLE' }; }
+      if (!Array.isArray(pack)) return { skipped: 'PACK_NOT_ARRAY' };
+      const current = pack.filter(c => c && typeof c.id === 'string' && c.id.startsWith('id-bdg-'));
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 20000) : null;
+      let rows;
+      try {
+        const up = await fetchImpl(apiUrl, { headers: { 'User-Agent': TRAFIK_USER_AGENT, 'Accept': 'application/json' }, signal: ctrl ? ctrl.signal : undefined });
+        if (!up || !up.ok) return { skipped: 'API_NOT_OK' };
+        rows = await up.json();
+      } finally { if (to) clearTimeout(to); }
+      if (!Array.isArray(rows)) return { skipped: 'API_NOT_ARRAY' };
+      const fresh = rows.map(mapBandungRow).filter(Boolean);
+      // Lantai kewarasan: daftar resmi tidak mungkin menyusut di bawah
+      // setengahnya dalam semalam; bila itu terjadi, sumbernya yang
+      // ganjil, pack lama dipertahankan.
+      if (fresh.length < 100 || fresh.length < Math.floor(current.length * 0.5)) return { skipped: 'API_SUSPICIOUS_COUNT', live: fresh.length, current: current.length };
+      const before = JSON.stringify(current);
+      const after = JSON.stringify(fresh);
+      if (before === after) return { changed: false, count: fresh.length };
+      const rest = pack.filter(c => !(c && typeof c.id === 'string' && c.id.startsWith('id-bdg-')));
+      const merged = [...fresh, ...rest];
+      const tmp = packFile + '.tmp-refresh';
+      fs.writeFileSync(tmp, JSON.stringify(merged, null, 1) + '\n');
+      fs.renameSync(tmp, packFile);
+      log('[matadewa] pack CCTV Bandung diperbarui: ' + current.length + ' -> ' + fresh.length + ' kamera');
+      return { changed: true, count: fresh.length, total: merged.length };
+    } catch (err) {
+      return { skipped: 'ERROR', error: String(err && err.message || err).slice(0, 120) };
+    } finally { running = false; }
+  }
+
+  function start() {
+    if (timer || interval) return;
+    timer = setTimeout(() => { refreshNow().catch(() => {}); }, BANDUNG_PACK_FIRST_DELAY_MS);
+    if (timer.unref) timer.unref();
+    interval = setInterval(() => { refreshNow().catch(() => {}); }, BANDUNG_PACK_REFRESH_MS);
+    if (interval.unref) interval.unref();
+  }
+
+  return { refreshNow, start };
+}
+
 function createGodsEyeBridge(opts = {}) {
   let child = null;
   let childUrl = null;
@@ -5054,6 +5136,7 @@ function createGodsEyeBridge(opts = {}) {
   const riverData = createRiverDataFetcher();
   const railData = createRailDataFetcher();
   const busData = createBusDataFetcher();
+  const bandungPack = createBandungPackRefresher({ packFile: path.join(__dirname, 'gev-id-cameras.json'), log: (...a) => console.log(...a) });
   const lightningData = createLightningDataFetcher();
   const threatIntelData = createThreatIntelFetcher();
 
@@ -5324,6 +5407,7 @@ function createGodsEyeBridge(opts = {}) {
     });
     proxy.on('error', () => { proxy = null; proxyTargetPort = null; });
     proxy.listen(PROXY_PORT, '127.0.0.1');
+    bandungPack.start();
   }
 
   async function detectRunning() {
@@ -5438,6 +5522,8 @@ module.exports = {
   createRailDataFetcher,
   createBusDataFetcher,
   loadDamsIdn,
+  createBandungPackRefresher,
+  mapBandungRow,
   createLightningDataFetcher,
   LIGHTNING_CENTERS,
   decodeRailPayload,
