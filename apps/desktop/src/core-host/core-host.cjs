@@ -674,8 +674,9 @@ async function child(directory, resume, recovered = false) {
     await authority.init();
     // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions; members keep their canonical roles, no tools.
     const identity = require(path.join(copyRoot, 'src/services/pandawaIdentity.js'));
+    const pandawaMemory = require('./pandawa-memory.cjs').createPandawaMemory({ file: path.join(path.dirname(settingsFile), 'pandawa-memory.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
     const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: path.join(directory, 'discussions.jsonl'),
-      appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal, supervisorNotes: member => (werkudaraReview ? werkudaraReview.takeDirectives(member) : []),
+      appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal, supervisorNotes: member => (werkudaraReview ? werkudaraReview.takeDirectives(member) : []), memberMemory: pandawaMemory,
       roleOf: m => m === 'damar' ? { label: 'DAMAR (lead)', mandate: 'You lead the Pandawa team: weigh the members proposals on evidence and decide.' } : identity.roleProfile(m) });
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.

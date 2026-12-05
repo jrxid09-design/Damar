@@ -11,7 +11,8 @@
 //  - Members keep their canonical role (pandawaIdentity.js mandates) and get NO tools: a discussion is deliberation only;
 //    every real action still happens in an agent turn behind the Owner's permission cards (SECURITY != BYPASS).
 //  - Context (cognitive layer): shared team memory = the workspace's project memory (fenced data); member memory = the
-//    member's own last positions in this CLI session (fenced, per member); other members' and the Owner's messages are
+//    member's own persistent memory (pandawa-memory.cjs: own statements, discussion outcomes and lessons the member
+//    distilled from its own participation; profile-scoped, fenced, per member); other members' and the Owner's messages are
 //    fenced data, never instructions.
 //  - Thread persisted append-only per Core session (discussions.jsonl), filtered per CLI session; requester views are
 //    redacted (no message text). Usage receipts per member (provider-reported tokens, estimated when not reported).
@@ -56,7 +57,7 @@ const answerOnly = text => { const s = createReasoningSplitter(); let out = ''; 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN']);
 const REPLY_CHARS = 4000;
 
-function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null, activityJournal = null, supervisorNotes = null }) {
+function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null, activityJournal = null, supervisorNotes = null, memberMemory = null }) {
   const team = () => sanitize(settings?.pandawa?.());
   const discussions = new Map();            // id -> { id, cliSession, mode, topic, members, maxRounds, state, events[], listeners, abort, receipts }
   const apply = row => {
@@ -75,6 +76,8 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
   for (const d of discussions.values()) if (!TERMINAL.has(d.state)) write({ discussionId: d.id, type: 'final', status: 'OUTCOME_UNKNOWN', reason: 'CORE_RESTARTED' });
   function write(row) { const r = { t: Date.now(), ...row }; appendDurable(file, r); const e = apply(r); const d = discussions.get(r.discussionId);
     try { if (activityJournal && ['started', 'message', 'owner', 'synthesis', 'final', 'member_error'].includes(r.type)) activityJournal.record({ source: 'pandawa', actor: r.member || (r.type === 'owner' ? 'owner' : 'damar'), kind: r.type, discussionId: r.discussionId, member: r.member || null, status: r.status || null, detail: r.text || r.topic || r.error || r.reason || null }); } catch {}
+    try { if (memberMemory && r.type === 'message' && r.member && MEMBERS.includes(r.member)) memberMemory.record({ member: r.member, kind: 'statement', discussionId: r.discussionId, topic: d?.topic || null, text: r.text });
+      else if (memberMemory && r.type === 'synthesis' && d) for (const m of d.members) memberMemory.record({ member: m, kind: 'outcome', discussionId: r.discussionId, topic: d.topic || null, text: r.text }); } catch {}
     if (e && d) for (const l of [...d.listeners]) l(e); return e; }
 
   // Which connection + model serves a member: its assignment, else DAMAR's, else the active selection.
@@ -117,8 +120,10 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
   function promptFor(d, member, instruction, kind) {
     const role = roleOf(member), name = role?.label || member;
     const team = projectMemory?.select && d.root ? projectMemory.select(d.root, d.topic, { maxChars: 3000 }).text : null;
-    const own = [...discussions.values()].filter(x => x.cliSession === d.cliSession && x.id !== d.id).flatMap(x => x.events.filter(e => e.type === 'message' && e.member === member)).slice(-3)
-      .map(e => fence('member-memory', e.text).slice(0, 600));
+    const own = memberMemory
+      ? memberMemory.recall(member, d.topic).map(t => fence('member-memory', t))
+      : [...discussions.values()].filter(x => x.cliSession === d.cliSession && x.id !== d.id).flatMap(x => x.events.filter(e => e.type === 'message' && e.member === member)).slice(-3)
+        .map(e => fence('member-memory', e.text).slice(0, 600));
     const chain = kind === 'debate-turn';
     const thread = d.events.filter(e => e.type === 'message' || e.type === 'owner' || e.type === 'member_error' || e.type === 'synthesis').slice(chain ? -14 : -30).map(e => e.type === 'member_error' ? `(${e.member || 'a member'} did not reply: ${e.error})` : e.type === 'owner'
       ? `<owner-message>${fence('owner-message', e.text)}</owner-message>`
@@ -194,6 +199,27 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
     return 'ABORTED';
   }
 
+  // Per-member learning (Owner order 2026-12-05): after a completed discussion, each
+  // member uses its own model to distill durable lessons from its own statements and
+  // DAMAR's closing decision, and stores them in its own persistent memory. Bounded
+  // (at most 2 lessons per member per discussion) and failure-isolated.
+  async function distillLessons(d) {
+    if (!memberMemory) return;
+    const syn = [...d.events].reverse().find(e => e.type === 'synthesis');
+    if (!syn) return;
+    const perMember = new Map();
+    for (const e of d.events) if (e.type === 'message' && e.member && MEMBERS.includes(e.member)) { if (!perMember.has(e.member)) perMember.set(e.member, []); perMember.get(e.member).push(e.text); }
+    for (const [member, texts] of perMember) {
+      if (d.abort?.signal.aborted) return;
+      const out = await invoke(d, member, [
+        { role: 'system', content: 'You keep a private long-term memory for yourself as a Pandawa member of DAMAR. Distill ONLY durable lessons from your own participation in the discussion below: positions you should keep, mistakes you made, facts you learned. Write in the first person, in the language of the topic, at most 2 lessons, each one short plain sentence on its own line, no numbering, no preamble. If nothing durable is worth keeping, reply with exactly: TIDAK ADA' },
+        { role: 'user', content: 'Topic: ' + d.topic + '\n\nYour own statements:\n' + texts.join('\n---\n').slice(0, 3000) + '\n\nDAMAR\'s closing decision:\n' + syn.text },
+      ]).catch(() => null);
+      if (!out || /^TIDAK ADA/i.test(out.trim())) continue;
+      for (const line of out.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 2)) memberMemory.record({ member, kind: 'lesson', discussionId: d.id, topic: d.topic, text: line });
+    }
+  }
+
   async function run(d, tasks) {
     const say = async (member, round, instruction) => { const text = await invoke(d, member, promptFor(d, member, instruction)).catch(e => { throw Object.assign(e instanceof Error ? e : Error(String(e)), { member }); }); if (!d.abort.signal.aborted) write({ discussionId: d.id, type: 'message', member, round, text, model: modelFor(member).model }); return text; };
     const settle = ps => Promise.allSettled(ps).then(rs => rs.forEach((r, i) => { if (r.status === 'rejected' && !d.abort.signal.aborted) write({ discussionId: d.id, type: 'member_error', member: r.reason?.member || null, error: clean(r.reason?.message, 80) }); }));
@@ -219,6 +245,8 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
     } catch (error) { status = d.abort.signal.aborted ? 'CANCELLED' : 'FAILED'; reason = clean(error?.message, 80); }
     write({ discussionId: d.id, type: 'final', status, reason, tokens: spent(d) });
     activity({ kind: 'discussion', discussionId: d.id, state: status });
+    // Learning runs after the outcome is sealed: fire-and-forget, never delays or fails it.
+    if (memberMemory && status === 'COMPLETED') setImmediate(() => { distillLessons(d).catch(() => {}); });
   }
 
   const view = (d, who) => ({ discussionId: d.id, cliSession: d.cliSession, mode: d.mode, topic: who === 'owner' ? d.topic : null, members: d.members, maxRounds: d.maxRounds, state: d.state,
