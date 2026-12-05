@@ -57,7 +57,6 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     for (const f of Array.from(files || []).slice(0, 5)) {
       try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
     }
-    try { ipcRenderer.send('drop-debug', { src: 'main-preload', count: (files || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
     return ipcRenderer.invoke('damar-drop-files', out);
   },
   // Dedicated drop window (standby / orb): the island arms it, then main
@@ -132,7 +131,6 @@ document.addEventListener('drop', e => {
   for (const f of Array.from(dt.files || []).slice(0, 5)) {
     try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
   }
-  try { ipcRenderer.send('drop-debug', { src: 'main-preload-listener', count: (dt.files || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
   ipcRenderer.invoke('damar-drop-files', out)
     .then(res => { document.dispatchEvent(new CustomEvent('damar-drop-resolved', { detail: res })); })
     .catch(() => { document.dispatchEvent(new CustomEvent('damar-drop-resolved', { detail: { ok: false, error: 'INVOKE_FAILED' } })); });

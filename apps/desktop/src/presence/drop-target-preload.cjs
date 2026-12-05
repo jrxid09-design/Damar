@@ -12,7 +12,6 @@ contextBridge.exposeInMainWorld('dropTarget', {
     for (const f of Array.from(fileList || []).slice(0, 5)) {
       try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
     }
-    try { ipcRenderer.send('drop-debug', { src: 'dropwin-preload', count: (fileList || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
     ipcRenderer.send('dropwin-files', out);
   },
 });
@@ -47,6 +46,5 @@ document.addEventListener('drop', e => {
   for (const f of Array.from(e.dataTransfer.files || []).slice(0, 5)) {
     try { const p = webUtils.getPathForFile(f); if (p) out.push({ path: p, name: String(f.name || ''), size: Number(f.size) || 0 }); } catch {}
   }
-  try { ipcRenderer.send('drop-debug', { src: 'dropwin-preload-listener', count: (e.dataTransfer.files || []).length, resolved: out.length, names: out.map(o => o.name) }); } catch {}
   ipcRenderer.send('dropwin-files', out);
 });

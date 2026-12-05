@@ -408,7 +408,6 @@ async function processDropEntries(entries) {
 ipcMain.handle('damar-drop-files', async (event, entries) => {
   if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED' };
   const res = await processDropEntries(entries);
-  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' result via=local ok=' + res.ok + ' saved=' + ((res.saved || []).length) + ' err=' + (res.error || '') + '\n'); } catch {}
   return res;
 });
 ipcMain.handle('damar-media-control', async (event, request) => {
@@ -749,9 +748,6 @@ function armDropWin(armed) {
   else if (w.isVisible()) w.hide();
 }
 ipcMain.on('set-drop-arm', (event, armed) => { if (!fromMain(event)) return; armDropWin(Boolean(armed)); });
-ipcMain.on('drop-debug', (event, info) => {
-  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' ' + JSON.stringify(info) + '\n'); } catch {}
-});
 ipcMain.on('dropwin-hover', (event, on) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-hover', Boolean(on));
@@ -774,7 +770,6 @@ ipcMain.on('dropwin-move', (event, pos) => {
 ipcMain.on('dropwin-files', async (event, entries) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
   const res = await processDropEntries(entries);
-  try { fs.appendFileSync('C:\\Temp\\drop-debug2.log', new Date().toISOString() + ' result via=dropwin ok=' + res.ok + ' saved=' + ((res.saved || []).length) + ' err=' + (res.error || '') + '\n'); } catch {}
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-result', res);
   armDropWin(false);
 });
