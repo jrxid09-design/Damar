@@ -97,7 +97,7 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
-function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, copyRoot, workerHub, activityJournal = null } = {}) {
+function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, copyRoot, workerHub, activityJournal = null, manager = null } = {}) {
   const { token: persistentToken, file: tokenFile } = ensurePersistentMcpToken({ dataRoot, scratch });
   const { createMcpHandler } = loadSrcModule(installRoot, 'mcp/mcpHandler.js');
   const { createWorkerHub, ALLOWED_NOTIFICATION_KINDS, ALLOWED_DELEGATION_STATUSES } = loadSrcModule(installRoot, 'mcp/workerHub.js');
@@ -148,6 +148,30 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
       },
     },
     {
+      id: 'damar.assign_task',
+      description: 'Tugaskan pekerjaan nyata ke Damar: tugas berjalan sebagai turn Damar sendiri di Core, mengikuti profil otoritas, gerbang izin, jaminan penyelesaian, dan pengawasan Werkudara. Mengembalikan taskId; ambil hasilnya dengan damar.task_result.',
+      parameters: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: 'Isi tugas untuk Damar, lengkap dan jelas.' },
+          cwd: { type: 'string', description: 'Folder kerja opsional; bawaan ruang kerja manager.' },
+          context: { type: 'string', description: 'Konteks tambahan opsional untuk tugas.' },
+        },
+        required: ['task'],
+      },
+    },
+    {
+      id: 'damar.task_result',
+      description: 'Ambil status dan hasil tugas dari damar.assign_task: RUNNING selama turn Damar berjalan, lalu status akhir beserta teks jawaban Damar.',
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string' },
+        },
+        required: ['taskId'],
+      },
+    },
+    {
       id: 'damar.worker_report_delegation',
       description: 'Laporkan progres atau hasil delegasi tugas dari Damar (status: running, completed, failed, needs_decision).',
       parameters: {
@@ -184,6 +208,24 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
           }
           if (id === 'damar.worker_poll_delegations') {
             return hub.pollDelegations(sid, { limit: args?.limit });
+          }
+          if (id === 'damar.assign_task') {
+            if (!manager) {
+              const err = new Error('MANAGER_NOT_AVAILABLE: adapter Manager tidak terpasang di Core ini.');
+              err.code = 'MANAGER_NOT_AVAILABLE';
+              err.status = 503;
+              throw err;
+            }
+            return manager.assignTask({ task: args?.task, cwd: args?.cwd ?? null, context: args?.context ?? null, requestedBy: sid });
+          }
+          if (id === 'damar.task_result') {
+            if (!manager) {
+              const err = new Error('MANAGER_NOT_AVAILABLE: adapter Manager tidak terpasang di Core ini.');
+              err.code = 'MANAGER_NOT_AVAILABLE';
+              err.status = 503;
+              throw err;
+            }
+            return manager.taskResult({ taskId: args?.taskId });
           }
           if (id === 'damar.worker_report_delegation') {
             return hub.reportDelegation({

@@ -751,6 +751,7 @@ async function child(directory, resume, recovered = false) {
     });
     const voiceTts = voiceRouter.tts;
     const voiceStt = voiceRouter.stt;
+    const mcpManager = require('./mcp-manager.cjs').createMcpManager({ getSessions: () => r9.sessions, turns, workRoot: process.env.DAMAR_USER_USERPROFILE || require('node:os').homedir(), activityJournal });
     const coreMcp = require('./core-mcp.cjs').createCoreMcpServer({
       dataRoot: DATA_ROOT,
       scratch: SCRATCH,
@@ -758,6 +759,7 @@ async function child(directory, resume, recovered = false) {
       installRoot: INSTALL_ROOT,
       copyRoot,
       activityJournal,
+      manager: mcpManager,
     });
     mcpHubRef.hub = coreMcp.hub;
     if (werkudaraReview) { const wt = setInterval(() => { werkudaraReview.reviewNow().catch(() => {}); }, 5 * 60 * 1000); wt.unref?.(); }
