@@ -287,6 +287,14 @@ function applyDamarPatches(text, reqPath) {
   return out;
 }
 
+let damsIdnCache;
+function loadDamsIdn() {
+  if (damsIdnCache !== undefined) return damsIdnCache;
+  try { damsIdnCache = fs.readFileSync(path.join(__dirname, 'gev-dams-idn.geojsonl')); }
+  catch { damsIdnCache = null; }
+  return damsIdnCache;
+}
+
 let idCatalogCache;
 function loadIdCatalog() {
   if (idCatalogCache !== undefined) return idCatalogCache;
@@ -5119,6 +5127,26 @@ function createGodsEyeBridge(opts = {}) {
           .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
         return;
       }
+      // Bendungan Indonesia: app meminta ekstrak dams bawaan upstream
+      // (706 fitur, nol Indonesia). Bridge menyajikan berkas yang sama
+      // ditambah fitur bendungan Indonesia dari OpenStreetMap
+      // (gev-dams-idn.geojsonl di samping bridge); upstream tidak diubah.
+      if (req.method === 'GET' && /^\/assets\/dams-[^/]+\.geojsonl$/.test(reqPath)) {
+        const additions = loadDamsIdn();
+        if (additions && proxyTargetPort) {
+          fetch('http://127.0.0.1:' + proxyTargetPort + reqPath)
+            .then(async up => {
+              if (!up.ok) throw new Error('DAMS_UPSTREAM_' + up.status);
+              const base = Buffer.from(await up.arrayBuffer());
+              const sep = base.length && base[base.length - 1] !== 10 ? Buffer.from('\n') : Buffer.alloc(0);
+              const body = Buffer.concat([base, sep, additions]);
+              res.writeHead(200, { 'content-type': up.headers.get('content-type') || 'application/json; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-cache', 'x-damar-dams': 'idn-enriched' });
+              res.end(body);
+            })
+            .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+          return;
+        }
+      }
       if (req.method === 'GET' && reqPath === '/damar-data/river-live.json') {
         riverData.get()
           .then(result => {
@@ -5409,6 +5437,7 @@ module.exports = {
   createRiverDataFetcher,
   createRailDataFetcher,
   createBusDataFetcher,
+  loadDamsIdn,
   createLightningDataFetcher,
   LIGHTNING_CENTERS,
   decodeRailPayload,
