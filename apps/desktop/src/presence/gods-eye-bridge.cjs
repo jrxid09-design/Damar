@@ -380,8 +380,8 @@ setInterval(align,2000);
 // dan kartu rincian metadata bersama (#damar-detail-card).
 const DAMAR_UNIFY_SCRIPT = `<script id="damar-unify">(function(){
 var STORE_KEY='damar:layers:v1';
-var LAYER_ORDER=['damar-flood','damar-rail','damar-lightning','damar-watch'];
-var PREFIXES=['damar-flood-','damar-rail-','damar-lightning-','damar-train-','damar-watch-'];
+var LAYER_ORDER=['damar-flood','damar-rail','damar-bus','damar-lightning','damar-watch'];
+var PREFIXES=['damar-flood-','damar-rail-','damar-bus-','damar-lightning-','damar-train-','damar-watch-'];
 var resolvers={};
 var rows={};
 var hookedViewer=null;
@@ -1196,6 +1196,354 @@ function boot(){
   if(window.__damarUnify){
     state.layerOn=window.__damarUnify.getStored(STORE_ID);
     window.__damarUnify.registerResolver(PREFIX,resolveFloodEntity);
+  }
+  ensureRow();
+  renderPanel();
+  if(state.layerOn)loadData();
+  if(!state.timer)state.timer=setInterval(function(){if(state.open||state.layerOn)loadData();},POLL_MS);
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
+// Lapisan "Bus TransJakarta" di panel Lapisan Data Mata Dewa: status feed
+// posisi dari trafik.live apa adanya (mati berarti mati, tanpa bus gambar
+// dari jadwal) + fakta jaringan GTFS statis. Posisi kendaraan hanya
+// digambar bila rute data mengembalikan posisi asli.
+const DAMAR_BUS_SCRIPT = `<script id="damar-bus">(function(){
+var LAYER_ID='damar-bus';
+var STORE_ID='bus';
+var PREFIX='damar-bus-';
+var POLL_MS=60000;
+var state={layerOn:true,open:false,data:null,err:false,loading:false,rowEl:null,timer:null,viewerTimer:null,entityMeta:{}};
+function esc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function fmtInt(v){
+  var n=num(v);
+  if(n===null)return '-';
+  return String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.');
+}
+function formatWib(iso){
+  if(!iso)return 'Data tidak tersedia';
+  var d=new Date(iso);
+  if(isNaN(d.getTime()))return 'Data tidak tersedia';
+  var wib=new Date(d.getTime()+7*3600000);
+  var hh=String(wib.getUTCHours()).padStart(2,'0');
+  var mm=String(wib.getUTCMinutes()).padStart(2,'0');
+  return 'Data per '+hh+':'+mm+' WIB';
+}
+function fmtCoord(lat,lng){
+  var la=num(lat),lo=num(lng);
+  if(la===null||lo===null)return '-';
+  return la.toFixed(5)+', '+lo.toFixed(5);
+}
+function getViewer(){
+  try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}
+}
+function reqRender(v){
+  try{
+    if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();
+    if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();
+  }catch(e){}
+}
+function toCartesian(v,lng,lat,h){
+  var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);
+  if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);
+  var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;
+  if(ell&&typeof ell.cartographicToCartesian==='function'){
+    return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});
+  }
+  return null;
+}
+function toColor(v,hex,alpha){
+  var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);
+  if(Col&&typeof Col.fromCssColorString==='function'){
+    var c=Col.fromCssColorString(hex);
+    if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);
+    return c;
+  }
+  var s=String(hex||'#ffffff').replace('#','');
+  return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};
+}
+function makeOffset(x,y){
+  return (window.Cesium&&window.Cesium.Cartesian2)?new window.Cesium.Cartesian2(x,y):{x:x,y:y};
+}
+function flyTo(lng,lat){
+  if(window.__damarUnify)window.__damarUnify.flyTo(lng,lat,12000);
+}
+function clearEntities(){
+  state.entityMeta={};
+  var v=getViewer();
+  if(!v||!v.entities)return;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];
+    var ids=[];
+    for(var i=0;i<vals.length;i++){
+      var id=vals[i]&&vals[i].id;
+      if(typeof id==='string'&&id.indexOf(PREFIX)===0)ids.push(id);
+    }
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function syncEntities(){
+  if(state.viewerTimer){clearTimeout(state.viewerTimer);state.viewerTimer=null;}
+  if(!state.layerOn){clearEntities();return;}
+  if(!state.data)return;
+  var v=getViewer();
+  if(!v||!v.entities){
+    state.viewerTimer=setTimeout(syncEntities,1000);
+    return;
+  }
+  clearEntities();
+  var vehicles=Array.isArray(state.data.vehicles)?state.data.vehicles:[];
+  var outlineDark=toColor(v,'#0a0703',0.9);
+  var labelFill=toColor(v,'#fdf3d0',0.95);
+  var busCol=toColor(v,'#f2c14e',0.95);
+  var pxOff=makeOffset(0,-12);
+  try{
+    v.entities.suspendEvents();
+    for(var i=0;i<vehicles.length;i++){
+      var b=vehicles[i];
+      var lat=num(b.lat),lng=num(b.lng);
+      if(lat===null||lng===null)continue;
+      var pos=toCartesian(v,lng,lat,10);
+      if(!pos)continue;
+      var entId=PREFIX+'veh-'+(b.id||i);
+      state.entityMeta[entId]={kind:'vehicle',item:b};
+      v.entities.add({
+        id:entId,
+        name:String(b.label||b.route||'Bus TransJakarta'),
+        position:pos,
+        point:{pixelSize:9,color:busCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+        label:{text:String(b.route||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+      });
+    }
+  }catch(e){}finally{
+    try{v.entities.resumeEvents();}catch(e){}
+    reqRender(v);
+  }
+}
+function resolveBusEntity(entId){
+  var rec=state.entityMeta[entId];
+  if(!rec||!rec.item)return null;
+  var it=rec.item;
+  return {
+    badge:'Bus TransJakarta',
+    badgeColor:'#f2c14e',
+    title:it.label||('Bus '+(it.route||'')),
+    subtitle:'Posisi langsung dari feed',
+    lat:it.lat,lng:it.lng,flyHeight:12000,
+    rows:[
+      {k:'Rute',v:String(it.route||'-'),sans:true},
+      {k:'Kendaraan',v:String(it.id||'-')},
+      {k:'Koordinat',v:fmtCoord(it.lat,it.lng)},
+      {k:'Pembaruan',v:formatWib(it.at||(state.data&&state.data.at)),sans:true}
+    ]
+  };
+}
+function ensureRow(){
+  if(!state.rowEl){
+    var el=document.createElement('div');
+    el.className='data-toggle-row damar-layer-row';
+    el.setAttribute('data-layer-id',LAYER_ID);
+    el.setAttribute('data-layer-name','Bus TransJakarta');
+    el.setAttribute('data-open','false');
+    el.innerHTML=''
+      +'<div class="data-toggle-top">'
+      +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="false">'
+      +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 10h16"/><path d="M7 21l1-3"/><path d="M17 21l-1-3"/><circle cx="8" cy="14" r="0.4"/><circle cx="16" cy="14" r="0.4"/></svg></span></span>'
+      +'<span class="data-name">Bus TransJakarta</span>'
+      +'<span class="damar-exp-chev" aria-hidden="true">\u25BC</span>'
+      +'</div>'
+      +'<div class="data-toggle-right">'
+      +'<span class="data-count data-count-empty">\u2014</span>'
+      +'<button type="button" class="data-toggle-btn" data-feed-state="off" aria-pressed="false" title="Aktifkan lapisan Bus TransJakarta">NONAKTIF</button>'
+      +'</div>'
+      +'</div>'
+      +'<div class="data-toggle-meta damar-row-trigger">Status feed posisi \u00B7 trafik.live</div>'
+      +'<div class="damar-layer-expand">'
+      +'<div class="df-meta"><span class="df-stamp">Siap memuat</span><button type="button" class="df-refresh">Muat ulang</button></div>'
+      +'<div class="df-list"></div>'
+      +'</div>';
+    var tog=el.querySelector('.data-toggle-btn');
+    var triggers=el.querySelectorAll('.damar-row-trigger');
+    function toggleOpen(){
+      state.open=!state.open;
+      el.setAttribute('data-open',state.open?'true':'false');
+      var lt=el.querySelector('.data-toggle-left');
+      if(lt)lt.setAttribute('aria-expanded',state.open?'true':'false');
+      if(state.open&&!state.data&&!state.loading)loadData();
+      renderPanel();
+    }
+    for(var i=0;i<triggers.length;i++){
+      triggers[i].addEventListener('click',toggleOpen);
+      triggers[i].addEventListener('keydown',function(ev){
+        if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}
+      });
+    }
+    tog.addEventListener('click',function(ev){
+      ev.stopPropagation();
+      state.layerOn=!state.layerOn;
+      if(window.__damarUnify)window.__damarUnify.setStored(STORE_ID,state.layerOn);
+      if(state.layerOn){
+        if(!state.data&&!state.loading)loadData();
+        else syncEntities();
+      }else{
+        clearEntities();
+      }
+      renderPanel();
+    });
+    el.querySelector('.df-refresh').addEventListener('click',function(){loadData();});
+    el.querySelector('.df-list').addEventListener('click',function(ev){
+      var row=ev.target&&ev.target.closest?ev.target.closest('.df-row'):null;
+      if(!row)return;
+      var lat=num(row.getAttribute('data-lat'));
+      var lng=num(row.getAttribute('data-lng'));
+      var entId=row.getAttribute('data-ent-id');
+      if(lat!==null&&lng!==null)flyTo(lng,lat);
+      if(entId&&window.__damarUnify){
+        var det=resolveBusEntity(entId);
+        if(det)window.__damarUnify.showCard(det);
+      }
+    });
+    state.rowEl=el;
+  }
+  if(window.__damarUnify)window.__damarUnify.mountRow(LAYER_ID,state.rowEl);
+  return state.rowEl;
+}
+function syncToggleUi(el){
+  var tog=el&&el.querySelector('.data-toggle-btn');
+  var cnt=el&&el.querySelector('.data-count');
+  var feed=state.data&&state.data.feed;
+  if(cnt){
+    if(state.data&&feed){
+      cnt.textContent=String(feed.buses||0);
+      cnt.classList.remove('data-count-empty');
+    }else{
+      cnt.textContent='\u2014';
+      cnt.classList.add('data-count-empty');
+    }
+  }
+  if(!tog)return;
+  tog.className='data-toggle-btn';
+  tog.setAttribute('aria-pressed',state.layerOn?'true':'false');
+  if(!state.layerOn){
+    tog.setAttribute('data-feed-state','off');
+    tog.textContent='NONAKTIF';
+  }else if(state.loading&&!state.data){
+    tog.classList.add('active','feed-loading');
+    tog.setAttribute('data-feed-state','loading');
+    tog.textContent='MEMUAT';
+  }else if(state.err&&!state.data){
+    tog.classList.add('active','feed-unavailable');
+    tog.setAttribute('data-feed-state','unavailable');
+    tog.textContent='TIDAK TERSEDIA';
+  }else if(feed&&!feed.ok){
+    tog.classList.add('active','feed-unavailable');
+    tog.setAttribute('data-feed-state','unavailable');
+    tog.textContent='FEED MATI';
+  }else if(state.err){
+    tog.classList.add('active','feed-stale');
+    tog.setAttribute('data-feed-state','stale');
+    tog.textContent='USANG';
+  }else{
+    tog.classList.add('active','feed-live');
+    tog.setAttribute('data-feed-state','live');
+    tog.textContent='LANGSUNG';
+  }
+}
+function renderPanel(){
+  var el=ensureRow();
+  if(!el)return;
+  syncToggleUi(el);
+  var stamp=el.querySelector('.df-stamp');
+  var list=el.querySelector('.df-list');
+  if(state.loading&&!state.data){
+    stamp.textContent='Memuat data...';
+    list.innerHTML='<div class="df-empty">Memuat status feed bus...</div>';
+    return;
+  }
+  if(state.err&&!state.data){
+    stamp.textContent='Data tidak tersedia';
+    list.innerHTML='<div class="df-empty">Data tidak tersedia. Coba muat ulang beberapa saat lagi.</div>';
+    return;
+  }
+  if(!state.data){
+    stamp.textContent='Siap memuat';
+    list.innerHTML='<div class="df-empty">Klik untuk memuat data terkini.</div>';
+    return;
+  }
+  stamp.textContent=formatWib(state.data.at)+(state.err?' (cache)':'');
+  var feed=state.data.feed||{};
+  var net=state.data.network||null;
+  var live=Boolean(feed.ok&&feed.connected);
+  var html='';
+  html+='<div class="df-row" style="cursor:default">'
+    +'<span class="df-main"><div class="df-name">Status feed</div><div class="df-sub">trafik.live \u00B7 mode '+esc(feed.mode||'live')+'</div></span>'
+    +'<span class="df-right"><span class="df-chip" style="color:'+(live?'#22c55e':'#f87171')+'">'+(live?'HIDUP':'MATI')+'</span></span>'
+    +'</div>';
+  html+='<div class="df-row" style="cursor:default">'
+    +'<span class="df-main"><div class="df-name">Bus terhubung</div><div class="df-sub">Pesan terakhir: '+esc(feed.lastMsgAt?formatWib(feed.lastMsgAt):'belum ada')+'</div></span>'
+    +'<span class="df-right"><span>'+esc(String(feed.buses||0))+'</span></span>'
+    +'</div>';
+  if(net){
+    html+='<div class="df-row" style="cursor:default">'
+      +'<span class="df-main"><div class="df-name">Jaringan TransJakarta</div><div class="df-sub">GTFS statis resmi</div></span>'
+      +'<span class="df-right"><span>'+esc(fmtInt(net.routes)+' rute')+'</span><span>'+esc(fmtInt(net.stops)+' halte')+'</span></span>'
+      +'</div>';
+  }
+  var vehicles=Array.isArray(state.data.vehicles)?state.data.vehicles:[];
+  for(var i=0;i<vehicles.length;i++){
+    var b=vehicles[i];
+    var entId=PREFIX+'veh-'+(b.id||i);
+    html+='<button type="button" class="df-row" data-ent-id="'+esc(entId)+'" data-lat="'+esc(b.lat)+'" data-lng="'+esc(b.lng)+'">'
+      +'<span class="df-main"><div class="df-name">'+esc(b.label||('Bus '+(b.route||'')))+'</div><div class="df-sub">'+esc(b.route||'')+'</div></span>'
+      +'<span class="df-right"><span class="df-chip" style="color:#22c55e">LIVE</span></span>'
+      +'</button>';
+  }
+  if(!live){
+    html+='<div class="df-empty">Feed posisi bus mati di sumbernya, jadi tidak ada bus yang digambar. Situs sumber menampilkan bus dari jadwal; panel ini tidak. Posisi asli tampil otomatis begitu feed hidup.</div>';
+  }
+  list.innerHTML=html;
+}
+function loadData(){
+  if(state.loading)return;
+  state.loading=true;
+  renderPanel();
+  var ctl=('AbortController' in window)?new AbortController():null;
+  var killer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},15000):null;
+  fetch('/damar-data/bus.json',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(function(res){
+      if(!res.ok)throw new Error('HTTP_'+res.status);
+      return res.json();
+    })
+    .then(function(json){
+      if(killer)clearTimeout(killer);
+      if(!json||typeof json!=='object'||!json.feed||typeof json.feed!=='object'){
+        throw new Error('BAD_PAYLOAD');
+      }
+      state.data=json;
+      state.err=false;
+      state.loading=false;
+      renderPanel();
+      if(state.layerOn)syncEntities();
+    })
+    .catch(function(){
+      if(killer)clearTimeout(killer);
+      state.err=true;
+      state.loading=false;
+      renderPanel();
+    });
+}
+function boot(){
+  if(window.__damarUnify){
+    state.layerOn=window.__damarUnify.getStored(STORE_ID);
+    window.__damarUnify.registerResolver(PREFIX,resolveBusEntity);
   }
   ensureRow();
   renderPanel();
@@ -3049,6 +3397,9 @@ const RIVER_CACHE_TTL_MS = 60 * 1000;
 const RAIL_DEFAULT_URL = 'https://trafik.live/assets/asset-krl-7Y4QYY2D.json';
 const RAIL_PAGE_URL = 'https://trafik.live/kereta';
 const RAIL_CACHE_TTL_MS = 60 * 60 * 1000;
+const BUS_META_URL = 'https://trafik.live/api/meta';
+const BUS_CACHE_TTL_MS = 60 * 1000;
+const BUS_STATIC_TTL_MS = 6 * 60 * 60 * 1000;
 const TRAFIK_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const LIGHTNING_API_BASE = 'https://data.api.xweather.com/lightning/closest';
 const LIGHTNING_POLL_INTERVAL_MS = 5 * 60 * 1000;
@@ -3335,6 +3686,88 @@ function createRailDataFetcher(opts = {}) {
           }
           const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'RAIL_DATA_UNAVAILABLE' }), 'utf8');
           return { ok: false, status: 502, body: errBuf, cache: 'error', assetUrl: activeUrl };
+        } finally {
+          inflight = null;
+        }
+      })();
+    }
+    return inflight;
+  }
+
+  return { get };
+}
+
+function createBusDataFetcher(opts = {}) {
+  const metaUrl = opts.metaUrl || BUS_META_URL;
+  const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : BUS_CACHE_TTL_MS;
+  const staticTtlMs = Number(opts.staticTtlMs) > 0 ? Number(opts.staticTtlMs) : BUS_STATIC_TTL_MS;
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  let cachedBuf = null;
+  let cachedAt = 0;
+  let inflight = null;
+  let staticCache = null;
+  let staticAt = 0;
+
+  async function fetchNetwork(meta) {
+    const now = Date.now();
+    if (staticCache && (now - staticAt) < staticTtlMs) return staticCache;
+    try {
+      const rel = meta && typeof meta.staticUrl === 'string' ? meta.staticUrl : null;
+      if (!rel) return staticCache;
+      const up = await fetchTextWithTimeout(fetchFn, new URL(rel, metaUrl).href, 20000);
+      if (!up.ok) return staticCache;
+      const raw = JSON.parse(up.text);
+      staticCache = {
+        pack: typeof meta.static === 'string' ? meta.static : null,
+        routes: Array.isArray(raw.routes) ? raw.routes.length : null,
+        stops: Array.isArray(raw.halte) ? raw.halte.length : null,
+        shapes: Array.isArray(raw.shapes) ? raw.shapes.length : null,
+      };
+      staticAt = Date.now();
+      return staticCache;
+    } catch { return staticCache; }
+  }
+
+  async function get() {
+    const now = Date.now();
+    if (cachedBuf && (now - cachedAt) < ttlMs) {
+      return { ok: true, status: 200, body: cachedBuf, cache: 'hit' };
+    }
+    if (!inflight) {
+      inflight = (async () => {
+        try {
+          const up = await fetchTextWithTimeout(fetchFn, metaUrl, 12000, 'application/json, */*');
+          if (!up.ok) throw new Error('BUS_META_HTTP_' + up.status);
+          const meta = JSON.parse(up.text);
+          const f = (meta && typeof meta.feed === 'object' && meta.feed) || {};
+          const network = await fetchNetwork(meta);
+          const payload = {
+            at: new Date().toISOString(),
+            source: 'trafik.live',
+            feed: {
+              ok: f.ok === true,
+              connected: f.connected === true,
+              buses: Number.isFinite(Number(f.buses)) ? Number(f.buses) : 0,
+              mode: typeof f.mode === 'string' ? f.mode : null,
+              lastMsgAt: typeof f.lastMsgAt === 'string' ? f.lastMsgAt : null,
+            },
+            network,
+            // Posisi kendaraan tidak pernah disintesis di sini: meta feed
+            // hanya membawa status dan hitungan, dan posisi dari jadwal
+            // adalah simulasi. Array ini terisi hanya dari sumber posisi
+            // asli bila suatu saat tersedia.
+            vehicles: [],
+          };
+          const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+          cachedBuf = buf;
+          cachedAt = Date.now();
+          return { ok: true, status: 200, body: buf, cache: 'miss' };
+        } catch {
+          if (cachedBuf) {
+            return { ok: true, status: 200, body: cachedBuf, cache: 'stale' };
+          }
+          const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'BUS_DATA_UNAVAILABLE' }), 'utf8');
+          return { ok: false, status: 502, body: errBuf, cache: 'error' };
         } finally {
           inflight = null;
         }
@@ -4609,6 +5042,7 @@ function createGodsEyeBridge(opts = {}) {
   let proxyTargetPort = null;
   const riverData = createRiverDataFetcher();
   const railData = createRailDataFetcher();
+  const busData = createBusDataFetcher();
   const lightningData = createLightningDataFetcher();
   const threatIntelData = createThreatIntelFetcher();
 
@@ -4722,6 +5156,26 @@ function createGodsEyeBridge(opts = {}) {
           });
         return;
       }
+      if (req.method === 'GET' && reqPath === '/damar-data/bus.json') {
+        busData.get()
+          .then(result => {
+            res.writeHead(result.status, {
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': result.body.length,
+              'cache-control': 'no-cache',
+              'x-damar-cache': result.cache,
+            });
+            res.end(result.body);
+          })
+          .catch(() => {
+            const errBuf = Buffer.from(JSON.stringify({ ok: false, error: 'BUS_DATA_UNAVAILABLE' }), 'utf8');
+            try {
+              res.writeHead(502, { 'content-type': 'application/json; charset=utf-8', 'content-length': errBuf.length, 'cache-control': 'no-cache' });
+              res.end(errBuf);
+            } catch {}
+          });
+        return;
+      }
       if (req.method === 'GET' && reqPath === '/damar-data/lightning.json') {
         lightningData.get()
           .then(result => {
@@ -4802,7 +5256,7 @@ function createGodsEyeBridge(opts = {}) {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
@@ -4951,6 +5405,7 @@ module.exports = {
   findRepoDir,
   createRiverDataFetcher,
   createRailDataFetcher,
+  createBusDataFetcher,
   createLightningDataFetcher,
   LIGHTNING_CENTERS,
   decodeRailPayload,
