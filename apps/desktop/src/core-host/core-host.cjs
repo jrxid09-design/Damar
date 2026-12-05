@@ -787,7 +787,7 @@ async function child(directory, resume, recovered = false) {
     const councilTimer = setInterval(() => { refreshCyberCache().finally(() => { try { councilEngine.tickAutonomous(); } catch {} }); }, 2 * 60 * 1000);
     councilTimer.unref?.();
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview, keyStore,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition

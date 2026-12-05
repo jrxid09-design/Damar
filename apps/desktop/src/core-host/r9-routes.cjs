@@ -32,7 +32,7 @@ function readJsonl(file) {
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -217,6 +217,24 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
         if (!werkudaraReview) return json(503, { success: false, error: 'WERKUDARA_REVIEW_UNAVAILABLE' });
         return json(200, { success: true, data: await werkudaraReview.reviewNow() });
+      }
+      // Cloudflare Radar token for the Cybersec threat-intel flows (Owner order 2026-12-04):
+      // write-only into the DPAPI provider vault (id cybersec-radar); routes report only
+      // whether a token is stored, never its value. The Presence bridge reads the vault
+      // on every threat-intel refresh cycle, so a saved token applies without a restart.
+      if (p === '/api/r9/cyber/radar-key') {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!keyStore) return json(503, { success: false, error: 'KEY_STORE_UNAVAILABLE' });
+        if (req.method === 'GET') return json(200, { success: true, data: { configured: !!keyStore.has('cybersec-radar') } });
+        if (req.method === 'DELETE') { keyStore.forget('cybersec-radar'); return json(200, { success: true, data: { configured: false } }); }
+        if (req.method === 'POST') {
+          const b = (await body(req)) || {};
+          if (b.forget === true) { keyStore.forget('cybersec-radar'); return json(200, { success: true, data: { configured: false } }); }
+          const token = typeof b.token === 'string' ? b.token.trim() : '';
+          if (token.length < 20 || token.length > 200) return json(400, { success: false, error: 'RADAR_TOKEN_INVALID' });
+          keyStore.save('cybersec-radar', token);
+          return json(200, { success: true, data: { configured: true } });
+        }
       }
       if (team && p.startsWith('/api/r9/pandawa/discussions')) return await team.handle(req, res, url, { who, json, body, sessions });
       if (council && (p.startsWith('/api/r9/pandawa/cases') || p.startsWith('/api/r9/pandawa/proposals') || p.startsWith('/api/r9/pandawa/projects'))) {
