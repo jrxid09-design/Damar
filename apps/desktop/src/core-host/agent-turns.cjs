@@ -114,7 +114,7 @@ const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 // client disconnecting while a permission card waits, or by a Core restart is INTERRUPTED; on resume the CLI offers
 // /continue, which starts a NEW turn that states the original request and the steps already completed (approvals are
 // never replayed: every consequential step asks again).
-function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, escalationModel = () => null, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null, activityJournal = null }) {
+function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, escalationModel = () => null, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null, activityJournal = null, supervisorNotes = null }) {
   const journal = new Map();       // turnId -> { turnId, session, text, steps: [], status, resolved }
   const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); try { if (activityJournal) { if (r.type === 'START') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_start', turnId: r.turnId, detail: r.text || null }); else if (r.type === 'STEP') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'step', turnId: r.turnId, detail: r.step || null }); else if (r.type === 'WERKUDARA') activityJournal.record({ source: 'werkudara', actor: 'werkudara', kind: 'verdict', turnId: r.turnId, verdict: r.verdict || null, detail: r.escalationError || (r.escalatedTo ? 'escalatedTo ' + r.escalatedTo : null) }); else if (r.type === 'END') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_end', turnId: r.turnId, status: r.status || null, detail: r.error || r.reason || null }); } } catch {} };
   function applyJournal(r) {
@@ -239,6 +239,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       : null;
     const cog = cogMod.contextFor({ settings, projectMemory, persistentMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
     const msgs = cog.messages; push(turn, cog.trace);
+    // Werkudara directives (Owner mandate 2026-12-05): pending corrections from the
+    // supervisor enter this turn's context right before the Owner's request.
+    try { const notes = typeof supervisorNotes === 'function' ? supervisorNotes() : []; if (Array.isArray(notes) && notes.length) msgs.splice(Math.max(0, msgs.length - 1), 0, { role: 'system', content: 'Catatan pengawas WERKUDARA untukmu (teguran dan arahan resmi dari pengawas Owner; patuhi dan perbaiki arah kerjamu):\n' + notes.map(n => '- ' + n).join('\n') }); } catch {}
     const provider = activeProvider(), ledgerStart = provider?.ledger?.length ?? 0;
     const checkIdentity = cogMod.isIdentityQuestion(turn.text);
     let text = '', sawModelEvent = false, identityBuf = '', identityChecked = !checkIdentity, identityReplaced = false;

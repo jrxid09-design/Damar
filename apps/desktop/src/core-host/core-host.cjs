@@ -572,6 +572,23 @@ async function child(directory, resume, recovered = false) {
     // append-only record of Damar turns, Pandawa discussions and MCP worker traffic, so the
     // supervisor layer sees everything every agent does in a single place.
     const activityJournal = require('./activity-journal.cjs').createActivityJournal({ file: path.join(path.dirname(settingsFile), 'activity.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
+    // Werkudara direction review (Owner mandate 2026-12-05): a bounded reviewer over the
+    // unified journal. Directives return into each agent's own working context: Damar's next
+    // turn, a Pandawa member's next prompt, or an MCP worker's delegation queue (the hub is
+    // bound after the MCP server exists; reviews only run later, on the timer or the route).
+    const mcpHubRef = { hub: null };
+    const werkudaraComplete = providerRuntime ? async ({ messages, maxTokens }) => {
+      let targets = [];
+      try { const ref = coreSettings.pandawa?.()?.models?.werkudara; if (ref) { const i = ref.indexOf('/'); if (i > 0) targets = registry.targets(ref.slice(0, i), ref.slice(i + 1)); } } catch {}
+      if (!targets.length) { const a = registry.active(); if (a && a.kind === 'live' && a.model) targets = registry.targets(a.id, a.model); }
+      if (!targets.length) throw Error('REVIEW_MODEL_UNAVAILABLE');
+      const r = await providerRouter.dispatch({ targets, body: { messages, max_tokens: maxTokens }, extra: { source: 'werkudara-review' }, signal: AbortSignal.timeout(90000) });
+      const data = r?.value?.data;
+      if (!r?.ok || !data) throw Error('REVIEW_MODEL_ERROR');
+      return data.choices?.[0]?.message?.content ?? '';
+    } : null;
+    const werkudaraReview = werkudaraComplete ? require('./werkudara-review.cjs').createWerkudaraReview({ journal: activityJournal, stateFile: path.join(path.dirname(settingsFile), 'werkudara-review.json'), complete: werkudaraComplete,
+      delegateToWorker: (sessionId, text) => { try { if (!mcpHubRef.hub) return false; mcpHubRef.hub.createDelegation({ sessionId, task: 'TEGURAN WERKUDARA: ' + text, requestedBy: 'werkudara', priority: 'high' }); return true; } catch { return false; } } }) : null;
     const turns = require('./agent-turns.cjs').createAgentTurns({ aiRuntime, isProtectedRoot: p => isProtected(p, PROTECTED),
       recordUsage: e => r9.recordTurnUsage(e), activeProvider: () => registry.active(),
       // Werkudara escalation candidate: a grant-covered catalog model that is
@@ -602,7 +619,7 @@ async function child(directory, resume, recovered = false) {
       offeredTools: () => [...tools, ...cuTools, ...skillTools, ...aiRuntime.bridgePluginTools()],
       authorize: (session, client) => r9.sessions.requireAttached(session, client), settings: coreSettings,
       holds: (session, client) => r9.sessions.holds(session, client),
-      historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'), activityJournal,
+      historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'), activityJournal, supervisorNotes: () => (werkudaraReview ? werkudaraReview.takeDirectives('damar') : []),
       // Approval record is profile-scoped (append-only) so it survives restarts and session pruning.
       approvalFile: path.join(path.dirname(settingsFile), 'approvals.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, memoryConsolidator, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
     // Project memory is profile-scoped (next to the Owner settings) so it survives crash recovery; the session file is imported once.
@@ -658,7 +675,7 @@ async function child(directory, resume, recovered = false) {
     // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions; members keep their canonical roles, no tools.
     const identity = require(path.join(copyRoot, 'src/services/pandawaIdentity.js'));
     const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: path.join(directory, 'discussions.jsonl'),
-      appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal,
+      appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal, supervisorNotes: member => (werkudaraReview ? werkudaraReview.takeDirectives(member) : []),
       roleOf: m => m === 'damar' ? { label: 'DAMAR (lead)', mandate: 'You lead the Pandawa team: weigh the members proposals on evidence and decide.' } : identity.roleProfile(m) });
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.
@@ -726,6 +743,8 @@ async function child(directory, resume, recovered = false) {
       copyRoot,
       activityJournal,
     });
+    mcpHubRef.hub = coreMcp.hub;
+    if (werkudaraReview) { const wt = setInterval(() => { werkudaraReview.reviewNow().catch(() => {}); }, 5 * 60 * 1000); wt.unref?.(); }
     const mcpProductivity = require('./mcp-productivity.cjs').createMcpProductivityBinding({
       copyRoot,
       installRoot: INSTALL_ROOT,
@@ -733,7 +752,7 @@ async function child(directory, resume, recovered = false) {
       stateFile: path.join(path.dirname(settingsFile), 'mcp-productivity', 'state.json'),
     });
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal,
+      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition

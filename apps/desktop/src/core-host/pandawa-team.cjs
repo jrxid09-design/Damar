@@ -56,7 +56,7 @@ const answerOnly = text => { const s = createReasoningSplitter(); let out = ''; 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN']);
 const REPLY_CHARS = 4000;
 
-function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null, activityJournal = null }) {
+function createPandawaTeam({ registry, settings, roleOf = () => null, projectMemory = null, file, appendDurable, readJsonl, activity = () => {}, fetchImpl = (...a) => globalThis.fetch(...a), callTimeoutMs = null, router = null, activityJournal = null, supervisorNotes = null }) {
   const team = () => sanitize(settings?.pandawa?.());
   const discussions = new Map();            // id -> { id, cliSession, mode, topic, members, maxRounds, state, events[], listeners, abort, receipts }
   const apply = row => {
@@ -125,6 +125,10 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
       : e.type === 'synthesis' ? `<moderator-decision>${fence('moderator-decision', e.text)}</moderator-decision>`
       : `<member-message from="${e.member}" turn="${e.turn ?? ''}">${fence('member-message', e.text)}</member-message>`).join('\n');
     const identityBlock = require('./cognitive.cjs').agentIdentityDirective(member === 'damar' ? null : { id: member, label: name, mandate: role?.mandate || '' });
+    // Werkudara directives (Owner mandate 2026-12-05): a pending correction for this
+    // member enters the member's next discussion prompt.
+    let supervisorBlock = '';
+    try { const notes = typeof supervisorNotes === 'function' ? supervisorNotes(member) : []; if (Array.isArray(notes) && notes.length) supervisorBlock = 'Catatan pengawas WERKUDARA untukmu (teguran dan arahan resmi dari pengawas Owner; patuhi dan perbaiki arah kerjamu):\n' + notes.map(n => '- ' + n).join('\n'); } catch {}
     const system = [`You are ${name} in DAMAR's Pandawa team. ${role?.mandate || ''}`,
       identityBlock,
       'You are in a team discussion led by DAMAR. You have no tools and no authority: you propose and critique; only the Owner approves real actions. ' +
@@ -132,7 +136,7 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
       (chain
         ? 'This debate runs as a SEQUENTIAL CHAIN: each speaker answers the previous speaker directly. Be SHORT AND SHARP, like a human debater: at most 70 words, plain sentences, no headings, no lists, no essay structure, no preamble. Engage the previous speaker\'s actual claim: rebut it, concede it, or sharpen your own position against it, from your role\'s angle. Never repeat your own earlier wording. If you now fully accept the proposal on the table, begin your reply with "Setuju." (or "Agreed." when the topic is in English). Answer in the language of the topic.'
         : 'Answer in the language of the topic, concisely (at most 250 words).'),
-      ...(team ? [team] : []), ...(own.length ? [`<member-memory>\n${own.join('\n---\n')}\n</member-memory>`] : [])].join('\n\n');
+      ...(supervisorBlock ? [supervisorBlock] : []), ...(team ? [team] : []), ...(own.length ? [`<member-memory>\n${own.join('\n---\n')}\n</member-memory>`] : [])].join('\n\n');
     return [{ role: 'system', content: system }, { role: 'user', content: `[${member}] Topic: ${d.topic}\n\n${thread ? 'Discussion so far:\n' + thread + '\n\n' : ''}${instruction}` }];
   }
 
