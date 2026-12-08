@@ -557,8 +557,14 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
           return json(502, { success: false, error: e.message || 'VOICE_SYNTHESIS_FAILED' });
         }
       }
+      // Voice STT readiness status for Presence idle wake-word diagnostics (Owner or requester).
+      if (p === '/api/r9/voice/status') {
+        if (req.method !== 'GET' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        if (!voiceStt) return json(200, { success: true, data: { stt: { engine: 'whisper.cpp', ready: false, reason: 'VOICE_STT_UNAVAILABLE' } } });
+        return json(200, { success: true, data: { stt: voiceStt.status ? voiceStt.status() : { ready: true } } });
+      }
       // Local whisper.cpp speech-to-text for the Presence microphone (OE-19, Owner only).
-      // Body: { wavBase64: PCM16 WAV, language?: id|en|auto }. The transcript is returned, never logged.
+      // Body: { wavBase64: PCM16 WAV, language?: id|en|auto, prompt?: string }. The transcript is returned, never logged.
       if (p === '/api/r9/voice/transcribe') {
         if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });

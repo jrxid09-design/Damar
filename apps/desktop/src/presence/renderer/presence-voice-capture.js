@@ -1,4 +1,5 @@
-// Presence voice capture (OE-19): real microphone input for #micBtn, the Standby Orb and Notch dictation.
+// Presence voice capture (OE-19 & BRIEF-VOICE): real microphone input for idle wake-word ("Damar",
+// "halo Damar", "Dam", "Mar") + "slap 2x" double-clap amplitude trigger, #micBtn, Standby Orb, and Notch dictation.
 //
 // Records the Owner's microphone through Chromium getUserMedia (the only sanctioned mic path in Presence:
 // host-policy.micAllowed grants media/audio to the own window only when presence.voiceEnabled is on),
@@ -6,10 +7,12 @@
 // (damarDesktop.transcribeVoice -> main -> POST /api/r9/voice/transcribe -> whisper.cpp). Nothing here
 // simulates a result: every outcome is a real status code from the mic, the bridge or Core.
 //
-// Pure helpers (downsample, WAV encode, end-of-speech detector, base64) are exported for node tests.
+// Pure helpers (downsample, WAV encode, end-of-speech detector, wake matcher, slap-2x detector, wake VAD segmenter)
+// are exported for node tests.
 (function (root) {
   'use strict';
   const TARGET_RATE = 16000;
+  const WAKE_PROMPT = 'Mar, Dam, Damar, Halo Damar.';
 
   function downsample(input, inRate, outRate = TARGET_RATE) {
     if (!input || !input.length) return new Float32Array(0);
@@ -45,9 +48,350 @@
 
   function rms(frame) { let s = 0; for (let i = 0; i < frame.length; i++) s += frame[i] * frame[i]; return Math.sqrt(s / Math.max(1, frame.length)); }
 
+  function framePeak(frame) {
+    let p = 0;
+    for (let i = 0; i < frame.length; i++) { const a = Math.abs(frame[i]); if (a > p) p = a; }
+    return p;
+  }
+
+  function frameHfRatio16k(frame, sampleRate = TARGET_RATE) {
+    if (!frame || frame.length < 4) return 0;
+    const stride = Math.max(1, Math.round(sampleRate / TARGET_RATE));
+    if (frame.length <= stride) return 0;
+    let diffSq = 0, count = 0;
+    for (let i = stride; i < frame.length; i++) {
+      const d = frame[i] - frame[i - stride];
+      diffSq += d * d;
+      count++;
+    }
+    const base = rms(frame);
+    if (base < 1e-6 || !count) return 0;
+    return Math.sqrt(diffSq / count) / base;
+  }
+
+  function cleanInlineCommand(raw) {
+    const cleaned = String(raw || '').replace(/^[\s,.\-!?:;'"()]+/, '').trim();
+    if (!cleaned) return '';
+    // Only treat trailing words as a single-breath inline command when meaningfully longer than filler tokens.
+    const alphaWords = cleaned.match(/[A-Za-z0-9\u00C0-\u024F]{2,}/g) || [];
+    if (cleaned.length < 4 || alphaWords.length === 0) return '';
+    if (alphaWords.length === 1 && /^(ya|iya|halo|hello|hai|hei|eh|oh|ok|oke)$/i.test(alphaWords[0])) return '';
+    return cleaned;
+  }
+
+  // Wake phrase matcher for Owner-approved wake words:
+  //   - "halo Damar" (including Whisper's "hello Damar" spelling variant)
+  //   - "Damar"
+  //   - "Dam" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
+  //   - "Mar" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
+  // Rejects substrings ("dalam", "padam", "adam", "mari", "maret", "kamar", "kemarin", etc.) and ordinary speech.
+  function matchWakePhrase(rawText) {
+    const original = String(rawText ?? '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const normalized = original.toLowerCase();
+    if (!normalized) return { detected: false, wakeWord: null, inlineCommand: '', normalized: '' };
+
+    // 1. "halo Damar" / "hello Damar"
+    const haloDamarRe = /(?:^|[^a-z0-9])(halo|hello)[\s,.\-!?:;]+dam+ar(?=$|[^a-z0-9])(.*)$/i;
+    const mHalo = haloDamarRe.exec(original);
+    if (mHalo) {
+      return {
+        detected: true,
+        wakeWord: 'halo damar',
+        inlineCommand: cleanInlineCommand(mHalo[2]),
+        normalized,
+      };
+    }
+
+    // 2. "Damar" (whole word)
+    const damarRe = /(?:^|[^a-z0-9])(dam+ar)(?=$|[^a-z0-9])(.*)$/i;
+    const mDamar = damarRe.exec(original);
+    if (mDamar) {
+      return {
+        detected: true,
+        wakeWord: 'damar',
+        inlineCommand: cleanInlineCommand(mDamar[2]),
+        normalized,
+      };
+    }
+
+    // 3. "Dam" or "Mar" as leading vocative call (optionally preceded by a short greeting like halo/hai/hei/ya)
+    const shortVocativeRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello|hai|hei|hey|oi|ya)[\s,.\-!?:;]+)?(dam|mar)(?=$|[^a-z0-9])(.*)$/i;
+    const mShort = shortVocativeRe.exec(original);
+    if (mShort) {
+      return {
+        detected: true,
+        wakeWord: mShort[1].toLowerCase(),
+        inlineCommand: cleanInlineCommand(mShort[2]),
+        normalized,
+      };
+    }
+
+    return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+  }
+
+  // "Slap 2x" (double hand clap / slap) detector over 10 ms sub-frame amplitude patterns:
+  //   - Sharp transient impulse (10..175 ms burst duration) clearly above adaptive noise floor.
+  //   - Sustained bursts > 175 ms are classified as voiced speech (clearing pending claps and applying a brief hold)
+  //     so normal conversation syllables never false-trigger slap-2x.
+  //   - Two short impulses separated by a quiet valley (onset gap 100..850 ms, valley >= 45 ms) followed by
+  //     a brief post-clap quiet settlement (~80 ms) trigger { detected: true, trigger: 'slap-2x', gapMs }.
+  function createSlap2xDetector({
+    minPeak = 0.016,
+    minRms = 0.005,
+    crestFactor = 4.5,
+    minHfRatio = 0.52,
+    minClapMs = 10,
+    maxClapMs = 135,
+    minValleyMs = 55,
+    minGapMs = 110,
+    maxGapMs = 850,
+    settleMs = 140,
+    speechHoldMs = 320,
+    cooldownMs = 1200,
+  } = {}) {
+    let floor = null;
+    let burst = null; // { onsetMs, ms, maxPeak, maxRms, maxHfRatio, quietTailMs, disqualified }
+    let claps = [];   // [{ onsetMs, endMs, maxPeak, maxRms }]
+    let quietSinceLastBurstMs = 9999;
+    let speechHoldRemainingMs = 0;
+    let pendingWin = null; // { gapMs, clap1Peak, clap2Peak, waitedMs }
+    let cooldownRemainingMs = 0;
+    let simClock = 0;
+
+    function reset() {
+      burst = null;
+      claps = [];
+      pendingWin = null;
+      quietSinceLastBurstMs = 9999;
+      speechHoldRemainingMs = 0;
+    }
+
+    function pushSubframe({ rms: lvl, peak, hfRatio = 1.0 }, frameMs = 10, nowMs) {
+      const tNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : (simClock += frameMs);
+      if (cooldownRemainingMs > 0) cooldownRemainingMs = Math.max(0, cooldownRemainingMs - frameMs);
+      if (speechHoldRemainingMs > 0) speechHoldRemainingMs = Math.max(0, speechHoldRemainingMs - frameMs);
+
+      const effFloor = floor == null ? Math.min(0.01, lvl) : floor;
+      const onsetRms = Math.max(minRms, effFloor * crestFactor);
+      const onsetLoud = peak >= minPeak && lvl >= onsetRms;
+
+      if (!burst) {
+        if (!onsetLoud) {
+          floor = floor == null ? lvl : (lvl < floor ? floor * 0.8 + lvl * 0.2 : floor * 0.992 + lvl * 0.008);
+          floor = Math.max(0.00035, Math.min(0.045, floor));
+          quietSinceLastBurstMs += frameMs;
+          // Expire stale single clap
+          if (claps.length && (tNow - claps[claps.length - 1].onsetMs) > maxGapMs + maxClapMs) claps = [];
+          if (pendingWin) {
+            pendingWin.waitedMs += frameMs;
+            if (pendingWin.waitedMs >= settleMs) {
+              const win = pendingWin;
+              reset();
+              cooldownRemainingMs = cooldownMs;
+              return { detected: true, trigger: 'slap-2x', gapMs: Math.round(win.gapMs), clap1Peak: win.clap1Peak, clap2Peak: win.clap2Peak };
+            }
+          }
+          return null;
+        }
+        // Loud onset while waiting for post-clap-2 settlement -> continuous multi-burst noise/speech, cancel pending win
+        if (pendingWin) pendingWin = null;
+        burst = {
+          onsetMs: tNow,
+          ms: frameMs,
+          maxPeak: peak,
+          maxRms: lvl,
+          maxHfRatio: hfRatio,
+          quietTailMs: 0,
+          valleyBeforeMs: quietSinceLastBurstMs,
+          disqualified: speechHoldRemainingMs > 0 || cooldownRemainingMs > 0,
+        };
+        quietSinceLastBurstMs = 0;
+        return null;
+      }
+
+      // Inside active burst: check whether energy has decayed back down
+      const stayLoudRms = Math.max(minRms * 0.52, burst.maxRms * 0.30, effFloor * 2.6);
+      const stillLoud = lvl >= stayLoudRms || peak >= Math.max(minPeak * 0.55, burst.maxPeak * 0.32);
+      if (stillLoud) {
+        burst.ms += burst.quietTailMs + frameMs;
+        burst.quietTailMs = 0;
+        if (peak > burst.maxPeak) burst.maxPeak = peak;
+        if (lvl > burst.maxRms) burst.maxRms = lvl;
+        if (hfRatio > burst.maxHfRatio) burst.maxHfRatio = hfRatio;
+        if (burst.ms > maxClapMs) {
+          // Sustained voiced sound (speech!), NOT a transient hand clap
+          burst.disqualified = true;
+          claps = [];
+          pendingWin = null;
+          speechHoldRemainingMs = speechHoldMs;
+        }
+        return null;
+      }
+
+      burst.quietTailMs += frameMs;
+      if (burst.quietTailMs >= 20) {
+        const finished = burst;
+        burst = null;
+        quietSinceLastBurstMs = finished.quietTailMs;
+        if (!finished.disqualified && finished.ms >= minClapMs && finished.ms <= maxClapMs && finished.maxHfRatio >= minHfRatio) {
+          const prev = claps.length ? claps[claps.length - 1] : null;
+          const cur = {
+            onsetMs: finished.onsetMs,
+            endMs: tNow - finished.quietTailMs,
+            maxPeak: finished.maxPeak,
+            maxRms: finished.maxRms,
+            valleyBeforeMs: finished.valleyBeforeMs,
+          };
+          if (prev) {
+            const gapMs = cur.onsetMs - prev.onsetMs;
+            const ratio = cur.maxPeak / Math.max(0.001, prev.maxPeak);
+            if (gapMs >= minGapMs && gapMs <= maxGapMs && cur.valleyBeforeMs >= minValleyMs && ratio >= 0.20 && ratio <= 4.8) {
+              claps = [];
+              pendingWin = { gapMs, clap1Peak: prev.maxPeak, clap2Peak: cur.maxPeak, waitedMs: finished.quietTailMs };
+              if (pendingWin.waitedMs >= settleMs) {
+                const win = pendingWin;
+                reset();
+                cooldownRemainingMs = cooldownMs;
+                return { detected: true, trigger: 'slap-2x', gapMs: Math.round(win.gapMs), clap1Peak: win.clap1Peak, clap2Peak: win.clap2Peak };
+              }
+              return null;
+            }
+          }
+          claps = [cur];
+        } else if (finished.maxHfRatio < minHfRatio) {
+          // Low-frequency voiced syllable (e.g., "pu", "di", "ma") invalidates any preceding plosive syllable
+          claps = [];
+          pendingWin = null;
+        }
+      }
+      return null;
+    }
+
+    function feedSamples(samples, sampleRate = TARGET_RATE, startNowMs) {
+      if (!samples || !samples.length) return null;
+      const subLen = Math.max(32, Math.round((sampleRate * 10) / 1000));
+      let baseTime = typeof startNowMs === 'number' && Number.isFinite(startNowMs) ? startNowMs : null;
+      for (let off = 0; off < samples.length; off += subLen) {
+        const slice = samples.subarray(off, Math.min(samples.length, off + subLen));
+        const frameMs = (slice.length / sampleRate) * 1000;
+        const hit = pushSubframe({
+          rms: rms(slice),
+          peak: framePeak(slice),
+          hfRatio: frameHfRatio16k(slice, sampleRate),
+        }, frameMs, baseTime != null ? baseTime : undefined);
+        if (baseTime != null) baseTime += frameMs;
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    return { pushSubframe, feedSamples, reset };
+  }
+
+  // Pre-rolled adaptive VAD segmenter for wake-word spotting:
+  // Preserves ~280 ms of audio before speech onset so short 1-syllable wake words ("Dam", "Mar")
+  // never lose their initial consonant, and supports discardCurrent() when slap-2x triggers.
+  function createWakeSegmenter({
+    sampleRate = TARGET_RATE,
+    preRollMs = 280,
+    silenceMs = 460,
+    minSpeechMs = 80,
+    maxMs = 4200,
+    threshold = 0.0075,
+  } = {}) {
+    let floor = null;
+    let preRoll = [];
+    let preRollDurationMs = 0;
+    let activeChunks = null;
+    let speechMs = 0;
+    let quietMs = 0;
+    let totalMs = 0;
+
+    function discardCurrent() {
+      activeChunks = null;
+      speechMs = 0;
+      quietMs = 0;
+      totalMs = 0;
+      preRoll = [];
+      preRollDurationMs = 0;
+    }
+
+    function finalizeSegment(chunks) {
+      let totalSamples = 0;
+      for (const c of chunks) totalSamples += c.length;
+      if (!totalSamples) return null;
+      const merged = new Float32Array(totalSamples);
+      let o = 0;
+      for (const c of chunks) { merged.set(c, o); o += c.length; }
+      const pcm16k = downsample(merged, sampleRate, TARGET_RATE);
+      const durationMs = Math.round((pcm16k.length / TARGET_RATE) * 1000);
+      if (durationMs < 260) return null;
+      const wav = encodeWav(pcm16k, TARGET_RATE);
+      return { wav, wavBase64: bytesToBase64(wav), durationMs };
+    }
+
+    function push(inputSamples) {
+      if (!inputSamples || !inputSamples.length) return null;
+      const copy = new Float32Array(inputSamples);
+      const frameMs = (copy.length / sampleRate) * 1000;
+      const level = rms(copy);
+      const effFloor = floor == null ? Math.min(threshold * 0.5, level) : floor;
+      const loud = level > Math.max(threshold, effFloor * 3.1);
+
+      if (!activeChunks) {
+        if (!loud) {
+          floor = floor == null ? level : (level < floor ? floor * 0.8 + level * 0.2 : floor * 0.994 + level * 0.006);
+          preRoll.push({ samples: copy, ms: frameMs });
+          preRollDurationMs += frameMs;
+          while (preRoll.length > 1 && preRollDurationMs - preRoll[0].ms >= preRollMs) {
+            preRollDurationMs -= preRoll[0].ms;
+            preRoll.shift();
+          }
+          return null;
+        }
+        activeChunks = preRoll.map(p => p.samples);
+        totalMs = preRollDurationMs + frameMs;
+        preRoll = [];
+        preRollDurationMs = 0;
+        activeChunks.push(copy);
+        speechMs = frameMs;
+        quietMs = 0;
+        return null;
+      }
+
+      activeChunks.push(copy);
+      totalMs += frameMs;
+      if (loud) {
+        speechMs += frameMs;
+        quietMs = 0;
+      } else {
+        quietMs += frameMs;
+      }
+
+      if (quietMs >= silenceMs || totalMs >= maxMs) {
+        const chunks = activeChunks;
+        const hadEnoughSpeech = speechMs >= minSpeechMs;
+        activeChunks = null;
+        speechMs = 0;
+        quietMs = 0;
+        totalMs = 0;
+        if (!hadEnoughSpeech) return null;
+        return finalizeSegment(chunks);
+      }
+      return null;
+    }
+
+    return {
+      push,
+      discardCurrent,
+      get speaking() { return Boolean(activeChunks); },
+      get levelFloor() { return floor || 0; },
+    };
+  }
+
   // End-of-speech detector over per-frame RMS: adaptive noise floor, speech once a frame is clearly above it,
   // end after `silenceMs` of quiet following speech, give up after `noSpeechMs` without speech, hard cap `maxMs`.
-  function createEndpointer({ silenceMs = 1200, noSpeechMs = 7000, maxMs = 15000, minSpeechMs = 250, threshold = 0.012 } = {}) {
+  function createEndpointer({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, minSpeechMs = 200, threshold = 0.0075 } = {}) {
     let elapsed = 0, speechMs = 0, quietMs = 0, floor = null, heard = false;
     return {
       push(level, frameMs) {
@@ -77,8 +421,9 @@
     }
     const AC = root.AudioContext || root.webkitAudioContext;
     const ctx = new AC();
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
     const src = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
     const sink = ctx.createGain(); sink.gain.value = 0;
     const chunks = []; let stopped = false, autoFired = false;
     const ep = endpointer || createEndpointer();
@@ -114,7 +459,20 @@
     };
   }
 
-  const api = { TARGET_RATE, downsample, encodeWav, bytesToBase64, rms, createEndpointer, startCapture };
+  const api = {
+    TARGET_RATE,
+    WAKE_PROMPT,
+    downsample,
+    encodeWav,
+    bytesToBase64,
+    rms,
+    framePeak,
+    matchWakePhrase,
+    createSlap2xDetector,
+    createWakeSegmenter,
+    createEndpointer,
+    startCapture,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DamarVoiceCapture = api;
 })(typeof window !== 'undefined' ? window : globalThis);

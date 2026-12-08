@@ -630,13 +630,36 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_SYNTHESIS_FAILED' };
       return { ok: true, status: 200, data: parsed.data };
     },
-    // Local whisper.cpp STT via Core (OE-19): the renderer's 16 kHz PCM16 WAV goes to
-    // POST /api/r9/voice/transcribe with the Owner credential (main process only).
+    // Local whisper.cpp STT via Core (OE-19 & BRIEF-VOICE): the renderer's 16 kHz PCM16 WAV goes to
+    // POST /api/r9/voice/transcribe with the Owner credential (main process only), or { probe: true }
+    // queries GET /api/r9/voice/status so Presence can surface honest wake-word readiness.
     async transcribeVoice(payload = {}) {
+      if (payload?.probe === true) {
+        const response = await transport(endpoint + '/api/r9/voice/status', {
+          method: 'GET', redirect: 'error', signal: AbortSignal.timeout(6000),
+          headers: { accept: 'application/json', authorization: 'Bearer ' + token('owner') },
+        });
+        if (response.status === 404) {
+          // Backward compatibility when bound to a Core session started before /api/r9/voice/status was mounted:
+          // probing POST /api/r9/voice/transcribe with empty body hits the !voiceStt (503) check before wavBase64 (400).
+          const legacy = await transport(endpoint + '/api/r9/voice/transcribe', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
+            headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+            body: '{}',
+          });
+          if (legacy.status === 400) return { ok: true, status: 200, data: { stt: { engine: 'whisper.cpp', ready: true, legacyCore: true } } };
+          const lParsed = await boundedResponse(legacy).catch(() => null);
+          return { ok: false, status: legacy.status, error: lParsed?.error || 'VOICE_STT_UNAVAILABLE' };
+        }
+        const parsed = await boundedResponse(response).catch(() => null);
+        if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_STT_UNAVAILABLE' };
+        return { ok: true, status: 200, data: parsed.data || {} };
+      }
       const wavBase64 = typeof payload?.wavBase64 === 'string' ? payload.wavBase64 : '';
       if (!wavBase64 || wavBase64.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(wavBase64)) return { ok: false, status: 400, error: 'VOICE_AUDIO_INVALID' };
       const body = { wavBase64 };
       if (['id', 'en', 'auto'].includes(payload.language)) body.language = payload.language;
+      if (typeof payload.prompt === 'string' && payload.prompt.trim()) body.prompt = payload.prompt.trim().slice(0, 240);
       const response = await transport(endpoint + '/api/r9/voice/transcribe', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(70000),
         headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },

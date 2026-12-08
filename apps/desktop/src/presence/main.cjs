@@ -449,11 +449,50 @@ ipcMain.handle('damar-voice-synthesize', async (event, request) => {
   try { return await core.synthesizeVoice(request || {}); }
   catch (e) { return { ok: false, error: e?.message || 'VOICE_SYNTHESIS_FAILED' }; }
 });
-// OE-19: Presence mic audio (renderer-recorded WAV) -> Core whisper.cpp STT, Owner-authenticated here.
+// OE-19 & BRIEF-VOICE: Presence mic audio (renderer-recorded WAV) -> Core whisper.cpp STT, Owner-authenticated here.
+// When Core is still running a pre-restart session (e.g. blocked by an active Pandawa Council debate so it has not
+// yet loaded prompt-biased warm whisper-server), wake-word spotting (request.prompt) uses the same canonical local
+// voice-stt warm server directly in Presence main and retires it automatically once Core exposes /api/r9/voice/status.
+let legacyWakeStt = null;
+let coreHasModernVoiceStatus = false;
+function getLegacyWakeStt() {
+  if (legacyWakeStt) return legacyWakeStt;
+  try {
+    const voiceEngines = require(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'voice', 'local', 'engines.js'));
+    const { createVoiceStt } = require('../core-host/voice-stt.cjs');
+    legacyWakeStt = createVoiceStt({ engines: voiceEngines });
+    legacyWakeStt.warm?.().catch(() => {});
+    return legacyWakeStt;
+  } catch { return null; }
+}
+function stopLegacyWakeStt() {
+  if (!legacyWakeStt) return;
+  try { legacyWakeStt.close?.(); } catch {}
+  legacyWakeStt = null;
+}
 ipcMain.handle('damar-voice-transcribe', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
-  try { return await core.transcribeVoice(request || {}); }
-  catch (e) { return { ok: false, error: e?.message || 'VOICE_TRANSCRIBE_FAILED' }; }
+  try {
+    if (request?.probe === true) {
+      const pr = await core.transcribeVoice(request);
+      if (pr?.ok && pr.data?.stt && !pr.data.stt.legacyCore) {
+        coreHasModernVoiceStatus = true;
+        stopLegacyWakeStt();
+      } else if (pr?.ok && pr.data?.stt?.legacyCore && config.voiceEnabled) {
+        coreHasModernVoiceStatus = false;
+        getLegacyWakeStt();
+      }
+      return pr;
+    }
+    if (!coreHasModernVoiceStatus && config.voiceEnabled && typeof request?.prompt === 'string' && request.prompt) {
+      const localStt = getLegacyWakeStt();
+      if (localStt) {
+        const data = await localStt.transcribe(request);
+        return { ok: true, status: 200, data };
+      }
+    }
+    return await core.transcribeVoice(request || {});
+  } catch (e) { return { ok: false, error: e?.code || e?.message || 'VOICE_TRANSCRIBE_FAILED' }; }
 });
 ipcMain.handle('damar-pick-folder', async (event, opts) => {
   if (!fromMain(event)) return { ok: false, canceled: true, error: 'NOT_ALLOWED' };
@@ -1058,5 +1097,5 @@ ipcMain.on('set-focusable', (event, focusable) => {
 app.on('web-contents-created', (_e, contents) => contents.on('will-navigate', e => e.preventDefault()));
 app.on('before-quit', () => { appQuitting = true; });
 app.on('will-quit', () => { appQuitting = true; globalShortcut.unregisterAll(); });
-app.on('will-quit', () => { stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); });
-app.on('window-all-closed', () => { stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { stopLegacyWakeStt(); stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); });
+app.on('window-all-closed', () => { stopLegacyWakeStt(); stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });

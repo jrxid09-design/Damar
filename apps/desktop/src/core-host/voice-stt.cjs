@@ -1,19 +1,26 @@
 'use strict';
-// Local speech-to-text for Presence voice input (OE-19) and voice trace logging (OE-14).
+// Local speech-to-text for Presence voice input (OE-19, BRIEF-VOICE) and voice trace logging (OE-14).
 //
 // Presence records the Owner's microphone in its own renderer (Chromium
 // getUserMedia, gated by presence.voiceEnabled in host-policy.micAllowed),
 // encodes 16 kHz mono PCM16 WAV and sends it over the allowlisted IPC bridge;
 // the Presence main process forwards it with the Owner credential to
-// POST /api/r9/voice/transcribe. This module validates the WAV and runs the
-// canonical voice engine's whisper.cpp transcription (engines.transcribeWav,
-// binary + ggml model under DAMAR_VOICE_LOCAL_DIR). No network, no cloud STT.
+// POST /api/r9/voice/transcribe. This module validates the WAV and runs
+// whisper.cpp transcription locally (preferring a resident warm whisper-server
+// process with --no-context --suppress-nst for sub-second wake-word & command
+// latency, with automatic fallback to engines.transcribeWav CLI). No network,
+// no cloud STT.
 //
 // Every STT and TTS request writes one structured line to Core stdout
 // (captured in %LOCALAPPDATA%\DAMAR\logs\core.log) so voice claims can be
 // verified from logs: engine, model or preset, sizes, hash and timings. The
 // transcript text itself is never logged (only its length).
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 
 const MAX_WAV_BYTES = 6 * 1024 * 1024; // ~3 min of 16 kHz mono PCM16
 const MIN_DURATION_MS = 250;
@@ -50,16 +57,163 @@ function voiceLog(kind, fields, write = line => process.stdout.write(line + '\n'
 
 function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
 
-function createVoiceStt({ engines, log = voiceLog } = {}) {
+function allocateFreeLoopbackPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function resolveServerBinFromCli(cliBin) {
+  if (typeof cliBin !== 'string' || !cliBin) return null;
+  const exe = process.platform === 'win32' ? 'whisper-server.exe' : 'whisper-server';
+  const cand = path.join(path.dirname(cliBin), exe);
+  try { return fs.existsSync(cand) && fs.statSync(cand).isFile() ? cand : null; } catch { return null; }
+}
+
+function cleanWhisperTranscript(raw) {
+  return String(raw ?? '')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.DAMAR_CORE_TEST_FIXTURES !== '1' } = {}) {
   if (!engines || typeof engines.transcribeWav !== 'function') throw Error('VOICE_STT_ENGINE_REQUIRED');
   const pickModel = () => {
     for (const m of MODEL_PREFERENCE) { try { if (engines.resolveWhisperModel?.(m)) return m; } catch {} }
     return null;
   };
+
+  let warmProc = null;
+  let warmPort = 0;
+  let warmReady = false;
+  let warmModel = null;
+  let warmStarting = null;
+  let closed = false;
+  let inferQueue = Promise.resolve();
+
+  function stopWarmServer() {
+    warmReady = false;
+    warmPort = 0;
+    warmStarting = null;
+    if (warmProc) {
+      const p = warmProc;
+      warmProc = null;
+      try { p.kill(); } catch {}
+    }
+  }
+
+  async function ensureWarmServer(model) {
+    if (!useWarmServer || closed) return null;
+    let cliBin = null;
+    try { cliBin = engines.whisperBin?.() || null; } catch {}
+    const srvBin = resolveServerBinFromCli(cliBin);
+    if (!srvBin) return null;
+    let modelFile = null;
+    try { modelFile = engines.resolveWhisperModel?.(model) || null; } catch {}
+    if (!modelFile || !fs.existsSync(modelFile)) return null;
+
+    if (warmProc && warmReady && warmPort > 0 && warmModel === model) return { port: warmPort };
+    if (warmStarting) return warmStarting;
+
+    stopWarmServer();
+    warmStarting = (async () => {
+      const port = await allocateFreeLoopbackPort();
+      if (!port || closed) return null;
+      const threads = String(Math.min(8, Math.max(2, os.cpus().length)));
+      const child = spawn(srvBin, [
+        '-m', modelFile,
+        '--host', '127.0.0.1',
+        '--port', String(port),
+        '-t', threads,
+        '-l', 'id',
+        '-nc',
+        '-sns',
+      ], { windowsHide: true, stdio: 'ignore' });
+      warmProc = child;
+      warmModel = model;
+      child.on('exit', () => {
+        if (warmProc === child) {
+          warmProc = null;
+          warmReady = false;
+          warmPort = 0;
+        }
+      });
+      child.on('error', () => {
+        if (warmProc === child) {
+          warmProc = null;
+          warmReady = false;
+          warmPort = 0;
+        }
+      });
+      const deadline = Date.now() + 25000;
+      while (!closed && warmProc === child) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1200) });
+          if (res.status > 0) {
+            warmPort = port;
+            warmReady = true;
+            return { port };
+          }
+        } catch {}
+        if (Date.now() > deadline) {
+          stopWarmServer();
+          return null;
+        }
+        await new Promise(r => setTimeout(r, 120));
+      }
+      return null;
+    })().finally(() => { warmStarting = null; });
+
+    return warmStarting;
+  }
+
+  async function transcribeViaWarmServer(wavBuffer, { model, language, prompt }) {
+    const run = async () => {
+      const srv = await ensureWarmServer(model);
+      if (!srv || !srv.port) return null;
+      const form = new FormData();
+      form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
+      form.append('response_format', 'json');
+      form.append('language', language);
+      form.append('temperature', '0.0');
+      if (prompt) form.append('prompt', prompt);
+      const t0 = Date.now();
+      const res = await fetch(`http://127.0.0.1:${srv.port}/inference`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!res.ok) throw new Error(`WHISPER_SERVER_HTTP_${res.status}`);
+      const data = await res.json().catch(() => null);
+      return { text: cleanWhisperTranscript(data?.text), ms: Date.now() - t0 };
+    };
+    const p = inferQueue.then(run, run);
+    inferQueue = p.catch(() => {});
+    return p;
+  }
+
   return {
     status() {
       let bin = null; try { bin = engines.whisperBin?.() || null; } catch {}
       return { engine: 'whisper.cpp', ready: Boolean(bin && pickModel()), bin: Boolean(bin), model: pickModel() };
+    },
+    async warm() {
+      const m = pickModel();
+      if (!m) return false;
+      const s = await ensureWarmServer(m).catch(() => null);
+      return Boolean(s && s.port);
+    },
+    close() {
+      closed = true;
+      stopWarmServer();
     },
     async transcribe(input = {}) {
       const t0 = Date.now();
@@ -71,13 +225,22 @@ function createVoiceStt({ engines, log = voiceLog } = {}) {
       if (info.durationMs < MIN_DURATION_MS) throw voiceError('VOICE_AUDIO_TOO_SHORT');
       if (info.durationMs > MAX_DURATION_MS) throw voiceError('VOICE_AUDIO_TOO_LONG', 413);
       const language = LANGUAGES.includes(input.language) ? input.language : 'id';
+      const prompt = typeof input.prompt === 'string' && input.prompt.trim() ? input.prompt.trim().slice(0, 240) : undefined;
       let bin = null; try { bin = engines.whisperBin?.() || null; } catch {}
       if (!bin) { log('STT', { ok: false, error: 'VOICE_STT_ENGINE_MISSING' }); throw voiceError('VOICE_STT_ENGINE_MISSING', 503); }
       const model = pickModel();
       if (!model) { log('STT', { ok: false, error: 'VOICE_STT_MODEL_MISSING' }); throw voiceError('VOICE_STT_MODEL_MISSING', 503); }
       try {
-        const out = await engines.transcribeWav(wav, { model, language, timeoutMs: 60000 });
-        const text = String(out?.text || '').trim();
+        let out = null;
+        if (useWarmServer && !closed) {
+          try { out = await transcribeViaWarmServer(wav, { model, language, prompt }); } catch { stopWarmServer(); out = null; }
+        }
+        if (!out) {
+          const cliOpts = { model, language, timeoutMs: 60000 };
+          if (prompt) cliOpts.prompt = prompt;
+          out = await engines.transcribeWav(wav, cliOpts);
+        }
+        const text = cleanWhisperTranscript(out?.text || '');
         const result = { text, engine: 'whisper.cpp', model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, sttMs: out?.ms ?? null, totalMs: Date.now() - t0 };
         log('STT', { ok: true, engine: result.engine, model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, wavBytes: wav.length, wavSha256: sha256(wav).slice(0, 16), sttMs: result.sttMs, totalMs: result.totalMs, chars: text.length });
         return result;

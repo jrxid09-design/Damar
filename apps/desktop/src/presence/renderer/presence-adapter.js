@@ -727,15 +727,21 @@
     return session.donePromise;
   };
   window.__DAMAR_STOP_VOICE__ = stopCoreSpeech;
-  // Voice conversation yields the notch to the orb; it ends when DAMAR stops speaking.
+  // Voice conversation yields the notch to the orb; it ends only after recording, transcribing, turn, and TTS speech all finish.
   if (typeof window.triggerWakeWordResponse === 'function') {
     const base = window.triggerWakeWordResponse;
     window.triggerWakeWordResponse = (...args) => {
       island()?.voiceStart();
       const startedAt = Date.now();
       const poll = setInterval(() => {
-        const speaking = typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking;
-        if (!speaking && Date.now() - startedAt > 1500) { clearInterval(poll); island()?.voiceEnd(); }
+        const busy = Boolean(
+          (typeof liveMicActive !== 'undefined' && liveMicActive) ||
+          (typeof voiceTranscribing !== 'undefined' && voiceTranscribing) ||
+          (typeof turnInFlight !== 'undefined' && turnInFlight) ||
+          (typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking) ||
+          window.__DAMAR_MIC_ACTIVE__
+        );
+        if (!busy && Date.now() - startedAt > 1500) { clearInterval(poll); island()?.voiceEnd(); }
       }, 250);
       return base(...args);
     };

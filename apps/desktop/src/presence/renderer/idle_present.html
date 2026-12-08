@@ -438,6 +438,120 @@
       transform: translate(-50%, 0);
     }
 
+    .idle-voice-indicator {
+      position: fixed;
+      left: 50%;
+      bottom: 2px;
+      transform: translateX(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: min(440px, 92vw);
+      height: 16px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(11, 12, 16, 0.80);
+      border: 1px solid rgba(212, 175, 55, 0.26);
+      color: rgba(246, 232, 190, 0.82);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.2px;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      z-index: 480;
+      opacity: 0;
+      pointer-events: none;
+      box-shadow: none;
+      filter: none;
+    }
+    body.siri-dock-active .idle-voice-indicator:not([data-state="idle"]) {
+      opacity: 1;
+    }
+    body.siri-dock-active[data-island-notch] .idle-voice-indicator {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    .dashboard-voice-indicator {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      margin-top: 6px;
+      min-height: 18px;
+      padding: 2px 10px;
+      font-size: 11px;
+      color: rgba(243, 229, 187, 0.72);
+      letter-spacing: 0.15px;
+      pointer-events: none;
+    }
+    .dashboard-voice-indicator[data-state="idle"] {
+      visibility: hidden;
+    }
+    .idle-voice-indicator .ivi-dot,
+    .dashboard-voice-indicator .ivi-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #e6c15a;
+      flex: none;
+    }
+    .idle-voice-indicator .ivi-bars,
+    .dashboard-voice-indicator .ivi-bars {
+      display: none;
+      align-items: flex-end;
+      gap: 2px;
+      height: 10px;
+      flex: none;
+    }
+    .idle-voice-indicator .ivi-bars i,
+    .dashboard-voice-indicator .ivi-bars i {
+      display: block;
+      width: 2px;
+      height: var(--bar-h, 5px);
+      border-radius: 1px;
+      background: #fb923c;
+    }
+    .idle-voice-indicator[data-state="recording"],
+    .dashboard-voice-indicator[data-state="recording"] {
+      color: #fed7aa;
+    }
+    .idle-voice-indicator[data-state="recording"] {
+      background: rgba(30, 14, 10, 0.92);
+      border-color: rgba(251, 146, 60, 0.76);
+    }
+    .idle-voice-indicator[data-state="recording"] .ivi-dot,
+    .dashboard-voice-indicator[data-state="recording"] .ivi-dot {
+      display: none;
+    }
+    .idle-voice-indicator[data-state="recording"] .ivi-bars,
+    .dashboard-voice-indicator[data-state="recording"] .ivi-bars {
+      display: inline-flex;
+    }
+    .idle-voice-indicator[data-state="processing"] .ivi-dot,
+    .dashboard-voice-indicator[data-state="processing"] .ivi-dot {
+      background: #facc15;
+    }
+    .idle-voice-indicator[data-state="unavailable"],
+    .dashboard-voice-indicator[data-state="unavailable"] {
+      color: #fecaca;
+    }
+    .idle-voice-indicator[data-state="unavailable"] {
+      background: rgba(32, 12, 14, 0.92);
+      border-color: rgba(248, 113, 113, 0.62);
+    }
+    .idle-voice-indicator[data-state="unavailable"] .ivi-dot,
+    .dashboard-voice-indicator[data-state="unavailable"] .ivi-dot {
+      background: #f87171;
+    }
+    .idle-voice-indicator .ivi-text,
+    .dashboard-voice-indicator .ivi-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     #siriGlCanvas {
       width: 100%;
       height: 100%;
@@ -756,8 +870,13 @@
 
   <!-- WEBGL SIRI STANDBY/MICRO-ORB DOCK (DENGAN SPEKTRUM SUARA HALUS SAAT DAMAR BICARA) -->
   <div class="siri-orb-toast" id="siriOrbToast" role="status" aria-live="polite"></div>
-  <div class="siri-orb-dock" id="siriOrbDock" title="Klik: bicara dengan Damar. Klik kanan: Idle Presence. Klik kanan 2x: Notch.">
+  <div class="siri-orb-dock" id="siriOrbDock" title="Ucapkan 'Damar', 'Halo Damar', 'Dam', 'Mar', atau tepuk 2x. Klik: bicara manual. Klik kanan: Idle Presence. Klik kanan 2x: Notch.">
     <canvas id="siriGlCanvas" width="200" height="200"></canvas>
+  </div>
+  <div class="idle-voice-indicator" id="idleVoiceIndicator" data-state="idle" role="status" aria-live="polite">
+    <span class="ivi-dot"></span>
+    <span class="ivi-bars" aria-hidden="true"><i style="--bar-h:4px"></i><i style="--bar-h:8px"></i><i style="--bar-h:5px"></i></span>
+    <span class="ivi-text" id="idleVoiceIndicatorText"></span>
   </div>
 
   <div class="workspace" id="workspaceCockpit" inert>
@@ -972,7 +1091,11 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
             </button>
           </div>
-
+          <div class="dashboard-voice-indicator" id="dashboardVoiceIndicator" data-state="idle" role="status" aria-live="polite">
+            <span class="ivi-dot"></span>
+            <span class="ivi-bars" aria-hidden="true"><i style="--bar-h:4px"></i><i style="--bar-h:8px"></i><i style="--bar-h:5px"></i></span>
+            <span class="ivi-text" id="dashboardVoiceIndicatorText"></span>
+          </div>
         </div>
       </div>
 
@@ -1507,102 +1630,418 @@
     });
 
     // ============================================================================
-    // 2. STANDBY ORB & WAKE WORD ("DAMAR") DENGAN VAD + LOCAL WHISPER-CLI (Temuan 12)
+    // 2. IDLE ORB WAKE WORD ("DAMAR", "HALO DAMAR", "DAM", "MAR") + SLAP 2X (BRIEF-VOICE)
     // ============================================================================
     let wakeVadState = null;
+    let wakeRearmTimer = null;
+    let wakeInitInFlight = null;
+    let wakeMuteUntilMs = 0;
+    let voiceEnabledConfig = true;
+    let lastWakeUnavailableCode = null;
+
+    function updateVoiceIndicatorBars(amp) {
+      const a = Math.max(0, Math.min(1, Number(amp) || 0));
+      const h1 = Math.round(3 + a * 6);
+      const h2 = Math.round(4 + a * 8);
+      const h3 = Math.round(3 + a * 5);
+      for (const rootId of ['idleVoiceIndicator', 'dashboardVoiceIndicator']) {
+        const el = document.getElementById(rootId);
+        if (!el) continue;
+        const bars = el.querySelectorAll('.ivi-bars i');
+        if (bars[0]) bars[0].style.setProperty('--bar-h', h1 + 'px');
+        if (bars[1]) bars[1].style.setProperty('--bar-h', h2 + 'px');
+        if (bars[2]) bars[2].style.setProperty('--bar-h', h3 + 'px');
+      }
+    }
+
+    function setWakeVoiceIndicator(state, detailText, code) {
+      document.body.dataset.wakeVoiceState = state;
+      const idleEl = document.getElementById('idleVoiceIndicator');
+      const idleTxt = document.getElementById('idleVoiceIndicatorText');
+      const dashEl = document.getElementById('dashboardVoiceIndicator');
+      const dashTxt = document.getElementById('dashboardVoiceIndicatorText');
+
+      let shortMsg = '';
+      let fullMsg = '';
+      if (state === 'wake-listening') {
+        shortMsg = 'Siap dengar';
+        fullMsg = 'Wake word aktif · ucapkan "Damar", "Halo Damar", "Dam", "Mar", atau tepuk 2x';
+        lastWakeUnavailableCode = null;
+      } else if (state === 'recording') {
+        shortMsg = detailText || 'Merekam ucapan...';
+        fullMsg = detailText || 'Sedang merekam ucapan... otomatis terkirim saat berhenti bicara';
+      } else if (state === 'processing') {
+        shortMsg = detailText || 'Memproses suara...';
+        fullMsg = detailText || 'Memproses transkripsi suara di Core...';
+      } else if (state === 'unavailable') {
+        const mapped = code ? mapWakeUnavailableReason(code) : null;
+        shortMsg = mapped ? mapped.short : (detailText || 'Wake word tidak aktif');
+        fullMsg = mapped ? mapped.full : (detailText || 'Wake word tidak aktif.');
+      }
+
+      if (idleEl) idleEl.dataset.state = state;
+      if (idleTxt) idleTxt.textContent = shortMsg;
+      if (dashEl) dashEl.dataset.state = state;
+      if (dashTxt) dashTxt.textContent = fullMsg;
+
+      window.__DAMAR_WAKE_STATE__ = {
+        state,
+        code: code || null,
+        shortMessage: shortMsg,
+        message: fullMsg,
+        active: Boolean(wakeVadState && state === 'wake-listening'),
+        surface: uiSurfaceMode,
+        voiceEnabled: voiceEnabledConfig,
+        at: Date.now(),
+      };
+    }
+
+    function mapWakeUnavailableReason(code) {
+      switch (code) {
+        case 'VOICE_DISABLED': return { short: 'Suara nonaktif di Control', full: 'Wake word nonaktif: izin mikrofon dimatikan di Pengaturan Control.' };
+        case 'MIC_NOT_FOUND': return { short: 'Mikrofon tidak terdeteksi', full: 'Wake word tidak aktif: mikrofon tidak ditemukan pada perangkat ini.' };
+        case 'MIC_PERMISSION_DENIED': return { short: 'Izin mikrofon ditolak', full: 'Wake word tidak aktif: akses mikrofon belum diizinkan.' };
+        case 'MIC_DISCONNECTED': return { short: 'Mikrofon terputus', full: 'Wake word terhenti: perangkat mikrofon terputus.' };
+        case 'MIC_API_MISSING': return { short: 'API mikrofon tidak ada', full: 'Wake word tidak aktif: antarmuka mikrofon tidak tersedia.' };
+        case 'VOICE_STT_ENGINE_MISSING':
+        case 'VOICE_STT_MODEL_MISSING':
+        case 'VOICE_STT_UNAVAILABLE': return { short: 'STT lokal Core belum siap', full: 'Wake word tidak aktif: mesin/model STT lokal Core belum siap.' };
+        case 'CORE_CONNECTING':
+        case 'NOT_ALLOWED': return { short: 'Menunggu STT Core...', full: 'Wake word menunggu sambungan layanan STT DAMAR Core...' };
+        default: return { short: 'Mikrofon gagal aktif', full: 'Wake word gagal membuka mikrofon (' + (code || 'MIC_OPEN_FAILED') + ').' };
+      }
+    }
+
+    function reportWakeUnavailable(code, notifyOnce) {
+      const msg = mapWakeUnavailableReason(code);
+      const changed = lastWakeUnavailableCode !== code;
+      lastWakeUnavailableCode = code;
+      setWakeVoiceIndicator('unavailable', msg.full, code);
+      if (notifyOnce && changed && code !== 'CORE_CONNECTING' && code !== 'NOT_ALLOWED') {
+        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(msg.full, 5500);
+      }
+    }
+
+    function isIdleOrbWakeEligible() {
+      if (isShuttingDown) return false;
+      if (uiSurfaceMode === 'STANDBY_ORB') return true;
+      if (uiSurfaceMode === 'DASHBOARD' && startupState === 'DASHBOARD' && !currentWorkspace) return true;
+      return false;
+    }
+
     function encodeWakePcm16WavBase64(chunks, srcRate) {
+      const cap = window.DamarVoiceCapture;
+      if (!cap || !Array.isArray(chunks) || !chunks.length) return '';
       let total = 0;
       for (const c of chunks) total += c.length;
       if (!total) return '';
       const merged = new Float32Array(total);
       let off = 0;
       for (const c of chunks) { merged.set(c, off); off += c.length; }
-      const targetRate = 16000;
-      const ratio = srcRate / targetRate;
-      const outLen = Math.max(1, Math.round(merged.length / ratio));
-      const buf = new ArrayBuffer(44 + outLen * 2);
-      const view = new DataView(buf);
-      const ws = (o, str) => { for (let i = 0; i < str.length; i++) view.setUint8(o + i, str.charCodeAt(i)); };
-      ws(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); ws(8, 'WAVE');
-      ws(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
-      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-      ws(36, 'data'); view.setUint32(40, outLen * 2, true);
-      for (let i = 0; i < outLen; i++) {
-        const sample = Math.max(-1, Math.min(1, merged[Math.min(merged.length - 1, Math.floor(i * ratio))]));
-        view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
-      }
-      const bytes = new Uint8Array(buf);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      return btoa(bin);
+      const pcm = cap.downsample(merged, srcRate || 48000, cap.TARGET_RATE || 16000);
+      return cap.bytesToBase64(cap.encodeWav(pcm, cap.TARGET_RATE || 16000));
     }
-    function stopWakeWordRecognition() {
+
+    function stopWakeWordRecognition(opts) {
+      clearTimeout(wakeRearmTimer);
+      wakeRearmTimer = null;
       const st = wakeVadState;
       wakeVadState = null;
-      if (!st) return;
-      try { st.proc.disconnect(); } catch {}
-      try { st.src.disconnect(); } catch {}
-      try { st.stream.getTracks().forEach(t => t.stop()); } catch {}
-      try { st.ctx.close(); } catch {}
+      if (st) {
+        st.closed = true;
+        try { st.proc.disconnect(); } catch {}
+        try { st.sink?.disconnect(); } catch {}
+        try { st.src.disconnect(); } catch {}
+        try { st.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); } catch {}
+        try { st.ctx.close(); } catch {}
+      }
+      if (!opts?.pauseForTurn && !liveMicActive && !voiceTranscribing) {
+        setWakeVoiceIndicator('idle', '', null);
+      }
     }
+
+    function scheduleWakeWordRearm(delayMs = 320) {
+      clearTimeout(wakeRearmTimer);
+      wakeRearmTimer = setTimeout(() => {
+        wakeRearmTimer = null;
+        if (isShuttingDown) return;
+        if (liveMicActive || voiceTranscribing) return;
+        if (damarIsSpeaking || turnInFlight) {
+          scheduleWakeWordRearm(450);
+          return;
+        }
+        if (!isIdleOrbWakeEligible()) {
+          stopWakeWordRecognition();
+          return;
+        }
+        if (!voiceEnabledConfig) {
+          stopWakeWordRecognition({ pauseForTurn: true });
+          reportWakeUnavailable('VOICE_DISABLED', false);
+          return;
+        }
+        if (wakeVadState && !wakeVadState.closed) {
+          const track = wakeVadState.stream?.getAudioTracks?.()?.[0];
+          if (track && track.readyState === 'live' && wakeVadState.ctx?.state === 'running') {
+            setWakeVoiceIndicator('wake-listening', '', null);
+            return;
+          }
+        }
+        initWakeWordRecognition();
+      }, Math.max(0, delayMs));
+    }
+
     async function initWakeWordRecognition() {
-      stopWakeWordRecognition();
-      if (typeof window.damarDesktop?.transcribeVoice !== 'function') return;
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
-        if (uiSurfaceMode !== 'STANDBY_ORB') { stream.getTracks().forEach(t => t.stop()); return; }
-        const AC = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AC();
-        const src = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(4096, 1, 1);
-        const st = { stream, ctx, src, proc, speechChunks: [], speaking: false, silenceFrames: 0, busy: false };
-        wakeVadState = st;
-        const VAD_THRESHOLD = 0.022;
-        const SILENCE_LIMIT = 8;
-        const MAX_CHUNKS = 45;
-        proc.onaudioprocess = (ev) => {
-          if (wakeVadState !== st || uiSurfaceMode !== 'STANDBY_ORB' || liveMicActive || voiceTranscribing || st.busy) return;
-          const data = ev.inputBuffer.getChannelData(0);
-          let sumSq = 0;
-          for (let i = 0; i < data.length; i++) sumSq += data[i] * data[i];
-          const rms = Math.sqrt(sumSq / data.length);
-          if (rms >= VAD_THRESHOLD) {
-            st.speaking = true;
-            st.silenceFrames = 0;
-            targetSiriSpectrumAmp = Math.min(0.75, 0.25 + rms * 8);
-            st.speechChunks.push(new Float32Array(data));
-            if (st.speechChunks.length >= MAX_CHUNKS) st.silenceFrames = SILENCE_LIMIT;
-          } else if (st.speaking) {
-            st.speechChunks.push(new Float32Array(data));
-            st.silenceFrames++;
+      if (wakeInitInFlight) return wakeInitInFlight;
+      wakeInitInFlight = (async () => {
+        stopWakeWordRecognition({ pauseForTurn: true });
+        if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing) return;
+        if (!voiceEnabledConfig) {
+          reportWakeUnavailable('VOICE_DISABLED', true);
+          return;
+        }
+        const captureMod = window.DamarVoiceCapture;
+        if (!captureMod || typeof captureMod.matchWakePhrase !== 'function' || typeof captureMod.createSlap2xDetector !== 'function' || typeof captureMod.createWakeSegmenter !== 'function') {
+          reportWakeUnavailable('MIC_API_MISSING', false);
+          scheduleWakeWordRearm(1200);
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          reportWakeUnavailable('MIC_API_MISSING', true);
+          return;
+        }
+        if (typeof window.damarDesktop?.transcribeVoice !== 'function') {
+          reportWakeUnavailable('NOT_ALLOWED', false);
+          return;
+        }
+
+        // Probe Core STT readiness before claiming wake word is active
+        try {
+          const probe = await window.damarDesktop.transcribeVoice({ probe: true });
+          if (!probe?.ok) {
+            const errCode = probe?.error || 'CORE_CONNECTING';
+            reportWakeUnavailable(errCode, true);
+            scheduleWakeWordRearm(3500);
+            return;
           }
-          if (st.speaking && st.silenceFrames >= SILENCE_LIMIT) {
-            const chunks = st.speechChunks;
-            st.speechChunks = [];
-            st.speaking = false;
-            st.silenceFrames = 0;
-            targetSiriSpectrumAmp = 0;
-            if (chunks.length < 3) return;
-            const wavBase64 = encodeWakePcm16WavBase64(chunks, ctx.sampleRate || 48000);
-            if (!wavBase64) return;
-            st.busy = true;
+          if (probe.data?.stt && probe.data.stt.ready === false) {
+            const reason = probe.data.stt.bin === false ? 'VOICE_STT_ENGINE_MISSING' : 'VOICE_STT_MODEL_MISSING';
+            reportWakeUnavailable(reason, true);
+            scheduleWakeWordRearm(6000);
+            return;
+          }
+        } catch {
+          reportWakeUnavailable('CORE_CONNECTING', false);
+          scheduleWakeWordRearm(3500);
+          return;
+        }
+
+        if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || !voiceEnabledConfig) return;
+
+        let stream;
+        try {
+          // Raw capture without WebRTC RNNoise/AGC so 2x hand claps and crisp 1-syllable "Dam"/"Mar" are never suppressed
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          });
+        } catch (e1) {
+          if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'TypeError')) {
+            try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+            catch (e2) { e1 = e2; }
+          }
+          if (!stream) {
+            const code = e1 && (e1.name === 'NotAllowedError' || e1.name === 'SecurityError')
+              ? 'MIC_PERMISSION_DENIED'
+              : e1 && e1.name === 'NotFoundError'
+                ? 'MIC_NOT_FOUND'
+                : 'MIC_OPEN_FAILED';
+            reportWakeUnavailable(code, true);
+            return;
+          }
+        }
+
+        if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || !voiceEnabledConfig) {
+          try { stream.getTracks().forEach(t => t.stop()); } catch {}
+          return;
+        }
+
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AC();
+          if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+          const sampleRate = ctx.sampleRate || 48000;
+          const src = ctx.createMediaStreamSource(stream);
+          const proc = ctx.createScriptProcessor(2048, 1, 1);
+          const sink = ctx.createGain();
+          sink.gain.value = 0;
+
+          const slapDetector = captureMod.createSlap2xDetector();
+          const segmenter = captureMod.createWakeSegmenter({
+            sampleRate,
+            preRollMs: 280,
+            silenceMs: 460,
+            minSpeechMs: 80,
+            maxMs: 4200,
+            threshold: 0.0075,
+          });
+
+          const st = {
+            stream, ctx, src, proc, sink,
+            slapDetector, segmenter,
+            inFlight: false,
+            pendingSeg: null,
+            closed: false,
+          };
+          wakeVadState = st;
+
+          const primaryTrack = stream.getAudioTracks()[0];
+          if (primaryTrack) {
+            primaryTrack.onended = () => {
+              if (wakeVadState !== st || st.closed) return;
+              stopWakeWordRecognition({ pauseForTurn: true });
+              reportWakeUnavailable('MIC_DISCONNECTED', true);
+            };
+          }
+
+          const drainWakeTranscription = () => {
+            if (st.closed || wakeVadState !== st || st.inFlight || !st.pendingSeg) return;
+            const seg = st.pendingSeg;
+            st.pendingSeg = null;
+            st.inFlight = true;
             const lang = window.DAMAR_I18N?.lang?.() === 'en' ? 'en' : 'id';
-            window.damarDesktop.transcribeVoice({ wavBase64, language: lang }).then((res) => {
-              st.busy = false;
-              const transcript = String(res?.data?.text || res?.text || '').trim().toLowerCase();
-              if (transcript && /\bdamar\b/.test(transcript) && uiSurfaceMode === 'STANDBY_ORB') {
-                stopWakeWordRecognition();
-                triggerWakeWordResponse(transcript);
+            window.damarDesktop.transcribeVoice({
+              wavBase64: seg.wavBase64,
+              language: lang,
+              prompt: captureMod.WAKE_PROMPT,
+            }).then((res) => {
+              st.inFlight = false;
+              if (st.closed || wakeVadState !== st) return;
+              if (!res?.ok) {
+                const errCode = res?.error || '';
+                if (errCode === 'VOICE_STT_ENGINE_MISSING' || errCode === 'VOICE_STT_MODEL_MISSING' || errCode === 'VOICE_STT_UNAVAILABLE') {
+                  stopWakeWordRecognition({ pauseForTurn: true });
+                  reportWakeUnavailable(errCode, true);
+                  scheduleWakeWordRearm(6000);
+                } else {
+                  drainWakeTranscription();
+                }
+                return;
               }
-            }).catch(() => { st.busy = false; });
-          }
-        };
-        src.connect(proc);
-        proc.connect(ctx.destination);
-      } catch (e) {}
+              if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || damarIsSpeaking) {
+                st.pendingSeg = null;
+                return;
+              }
+              const transcript = String(res?.data?.text || res?.text || '').trim();
+              const match = captureMod.matchWakePhrase(transcript);
+              window.__DAMAR_WAKE_LAST_CHECK__ = {
+                transcript,
+                durationMs: seg.durationMs,
+                sttMs: res?.data?.sttMs ?? null,
+                detected: match.detected,
+                wakeWord: match.wakeWord,
+                inlineCommand: match.inlineCommand,
+                at: Date.now(),
+              };
+              if (match.detected) {
+                st.pendingSeg = null;
+                window.__DAMAR_WAKE_LAST__ = {
+                  trigger: 'wake-word',
+                  wakeWord: match.wakeWord,
+                  inlineCommand: match.inlineCommand,
+                  transcript,
+                  at: Date.now(),
+                };
+                triggerWakeWordResponse(transcript, {
+                  trigger: 'wake-word',
+                  wakeWord: match.wakeWord,
+                  inlineCommand: match.inlineCommand,
+                });
+                return;
+              }
+              drainWakeTranscription();
+            }).catch(() => {
+              st.inFlight = false;
+              if (!st.closed && wakeVadState === st) drainWakeTranscription();
+            });
+          };
+
+          proc.onaudioprocess = (ev) => {
+            if (st.closed || wakeVadState !== st) return;
+            if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing) return;
+            if (damarIsSpeaking || turnInFlight) {
+              wakeMuteUntilMs = performance.now() + 550;
+              slapDetector.reset();
+              segmenter.discardCurrent();
+              st.pendingSeg = null;
+              return;
+            }
+            if (performance.now() < wakeMuteUntilMs) return;
+
+            const data = ev.inputBuffer.getChannelData(0);
+
+            // 1) Fast amplitude transient check for "slap 2x" (double hand clap/slap)
+            const slapHit = slapDetector.feedSamples(data, sampleRate);
+            if (slapHit && slapHit.detected) {
+              segmenter.discardCurrent();
+              st.pendingSeg = null;
+              window.__DAMAR_WAKE_LAST__ = {
+                trigger: 'slap-2x',
+                wakeWord: 'slap 2x',
+                gapMs: slapHit.gapMs,
+                at: Date.now(),
+              };
+              triggerWakeWordResponse('', { trigger: 'slap-2x', wakeWord: 'slap 2x', gapMs: slapHit.gapMs });
+              return;
+            }
+
+            // 2) Pre-rolled adaptive VAD wake-word spotter ("Damar", "halo Damar", "Dam", "Mar")
+            const seg = segmenter.push(data);
+            if (segmenter.speaking && uiSurfaceMode === 'STANDBY_ORB') {
+              const lvl = captureMod.rms(data);
+              targetSiriSpectrumAmp = Math.min(0.28, lvl * 3.8);
+            } else if (!damarIsSpeaking && !liveMicActive && uiSurfaceMode === 'STANDBY_ORB') {
+              targetSiriSpectrumAmp = 0;
+            }
+            if (seg && seg.wavBase64) {
+              st.pendingSeg = seg;
+              drainWakeTranscription();
+            }
+          };
+
+          src.connect(proc);
+          proc.connect(sink);
+          sink.connect(ctx.destination);
+          setWakeVoiceIndicator('wake-listening', '', null);
+        } catch (err) {
+          try { stream.getTracks().forEach(t => t.stop()); } catch {}
+          reportWakeUnavailable('MIC_OPEN_FAILED', true);
+        }
+      })().finally(() => { wakeInitInFlight = null; });
+      return wakeInitInFlight;
     }
+
+    window.addEventListener('damar-presence-mic', (e) => {
+      const enabled = e.detail !== false;
+      voiceEnabledConfig = enabled;
+      if (!enabled) {
+        stopWakeWordRecognition({ pauseForTurn: true });
+        reportWakeUnavailable('VOICE_DISABLED', true);
+      } else {
+        scheduleWakeWordRearm(150);
+      }
+    });
+
+    if (navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', () => {
+        if (!liveMicActive && !voiceTranscribing) scheduleWakeWordRearm(350);
+      });
+    }
+
+    window.addEventListener('damar-voice-event', (e) => {
+      if (e.detail?.kind === 'tts') {
+        wakeMuteUntilMs = performance.now() + 550;
+        scheduleWakeWordRearm(600);
+      }
+    });
 
     function enterStandbyMiniOrb() {
       if (isShuttingDown) return;
@@ -1618,6 +2057,7 @@
       if (uiSurfaceMode === 'STANDBY_ORB') {
         document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
         window.__DAMAR_ISLAND__?.syncWindowState?.();
+        scheduleWakeWordRearm(100);
         return;
       }
       playAcoustic('chime');
@@ -1633,7 +2073,7 @@
       // Lipat ke-12 kartu secara berurutan (staggered) lalu luncurkan Orb ke dock bawah!
       document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
       window.__DAMAR_ISLAND__?.syncWindowState?.();
-      initWakeWordRecognition();
+      scheduleWakeWordRearm(120);
     }
 
     function wakeFromMiniOrb() {
@@ -1649,9 +2089,9 @@
       }
       if (uiSurfaceMode === 'DASHBOARD' && !document.body.classList.contains('siri-dock-active') && !document.body.classList.contains('orb-shell-collapsed')) {
         window.__DAMAR_ISLAND__?.syncWindowState?.();
+        scheduleWakeWordRearm(150);
         return;
       }
-      stopWakeWordRecognition();
       window.__DAMAR_ISLAND__?.hide?.();
       playOrbIntroSound();
       uiSurfaceMode = 'DASHBOARD';
@@ -1672,13 +2112,33 @@
       setTimeout(() => { if (damarState === 'IDLE') targetEnergy = 1.0; }, 900);
       window.__DAMAR_ISLAND__?.syncWindowState?.();
       resetIdleTimer();
+      scheduleWakeWordRearm(260);
     }
 
-    function triggerWakeWordResponse(spokenText) {
+    function triggerWakeWordResponse(spokenText, meta) {
+      if (liveMicActive || voiceTranscribing || isShuttingDown) return;
+      stopWakeWordRecognition({ pauseForTurn: true });
       playAcoustic('chime');
-      const cleanCmd = spokenText.replace(/.*damar/i, '').trim();
-      if (cleanCmd.length > 3) startComputerUseMode(cleanCmd);
-      else speakWithOrbReactivity('Ya. Damar hadir dan mendengarkan instruksimu.');
+      if (uiSurfaceMode === 'STANDBY_ORB') {
+        try { window.__DAMAR_ISLAND__?.voiceStart?.(); } catch {}
+      }
+      const captureMod = window.DamarVoiceCapture;
+      const parsed = meta && typeof meta.inlineCommand === 'string'
+        ? meta
+        : (captureMod?.matchWakePhrase ? captureMod.matchWakePhrase(spokenText) : { inlineCommand: '', wakeWord: 'damar' });
+      const inlineCmd = String(parsed?.inlineCommand || '').trim();
+      const wakeLabel = meta?.trigger === 'slap-2x' ? 'slap 2x' : (parsed?.wakeWord || meta?.wakeWord || 'damar');
+
+      if (inlineCmd) {
+        setWakeVoiceIndicator('processing', 'Memproses perintah suara...');
+        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(inlineCmd, 4500);
+        else document.getElementById('presenceTranscript').textContent = inlineCmd;
+        processUserInstruction(inlineCmd, true);
+        return;
+      }
+
+      // Immediately enter active voice recording without any click; end-of-speech auto-sends without second click.
+      toggleLiveVoicePresence({ fromWake: true, trigger: meta?.trigger || 'wake-word', wakeWord: wakeLabel });
     }
 
     // ============================================================================
@@ -2053,12 +2513,14 @@
       lastIgnoreState = false; clickThroughReady = true;
       window.damarDesktop?.setIgnoreMouse(false);
       resetIdleTimer();
+      scheduleWakeWordRearm(220);
     }
 
     // OUTRO PERSIS v12: Ke-12 kartu terlipat masuk ke dalam Orb, lalu Orb menyusut ke titik 0.0!
     function playOrbCollapseOutro() {
       if (isShuttingDown) return;
       isShuttingDown = true;
+      stopWakeWordRecognition();
       if (startupController) startupController.abort();
       cuActive = false;
       returnToOrb();
@@ -2623,6 +3085,7 @@
       window.__DAMAR_MIC_ACTIVE__ = false;
       targetVoiceAmp = 0;
       targetSiriSpectrumAmp = 0.25;
+      updateVoiceIndicatorBars(0);
       document.getElementById('micBtn')?.classList.remove('live-mic');
       document.getElementById('siriOrbDock')?.classList.remove('live-mic');
       if (!recorded || !recorded.wavBase64 || recorded.durationMs < 250) {
@@ -2632,8 +3095,10 @@
         releaseVoiceUi(false);
         setDamarState('IDLE'); syncGreetingVisibility();
         showVoiceStatus(msg, onStandbyOrb);
+        scheduleWakeWordRearm(350);
         return;
       }
+      setWakeVoiceIndicator('processing', 'Memproses suara...');
       setDamarState('PROCESSING', 'Memproses suara');
       if (onStandbyOrb) showOrbVoiceToast('Memproses suara di Core...', 0);
       else document.getElementById('presenceTranscript').textContent = 'Memproses suara di Core...';
@@ -2651,6 +3116,8 @@
           releaseVoiceUi(false);
           setDamarState('IDLE'); syncGreetingVisibility();
           showVoiceStatus(msg, onStandbyOrb);
+          if (code === 'VOICE_STT_ENGINE_MISSING' || code === 'VOICE_STT_MODEL_MISSING' || code === 'VOICE_STT_UNAVAILABLE') reportWakeUnavailable(code, false);
+          else scheduleWakeWordRearm(450);
           return;
         }
         const text = String(res.data?.text || '').trim();
@@ -2660,10 +3127,11 @@
           releaseVoiceUi(false);
           setDamarState('IDLE'); syncGreetingVisibility();
           showVoiceStatus(msg, onStandbyOrb);
+          scheduleWakeWordRearm(350);
           return;
         }
-        window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'transcribed', engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, chars: text.length, at: Date.now() };
-        if (onStandbyOrb) showOrbVoiceToast(text, 4000);
+        window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'transcribed', text, engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, chars: text.length, at: Date.now() };
+        if (onStandbyOrb) showOrbVoiceToast(text, 4500);
         else document.getElementById('presenceTranscript').textContent = text;
         releaseVoiceUi(true);
         processUserInstruction(text, true);
@@ -2675,11 +3143,17 @@
         releaseVoiceUi(false);
         setDamarState('IDLE'); syncGreetingVisibility();
         showVoiceStatus(msg, onStandbyOrb);
+        scheduleWakeWordRearm(450);
       }
     }
-    async function toggleLiveVoicePresence() {
+    async function toggleLiveVoicePresence(opts) {
       if (voiceTranscribing) return;
-      if (liveMicActive) { await finishLiveVoicePresence(); return; }
+      if (liveMicActive) {
+        if (opts?.fromWake) return;
+        await finishLiveVoicePresence();
+        return;
+      }
+      stopWakeWordRecognition({ pauseForTurn: true });
       const onStandbyOrb = uiSurfaceMode === 'STANDBY_ORB';
       const surface = onStandbyOrb ? 'standby-orb' : 'dashboard';
       if (!onStandbyOrb) returnToOrb();
@@ -2687,6 +3161,7 @@
       if (!captureMod || typeof captureMod.startCapture !== 'function') {
         const msg = mapVoiceErrorMessage('MIC_API_MISSING');
         window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'MIC_API_MISSING', surface, message: msg, at: Date.now() };
+        reportWakeUnavailable('MIC_API_MISSING', false);
         showVoiceStatus(msg, onStandbyOrb);
         return;
       }
@@ -2697,6 +3172,7 @@
             if (!liveMicActive) return;
             targetVoiceAmp = amp;
             targetSiriSpectrumAmp = Math.max(0.22, amp);
+            updateVoiceIndicatorBars(amp);
           },
           onAuto(verdict) {
             if (!liveMicActive) return;
@@ -2713,31 +3189,40 @@
         const code = err?.code || 'MIC_OPEN_FAILED';
         const msg = mapVoiceErrorMessage(code, err?.detail);
         window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code, detail: err?.detail || null, surface, message: msg, at: Date.now() };
-        stopLiveVoicePresence();
+        stopLiveVoicePresence({ skipRearm: true });
+        reportWakeUnavailable(code, false);
         showVoiceStatus(msg, onStandbyOrb);
         return;
       }
       liveMicActive = true;
       window.__DAMAR_MIC_ACTIVE__ = true;
-      window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'listening', surface, at: Date.now() };
+      const wakeTag = opts?.fromWake ? (opts.wakeWord || opts.trigger || 'wake-word') : null;
+      window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'listening', surface, fromWake: Boolean(opts?.fromWake), wakeTrigger: wakeTag, at: Date.now() };
       document.getElementById('micBtn')?.classList.add('live-mic');
       document.getElementById('siriOrbDock')?.classList.add('live-mic');
+      setWakeVoiceIndicator('recording', wakeTag ? `Merekam (${wakeTag})...` : 'Merekam ucapan...');
       if (onStandbyOrb) {
-        showOrbVoiceToast('Mendengarkan... klik orb lagi untuk kirim.', 0);
+        showOrbVoiceToast(wakeTag
+          ? `Mendengarkan (${wakeTag})... otomatis terkirim saat selesai bicara.`
+          : 'Mendengarkan... otomatis terkirim saat selesai bicara (atau klik orb).', 0);
       } else {
-        document.getElementById('presenceTranscript').textContent = 'Mendengarkan... bicara lalu jeda atau klik mikrofon untuk kirim.';
+        document.getElementById('presenceTranscript').textContent = wakeTag
+          ? `Terpicu (${wakeTag}) · bicara sekarang, otomatis terkirim saat jeda.`
+          : 'Mendengarkan... bicara lalu jeda untuk kirim otomatis (atau klik mikrofon).';
         document.getElementById('presenceVoiceHud').classList.add('visible');
       }
       setDamarState('LISTENING', 'Mendengarkan'); syncGreetingVisibility();
     }
 
-    function stopLiveVoicePresence() {
+    function stopLiveVoicePresence(opts) {
       voiceTranscribing = false;
       damarIsSpeaking = false;
       if (activeVoiceCapture) { try { activeVoiceCapture.cancel(); } catch {} activeVoiceCapture = null; }
+      updateVoiceIndicatorBars(0);
       releaseVoiceUi(false);
       showOrbVoiceToast('', 0);
       setDamarState('IDLE'); syncGreetingVisibility();
+      if (!opts?.skipRearm) scheduleWakeWordRearm(320);
     }
 
     function renderPresenceVoiceWave() {
@@ -2916,14 +3401,19 @@
           window.__damarReconnectBannerActive = true;
           setDamarState('PLANNING', 'Menghubungkan');
           streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
+          if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(streamEl.textContent, 6000);
           capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer();
+          scheduleWakeWordRearm(450);
           try { window.damarDesktop?.ensureCore?.().catch(() => {}); } catch {}
           return;
         }
         const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
         setDamarState('ERROR', err.code || 'Tidak tersedia');
+        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast('Percakapan tidak tersedia' + (detail ? ' (' + detail + ')' : ''), 6500);
         presentTruthUnavailable('Percakapan', detail);
-        resetIdleTimer(); return;
+        resetIdleTimer();
+        scheduleWakeWordRearm(450);
+        return;
       }
       const runtime = result.data?.data;
       const id = runtime?.sessionId || runtime?.session_id || runtime?.canonicalSessionId || null;
@@ -2953,7 +3443,18 @@
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
       // Turn suara mengucapkan teks tampilan kapsul; riwayat Core tetap kanonik.
-      if (viaVoice) speakWithOrbReactivity(capsuleDisplayText(answer), true);
+      const displayAns = capsuleDisplayText(answer);
+      if (uiSurfaceMode === 'STANDBY_ORB' && displayAns) {
+        showOrbVoiceToast(displayAns.length > 180 ? displayAns.slice(0, 177) + '...' : displayAns, 7500);
+      }
+      if (viaVoice) {
+        Promise.resolve(speakWithOrbReactivity(displayAns, true)).finally(() => {
+          wakeMuteUntilMs = performance.now() + 550;
+          scheduleWakeWordRearm(600);
+        });
+      } else {
+        scheduleWakeWordRearm(350);
+      }
       canonicalAdapter.refresh();
     }
     // The Authority portal decides in place (Owner 2026-11-28): track the live
@@ -3050,6 +3551,7 @@
       document.getElementById('moduleStage').classList.add('active');
       document.getElementById('backOrbBtn')?.classList.add('visible');
       document.getElementById('modeBadge').textContent = 'Super AI Agent';
+      stopWakeWordRecognition();
       renderWorkspaceContent(key);
     }
     function returnToOrb() {
@@ -3061,6 +3563,7 @@
       document.getElementById('modeBadge').textContent = 'Super AI Agent';
       pulseWave = 0.9; syncGreetingVisibility();
       window.__DAMAR_ISLAND__?.syncWindowState?.();
+      if (!liveMicActive && !voiceTranscribing && !turnInFlight) scheduleWakeWordRearm(200);
     }
 
     // SIMULASI engine (Owner 2026-11-28, hardened): a card is REAL or it is
@@ -3748,6 +4251,7 @@
     window.addEventListener('damar-core-reconnected', () => {
       clearReconnectBanner();
       canonicalAdapter.refresh();
+      if (!liveMicActive && !voiceTranscribing) scheduleWakeWordRearm(350);
     });
 
     window.addEventListener('DOMContentLoaded', () => {

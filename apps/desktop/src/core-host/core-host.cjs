@@ -934,7 +934,10 @@ async function child(directory, resume, recovered = false) {
     shutdownCatalogSync = () => { registry.stopCatalogSync(); oauthLogin.stopAutoRefresh?.(); };
     setImmediate(() => { try { skillCatalog.warmIndex(); } catch {} });
     if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
-      setImmediate(() => { try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {} });
+      setImmediate(() => {
+        try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {}
+        try { localVoiceStt.warm?.().catch(() => {}); } catch {}
+      });
       registry.startCatalogSync();
       oauthLogin.startAutoRefresh?.();
     }
@@ -942,7 +945,10 @@ async function child(directory, resume, recovered = false) {
   } catch (error) { await runtime.stop(); for (const p of Object.values(providers)) await p.close().catch(() => {}); throw error; }
   // Running agent turns end INTERRUPTED (CORE_STOPPED, resumable with /continue) before the providers close.
   const releaseGrants = () => { try { const r = sandboxLifecycle?.release(); if (r) fs.writeFileSync(path.join(directory, 'sandbox-release.json'), JSON.stringify({ t: new Date().toISOString(), ...r })); } catch {} sandboxLifecycle = null; };
-  const stopVoice = () => { try { require(path.join(directory, 'canonical/src/voice/local/engines.js')).stopSupertonicServers?.(); } catch {} };
+  const stopVoice = () => {
+    try { localVoiceStt?.close?.(); } catch {}
+    try { require(path.join(directory, 'canonical/src/voice/local/engines.js')).stopSupertonicServers?.(); } catch {}
+  };
   process.on('exit', releaseGrants);
   process.on('exit', () => require('./computer-use.cjs').closeBrowser());
   process.on('exit', stopVoice);
