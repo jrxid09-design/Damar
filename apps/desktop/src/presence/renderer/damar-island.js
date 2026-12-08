@@ -522,7 +522,7 @@
   const STATE_RANK = { hidden: 0, orb: 0, morph: 1, compact: 1, expanded: 2 };
   let orbPhaseDone = false;
   function syncOrbMorph(state) {
-    if (state === 'morph') orbPhaseDone = true;
+    if (NOTCH_STATES.has(state)) orbPhaseDone = true;
     if (NOTCH_STATES.has(state)) document.body.dataset.islandNotch = state;
     else if (state === 'hidden' && orbPhaseDone && !voiceActive) document.body.dataset.islandNotch = 'hidden';
     else delete document.body.dataset.islandNotch;
@@ -530,6 +530,52 @@
 
   let voiceActive = false, notchEnabled = true, soundEnabled = true, soundVol = 30;
   let cfgOrbSec = 120, cfgHideSec = 1800;
+  function getDiagnostics() {
+    return {
+      state: fsm.state,
+      voiceActive,
+      notchEnabled,
+      orbPhaseDone,
+      timers: fsm.timers ? [...fsm.timers.keys()] : [],
+      orbMorphAfterMs: fsm.orbMorphAfterMs,
+      morphMs: fsm.morphMs,
+      orbIntroMs: fsm.orbIntroMs,
+      notchHideAfterMs: fsm.notchHideAfterMs,
+      pinned: Boolean(fsm.pinned),
+      standbyActive: document.body.classList.contains('siri-dock-active'),
+      islandNotchAttr: document.body.dataset.islandNotch || null,
+    };
+  }
+  function recordModeTransition({ ok = false, action = 'unknown', from = fsm.state, to = null, reason = null, source = null, detail = null } = {}) {
+    const diag = getDiagnostics();
+    const entry = {
+      at: new Date().toISOString(),
+      atMs: Date.now(),
+      ok: Boolean(ok),
+      action: String(action || 'unknown'),
+      from: from ?? diag.state,
+      to: to ?? null,
+      reason: reason ? String(reason) : null,
+      source: source ? String(source) : null,
+      detail: detail ? String(detail) : null,
+      state: diag.state,
+      voiceActive: diag.voiceActive,
+      notchEnabled: diag.notchEnabled,
+      orbPhaseDone: diag.orbPhaseDone,
+      timers: diag.timers,
+    };
+    try {
+      const buf = (window.__DAMAR_MODE_TRANSITION_LOG__ = window.__DAMAR_MODE_TRANSITION_LOG__ || []);
+      buf.push(entry);
+      if (buf.length > 120) buf.splice(0, buf.length - 120);
+    } catch {}
+    if (!entry.ok) {
+      try { console.warn('[DAMAR_MODE_TRANSITION_FAILED]', JSON.stringify(entry)); } catch {}
+      try { desktop()?.logModeTransition?.(entry); } catch {}
+      try { window.dispatchEvent(new CustomEvent('damar-mode-transition-failed', { detail: entry })); } catch {}
+    }
+    return entry;
+  }
   function syncSoundUi() {
     const onIc = island.querySelector('.di-ic-snd-on'), offIc = island.querySelector('.di-ic-snd-off');
     if (onIc) onIc.hidden = !soundEnabled;
@@ -540,45 +586,111 @@
     if (vol) { vol.value = String(soundVol); vol.style.opacity = soundEnabled ? '1' : '0.4'; }
   }
   function voiceStart() {
-    if (voiceActive || !document.body.classList.contains('siri-dock-active')) return;
+    if (!document.body.classList.contains('siri-dock-active')) {
+      return { ok: false, skipped: 'NOT_IN_STANDBY', state: fsm.state, voiceActive };
+    }
+    if (voiceActive) {
+      fsm.cancelTimers();
+      return { ok: true, alreadyActive: true, state: fsm.state, voiceActive };
+    }
     voiceActive = true;
-    if (fsm.state !== 'orb') { fsm.hide(); fsm.enterOrb(); }
+    if (fsm.state !== 'orb') { orbPhaseDone = false; fsm.hide(); fsm.enterOrb({ source: 'voice-yield-to-orb' }); }
     fsm.cancelTimers();
+    return { ok: true, state: fsm.state, voiceActive };
   }
   function voiceEnd() {
-    if (!voiceActive) return;
+    if (!voiceActive) return { ok: true, noop: true, state: fsm.state, voiceActive };
     voiceActive = false;
     if (fsm.state === 'orb' && notchEnabled) fsm.scheduleOrbMorph();
+    else if (!document.body.classList.contains('siri-dock-active') && fsm.state === 'hidden') {
+      orbPhaseDone = false;
+      delete document.body.dataset.islandNotch;
+    }
+    syncWindowState();
+    return { ok: true, state: fsm.state, voiceActive };
   }
 
   let configKey = '';
-  function configure({ orbToNotchSec, notchHideSec, idleToNotchMs, morphMs, notchEnabled: enabled, characterSoundEnabled, characterSoundVolume } = {}) {
+  function configure({ orbToNotchSec, notchHideSec, idleToNotchMs, morphMs, orbIntroMs, notchEnabled: enabled, characterSoundEnabled, characterSoundVolume } = {}) {
     const orbMs = Number.isFinite(orbToNotchSec) ? orbToNotchSec * 1000 : idleToNotchMs;
     const hideMs = Number.isFinite(notchHideSec) ? notchHideSec * 1000 : undefined;
     if (Number.isFinite(orbToNotchSec)) cfgOrbSec = orbToNotchSec;
     if (Number.isFinite(notchHideSec)) cfgHideSec = notchHideSec;
     const timerEl = island.querySelector('.di-set-timer');
     if (timerEl) timerEl.textContent = `Standby · ${cfgOrbSec}d / ${cfgHideSec}d`;
-    const key = JSON.stringify([orbMs, hideMs, morphMs, enabled, characterSoundEnabled, characterSoundVolume]);
+    const key = JSON.stringify([orbMs, hideMs, morphMs, orbIntroMs, enabled, characterSoundEnabled, characterSoundVolume]);
     if (key === configKey) return;
     configKey = key;
+    const prevNotchEnabled = notchEnabled;
+    const prevOrbMs = fsm.orbMorphAfterMs;
+    const orbChanged = Number.isFinite(orbMs) && orbMs !== prevOrbMs;
+    const morphChanged = Number.isFinite(morphMs) && morphMs !== fsm.morphMs;
+    const introChanged = Number.isFinite(orbIntroMs) && orbIntroMs !== fsm.orbIntroMs;
+    const hideChanged = Number.isFinite(hideMs) && hideMs !== fsm.notchHideAfterMs;
     if (typeof enabled === 'boolean') notchEnabled = enabled;
-    if ((Number.isFinite(orbMs) && orbMs !== fsm.orbMorphAfterMs) || (Number.isFinite(morphMs) && morphMs !== fsm.morphMs) || (Number.isFinite(hideMs) && hideMs !== fsm.notchHideAfterMs))
-      fsm.setIntervals({ orbMorphAfterMs: orbMs, morphMs, notchHideAfterMs: hideMs });
+    if (orbChanged || morphChanged || introChanged || hideChanged)
+      fsm.setIntervals({
+        orbMorphAfterMs: orbChanged ? orbMs : undefined,
+        morphMs: morphChanged ? morphMs : undefined,
+        orbIntroMs: introChanged ? orbIntroMs : undefined,
+        notchHideAfterMs: hideChanged ? hideMs : undefined,
+      });
     if (typeof characterSoundEnabled === 'boolean') { soundEnabled = characterSoundEnabled; slot.invoke('setSfxEnabled', soundEnabled); }
     if (Number.isFinite(characterSoundVolume)) { soundVol = Math.max(0, Math.min(100, characterSoundVolume)); slot.invoke('setSoundVolume', soundVol / 100); }
     syncSoundUi();
     if (voiceActive && fsm.state === 'orb') fsm.cancelTimers();
     else if (!notchEnabled) {
       fsm.cancelTimers();
-      if (NOTCH_STATES.has(fsm.state) || fsm.state === 'hidden') { fsm.hide(); if (document.body.classList.contains('siri-dock-active')) { orbPhaseDone = false; fsm.enterOrb(); fsm.cancelTimers(); } }
-    } else if (fsm.state === 'orb' && !voiceActive) fsm.scheduleOrbMorph();
+      if (NOTCH_STATES.has(fsm.state) || fsm.state === 'hidden') { fsm.hide(); if (document.body.classList.contains('siri-dock-active')) { orbPhaseDone = false; fsm.enterOrb({ source: 'configure-notch-disabled' }); fsm.cancelTimers(); } }
+    } else if (fsm.state === 'orb' && !voiceActive && (orbChanged || !prevNotchEnabled || !fsm.timers.has('orbMorph'))) {
+      fsm.scheduleOrbMorph();
+    }
   }
 
   const enterOrbBase = fsm.enterOrb.bind(fsm);
-  fsm.enterOrb = () => { enterOrbBase(); if (!notchEnabled || voiceActive) fsm.cancelTimers(); };
+  fsm.enterOrb = (meta = {}) => {
+    const from = fsm.state;
+    if (from !== 'hidden') {
+      if (from === 'orb') return { ok: true, alreadyInOrb: true, from, to: 'orb', state: fsm.state };
+      return recordModeTransition({ ok: false, action: 'enterOrb', from, to: 'orb', reason: 'INVALID_SOURCE_STATE', source: meta?.source });
+    }
+    enterOrbBase();
+    if (!notchEnabled || voiceActive) fsm.cancelTimers();
+    return { ok: true, from, to: fsm.state, state: fsm.state };
+  };
+  const wakeFromOrbBase = fsm.wakeFromOrb.bind(fsm);
+  fsm.wakeFromOrb = (meta = {}) => {
+    const from = fsm.state;
+    if (!notchEnabled) {
+      return recordModeTransition({ ok: false, action: 'wakeFromOrb', from, to: 'expanded', reason: 'NOTCH_DISABLED', source: meta?.source });
+    }
+    if (voiceActive) {
+      return recordModeTransition({ ok: false, action: 'wakeFromOrb', from, to: 'expanded', reason: 'VOICE_INTERACTION_ACTIVE', source: meta?.source });
+    }
+    if (from !== 'orb') {
+      return recordModeTransition({ ok: false, action: 'wakeFromOrb', from, to: 'expanded', reason: 'INVALID_SOURCE_STATE', source: meta?.source });
+    }
+    wakeFromOrbBase();
+    return { ok: true, from, to: fsm.state, state: fsm.state };
+  };
   const revealBase = fsm.reveal.bind(fsm);
-  fsm.reveal = () => { if (notchEnabled && !voiceActive) revealBase(); };
+  fsm.reveal = (meta = {}) => {
+    const from = fsm.state;
+    if (!notchEnabled) {
+      return recordModeTransition({ ok: false, action: 'reveal', from, to: 'notch', reason: 'NOTCH_DISABLED', source: meta?.source });
+    }
+    if (voiceActive) {
+      return recordModeTransition({ ok: false, action: 'reveal', from, to: 'notch', reason: 'VOICE_INTERACTION_ACTIVE', source: meta?.source });
+    }
+    if (NOTCH_STATES.has(from)) {
+      return { ok: true, alreadyInNotch: true, from, to: from, state: fsm.state };
+    }
+    if (from !== 'orb' && from !== 'hidden') {
+      return recordModeTransition({ ok: false, action: 'reveal', from, to: 'notch', reason: 'INVALID_SOURCE_STATE', source: meta?.source });
+    }
+    revealBase();
+    return { ok: true, from, to: fsm.state, state: fsm.state };
+  };
   const orbActivityBase = fsm.orbActivity.bind(fsm);
   fsm.orbActivity = () => { if (notchEnabled && !voiceActive) orbActivityBase(); };
 
@@ -600,6 +712,13 @@
   }
   function computeSurfaceWindowMode() {
     const body = document.body;
+    if (
+      body.dataset.presenceTransition === 'active' ||
+      body.classList.contains('startup-pending') ||
+      (body.dataset.startupState && body.dataset.startupState !== 'DASHBOARD')
+    ) {
+      return 'full';
+    }
     const standby = body.classList.contains('siri-dock-active');
     if (standby) {
       if (NOTCH_STATES.has(fsm.state) || (fsm.state === 'hidden' && orbPhaseDone && !voiceActive)) return 'notch';
@@ -958,7 +1077,6 @@
     syncOrbMorph(to);
     assertNoCoexistence(to);
     if (to !== 'expanded') { clearTimeout(viewTimer); viewTimer = 0; greetingViewUntil = 0; stopCountdown(); }
-    if (to === 'morph') orbArrivalPending = true;
     if (to === 'hidden') {
       orbArrivalPending = false; orbIntro = false; hoverExpanded = false; notchRightClickAt = 0; wakeHoldUntil = 0;
       activeTab = 'overview'; dropActive = false; island.dataset.dropPhase = 'upload';
@@ -967,19 +1085,18 @@
     }
     if (to === 'compact') hoverExpanded = false;
     if (to === 'compact' && from === 'expanded' && !chatStreaming) { activeTab = 'overview'; dropActive = false; }
-    if (to === 'compact' && orbArrivalPending) {
-      orbArrivalPending = false; orbIntro = true;
-      setTimeout(() => { if (fsm.state === 'compact' && orbIntro) fsm.transition('expanded'); }, 40);
-    }
     if (to === 'expanded') {
       setClickThrough(false);
       expandedAt = Date.now();
       if (!countdownTimer) countdownTimer = setInterval(updateCountdown, 100);
-      if (orbIntro) {
+      if (from === 'orb' || from === 'morph' || orbIntro) {
+        orbArrivalPending = false;
         orbIntro = false;
-        greetingViewUntil = Date.now() + 3000; // owner 2026-12-02: fase intro di expand = 3 detik penuh
+        hoverExpanded = false;
+        const introDur = Number.isFinite(fsm.orbIntroMs) && fsm.orbIntroMs > 0 ? fsm.orbIntroMs : 3000;
+        greetingViewUntil = Date.now() + introDur;
         clearTimeout(viewTimer);
-        viewTimer = setTimeout(() => { syncIslandView(); if (fsm.state === 'expanded' && !pointerInside) fsm.transition('compact'); }, 3050);
+        viewTimer = 0;
       } else {
         clearTimeout(viewTimer);
         viewTimer = 0;
@@ -1044,17 +1161,9 @@
     try { if (typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking) return false; } catch {}
     return true;
   }
+  fsm.canCollapseOrbIntro = () => !pointerInside && !fsm.pinned;
+  fsm.onOrbIntroComplete = () => { greetingViewUntil = 0; syncIslandView(); };
   fsm.onTransition = (from, to) => { transitionSeq++; render(from, to); };
-  const fsmTransitionBase = fsm.transition.bind(fsm);
-  fsm.transition = (next) => {
-    // Owner 2026-12-02: from the orb the notch lands on the EXPANDED intro,
-    // never on the idle bar first: orb -> morph -> expanded (intro) -> compact.
-    if (next === 'compact' && fsm.state === 'morph' && orbArrivalPending) {
-      orbArrivalPending = false; orbIntro = true;
-      return fsmTransitionBase('expanded');
-    }
-    return fsmTransitionBase(next);
-  };
   setClickThrough(false);
   document.addEventListener('mousemove', updateHitTest, { passive: true });
   island.addEventListener('mouseenter', e => {
@@ -1073,13 +1182,13 @@
   // a hover-expanded idle Notch triggers auto-hide; single right-click preserves
   // existing behavior without hiding the Notch.
   island.addEventListener('contextmenu', event => {
-    if (!isNotchIdleForAutoHide()) { notchRightClickAt = 0; return; }
     const tgt = event.target;
     if (tgt && tgt.tagName === 'INPUT') { notchRightClickAt = 0; return; }
+    event.preventDefault();
+    if (!isNotchIdleForAutoHide()) { notchRightClickAt = 0; return; }
     const now = Date.now();
     if (notchRightClickAt > 0 && now - notchRightClickAt <= 420) {
       notchRightClickAt = 0;
-      event.preventDefault();
       event.stopPropagation?.();
       fsm.hide();
       return;
@@ -1362,7 +1471,6 @@
     }
     if (event.altKey && event.key.toLowerCase() === 'd') fsm.toggle();
   });
-  desktop()?.on?.('toggle-standby-orb', activate);
   desktop()?.on?.('request-window-state-sync', () => {
     syncWindowState();
     syncDropArm();
@@ -1488,8 +1596,8 @@
   }
   window.addEventListener('damar-island-state', e => {
     const { from, to } = e.detail || {};
-    if (((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from)) || (to === 'orb' && from === 'hidden')) slot.invoke('playIntro');
-    else if (to === 'expanded' && from !== 'expanded') slot.invoke('playIntro', from === 'morph'); // owner 2026-12-02: suara intro hanya pada kedatangan expand dari orb; transisi lain bisu
+    if (((to === 'morph' || to === 'compact') && !NOTCH_STATES.has(from) && from !== 'orb') || (to === 'orb' && from === 'hidden')) slot.invoke('playIntro');
+    else if (to === 'expanded' && from !== 'expanded') slot.invoke('playIntro', from === 'orb' || from === 'morph'); // owner 2026-12-02 & 2026-12-08: suara intro hanya pada kedatangan expand langsung dari orb; transisi lain bisu
   });
 
   const sig = { pending: 0, lastFinalAt: 0, lastFailAt: 0, workUntil: 0, alertUntil: 0, matadewaUntil: 0, searchUntil: 0, mediaPlaying: false, sessionsWorking: 0, workersWorking: 0, pc: null };
@@ -1833,8 +1941,20 @@
   renderOverview();
 
   window.__DAMAR_ISLAND__ = Object.freeze({
-    fsm, configure, voiceStart, voiceEnd, isVoiceActive: () => voiceActive, reveal: () => fsm.reveal(), hide: () => fsm.hide(), getState: () => fsm.state,
-    enterOrb: () => fsm.enterOrb(), wakeFromOrb: () => fsm.wakeFromOrb(), dismiss: () => fsm.dismiss(), syncWindowState,
+    fsm,
+    configure,
+    voiceStart,
+    voiceEnd,
+    isVoiceActive: () => voiceActive,
+    reveal: meta => fsm.reveal(meta),
+    hide: () => { const from = fsm.state; fsm.hide(); return { ok: true, from, to: fsm.state, state: fsm.state }; },
+    getState: () => fsm.state,
+    enterOrb: meta => fsm.enterOrb(meta),
+    wakeFromOrb: meta => fsm.wakeFromOrb(meta),
+    dismiss: () => { const from = fsm.state; fsm.dismiss(); return { ok: true, from, to: fsm.state, state: fsm.state }; },
+    syncWindowState: () => { syncWindowState(); return { ok: true, state: fsm.state }; },
+    getDiagnostics,
+    logTransitionFailure: entry => recordModeTransition({ ok: false, ...entry }),
     slot: window.DamarNotchSlot,
   });
 })();

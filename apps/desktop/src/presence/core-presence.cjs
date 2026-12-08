@@ -158,6 +158,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       headers: { accept: 'application/json', authorization: 'Bearer ' + consoleToken() } });
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
+  let lastCoreSettings = null;
   let extrasCache = { at: 0, value: null };
   let projectsLiveCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
@@ -1094,13 +1095,22 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const label = decision === 'approve' ? 'Pengajuan disetujui dan masuk ke daftar Project.' : (decision === 'revise' ? 'Pengajuan dikembalikan untuk kajian ulang.' : 'Pengajuan ditolak.');
       return { ok: true, status: 200, data: r.body.data, message: label };
     },
-    // 404 (route not mounted yet) or any failure -> prototype defaults; source says which.
+    // 404 (route not mounted yet) -> prototype defaults; transient timeout/5xx after a valid Core read retains last valid Core settings so orbMorph/wake-word never flap.
     async settings() {
       try {
         const r = await get('/api/r9/presence/settings');
-        if (r.ok && r.body?.success === true) return { source: 'core', ...settingsFrom(r.body.data) };
-        return { source: r.status === 404 ? 'defaults-route-absent' : 'defaults-unavailable', ...DEFAULTS };
-      } catch { return { source: 'defaults-unavailable', ...DEFAULTS }; }
+        if (r.ok && r.body?.success === true) {
+          const resolved = { source: 'core', ...settingsFrom(r.body.data) };
+          lastCoreSettings = resolved;
+          return resolved;
+        }
+        if (r.status === 404) return { source: 'defaults-route-absent', ...DEFAULTS };
+        if (lastCoreSettings) return { ...lastCoreSettings };
+        return { source: 'defaults-unavailable', ...DEFAULTS };
+      } catch {
+        if (lastCoreSettings) return { ...lastCoreSettings };
+        return { source: 'defaults-unavailable', ...DEFAULTS };
+      }
     },
   };
 }

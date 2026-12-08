@@ -1621,11 +1621,45 @@
       siriGl.drawArrays(siriGl.TRIANGLES, 0, 6);
     }
 
+    function callIslandMode(action, meta = {}) {
+      const isl = window.__DAMAR_ISLAND__;
+      if (!isl || typeof isl[action] !== 'function') {
+        const entry = {
+          at: new Date().toISOString(),
+          atMs: Date.now(),
+          ok: false,
+          action: String(action || 'unknown'),
+          from: typeof uiSurfaceMode !== 'undefined' ? uiSurfaceMode : null,
+          to: meta?.to || null,
+          reason: 'ISLAND_UNAVAILABLE',
+          source: meta?.source || null,
+          detail: !isl ? 'window.__DAMAR_ISLAND__ belum terpasang' : `Metode island.${action} tidak ditemukan`,
+        };
+        try {
+          const buf = (window.__DAMAR_MODE_TRANSITION_LOG__ = window.__DAMAR_MODE_TRANSITION_LOG__ || []);
+          buf.push(entry);
+          if (buf.length > 120) buf.splice(0, buf.length - 120);
+        } catch {}
+        try { console.warn('[DAMAR_MODE_TRANSITION_FAILED]', JSON.stringify(entry)); } catch {}
+        try { if (typeof window.damarDesktop?.logModeTransition === 'function') window.damarDesktop.logModeTransition(entry); } catch {}
+        return entry;
+      }
+      try {
+        return isl[action](meta);
+      } catch (err) {
+        const detail = String(err?.message || err || 'ISLAND_CALL_EXCEPTION');
+        if (typeof isl.logTransitionFailure === 'function') {
+          return isl.logTransitionFailure({ action, to: meta?.to || null, reason: 'EXCEPTION', source: meta?.source || null, detail });
+        }
+        try { console.warn('[DAMAR_MODE_TRANSITION_FAILED]', JSON.stringify({ action, reason: 'EXCEPTION', source: meta?.source || null, detail })); } catch {}
+        return { ok: false, action, reason: 'EXCEPTION', detail };
+      }
+    }
+
     const siriOrbDock = document.getElementById('siriOrbDock');
-    // Orb gesture map (Owner spec 2026-11-28): klik kiri = mode suara Damar;
+    // Orb gesture map (Owner spec 2026-11-28 & BRIEF-MODES): klik kiri = mode suara Damar;
     // klik kanan 1x = Idle Presence; klik kanan 2x = Notch. Klik kanan tunggal
-    // menunggu jendela disambiguasi singkat agar tidak tembak sebelum waktunya.
-    // (Jalur template suara dummy pada klik kanan sudah dihapus.)
+    // menunggu jendela disambiguasi 430 ms agar klik kanan ganda manusia tidak salah menembak wakeFromMiniOrb.
     siriOrbDock.addEventListener('click', (e) => {
       e.stopPropagation();
       if (uiSurfaceMode === 'COMPUTER_USE') { stopComputerUseAndExpand(); return; }
@@ -1638,10 +1672,13 @@
       if (orbRightClickTimer) {
         clearTimeout(orbRightClickTimer);
         orbRightClickTimer = null;
-        window.__DAMAR_ISLAND__?.reveal();
+        if ((liveMicActive || activeVoiceCapture) && !activeVoiceCapture?.heard && !voiceTranscribing && !turnInFlight && !damarIsSpeaking) {
+          stopLiveVoicePresence({ skipRearm: true });
+        }
+        callIslandMode('reveal', { source: 'orb-double-right-click', to: 'notch' });
         return;
       }
-      orbRightClickTimer = setTimeout(() => { orbRightClickTimer = null; wakeFromMiniOrb(); }, 340);
+      orbRightClickTimer = setTimeout(() => { orbRightClickTimer = null; wakeFromMiniOrb(); }, 500);
     });
 
     // ============================================================================
@@ -1737,7 +1774,13 @@
 
     function isIdleOrbWakeEligible() {
       if (isShuttingDown) return false;
-      if (uiSurfaceMode === 'STANDBY_ORB') return true;
+      if (uiSurfaceMode === 'STANDBY_ORB') {
+        if (document.body?.dataset?.islandNotch) return false;
+        const isl = window.__DAMAR_ISLAND__;
+        const st = isl && typeof isl.getState === 'function' ? isl.getState() : null;
+        if (st && st !== 'orb') return false;
+        return true;
+      }
       if (uiSurfaceMode === 'DASHBOARD' && startupState === 'DASHBOARD' && !currentWorkspace) return true;
       return false;
     }
@@ -2062,6 +2105,15 @@
       }
     });
 
+    window.addEventListener('damar-island-state', (e) => {
+      const to = e.detail?.to;
+      if (to === 'morph' || to === 'compact' || to === 'expanded' || (to === 'hidden' && document.body?.dataset?.islandNotch === 'hidden')) {
+        stopWakeWordRecognition();
+      } else if (to === 'orb' && !liveMicActive && !voiceTranscribing && !damarIsSpeaking) {
+        scheduleWakeWordRearm(120);
+      }
+    });
+
     function formatTtsHeldDiagnosticReason(rawError) {
       const code = String(rawError || 'SUPERTONIC_SYNTHESIS_FAILED').trim();
       if (/model Supertonic 3 tidak ada|SUPERTONIC_MODEL/i.test(code)) return 'Model suara lokal Supertonic 3 tidak ditemukan atau belum tersedia (' + code + ').';
@@ -2107,6 +2159,13 @@
       if (idleTxt) idleTxt.textContent = '';
     });
 
+    let presenceTransitionTimers = [];
+    function clearPresenceTransitionTimers() {
+      for (const t of presenceTransitionTimers) clearTimeout(t);
+      presenceTransitionTimers = [];
+      delete document.body.dataset.presenceTransition;
+    }
+
     function enterStandbyMiniOrb() {
       if (isShuttingDown) return;
       if (startupState !== 'DASHBOARD') {
@@ -2118,13 +2177,22 @@
         if (cockpit) cockpit.inert = false;
         clickThroughReady = true;
       }
-      if (uiSurfaceMode === 'STANDBY_ORB') {
+      if (!liveMicActive && !voiceTranscribing && !turnInFlight && !damarIsSpeaking && !(typeof window.__DAMAR_TTS_SESSION_ACTIVE__ === 'function' && window.__DAMAR_TTS_SESSION_ACTIVE__())) {
+        if (window.__DAMAR_ISLAND__ && typeof window.__DAMAR_ISLAND__.isVoiceActive === 'function' && window.__DAMAR_ISLAND__.isVoiceActive()) {
+          callIslandMode('voiceEnd', { source: 'enterStandbyMiniOrb-reset-stale' });
+        }
+      }
+      if (uiSurfaceMode === 'STANDBY_ORB' && document.body.dataset.presenceTransition !== 'active') {
         document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
-        window.__DAMAR_ISLAND__?.syncWindowState?.();
+        callIslandMode('syncWindowState', { source: 'enterStandbyMiniOrb-already' });
         scheduleWakeWordRearm(100);
         return;
       }
-      playAcoustic('chime');
+      if (uiSurfaceMode === 'STANDBY_ORB' && document.body.dataset.presenceTransition === 'active') return;
+
+      clearPresenceTransitionTimers();
+      playOrbOutroSound();
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 950);
       document.getElementById('settingsPopover').classList.remove('open');
       if (currentWorkspace) returnToOrb();
 
@@ -2133,15 +2201,42 @@
       clearTimeout(idleTimerHandle);
 
       positionSiriOrbForStandby();
-      document.body.classList.remove('computer-use-active');
-      // Lipat ke-12 kartu secara berurutan (staggered) lalu luncurkan Orb ke dock bawah!
-      document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
-      window.__DAMAR_ISLAND__?.syncWindowState?.();
-      scheduleWakeWordRearm(120);
+      document.body.classList.remove('computer-use-active', 'orb-launching-to-dock', 'siri-dock-active');
+      // Tahan jendela di ukuran full selama rangkaian collapse outro:
+      // 1) Ke-12 kartu terlipat berurutan (staggered 3D) masuk ke Orb utama,
+      // 2) Orb utama meluncur turun mengecil ke posisi dock bawah,
+      // 3) Orb idle gold ember mekar di titik fisik yang sama (1280, 1343),
+      // 4) Barulah ukuran jendela disusutkan mulus ke standby-orb (480x180) tanpa memotong animasi.
+      document.body.dataset.presenceTransition = 'active';
+      document.body.classList.add('orb-shell-collapsed');
+      targetOrbScale = 1.16;
+      targetEnergy = 2.1;
+      pulseWave = 1.2;
+
+      presenceTransitionTimers.push(setTimeout(() => {
+        if (uiSurfaceMode !== 'STANDBY_ORB' || isShuttingDown) return;
+        targetOrbScale = 0.82;
+        document.body.classList.add('orb-launching-to-dock');
+      }, 240));
+
+      presenceTransitionTimers.push(setTimeout(() => {
+        if (uiSurfaceMode !== 'STANDBY_ORB' || isShuttingDown) return;
+        document.body.classList.add('siri-dock-active');
+      }, 460));
+
+      presenceTransitionTimers.push(setTimeout(() => {
+        if (uiSurfaceMode !== 'STANDBY_ORB' || isShuttingDown) return;
+        clearPresenceTransitionTimers();
+        targetOrbScale = 1.0;
+        if (damarState === 'IDLE') targetEnergy = 1.0;
+        callIslandMode('syncWindowState', { source: 'enterStandbyMiniOrb', to: 'orb' });
+        scheduleWakeWordRearm(80);
+      }, 880));
     }
 
     function wakeFromMiniOrb() {
       if (isShuttingDown) return;
+      lastIgnoreState = false;
       if (startupState !== 'DASHBOARD') {
         if (startupController) { try { startupController.abort(); } catch {} }
         startupState = 'DASHBOARD';
@@ -2151,30 +2246,45 @@
         if (cockpit) cockpit.inert = false;
         clickThroughReady = true;
       }
+      if (!liveMicActive && !voiceTranscribing && !damarIsSpeaking && !(typeof window.__DAMAR_TTS_SESSION_ACTIVE__ === 'function' && window.__DAMAR_TTS_SESSION_ACTIVE__())) {
+        if (window.__DAMAR_ISLAND__ && typeof window.__DAMAR_ISLAND__.isVoiceActive === 'function' && window.__DAMAR_ISLAND__.isVoiceActive()) {
+          callIslandMode('voiceEnd', { source: 'wakeFromMiniOrb' });
+        }
+      }
       if (uiSurfaceMode === 'DASHBOARD' && !document.body.classList.contains('siri-dock-active') && !document.body.classList.contains('orb-shell-collapsed')) {
-        window.__DAMAR_ISLAND__?.syncWindowState?.();
+        callIslandMode('syncWindowState', { source: 'wakeFromMiniOrb-already' });
         scheduleWakeWordRearm(150);
         return;
       }
-      window.__DAMAR_ISLAND__?.hide?.();
+      clearPresenceTransitionTimers();
+      document.body.dataset.presenceTransition = 'active';
+      callIslandMode('hide', { source: 'wakeFromMiniOrb', to: 'presence' });
       playOrbIntroSound();
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 950);
       uiSurfaceMode = 'DASHBOARD';
       cuActive = false;
 
       document.body.classList.remove('siri-dock-active', 'computer-use-active', 'orb-launching-to-dock');
-      orbScale = 0.12;
-      targetOrbScale = 1.18;
-      pulseWave = 1.3;
-      targetEnergy = 2.2;
+      document.body.classList.add('orb-shell-collapsed');
+      orbScale = 0.08;
+      targetOrbScale = 1.22;
+      pulseWave = 1.35;
+      targetEnergy = 2.4;
+      callIslandMode('syncWindowState', { source: 'wakeFromMiniOrb-start', to: 'presence' });
 
-      setTimeout(() => {
+      presenceTransitionTimers.push(setTimeout(() => {
+        if (uiSurfaceMode !== 'DASHBOARD' || isShuttingDown) return;
         targetOrbScale = 1.0;
         document.body.classList.remove('orb-shell-collapsed');
-        window.__DAMAR_ISLAND__?.syncWindowState?.();
-      }, 220);
+      }, 240));
 
-      setTimeout(() => { if (damarState === 'IDLE') targetEnergy = 1.0; }, 900);
-      window.__DAMAR_ISLAND__?.syncWindowState?.();
+      presenceTransitionTimers.push(setTimeout(() => {
+        if (uiSurfaceMode !== 'DASHBOARD' || isShuttingDown) return;
+        clearPresenceTransitionTimers();
+        if (damarState === 'IDLE') targetEnergy = 1.0;
+        callIslandMode('syncWindowState', { source: 'wakeFromMiniOrb-settled', to: 'presence' });
+      }, 920));
+
       resetIdleTimer();
       scheduleWakeWordRearm(260);
     }
@@ -2183,8 +2293,9 @@
       if (liveMicActive || voiceTranscribing || isShuttingDown) return;
       stopWakeWordRecognition({ pauseForTurn: true });
       playAcoustic('chime');
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 650);
       if (uiSurfaceMode === 'STANDBY_ORB') {
-        try { window.__DAMAR_ISLAND__?.voiceStart?.(); } catch {}
+        callIslandMode('voiceStart', { source: 'triggerWakeWordResponse', to: 'orb' });
       }
       const captureMod = window.DamarVoiceCapture;
       const parsed = meta && typeof meta.inlineCommand === 'string'
@@ -2460,44 +2571,23 @@
 
     async function revealStartupDashboard(signal) {
       const body = document.body, shell = document.getElementById('centerMainWindow');
+      // Lepas startup-pending (yang menahan transition:none) sambil menjaga orb-shell-collapsed tetap aktif 1 frame,
+      // sehingga saat orb-shell-collapsed dilepas ke-12 kartu mekar berurutan dalam 3D keluar dari Orb utama (persis desain awal v12).
+      body.classList.remove('startup-pending');
+      body.classList.remove('startup-material');
+      if (shell) void shell.offsetWidth;
+      await startupStage(finish => {
+        orbNativeRaf(() => orbNativeRaf(() => finish('armed')));
+      }, 65, signal);
+      if (signal.aborted) return;
       body.classList.remove('orb-shell-collapsed');
-      const material = getComputedStyle(shell), plate = document.createElement('div');
-      plate.className = 'startup-shell-material';
-      plate.setAttribute('aria-hidden', 'true');
-      Object.assign(plate.style, { background: material.background, border: material.border, borderRadius: material.borderRadius, boxShadow: material.boxShadow });
-      shell.prepend(plate); body.classList.add('startup-material');
-      const animations = [], touched = [];
-      const fade = (element, delay, duration) => {
-        if (!element) return;
-        element.style.visibility = 'visible'; touched.push(element);
-        animations.push(element.animate([{ opacity: 0 }, { opacity: 1 }], { delay, duration, easing: 'ease-out', fill: 'both' }));
-      };
-      fade(plate, 0, 450);
-      ['.outer-bracket-tl', '.inner-rim-tl'].forEach(s => fade(document.querySelector(s), 0, 450));
-      fade(document.querySelector('.window-header'), 70, 350);
-      fade(document.getElementById('greetingBlock'), 90, 350);
-      const prompt = document.querySelector('.prompt-area');
-      prompt.style.visibility = 'visible'; prompt.style.opacity = '1';
-      fade(document.querySelector('.input-bar'), 120, 350);
-      fade(document.querySelector('.action-bar'), 160, 350);
-      fade(document.querySelector('.side-panel.left'), 220, 500);
-      fade(document.querySelector('.side-panel.right'), 260, 500);
-      fade(document.querySelector('.bottom-hint'), 260, 400);
-      fade(document.getElementById('synapseCanvas'), 260, 500);
-      try {
-        await startupStage(finish => {
-          Promise.all(animations.map(a => a.finished.catch(() => {}))).then(() => finish('animations'));
-        }, 1100, signal);
-      } finally {
-        animations.forEach(a => a.cancel());
-        touched.forEach(el => el.style.removeProperty('visibility'));
-        prompt.style.removeProperty('visibility'); prompt.style.removeProperty('opacity');
-        plate.remove(); body.classList.remove('startup-material');
-      }
+      await startupStage(() => {}, 880, signal);
     }
 
     async function playOrbIgnitionIntro() {
       if (isShuttingDown || (startupState !== 'BOOT' && startupState !== 'DASHBOARD')) return;
+      clearPresenceTransitionTimers();
+      document.body.dataset.presenceTransition = 'active';
       startupController = new AbortController();
       const signal = startupController.signal, cockpit = document.getElementById('workspaceCockpit');
       const stage = state => { startupState = state; document.body.dataset.startupState = state; };
@@ -2511,6 +2601,7 @@
 
       document.body.classList.remove('siri-dock-active', 'computer-use-active', 'orb-launching-to-dock');
       document.body.classList.add('orb-shell-collapsed');
+      callIslandMode('syncWindowState', { source: 'playOrbIgnitionIntro-start', to: 'presence' });
       orbScale = 0.02;
       targetOrbScale = 1.24;
       orbEnergy = 2.8;
@@ -2518,25 +2609,28 @@
       pulseWave = 1.4;
 
       playOrbIntroSound();
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 950);
 
       await startupStage(() => {}, 560, signal);
-      if (signal.aborted) return;
+      if (signal.aborted) { delete document.body.dataset.presenceTransition; return; }
       targetOrbScale = 1.0; pulseWave = 1.35;
       const completion = await startupStage(finish => {
         introSettled = () => finish('scale-stable');
         return () => { introSettled = null; };
-      }, 1800, signal);
-      if (signal.aborted) return;
+      }, 1400, signal);
+      if (signal.aborted) { delete document.body.dataset.presenceTransition; return; }
       document.body.dataset.introCompletion = completion === 'scale-stable' ? 'scale-stable' : 'bounded-fallback';
       if (completion !== 'scale-stable') orbScale = targetOrbScale;
       stage('DASHBOARD_REVEAL');
       await revealStartupDashboard(signal);
+      delete document.body.dataset.presenceTransition;
       if (signal.aborted) return;
       document.body.classList.remove('startup-pending');
       stage('DASHBOARD'); cockpit.inert = false;
       if (damarState === 'IDLE') targetEnergy = 1.0;
       lastIgnoreState = false; clickThroughReady = true;
       window.damarDesktop?.setIgnoreMouse(false);
+      callIslandMode('syncWindowState', { source: 'playOrbIgnitionIntro-done', to: 'presence' });
       resetIdleTimer();
       scheduleWakeWordRearm(220);
     }
@@ -2545,6 +2639,8 @@
     function playOrbCollapseOutro() {
       if (isShuttingDown) return;
       isShuttingDown = true;
+      clearPresenceTransitionTimers();
+      document.body.dataset.presenceTransition = 'active';
       stopWakeWordRecognition();
       if (startupController) startupController.abort();
       cuActive = false;
@@ -3007,7 +3103,13 @@
         targetVoiceAmp = 0.0;
       }
 
-      orbScale += (targetOrbScale - orbScale) * 0.09;
+      const orbScaleLerp = (
+        startupState === 'INTRO_ORB' ||
+        isShuttingDown ||
+        document.body.dataset.presenceTransition === 'active' ||
+        Math.abs(targetOrbScale - orbScale) > 0.025
+      ) ? 0.24 : 0.09;
+      orbScale += (targetOrbScale - orbScale) * orbScaleLerp;
       if (introSettled && targetOrbScale === 1.0 && Math.abs(orbScale - targetOrbScale) < 0.012) introSettled();
       voiceAmp += (targetVoiceAmp - voiceAmp) * 0.18;
 
@@ -3021,7 +3123,7 @@
       pulseWave *= 0.93;
       simTime += 0.016 * orbEnergy; // Kecepatan asli Orb utama v12!
 
-      if (uiSurfaceMode === 'DASHBOARD') {
+      if (uiSurfaceMode === 'DASHBOARD' || document.body.dataset.presenceTransition === 'active') {
         const cx = pCanvas.width / 2, cy = pCanvas.height / 2, isErr = damarState === 'ERROR';
         pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
 
@@ -3096,7 +3198,7 @@
       document.getElementById('presenceVoiceHud')?.classList.remove('visible');
       document.getElementById('micBtn')?.classList.remove('live-mic');
       document.getElementById('siriOrbDock')?.classList.remove('live-mic');
-      if (!keepIslandVoice) { try { window.__DAMAR_ISLAND__?.voiceEnd?.(); } catch {} }
+      if (!keepIslandVoice) { callIslandMode('voiceEnd', { source: 'releaseVoiceUi' }); }
     }
     async function finishLiveVoicePresence() {
       const cap = activeVoiceCapture;
@@ -3190,7 +3292,7 @@
         showVoiceStatus(msg, onStandbyOrb);
         return;
       }
-      try { window.__DAMAR_ISLAND__?.voiceStart?.(); } catch {}
+      callIslandMode('voiceStart', { source: 'toggleLiveVoicePresence', to: 'orb' });
       try {
         activeVoiceCapture = await captureMod.startCapture({
           onLevel(amp, bands) {
@@ -3344,6 +3446,9 @@
       const value = rawText.trim();
       if (!value) return;
       if (value.toLowerCase().includes('standby') || value.toLowerCase().includes('tidur')) {
+        if (!liveMicActive && !voiceTranscribing && !damarIsSpeaking) {
+          callIslandMode('voiceEnd', { source: 'standby-voice-command' });
+        }
         enterStandbyMiniOrb();
         return;
       }
@@ -3564,6 +3669,7 @@
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
       if (key === 'presence' && currentWorkspace === 'presence') { returnToOrb(); return; }
       playAcoustic('chime');
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 650);
       document.getElementById('settingsPopover').classList.remove('open');
       if (currentWorkspace === key) { returnToOrb(); return; }
       if (currentWorkspace === 'developer' && key !== 'developer') teardownDeveloperModuleFrame();
@@ -3587,7 +3693,7 @@
       document.getElementById('backOrbBtn')?.classList.remove('visible');
       document.getElementById('modeBadge').textContent = 'Super AI Agent';
       pulseWave = 0.9; syncGreetingVisibility();
-      window.__DAMAR_ISLAND__?.syncWindowState?.();
+      callIslandMode('syncWindowState', { source: 'returnToOrb' });
       if (!liveMicActive && !voiceTranscribing && !turnInFlight) scheduleWakeWordRearm(200);
     }
 
@@ -4251,6 +4357,7 @@
     orbWrapper.addEventListener('mouseleave', () => { targetMouseX = 0.0; targetMouseY = 0.0; });
     orbWrapper.addEventListener('click', () => {
       playAcoustic('chime');
+      wakeMuteUntilMs = Math.max(wakeMuteUntilMs, performance.now() + 650);
       pulseWave = 1.1;
       targetEnergy = 2.2;
       setTimeout(() => { if (damarState === 'IDLE') targetEnergy = 1.0; }, 650);
@@ -4384,10 +4491,11 @@
         cardsWereVisible = cardsVisible;
         const wanted = new Set();
         if (visible) {
-          if (!dashboard && siriGl && siriProg) wanted.add('siri');
+          const inTransition = document.body.dataset.presenceTransition === 'active';
+          if ((!dashboard || inTransition) && siriGl && siriProg) wanted.add('siri');
           if (cuActive) wanted.add('computerUse');
           if (dashboard && !collapsed) wanted.add('gossamer');
-          if (dashboard && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('orb');
+          if ((dashboard || inTransition) && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('orb');
           if (dashboard && !collapsed && document.getElementById('presenceVoiceHud').classList.contains('visible') && !document.getElementById('orbSection').classList.contains('hidden')) wanted.add('voice');
           if (cardsVisible || performance.now() < cardGraceUntil) wanted.add('decorative');
         }

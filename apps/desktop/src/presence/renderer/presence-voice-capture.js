@@ -12,7 +12,7 @@
 (function (root) {
   'use strict';
   const TARGET_RATE = 16000;
-  const WAKE_PROMPT = 'Mar, Dam, Damar, Halo Damar.';
+  const WAKE_PROMPT = 'Percakapan bahasa Indonesia bersama asisten pribadi bernama Damar (sapaan Dam atau Mar).';
 
   function downsample(input, inRate, outRate = TARGET_RATE) {
     if (!input || !input.length) return new Float32Array(0);
@@ -72,6 +72,8 @@
   function cleanInlineCommand(raw) {
     const cleaned = String(raw || '').replace(/^[\s,.\-!?:;'"()]+/, '').trim();
     if (!cleaned) return '';
+    // Reject trailing bare wake-word echoes (e.g. "Damar." after "Damar,") so they never send "Damar." as an LLM command.
+    if (/^(?:(?:halo|hello|hai|hei|ya)[\s,.\-!?:;]+)?(?:dam+ar|dam|mar)[\s,.\-!?:;'"]*$/i.test(cleaned)) return '';
     // Only treat trailing words as a single-breath inline command when meaningfully longer than filler tokens.
     const alphaWords = cleaned.match(/[A-Za-z0-9\u00C0-\u024F]{2,}/g) || [];
     if (cleaned.length < 4 || alphaWords.length === 0) return '';
@@ -79,16 +81,34 @@
     return cleaned;
   }
 
+  function isWhisperWakeHallucination(original, normalized) {
+    if (!normalized) return false;
+    // 1. Literal WAKE_PROMPT echo on ambient non-speech noise
+    if (/^mar[\s,.\-!?:;]+dam[\s,.\-!?:;]+dam+ar[\s,.\-!?:;]+(halo|hello)[\s,.\-!?:;]+dam+ar/i.test(normalized)) {
+      return true;
+    }
+    if (/percakapan\s+bahasa\s+indonesia\s+bersama\s+asisten\s+pribadi\s+bernama\s+damar/i.test(normalized)) {
+      return true;
+    }
+    // 2. Whisper repetition-loop hallucination: wake tokens repeated >= 3 times in a single short VAD window
+    //    (e.g. "Damar, Damar, Damar.", "Maksa, Damar, Damar, Damar...", "Halo Damar, Halo Damar, Halo Damar.")
+    const wakeTokens = normalized.match(/(?:^|[^a-z0-9])(?:(?:halo|hello)[\s,.\-!?:;]+dam+ar|dam+ar|dam|mar)(?=$|[^a-z0-9])/gi) || [];
+    if (wakeTokens.length >= 3) return true;
+    return false;
+  }
+
   // Wake phrase matcher for Owner-approved wake words:
   //   - "halo Damar" (including Whisper's "hello Damar" spelling variant)
   //   - "Damar"
   //   - "Dam" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
   //   - "Mar" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
-  // Rejects substrings ("dalam", "padam", "adam", "mari", "maret", "kamar", "kemarin", etc.) and ordinary speech.
+  // Rejects substrings ("dalam", "padam", "adam", "mari", "maret", "kamar", "kemarin", etc.), Whisper prompt/repetition hallucinations, and ordinary speech.
   function matchWakePhrase(rawText) {
     const original = String(rawText ?? '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
     const normalized = original.toLowerCase();
-    if (!normalized) return { detected: false, wakeWord: null, inlineCommand: '', normalized: '' };
+    if (!normalized || isWhisperWakeHallucination(original, normalized)) {
+      return { detected: false, wakeWord: null, inlineCommand: '', normalized: '' };
+    }
 
     // 1. "halo Damar" / "hello Damar"
     const haloDamarRe = /(?:^|[^a-z0-9])(halo|hello)[\s,.\-!?:;]+dam+ar(?=$|[^a-z0-9])(.*)$/i;
@@ -306,14 +326,38 @@
     let speechMs = 0;
     let quietMs = 0;
     let totalMs = 0;
+    let peakRms = 0;
 
     function discardCurrent() {
       activeChunks = null;
       speechMs = 0;
       quietMs = 0;
       totalMs = 0;
+      peakRms = 0;
       preRoll = [];
       preRollDurationMs = 0;
+    }
+
+    function hasSpeechDynamicContrast(pcm16k) {
+      const winLen = Math.max(64, Math.round(TARGET_RATE * 0.025));
+      const numWins = Math.floor(pcm16k.length / winLen);
+      if (numWins < 4) return true;
+      const winRms = new Float32Array(numWins);
+      let maxWin = 0;
+      for (let w = 0; w < numWins; w++) {
+        const off = w * winLen;
+        let sq = 0;
+        for (let i = 0; i < winLen; i++) { const v = pcm16k[off + i]; sq += v * v; }
+        const r = Math.sqrt(sq / winLen);
+        winRms[w] = r;
+        if (r > maxWin) maxWin = r;
+      }
+      const minPeakRequired = Math.max(threshold * 1.4, (floor || 0) * 3.2);
+      if (maxWin < minPeakRequired) return false;
+      const sorted = Array.from(winRms).sort((a, b) => a - b);
+      const p25 = Math.max(1e-5, sorted[Math.floor(sorted.length * 0.25)] || 1e-5);
+      // Real speech has clear vowel-vs-silence/consonant modulation (>= 3.2x); room/fan hum & ambient ripples stay below 3.2x.
+      return (maxWin / p25) >= 3.2;
     }
 
     function finalizeSegment(chunks) {
@@ -326,6 +370,7 @@
       const pcm16k = downsample(merged, sampleRate, TARGET_RATE);
       const durationMs = Math.round((pcm16k.length / TARGET_RATE) * 1000);
       if (durationMs < 260) return null;
+      if (!hasSpeechDynamicContrast(pcm16k)) return null;
       const wav = encodeWav(pcm16k, TARGET_RATE);
       return { wav, wavBase64: bytesToBase64(wav), durationMs };
     }
@@ -335,12 +380,12 @@
       const copy = new Float32Array(inputSamples);
       const frameMs = (copy.length / sampleRate) * 1000;
       const level = rms(copy);
-      const effFloor = floor == null ? Math.min(threshold * 0.5, level) : floor;
-      const loud = level > Math.max(threshold, effFloor * 3.1);
+      const effFloor = floor == null ? Math.min(threshold * 0.75, level) : floor;
+      const onsetThreshold = Math.max(threshold, effFloor * 3.3);
 
       if (!activeChunks) {
-        if (!loud) {
-          floor = floor == null ? level : (level < floor ? floor * 0.8 + level * 0.2 : floor * 0.994 + level * 0.006);
+        if (level <= onsetThreshold) {
+          floor = floor == null ? level : (level < floor ? floor * 0.92 + level * 0.08 : floor * 0.96 + level * 0.04);
           preRoll.push({ samples: copy, ms: frameMs });
           preRollDurationMs += frameMs;
           while (preRoll.length > 1 && preRollDurationMs - preRoll[0].ms >= preRollMs) {
@@ -356,9 +401,13 @@
         activeChunks.push(copy);
         speechMs = frameMs;
         quietMs = 0;
+        peakRms = level;
         return null;
       }
 
+      if (level > peakRms) peakRms = level;
+      const stayThreshold = Math.max(onsetThreshold, peakRms * 0.22);
+      const loud = level > stayThreshold;
       activeChunks.push(copy);
       totalMs += frameMs;
       if (loud) {
@@ -371,10 +420,16 @@
       if (quietMs >= silenceMs || totalMs >= maxMs) {
         const chunks = activeChunks;
         const hadEnoughSpeech = speechMs >= minSpeechMs;
+        const segPeak = peakRms;
         activeChunks = null;
         speechMs = 0;
         quietMs = 0;
         totalMs = 0;
+        peakRms = 0;
+        if (totalMs === 0 && segPeak < threshold * 1.25) {
+          floor = floor == null ? segPeak : floor * 0.85 + segPeak * 0.15;
+          return null;
+        }
         if (!hadEnoughSpeech) return null;
         return finalizeSegment(chunks);
       }

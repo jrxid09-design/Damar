@@ -48,6 +48,8 @@
 
   function applyConfig(next) {
     if (!next) return;
+    // Retain last valid Core settings across transient settings-poll timeouts so orbToNotchSec & voiceEnabled never flap.
+    if (config?.source === 'core' && next.source === 'defaults-unavailable') return;
     config = next;
     island()?.configure({ orbToNotchSec: next.orbToNotchSec, notchHideSec: next.notchHideSec, morphMs: next.morphMs, notchEnabled: next.notchEnabled, characterSoundEnabled: next.characterSoundEnabled, characterSoundVolume: next.characterSoundVolume });
     // The page's own idle timer (Presence -> standby orb) reads the same Core setting, in seconds.
@@ -292,6 +294,14 @@
     if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
     if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = 0.0;
     if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = 0.0;
+    if (!(typeof turnInFlight !== 'undefined' && turnInFlight) && !window.__DAMAR_MIC_ACTIVE__ && !(typeof voiceTranscribing !== 'undefined' && voiceTranscribing)) {
+      const isl = island();
+      if (isl?.isVoiceActive?.()) {
+        try { isl.voiceEnd({ source: 'stopCoreSpeech' }); } catch (err) {
+          try { console.warn('[DAMAR_MODE_TRANSITION_FAILED]', JSON.stringify({ action: 'voiceEnd', reason: 'EXCEPTION', detail: String(err?.message || err), source: 'stopCoreSpeech' })); } catch {}
+        }
+      }
+    }
   }
 
   function splitFinalChunks(text, unchunked) {
@@ -787,6 +797,10 @@
       const t0 = performance.now();
       const surface = (typeof uiSurfaceMode !== 'undefined' && uiSurfaceMode === 'STANDBY_ORB') ? 'standby-orb' : 'dashboard';
       turnVoiceSession = viaVoice ? createSpeechSession({ t0, streamingTurn: true, surface }) : null;
+      if (viaVoice && document.body.classList.contains('siri-dock-active')) {
+        const isl = island();
+        if (isl && typeof isl.voiceStart === 'function') isl.voiceStart({ source: 'sendCanonicalConversation' });
+      }
       const mySession = turnVoiceSession;
       let pending;
       suppressDismissStop = true;
@@ -803,13 +817,30 @@
           if (mySession.queue.length === 0) stopCoreSpeech();
           else { mySession.finalized = true; finishSessionIfComplete(mySession); }
         }
+        if (!activeSession && !turnVoiceSession && !window.__DAMAR_MIC_ACTIVE__ && !(typeof liveMicActive !== 'undefined' && liveMicActive) && !(typeof voiceTranscribing !== 'undefined' && voiceTranscribing) && !(typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking)) {
+          const isl = island();
+          if (isl?.isVoiceActive?.()) {
+            try { isl.voiceEnd({ source: 'sendCanonicalConversation-finally' }); } catch (err) {
+              try { console.warn('[DAMAR_MODE_TRANSITION_FAILED]', JSON.stringify({ action: 'voiceEnd', reason: 'EXCEPTION', detail: String(err?.message || err), source: 'sendCanonicalConversation-finally' })); } catch {}
+            }
+          }
+        }
       }
     };
   }
 
   window.speakWithOrbReactivity = (text, verbatim, opts = {}) => {
     const clean = normalizeSpeechText(text, verbatim === true);
-    if (!clean) return Promise.resolve(null);
+    if (!clean) {
+      if (!activeSession && !turnVoiceSession && !window.__DAMAR_MIC_ACTIVE__ && !(typeof liveMicActive !== 'undefined' && liveMicActive) && !(typeof voiceTranscribing !== 'undefined' && voiceTranscribing)) {
+        const isl = island();
+        if (isl?.isVoiceActive?.()) { try { isl.voiceEnd({ source: 'empty-speech-text' }); } catch {} }
+      }
+      return Promise.resolve(null);
+    }
+    if (document.body.classList.contains('siri-dock-active')) {
+      try { island()?.voiceStart?.({ source: 'speakWithOrbReactivity' }); } catch {}
+    }
     if (turnVoiceSession && !turnVoiceSession.cancelled && !turnVoiceSession.finalized && !opts?.voice && !opts?.unchunked) {
       const s = turnVoiceSession;
       turnVoiceSession = null;
@@ -856,21 +887,29 @@
   };
   window.__DAMAR_STOP_VOICE__ = stopCoreSpeech;
   window.__DAMAR_TTS_SESSION_ACTIVE__ = () => Boolean(activeSession);
-  // Voice conversation yields the notch to the orb; it ends only after recording, transcribing, turn, and TTS speech all finish.
+  // Voice conversation yields the notch to the orb; it ends only after recording, transcribing, turn, and TTS synthesis + playback all finish.
   if (typeof window.triggerWakeWordResponse === 'function') {
     const base = window.triggerWakeWordResponse;
     window.triggerWakeWordResponse = (...args) => {
-      island()?.voiceStart();
+      const isl = island();
+      if (isl && typeof isl.voiceStart === 'function') isl.voiceStart({ source: 'wake-trigger' });
       const startedAt = Date.now();
       const poll = setInterval(() => {
         const busy = Boolean(
+          activeSession ||
+          turnVoiceSession ||
+          window.__DAMAR_TTS_SESSION_ACTIVE__?.() ||
           (typeof liveMicActive !== 'undefined' && liveMicActive) ||
           (typeof voiceTranscribing !== 'undefined' && voiceTranscribing) ||
           (typeof turnInFlight !== 'undefined' && turnInFlight) ||
           (typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking) ||
           window.__DAMAR_MIC_ACTIVE__
         );
-        if (!busy && Date.now() - startedAt > 1500) { clearInterval(poll); island()?.voiceEnd(); }
+        if (!busy && Date.now() - startedAt > 1500) {
+          clearInterval(poll);
+          const curIsl = island();
+          if (curIsl && typeof curIsl.voiceEnd === 'function') curIsl.voiceEnd({ source: 'wake-poll-idle' });
+        }
       }, 250);
       return base(...args);
     };

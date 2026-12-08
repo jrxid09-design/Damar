@@ -1349,6 +1349,35 @@ ipcMain.on('sync-window-state', (event, payload) => {
   if (!fromMain(event)) return;
   syncWindowSurfaceState(payload || {});
 });
+ipcMain.on('log-mode-transition', (event, payload) => {
+  if (!fromMain(event) || !payload || typeof payload !== 'object') return;
+  const ok = Boolean(payload.ok);
+  const action = typeof payload.action === 'string' ? payload.action.slice(0, 48) : 'unknown';
+  const reason = typeof payload.reason === 'string' && payload.reason ? payload.reason.slice(0, 96) : (ok ? null : 'UNKNOWN');
+  const record = {
+    route: 'mode-transition',
+    method: 'FSM',
+    status: ok ? 200 : 409,
+    code: ok ? 'MODE_TRANSITION_OK' : 'MODE_TRANSITION_FAILED',
+    action,
+    from: typeof payload.from === 'string' ? payload.from.slice(0, 32) : null,
+    to: typeof payload.to === 'string' ? payload.to.slice(0, 32) : null,
+    reason,
+    source: typeof payload.source === 'string' ? payload.source.slice(0, 64) : null,
+    detail: typeof payload.detail === 'string' ? payload.detail.slice(0, 240) : null,
+    voiceActive: typeof payload.voiceActive === 'boolean' ? payload.voiceActive : undefined,
+    notchEnabled: typeof payload.notchEnabled === 'boolean' ? payload.notchEnabled : undefined,
+    orbPhaseDone: typeof payload.orbPhaseDone === 'boolean' ? payload.orbPhaseDone : undefined,
+  };
+  logBridgeFailure(record);
+  if (!ok) {
+    try {
+      const coreLogPath = path.join(dataRoot(), 'logs', 'core.log');
+      fs.mkdirSync(path.dirname(coreLogPath), { recursive: true });
+      fs.appendFileSync(coreLogPath, 'MODE_TRANSITION_FAILED ' + JSON.stringify({ at: new Date().toISOString(), ...record }) + '\n', 'utf8');
+    } catch {}
+  }
+});
 ipcMain.on('set-standby-mode', (event, standby) => {
   if (!fromMain(event)) return;
   // Non-activating standby overlay: must not steal focus from the Owner's desktop (prototype main.js:209-215).

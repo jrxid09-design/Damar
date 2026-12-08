@@ -17,6 +17,21 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
     });
   },
   setFocusable: focusable => ipcRenderer.send('set-focusable', Boolean(focusable)),
+  logModeTransition: entry => {
+    if (!entry || typeof entry !== 'object') return;
+    ipcRenderer.send('log-mode-transition', {
+      ok: Boolean(entry.ok),
+      action: typeof entry.action === 'string' ? entry.action.slice(0, 48) : 'unknown',
+      from: typeof entry.from === 'string' ? entry.from.slice(0, 32) : null,
+      to: typeof entry.to === 'string' ? entry.to.slice(0, 32) : null,
+      reason: typeof entry.reason === 'string' ? entry.reason.slice(0, 96) : null,
+      source: typeof entry.source === 'string' ? entry.source.slice(0, 64) : null,
+      detail: typeof entry.detail === 'string' ? entry.detail.slice(0, 240) : null,
+      voiceActive: typeof entry.voiceActive === 'boolean' ? entry.voiceActive : undefined,
+      notchEnabled: typeof entry.notchEnabled === 'boolean' ? entry.notchEnabled : undefined,
+      orbPhaseDone: typeof entry.orbPhaseDone === 'boolean' ? entry.orbPhaseDone : undefined,
+    });
+  },
   windowControl: action => ipcRenderer.send('window-control', String(action)),
   navigateSurface: surface => ipcRenderer.invoke('damar-navigate-surface', String(surface)),
   launchCli: () => ipcRenderer.invoke('launch-damar-cli'),
