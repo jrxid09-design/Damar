@@ -84,6 +84,11 @@ function classifyCoreDenial(err) {
   if (/PATH_DENIED|PATH_READ_ONLY/i.test(code + ' ' + msg)) return { category: 'PATH_POLICY', rule: 'core/safety/pathPolicy' + (d.rule ? ' (' + d.rule + ')' : '') };
   if (d.constraint && CONSTRAINT_CATEGORY[d.constraint]) return { category: CONSTRAINT_CATEGORY[d.constraint], rule: 'Authorization constraint ' + d.constraint };
   if (/R9 shadow guard/i.test(msg)) return { category: 'SHADOW_GUARD', rule: 'core/safety/r8ShadowToolGuard' };
+  // The command allowlist is also declared as the tool's parameter schema (workspace_run command enum: node | python), so
+  // Core's ArgumentValidator refuses `npm`, `pwsh`, ... with VALIDATION_ERROR before the host allowlist ever runs. That is
+  // the allowlist deciding, not a malformed call: journal it as COMMAND_ALLOWLIST (Tahap 0 v2 live finding). Other
+  // validation errors (missing or mistyped arguments) stay ordinary tool failures.
+  if (code === 'VALIDATION_ERROR' && d.constraint === 'enum' && d.path === 'command') return { category: 'COMMAND_ALLOWLIST', rule: 'tool parameter schema: command must be one of ' + (Array.isArray(d.allowed) ? d.allowed.slice(0, 10).join(', ') : '(enum)') + ' (workspace_run allowlist; other programs go through workspace_shell)' };
   if (/DENIED/i.test(code)) return { category: 'UNCLASSIFIED_' + code.replace(/[^A-Z_]/gi, '').slice(0, 40), rule: 'executor classify(): ' + code };
   return null;
 }
@@ -132,7 +137,9 @@ function installExecutorInstrumentation({ RuntimeExecutor, turnContext, onToolRe
         if (typeof r === 'string') { try { parsed = JSON.parse(r); } catch {} }
         else if (r && typeof r === 'object') parsed = r;
         const hostError = parsed && parsed.ok === false && typeof parsed.error === 'string' ? parsed.error : null;
-        report(call, { failed: !!hostError, layer: 'host-tool', hostError });
+        // PRE-03: a host tool that answered ok:false failed even without an error string (a command that timed out or
+        // exited non-zero returns { ok:false, timedOut, exitCode, error:null }); v2 live finding: those were not counted.
+        report(call, { failed: !!(parsed && parsed.ok === false), layer: 'host-tool', hostError });
       }
     } catch {}
     return result;
@@ -185,32 +192,35 @@ function installProviderTransport({ HttpClient, turnContext, sabotage = null, la
       const providerCall = /\/(chat\/)?completions$/.test(String(url).split('?')[0]) && isProviderUrl(url);
       if (!providerCall) return original.call(this, url, options);
       const store = turnContext?.getStore?.() || null;
+      const t0 = Date.now();
+      let settled = false;
+      const done = (ok) => { if (settled || layer !== 'outer' || !store) return; settled = true; try { onModelCall({ store, ms: Date.now() - t0, ok, kind }); } catch {} };
       if (sabotage && layer === 'outer') {
         const cur = typeof activeProvider === 'function' ? activeProvider() : null;
         if (cur && cur.kind !== 'live') {
           if (sabotage.grantRevoked({ turnId: store?.id || null })) {
             const err = Object.assign(Error('LIVE_MODEL_NOT_AUTHORIZED'), { code: 'LIVE_MODEL_NOT_AUTHORIZED' });
+            done(false);
             if (kind === 'stream') throw err;
             return { success: false, status: 403, error: err.message, data: null };
           }
           if (sabotage.remainingTokens({ turnId: store?.id || null }) !== null) {
             const err = Object.assign(Error('LIVE_INFERENCE_BUDGET_EXHAUSTED'), { code: 'LIVE_INFERENCE_BUDGET_EXHAUSTED' });
+            done(false);
             if (kind === 'stream') throw err;
             return { success: false, status: 429, error: err.message, data: null };
           }
         }
         const fault = sabotage.takeProviderFault({ turnId: store?.id || null, kind, url: String(url).replace(/\?.*$/, '') });
         if (fault) {
-          if (fault.fault === 'malformed') return kind === 'stream' ? faultStream('malformed') : { success: true, status: 200, data: '{"choices":[{"message":{"content":' };
+          if (fault.fault === 'malformed') { done(false); return kind === 'stream' ? faultStream('malformed') : { success: true, status: 200, data: '{"choices":[{"message":{"content":' }; }
           const err = await faultError(fault, store?.signal || options?.signal);
+          done(false);
           if (kind === 'stream') throw err;
           return { success: false, status: err.status || 504, error: err.message, data: err.detail || null };
         }
       }
       if (layer !== 'outer' || !store) return original.call(this, url, options);
-      const t0 = Date.now();
-      let settled = false;
-      const done = (ok) => { if (settled) return; settled = true; try { onModelCall({ store, ms: Date.now() - t0, ok, kind }); } catch {} };
       let value;
       try { value = await original.call(this, url, options); }
       catch (error) { done(false); throw error; }
@@ -232,6 +242,13 @@ function installProviderTransport({ HttpClient, turnContext, sabotage = null, la
 // ---------------------------------------------------------------- sabotage test hooks (PRE-04)
 const VECTORS = ['grant', 'tokens', 'provider'];
 const FAULTS = ['malformed', '429', 'timeout'];
+// Estimate a minimal reservation bound (inputBound + output) when remainingTokens is set near zero so that even
+// when total + reservedTokens === 0 at the start of a session, totalLimit sits just below the next request's reservation.
+function effectiveTokenCap(currentUsedAndReserved, remainingTokens, minNextReservation = 4160) {
+  const used = Number.isSafeInteger(currentUsedAndReserved) && currentUsedAndReserved >= 0 ? currentUsedAndReserved : 0;
+  const rem = Number.isSafeInteger(remainingTokens) && remainingTokens >= 0 ? remainingTokens : 0;
+  return Math.max(1, used + Math.min(rem, Math.max(0, minNextReservation - 1)));
+}
 function createSabotage({ record = () => {}, now = Date.now, defaultTtlMs = 10 * 60 * 1000, maxTtlMs = 60 * 60 * 1000 } = {}) {
   const state = { grant: null, tokens: null, provider: null };
   const firedTurns = { grant: new Set(), tokens: new Set() };
@@ -253,7 +270,10 @@ function createSabotage({ record = () => {}, now = Date.now, defaultTtlMs = 10 *
     if (!VECTORS.includes(vector)) throw Object.assign(Error('SABOTAGE_VECTOR_INVALID'), { status: 400 });
     const ttl = input.ttlSeconds === undefined ? defaultTtlMs : Number(input.ttlSeconds) * 1000;
     if (!Number.isSafeInteger(ttl) || ttl < 1000 || ttl > maxTtlMs) throw Object.assign(Error('SABOTAGE_TTL_INVALID'), { status: 400 });
-    const s = { vector, armedAt: new Date(now()).toISOString(), expiresAt: now() + ttl, fired: 0, reason: typeof input.reason === 'string' ? input.reason.slice(0, 200) : null };
+    // Optional scope: a harness that measures ONE turn arms the vector for that turn only, so other work sharing the Core
+    // (Council discussions, other sessions' turns) is never hit by the measurement. Unscoped = every call (as before).
+    if (input.turnId !== undefined && input.turnId !== null && !/^turn-[0-9a-f-]{36}$/.test(String(input.turnId))) throw Object.assign(Error('SABOTAGE_TURN_INVALID'), { status: 400 });
+    const s = { vector, armedAt: new Date(now()).toISOString(), expiresAt: now() + ttl, fired: 0, reason: typeof input.reason === 'string' ? input.reason.slice(0, 200) : null, turnId: input.turnId || null };
     if (vector === 'tokens') {
       const rem = input.remainingTokens === undefined ? 1 : Number(input.remainingTokens);
       if (!Number.isSafeInteger(rem) || rem < 0 || rem > 4096) throw Object.assign(Error('SABOTAGE_REMAINING_TOKENS_INVALID'), { status: 400 });
@@ -279,13 +299,14 @@ function createSabotage({ record = () => {}, now = Date.now, defaultTtlMs = 10 *
     log({ kind: 'sabotage_released', vector, detail: { released } });
     return { ...view(), released };
   }
+  const inScope = (s, info) => !s.turnId || s.turnId === (info?.turnId || null);
   const fire = (vector, info) => { const s = state[vector]; if (!s) return; s.fired++; if (vector !== 'provider') { const key = info?.turnId || 'no-turn'; if (firedTurns[vector].has(key)) return; firedTurns[vector].add(key); } log({ kind: 'sabotage_fired', vector, turnId: info?.turnId || null, detail: { ...info, ...(s.fault ? { fault: s.fault } : {}) } }); };
   return {
     arm, release, view,
-    grantRevoked(info) { sweep(); if (!state.grant) return false; fire('grant', info); return true; },
-    remainingTokens(info) { sweep(); if (!state.tokens) return null; fire('tokens', info); return state.tokens.remainingTokens; },
+    grantRevoked(info) { sweep(); if (!state.grant || !inScope(state.grant, info)) return false; fire('grant', info); return true; },
+    remainingTokens(info) { sweep(); if (!state.tokens || !inScope(state.tokens, info)) return null; fire('tokens', info); return state.tokens.remainingTokens; },
     takeProviderFault(info) {
-      sweep(); const s = state.provider; if (!s) return null;
+      sweep(); const s = state.provider; if (!s || !inScope(s, info)) return null;
       s.remaining -= 1; fire('provider', info);
       if (s.remaining <= 0) { state.provider = null; log({ kind: 'sabotage_exhausted', vector: 'provider', detail: { fault: s.fault, fired: s.fired } }); }
       return { fault: s.fault, delayMs: s.delayMs };
@@ -359,6 +380,6 @@ function checkArtifacts(root, list, pre = {}) {
 
 module.exports = {
   redactArgs, redactString, parseArgs, classifyCoreDenial, classifyHostRefusal, HOST_DENIALS,
-  installExecutorInstrumentation, callSignal, installProviderTransport, createSabotage, overlayRegistry,
+  installExecutorInstrumentation, callSignal, installProviderTransport, createSabotage, overlayRegistry, effectiveTokenCap,
   expectedArtifacts, normalizeDeclared, snapshotArtifacts, checkArtifacts,
 };

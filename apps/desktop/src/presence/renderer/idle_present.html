@@ -3099,6 +3099,7 @@
       window.addEventListener('message', async (ev) => {
         if (ev.origin !== window.location.origin) return;
         if (!ev.data || typeof ev.data !== 'object') return;
+        if (ev.data.type === 'damar-module-action') resetIdleTimer();
         if (ev.data.type === 'damar-module-request') {
           const target = ev.source || document.getElementById('damarModuleFrame')?.contentWindow;
           if (target && typeof target.postMessage === 'function') {
@@ -3191,6 +3192,14 @@
       } catch { return false; }
     }
     function mountModuleFrame(stage, key, srcPath, title) {
+      const releaseClickThrough = () => {
+        if (uiSurfaceMode === 'DASHBOARD' && !isShuttingDown && lastIgnoreState) {
+          lastIgnoreState = false;
+          window.damarDesktop?.setIgnoreMouse(false);
+        }
+      };
+      releaseClickThrough();
+      resetIdleTimer();
       ensureModuleBridge();
       const existing = stage.querySelector('#damarModuleFrame');
       if (existing && existing.dataset.moduleKey === key && existing.getAttribute('src') === srcPath) {
@@ -3201,7 +3210,29 @@
       stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;"><div style="flex:1;min-height:0;display:flex;"><iframe id="damarModuleFrame" data-module-key="${key}" src="${srcPath}" title="${title}" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#070709;"></iframe></div></div></div>`;
       const nf = stage.querySelector('#damarModuleFrame');
       if (nf) {
-        nf.addEventListener('load', () => pushModuleData(key));
+        nf.addEventListener('mouseenter', () => { releaseClickThrough(); resetIdleTimer(); }, { passive: true });
+        nf.addEventListener('load', () => {
+          releaseClickThrough();
+          pushModuleData(key);
+          resetIdleTimer();
+          try {
+            const cw = nf.contentWindow;
+            if (cw) {
+              let lastMoveReset = 0;
+              const onFramePointer = () => {
+                releaseClickThrough();
+                const now = performance.now();
+                if (now - lastMoveReset > 1000) { lastMoveReset = now; resetIdleTimer(); }
+              };
+              cw.addEventListener('mousemove', onFramePointer, { passive: true });
+              cw.addEventListener('pointermove', onFramePointer, { passive: true });
+              cw.addEventListener('pointerdown', () => { releaseClickThrough(); resetIdleTimer(); }, { passive: true });
+              cw.addEventListener('click', () => { releaseClickThrough(); resetIdleTimer(); }, { passive: true });
+              cw.addEventListener('keydown', () => resetIdleTimer(), { passive: true });
+              cw.addEventListener('wheel', () => { releaseClickThrough(); resetIdleTimer(); }, { passive: true });
+            }
+          } catch {}
+        });
       }
     }
     function updateCardGlances() {

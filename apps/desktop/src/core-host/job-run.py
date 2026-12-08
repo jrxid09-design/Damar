@@ -204,8 +204,10 @@ def main() -> int:
         os.environ["TEMP"] = os.environ["TMP"] = folder.value
 
     # 3. Start the command in the container (no capabilities), inheriting stdio, cwd and environment.
+    # lpDesktop="" + CREATE_NO_WINDOW prevents user32.dll initialization inside the no-capability AppContainer from
+    # failing with STATUS_DLL_INIT_FAILED (0xC0000142) when the parent runs on a restricted/non-interactive desktop.
     attribute_security_capabilities = 0x00020009
-    extended_startupinfo_present, startf_usestdhandles = 0x00080000, 0x100
+    extended_startupinfo_present, create_no_window, startf_usestdhandles = 0x00080000, 0x08000000, 0x100
     size = ctypes.c_size_t()
     kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
     attributes = (ctypes.c_byte * size.value)()
@@ -217,6 +219,7 @@ def main() -> int:
         return fail("SANDBOX_UNAVAILABLE")
     startup = StartupInfoEx()
     startup.StartupInfo.cb = ctypes.sizeof(startup)
+    startup.StartupInfo.lpDesktop = ""
     startup.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
     startup.StartupInfo.dwFlags = startf_usestdhandles
     kernel32.GetStdHandle.restype = w.HANDLE
@@ -228,7 +231,7 @@ def main() -> int:
     process = ProcessInformation()
     kernel32.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, w.BOOL, w.DWORD, ctypes.c_void_p, w.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p]
     command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
-    if not kernel32.CreateProcessW(command[0], command_line, None, None, True, extended_startupinfo_present, None, None, ctypes.byref(startup), ctypes.byref(process)):
+    if not kernel32.CreateProcessW(command[0], command_line, None, None, True, extended_startupinfo_present | create_no_window, None, None, ctypes.byref(startup), ctypes.byref(process)):
         sys.stderr.write("SPAWN_FAILED %d\n" % ctypes.get_last_error())
         return 126
     kernel32.CloseHandle(process.hThread)

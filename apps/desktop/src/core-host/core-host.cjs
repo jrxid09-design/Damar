@@ -401,7 +401,7 @@ async function child(directory, resume, recovered = false) {
         const rem = sabotage.remainingTokens({ turnId: require('./agent-turns.cjs').turnContext.getStore()?.id || null });
         if (rem === null) return base;
         const v = liveBudget ? liveBudget.view() : { totalTokens: 0, reservedTokens: 0 };
-        return { ...(base || {}), totalTokens: Math.max(1, v.totalTokens + v.reservedTokens + rem) };
+        return { ...(base || {}), totalTokens: harness.effectiveTokenCap(v.totalTokens + v.reservedTokens, rem) };
       },
       inputTokenBound: require('./provider-budget.cjs').byteInputBound,
     }) : null;
@@ -714,11 +714,27 @@ async function child(directory, resume, recovered = false) {
       onDenial: d => { try { turns.recordDenial({ turnId: null, category: d.category, tool: d.tool, args: d.args, rule: d.rule, layer: 'discussion', actor: d.actor, mode: d.mode }); } catch {} },
     });
     let councilEngine = null;
-    const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: path.join(directory, 'discussions.jsonl'),
+    const discussionsFile = path.join(path.dirname(settingsFile), 'discussions.jsonl');
+    const legacyDiscussionFiles = (() => {
+      const candidates = [];
+      const sessionsRoot = path.dirname(directory);
+      if (path.basename(sessionsRoot).toLowerCase() === 'sessions' && fs.existsSync(sessionsRoot)) {
+        try {
+          for (const entry of fs.readdirSync(sessionsRoot).sort()) {
+            const f = path.join(sessionsRoot, entry, 'discussions.jsonl');
+            if (fs.existsSync(f)) candidates.push(f);
+          }
+        } catch {}
+      }
+      const curSessionFile = path.join(directory, 'discussions.jsonl');
+      if (fs.existsSync(curSessionFile) && !candidates.includes(curSessionFile)) candidates.push(curSessionFile);
+      return candidates;
+    })();
+    const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: discussionsFile, legacyFiles: legacyDiscussionFiles,
       appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, activity: a => turns.noteActivity(a), activityJournal, supervisorNotes: member => (werkudaraReview ? werkudaraReview.takeDirectives(member) : []), memberMemory: pandawaMemory,
       toolExecutor: discussionToolExecutor,
       onDiscussionComplete: (disc, synText) => { try { councilEngine?.createProposalFromDiscussion(disc, synText); } catch {} },
-      roleOf: m => m === 'damar' ? { label: 'DAMAR (lead)', mandate: 'You lead the Pandawa team: weigh the members proposals on evidence and decide.' } : identity.roleProfile(m) });
+      roleOf: m => m === 'damar' ? { label: 'DAMAR (Ketua & Penentu Keputusan)', mandate: 'Anda memimpin Pandawa Council sebagai Ketua: ajukan pertanyaan penantang paling tajam di setiap siklus, tolak suara kosong atau opini tanpa bukti/hipotesis ilmiah, panggil selaan (interjection) di luar urutan bila ada klaim keliru, dan tutup dengan keputusan serta sisa perbedaan pendapat yang jujur.' } : identity.roleProfile(m) });
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.
     const onboardingChat = require('./onboarding-chat.cjs').createOnboardingChat({ registry, router: providerRouter });
@@ -815,7 +831,7 @@ async function child(directory, resume, recovered = false) {
     const councilTimer = setInterval(() => { refreshCyberCache().finally(() => { try { councilEngine.tickAutonomous(); } catch {} }); }, 2 * 60 * 1000);
     councilTimer.unref?.();
     r9 = require('./r9-routes.cjs').createR9Routes({
-      directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview, keyStore,
+      directory, discussionsFile, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview, keyStore,
       // Tahap 0: sabotage test hooks (PRE-04) and workspace access for delegated sub-agents (Bagian 8).
       sabotage, toolContexts: discussionToolContexts, turnContext: require('./agent-turns.cjs').turnContext, subagentTools: require('./workspace-tools.cjs').SUBAGENT_WORKSPACE_TOOLS,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),

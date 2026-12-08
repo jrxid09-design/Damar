@@ -475,9 +475,10 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         + artifactCheck.results.filter(r => r.state !== 'present').map(r => r.path + ' (' + r.state + ')').join(', ') + '.';
       text += notice; push(turn, { type: 'delta', text: notice });
     }
-    // Token receipts from the provider's own ledger for this turn, keyed by the CLI session (no estimation): only the
-    // tool-bearing requests tagged with this turn's id (concurrent turns of other sessions never claim each other's).
-    const entries = (provider?.ledger?.slice(ledgerStart) || []).filter(e => e.turnId === turn.id && e.tools > 0 && !e.subagentRunId);
+    // Token receipts from the provider's own ledger for this turn, keyed by the CLI session (no estimation): every
+    // request tagged with this turn's id (including pure chat turns without tools and noTools escalation passes,
+    // excluding sub-agent calls which are receipted on their own Pandawa run).
+    const entries = (provider?.ledger?.slice(ledgerStart) || []).filter(e => e.turnId === turn.id && !e.subagentRunId);
     try { recordUsage({ turnId: turn.id, cliSession: turn.cliSession, entries }); } catch {}
     // Only a completed turn becomes context; a cancelled or failed turn is never replayed to the model.
     if (completedLike) {

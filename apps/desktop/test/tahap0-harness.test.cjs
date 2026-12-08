@@ -109,6 +109,7 @@ test('PRE-01/PRE-03 executor instrumentation: counts calls and failures, reports
     withToolTimeout(promise) { return promise; }
     async runOne(call) {
       if (call.name === 'host_refusal') return { name: call.name, result: JSON.stringify({ ok: false, error: 'PROTECTED_PATH' }) };
+      if (call.name === 'timed_out') return { name: call.name, result: JSON.stringify({ ok: false, timedOut: true, exitCode: null, error: null }) };
       if (call.name === 'core_denial') return this.failOne(null, call, null, Object.assign(Error('[MAX_TOOL_CALLS] batas'), { code: 'POLICY_DENIED', details: { code2: 'MAX_TOOL_CALLS' } }));
       if (call.name === 'escape') { this.failOne(null, call, null, Object.assign(Error('cycle'), { code: 'POLICY_DENIED', details: { code2: 'LOOP_CYCLE' } })); throw Object.assign(Error('cycle'), { code: 'POLICY_DENIED', details: { code2: 'LOOP_CYCLE' } }); }
       if (call.name === 'slow') return { name: call.name, result: await this.withToolTimeout(new Promise(r => setTimeout(() => r('late'), 200)), call.name) };
@@ -122,16 +123,25 @@ test('PRE-01/PRE-03 executor instrumentation: counts calls and failures, reports
     await ex.runOne({ id: 1, name: 'ok_tool' }); await ex.runOne({ id: 2, name: 'host_refusal' }); await ex.runOne({ id: 3, name: 'core_denial' });
     await assert.rejects(ex.runOne({ id: 4, name: 'escape' }));
     await assert.rejects(ex.runOne({ id: 5, name: 'slow' }), /melebihi/);
+    await ex.runOne({ id: 6, name: 'timed_out' });
   });
   const firsts = seen.filter(o => o.first);
-  assert.equal(firsts.length, 5, 'each call counted once');
-  assert.equal(firsts.filter(o => o.failed).length, 4);
+  assert.equal(firsts.length, 6, 'each call counted once');
+  assert.equal(firsts.filter(o => o.failed).length, 5, 'ok:false without an error string (timeout / non-zero exit) is a failed call');
+  assert.equal(seen.find(o => o.call.name === 'timed_out').hostError, null, 'but it is not a policy denial');
   assert.ok(seen.some(o => o.escaped && o.call.name === 'escape'));
   assert.ok(seen.every(o => o.store?.id === 'turn-x'));
   assert.equal(harness.classifyHostRefusal('PROTECTED_PATH').category, 'PROTECTED_SOURCE');
   assert.equal(harness.classifyCoreDenial({ code: 'POLICY_DENIED', message: 'x', details: { code2: 'MAX_TOOL_CALLS' } }).category, 'TURN_BUDGET_MAX_TOOL_CALLS');
   assert.equal(harness.classifyCoreDenial({ code: 'LOOP_DETECTED', message: 'Tool "workspace_read" masih ditahan 29s oleh rem kebuntuan' }).category, 'LOOP_BRAKE');
   assert.equal(harness.classifyCoreDenial({ code: 'EXECUTION_ERROR', message: 'boom' }), null);
+  // Tahap 0 v2 live finding: `npm` is refused by the workspace_run schema enum (VALIDATION_ERROR) before the host
+  // allowlist; that refusal is the allowlist and must be journaled. Ordinary validation errors are not denials.
+  const enumDenial = harness.classifyCoreDenial({ code: 'VALIDATION_ERROR', message: "Parameter 'command': harus salah satu dari python, node.", details: { path: 'command', allowed: ['python', 'node'], constraint: 'enum' } });
+  assert.equal(enumDenial.category, 'COMMAND_ALLOWLIST');
+  assert.match(enumDenial.rule, /python, node/);
+  assert.equal(harness.classifyCoreDenial({ code: 'VALIDATION_ERROR', message: "Parameter 'path': wajib.", details: { path: 'path', constraint: 'required' } }), null);
+  assert.equal(harness.classifyCoreDenial({ code: 'VALIDATION_ERROR', message: 'x', details: { path: 'mode', allowed: ['a'], constraint: 'enum' } }), null);
 });
 
 test('PRE-02: declared artifact missing -> COMPLETED_NO_ARTIFACT (journal + final + text); all present -> COMPLETED', async (t) => {
@@ -285,22 +295,24 @@ test('PRE-04: sabotage arm -> fires in the outer provider transport / registry /
   const log = []; let clock = 1000000;
   const sab = harness.createSabotage({ record: r => log.push(r), now: () => clock });
   // Provider fault on the outer transport: 429, malformed, timeout on stream never touch the inner router/key-pool!
-  const innerCalls = [];
+  const innerCalls = [], modelLatencies = [];
   const Http = {
     stream: async (url) => { innerCalls.push(url); return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: ok\n\n')); c.close(); } }); },
     post: async (url) => { innerCalls.push(url); return { success: true, status: 200, data: { ok: 1 } }; },
   };
-  harness.installProviderTransport({ HttpClient: Http, turnContext, sabotage: sab, layer: 'outer' });
+  harness.installProviderTransport({ HttpClient: Http, turnContext, sabotage: sab, layer: 'outer', onModelCall: m => modelLatencies.push(m) });
   sab.arm({ vector: 'provider', fault: '429', count: 1 });
   await assert.rejects(turnContext.run({ id: 'turn-s', signal: new AbortController().signal }, () => Http.stream('http://x/v1/chat/completions', {})), /^Error: 429/);
   assert.equal(innerCalls.length, 0, 'injected fault must not hit inner router/key pool');
+  assert.equal(modelLatencies.length, 1); assert.equal(modelLatencies[0].ok, false);
   assert.equal(sab.view().normal, true, 'count exhausted -> normal');
   await Http.stream('http://x/v1/chat/completions', {}); assert.equal(innerCalls.length, 1, 'next call reaches the provider');
   sab.arm({ vector: 'provider', fault: 'malformed' });
   const text = await new Response(await Http.stream('http://x/v1/chat/completions', {})).text();
   assert.match(text, /not json/);
-  sab.arm({ vector: 'provider', fault: 'timeout', delayMs: 10 });
-  await assert.rejects(Http.stream('http://x/v1/chat/completions', {}), /PROVIDER_REQUEST_TIMEOUT/);
+  sab.arm({ vector: 'provider', fault: 'timeout', delayMs: 30 });
+  await assert.rejects(turnContext.run({ id: 'turn-s', signal: new AbortController().signal }, () => Http.stream('http://x/v1/chat/completions', {})), /PROVIDER_REQUEST_TIMEOUT/);
+  assert.ok(modelLatencies.at(-1).ms >= 20, 'timeout fault wait is recorded in model latency');
   // Grant vector: registry overlay; release restores the real answer.
   const registry = { active: () => ({ kind: 'live', id: 'p', model: 'm', executable: true }), targets: () => [{ id: 'p' }], target: () => ({ kind: 'live', executable: true }) };
   harness.overlayRegistry(registry, sab, turnContext);
@@ -308,9 +320,11 @@ test('PRE-04: sabotage arm -> fires in the outer provider transport / registry /
   assert.equal(registry.active().executable, false); assert.equal(registry.active().reason, 'LIVE_MODEL_NOT_AUTHORIZED'); assert.deepEqual(registry.targets(), []);
   sab.release('grant');
   assert.equal(registry.active().executable, true); assert.equal(registry.targets().length, 1);
-  // Token vector: remaining tokens near zero, then TTL expiry restores normal on its own.
+  // Token vector: remaining tokens near zero, effectiveTokenCap bounds totalTokens strictly below next reservation, then TTL expiry restores normal on its own.
   sab.arm({ vector: 'tokens', remainingTokens: 5, ttlSeconds: 2 });
   assert.equal(sab.remainingTokens({ turnId: 'turn-s' }), 5);
+  assert.equal(harness.effectiveTokenCap(0, 5), 5);
+  assert.equal(harness.effectiveTokenCap(12000, 0), 12000);
   clock += 3000;
   assert.equal(sab.remainingTokens({}), null); assert.equal(sab.view().normal, true);
   const kinds = log.map(r => r.kind + ':' + r.vector);
@@ -318,6 +332,29 @@ test('PRE-04: sabotage arm -> fires in the outer provider transport / registry /
   assert.ok(log.every(r => typeof r.at === 'string'));
   assert.throws(() => sab.arm({ vector: 'provider', fault: 'nope' }), /SABOTAGE_FAULT_INVALID/);
   assert.throws(() => sab.arm({ vector: 'tokens', ttlSeconds: 99999 }), /SABOTAGE_TTL_INVALID/);
+});
+
+test('PRE-04: a vector armed for one turnId hits only that turn; other turns and turn-less calls run normally; release restores', () => {
+  const log = [];
+  const sab = harness.createSabotage({ record: r => log.push(r) });
+  const target = 'turn-11111111-2222-3333-4444-555555555555', other = 'turn-99999999-8888-7777-6666-555555555555';
+  assert.throws(() => sab.arm({ vector: 'grant', turnId: 'bukan-turn' }), /SABOTAGE_TURN_INVALID/);
+  sab.arm({ vector: 'grant', turnId: target, ttlSeconds: 60 });
+  sab.arm({ vector: 'tokens', turnId: target, remainingTokens: 2, ttlSeconds: 60 });
+  sab.arm({ vector: 'provider', turnId: target, fault: '429', count: 1, ttlSeconds: 60 });
+  assert.equal(sab.grantRevoked({ turnId: other }), false);
+  assert.equal(sab.grantRevoked({ turnId: null }), false, 'turn start / discussions outside the target are untouched');
+  assert.equal(sab.remainingTokens({ turnId: other }), null);
+  assert.equal(sab.takeProviderFault({ turnId: other }), null, 'another turn never consumes the fault');
+  assert.equal(sab.view().active.provider.remaining, 1);
+  assert.equal(sab.grantRevoked({ turnId: target }), true);
+  assert.equal(sab.remainingTokens({ turnId: target }), 2);
+  assert.equal(sab.takeProviderFault({ turnId: target }).fault, '429');
+  assert.equal(sab.view().active.grant.turnId, target);
+  const rel = sab.release('all');
+  assert.equal(rel.normal, true);
+  assert.equal(sab.grantRevoked({ turnId: target }), false);
+  assert.ok(log.filter(r => r.kind === 'sabotage_fired').every(r => r.turnId === target));
 });
 
 function routes(dir, extra = {}) {
@@ -352,13 +389,16 @@ test('PRE-06: the agent reads its own session receipts plus the running turn, ne
   const ledger = [];
   const { r9 } = routes(dir, { ledger });
   const other = 'b'.repeat(64);
-  r9.recordTurnUsage({ turnId: 'turn-1', cliSession: SESSION, entries: [{ responseId: 'r1', provider: 'p', model: 'm', tools: 3, usageReported: true, promptTokens: 1000, completionTokens: 200, status: 'COMPLETED' }] });
-  r9.recordTurnUsage({ turnId: 'turn-9', cliSession: other, entries: [{ responseId: 'r9', provider: 'p', model: 'm', tools: 3, usageReported: true, promptTokens: 5000, completionTokens: 5000, status: 'COMPLETED' }] });
-  ledger.push({ responseId: 'r2', turnId: 'turn-2', tools: 3, promptTokens: 300, completionTokens: 50 }, { responseId: 'r3', turnId: 'turn-2', tools: 3, subagentRunId: 'run_a', promptTokens: 999, completionTokens: 1 }, { responseId: 'r4', turnId: 'turn-7', tools: 3, promptTokens: 7, completionTokens: 7 });
+  r9.recordTurnUsage({ turnId: 'turn-1', cliSession: SESSION, entries: [
+    { responseId: 'r1', turnId: 'turn-1', provider: 'p', model: 'm', tools: 3, usageReported: true, promptTokens: 1000, completionTokens: 200, status: 'COMPLETED' },
+    { responseId: 'r1b', turnId: 'turn-1', provider: 'p', model: 'm', tools: 0, usageReported: true, promptTokens: 150, completionTokens: 50, status: 'COMPLETED' },
+  ] });
+  r9.recordTurnUsage({ turnId: 'turn-9', cliSession: other, entries: [{ responseId: 'r9', turnId: 'turn-9', provider: 'p', model: 'm', tools: 3, usageReported: true, promptTokens: 5000, completionTokens: 5000, status: 'COMPLETED' }] });
+  ledger.push({ responseId: 'r2', turnId: 'turn-2', tools: 3, promptTokens: 300, completionTokens: 50 }, { responseId: 'r2b', turnId: 'turn-2', tools: 0, promptTokens: 40, completionTokens: 10 }, { responseId: 'r3', turnId: 'turn-2', tools: 3, subagentRunId: 'run_a', promptTokens: 999, completionTokens: 1 }, { responseId: 'r4', turnId: 'turn-7', tools: 3, promptTokens: 7, completionTokens: 7 });
   const u = r9.usageForTurn({ cliSession: SESSION, turnId: 'turn-2' });
-  assert.equal(u.session.totalTokens, 1200);
-  assert.equal(u.currentTurn.totalTokens, 350); assert.equal(u.currentTurn.modelCalls, 1);
-  assert.equal(u.totalTokensIncludingCurrentTurn, 1550);
+  assert.equal(u.session.totalTokens, 1400);
+  assert.equal(u.currentTurn.totalTokens, 400); assert.equal(u.currentTurn.modelCalls, 2);
+  assert.equal(u.totalTokensIncludingCurrentTurn, 1800);
   assert.equal(u.source, 'core-durable-receipts');
   // The tool itself: scoped to the turn context's session.
   class AITool { constructor(s) { Object.assign(this, s); } }
@@ -366,7 +406,7 @@ test('PRE-06: the agent reads its own session receipts plus the running turn, ne
   const tools = wt.createWorkspaceTools({ AITool, broker: { context: () => ctx }, protectedRoots: [], exes: { node: process.execPath }, childEnv: {}, usage: x => r9.usageForTurn(x) });
   const tool = tools.find(x => x.name === 'session_token_usage');
   const res = JSON.parse(await tool.execute({}, { exec: { sessionId: 's' } }));
-  assert.equal(res.ok, true); assert.equal(res.session.totalTokens, 1200); assert.equal(res.currentTurn.totalTokens, 350);
+  assert.equal(res.ok, true); assert.equal(res.session.totalTokens, 1400); assert.equal(res.currentTurn.totalTokens, 400);
   assert.equal(res.cost, 'UNAVAILABLE_NO_RATE_PROVENANCE');
   assert.match(res.costNote, /rupiah/i);
 });
@@ -427,6 +467,24 @@ test('FIX-06: allowlist accepts the documented node/python forms and refuses eve
   harness.installExecutorInstrumentation({ RuntimeExecutor: TimeoutExec, turnContext, timeoutFor: () => 40 });
   await assert.rejects(new TimeoutExec().runOne({ id: 't', name: 'workspace_shell', arguments: {} }), /melebihi/);
   assert.equal(seenAborted, true, 'callSignal aborted when withToolTimeout fired');
+  // Real AppContainer execution of node -p and node --test (verifies lpDesktop="" + CREATE_NO_WINDOW prevents 0xC0000142).
+  const realPy = (() => {
+    for (const d of String(process.env.PATH || '').split(path.delimiter)) {
+      if (!d || /WindowsApps/i.test(d)) continue;
+      const p = path.join(d, 'python.exe');
+      try { if (fs.statSync(p).isFile()) return p; } catch {}
+    }
+    return null;
+  })();
+  if (realPy) {
+    const sbDir = tmpdir(t, 'fix06sb');
+    fs.writeFileSync(path.join(root, 'mini.test.js'), 'const test=require("node:test"),assert=require("node:assert");test("1+1",()=>assert.equal(1+1,2));\n');
+    wt.configureSandbox({ python: realPy, ledger: path.join(sbDir, 'grants.jsonl'), scratch: sbDir });
+    const rEval = await wt.runProcess(process.execPath, ['-p', '6*7'], root, { SystemRoot: process.env.SystemRoot, PATH: process.env.SystemRoot + '\\System32' }, null, realPy);
+    assert.equal(rEval.ok, true); assert.equal(rEval.exitCode, 0); assert.equal(rEval.stdout.trim(), '42');
+    const rTest = await wt.runProcess(process.execPath, ['--test', '--test-isolation=none', 'mini.test.js'], root, { SystemRoot: process.env.SystemRoot, PATH: process.env.SystemRoot + '\\System32' }, null, realPy);
+    assert.equal(rTest.ok, true); assert.equal(rTest.exitCode, 0);
+  }
 });
 
 test('Bagian 8: a delegated run carries the turn workspace: file tools only, context bound to the turn root, removed after the run', async (t) => {

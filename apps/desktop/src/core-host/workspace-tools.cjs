@@ -211,6 +211,100 @@ function grepWorkspace({ root, base, pattern, ignoreCase = false, multiline = fa
   return { matches, matchCount: matches.length, truncated, filesSearched, skippedCount, skipped };
 }
 
+const COUNCIL_EXTRA_SKIP = new Set(['graphify-out', 'release', 'coverage', '.next', '.turbo']);
+async function grepWorkspaceAsync({ root, base, pattern, ignoreCase = false, multiline = false, glob = null, maxMatches = MAX_MATCHES, protectedRoots = [], councilResearchReadOnly = false, signal = null }) {
+  const crossLine = Boolean(multiline) || hasCrossLineToken(pattern);
+  const re = compileGrep(pattern, { ignoreCase, multiline: crossLine });
+  const reFast = crossLine ? null : new RegExp(re.source, re.flags + (re.flags.includes('g') ? '' : 'g') + (re.flags.includes('m') ? '' : 'm'));
+  const globRe = glob ? globToRe(glob) : null;
+  const rel = p => path.relative(root, p).replace(/\\/g, '/') || path.basename(p);
+  const rootReal = fs.realpathSync.native(root);
+  const insideRoot = x => lower(x) === lower(rootReal) || lower(x).startsWith(lower(rootReal) + path.sep);
+  const matches = [], skipped = [], visited = new Set();
+  const maxFileBytes = councilResearchReadOnly ? 512 * 1024 : GREP_MAX_FILE;
+  const maxFiles = councilResearchReadOnly ? 800 : GREP_MAX_FILES;
+  const deadlineMs = councilResearchReadOnly ? (Date.now() + 1800) : Infinity;
+  let filesSearched = 0, truncated = false, skippedCount = 0, lastYieldAt = Date.now();
+  const skip = (p, reason) => { skippedCount++; if (skipped.length < 25) skipped.push({ path: rel(p), reason }); };
+  const maybeYield = async () => {
+    if (signal?.aborted || Date.now() >= deadlineMs) { truncated = true; return; }
+    if (Date.now() - lastYieldAt >= 8) {
+      await new Promise(r => setImmediate(r));
+      lastYieldAt = Date.now();
+      if (signal?.aborted || Date.now() >= deadlineMs) truncated = true;
+    }
+  };
+  const searchFile = async (p, size) => {
+    if (globRe && !globRe.test(rel(p)) && !globRe.test(path.basename(p))) return;
+    if (filesSearched >= maxFiles) { truncated = true; return skip(p, 'file_limit'); }
+    if (size > maxFileBytes) return skip(p, 'too_large (' + size + ' bytes > ' + maxFileBytes + ')');
+    if (councilResearchReadOnly && /\.(?:exe|dll|pak|asar|bin|sqlite|db|db-wal|db-shm|png|jpg|jpeg|webp|gif|ico|woff2?|ttf|zip|7z|tar|gz)$/i.test(p)) {
+      return skip(p, 'binary_or_archive_extension');
+    }
+    let buf;
+    try { buf = await fs.promises.readFile(p); } catch (e) { return skip(p, 'unreadable (' + (e.code || e.message) + ')'); }
+    filesSearched++;
+    const { text, encoding, binary } = decodeText(buf);
+    if (councilResearchReadOnly && binary) return skip(p, 'binary_content');
+    const extra = encoding !== 'utf-8' || binary ? { encoding, ...(binary ? { binary: true } : {}) } : {};
+    const body = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
+    if (crossLine) {
+      re.lastIndex = 0; let lineNo = 1, scanned = 0;
+      for (let m; (m = re.exec(body));) {
+        if (m[0] === '') { re.lastIndex++; continue; }
+        for (let i = body.indexOf('\n', scanned); i !== -1 && i < m.index; i = body.indexOf('\n', i + 1)) { lineNo++; scanned = i + 1; }
+        if (matches.length >= maxMatches) { truncated = true; return; }
+        const endLine = lineNo + (m[0].match(/\n/g) || []).length;
+        matches.push({ path: rel(p), line: lineNo, ...(endLine !== lineNo ? { endLine } : {}), text: m[0].slice(0, 200), ...extra });
+      }
+      return;
+    }
+    reFast.lastIndex = 0; let lineNo = 1, scanned = 0;
+    for (let fm; (fm = reFast.exec(body));) {
+      const lineStart = fm.index === 0 ? 0 : body.lastIndexOf('\n', fm.index - 1) + 1;
+      let rawEnd = body.indexOf('\n', fm.index);
+      if (rawEnd === -1) rawEnd = body.length;
+      const line = body.slice(lineStart, rawEnd);
+      const m = re.exec(line);
+      if (m) {
+        for (let i = body.indexOf('\n', scanned); i !== -1 && i < lineStart; i = body.indexOf('\n', i + 1)) { lineNo++; scanned = i + 1; }
+        scanned = lineStart;
+        if (matches.length >= maxMatches) { truncated = true; return; }
+        matches.push({ path: rel(p), line: lineNo, text: snippet(line, m.index, m[0].length), ...extra });
+      }
+      if (rawEnd >= body.length) break;
+      reFast.lastIndex = rawEnd + 1;
+    }
+  };
+  const walk = async dir => {
+    await maybeYield();
+    if (truncated) return;
+    let real; try { real = fs.realpathSync.native(dir); } catch (e) { return skip(dir, 'unresolvable (' + (e.code || e.message) + ')'); }
+    if (visited.has(lower(real))) return; visited.add(lower(real));
+    let entries; try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return skip(dir, 'unlistable (' + (e.code || e.message) + ')'); }
+    for (const e of entries) {
+      await maybeYield();
+      if (truncated) return;
+      const p = path.join(dir, e.name);
+      if (SKIP.has(e.name) || (councilResearchReadOnly && COUNCIL_EXTRA_SKIP.has(e.name))) {
+        if (e.isDirectory()) skip(p, 'skipped_folder (' + e.name + ')');
+        continue;
+      }
+      let st;
+      if (e.isSymbolicLink()) {
+        let target; try { target = fs.realpathSync.native(p); st = await fs.promises.stat(p); } catch (err) { skip(p, 'broken_link (' + (err.code || err.message) + ')'); continue; }
+        if (!insideRoot(target)) { skip(p, 'link_outside_workspace'); continue; }
+        if (isProtected(target, protectedRoots)) { skip(p, 'protected'); continue; }
+      } else { try { st = await fs.promises.stat(p); } catch (err) { skip(p, 'unstatable (' + (err.code || err.message) + ')'); continue; } }
+      if (st.isDirectory()) await walk(p);
+      else if (st.isFile()) await searchFile(p, st.size);
+    }
+  };
+  const st = await fs.promises.stat(base);
+  if (st.isDirectory()) await walk(base); else if (st.isFile()) await searchFile(base, st.size); else skip(base, 'not_a_file_or_folder');
+  return { matches, matchCount: matches.length, truncated, filesSearched, skippedCount, skipped };
+}
+
 const JOB_RUN = path.join(__dirname, 'job-run.py'), WRITER = path.join(__dirname, 'workspace-writer.cjs');
 // Node resolves its main module's real path by lstat-ing every ancestor (e.g. D:\), which the container may not read.
 const NODE_NO_REALPATH = ['--preserve-symlinks', '--preserve-symlinks-main'];
@@ -282,11 +376,12 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
   // Consequential calls on the same workspace run one at a time (no write/run interleaving across sessions).
   const locks = new Map();
   const serial = (root, fn) => { const key = lower(root), prev = locks.get(key) || Promise.resolve(); const next = prev.then(fn, fn); locks.set(key, next.catch(() => {})); return next; };
-  const ctxOf = execution => {
+  const ctxOf = (execution, { councilReadAllowed = false } = {}) => {
     const sessionId = execution?.ingress?.sessionId ?? execution?.exec?.sessionId ?? null;
     const ctx = sessionId ? broker.context(sessionId) : null;
     if (!ctx) throw Error('NO_ACTIVE_TURN');
-    if (isProtected(ctx.root, protectedRoots)) throw Error('PROTECTED_WORKSPACE');
+    const isCouncilRead = councilReadAllowed === true && ctx.councilResearchReadOnly === true;
+    if (!isCouncilRead && isProtected(ctx.root, protectedRoots)) throw Error('PROTECTED_WORKSPACE');
     // Per-call signal (runtime executor time limit) joins the turn signal: a timed-out call kills its process,
     // closes its pending card and never executes after a late approval.
     const call = execution?.signal || callSignal();
@@ -295,7 +390,22 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     return { ...ctx, signal, requestPermission: card => ctx.requestPermission(card, signal) };
   };
   const out = value => JSON.stringify(value);
-  const target = (ctx, rel, options) => { const abs = path.resolve(ctx.root, rel); const root = settings?.rootFor(ctx.root, abs) || ctx.root; const file = confine(root, rel, options); if (isProtected(file, protectedRoots)) throw Error('PROTECTED_PATH'); return { root, file }; };
+  const isProtectedSystemOrSecret = p => {
+    const x = lower(p);
+    return /[\\/]\.damar([\\/]|$)/i.test(x)
+      || /^[a-z]:\\windows([\\/]|$)/i.test(x)
+      || /^[a-z]:\\program files/i.test(x)
+      || /[\\/]\.(?:ssh|aws|gnupg)([\\/]|$)/i.test(x)
+      || /(?:^|[\\/])(?:credentials\.json|console-credentials\.json|provider-keys|wa-auth|mcp-token\.json)(?:[\\/]|$)/i.test(x);
+  };
+  const target = (ctx, rel, options) => {
+    const abs = path.resolve(ctx.root, rel);
+    const root = settings?.rootFor(ctx.root, abs) || ctx.root;
+    const file = confine(root, rel, options);
+    const isCouncilRead = options?.councilReadAllowed === true && ctx.councilResearchReadOnly === true;
+    if (isCouncilRead ? isProtectedSystemOrSecret(file) : isProtected(file, protectedRoots)) throw Error('PROTECTED_PATH');
+    return { root, file };
+  };
   const fail = error => out({ ok: false, error: String(error?.message || error).slice(0, 160) });
   const tool = (spec, flags) => { const t = new AITool(spec); t.meta = flags; if (flags.canonicalAuthority) t.canonicalAuthority = true; if (flags.timeoutMs) t.timeoutMs = flags.timeoutMs; return t; };
   const rootToken = ctx => 'root:' + crypto.createHash('sha256').update(lower(ctx.root)).digest('hex').slice(0, 16);
@@ -390,20 +500,21 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
       { readOnly: true }),
     tool({ name: 'workspace_list', description: 'List files and folders in the workspace (relative path, default ".").',
       parameters: { type: 'object', properties: { path: { type: 'string', description: 'Folder relative to the workspace root.' } } },
-      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const dir = target(ctx, args?.path || '.').file;
+      execute: async (args, execution) => { try { const ctx = ctxOf(execution, { councilReadAllowed: true }); const dir = target(ctx, args?.path || '.', { councilReadAllowed: true }).file;
         const entries = fs.readdirSync(dir, { withFileTypes: true }).filter(e => !SKIP.has(e.name)).slice(0, MAX_LIST).map(e => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file', size: e.isDirectory() ? null : fs.statSync(path.join(dir, e.name)).size }));
         ctx.emit({ type: 'tool', badge: 'GLOB', target: `${args?.path || '.'} (${entries.length} entries)` }); return out({ ok: true, path: args?.path || '.', entries }); } catch (e) { return fail(e); } } },
       { readOnly: true }),
     tool({ name: 'workspace_read', description: 'Read a text file in the workspace.',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const file = target(ctx, args.path).file;
+      execute: async (args, execution) => { try { const ctx = ctxOf(execution, { councilReadAllowed: true }); const file = target(ctx, args.path, { councilReadAllowed: true }).file;
         const buf = fs.readFileSync(file); const content = buf.subarray(0, MAX_READ).toString('utf8'); const lines = content.split(/\r?\n/).length;
         ctx.emit({ type: 'tool', badge: 'READ', target: `${args.path} (lines 1..${lines})` }); return out({ ok: true, path: args.path, lines, truncated: buf.length > MAX_READ, content }); } catch (e) { return fail(e); } } },
       { readOnly: true }),
     tool({ name: 'workspace_grep', description: 'Search workspace text for a regular expression (JavaScript syntax; a leading (?i) is accepted). `path` may be a folder (searched recursively) or a single file. Handles UTF-8 (with or without BOM), UTF-16, CRLF, very long lines and large files. Options: ignoreCase, multiline (pattern may span lines, e.g. "alpha\\nbeta"), glob (e.g. "*.md"). Files not searched are listed in `skipped` with the reason.',
       parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string', description: 'File or folder relative to the workspace root (default ".").' }, ignoreCase: { type: 'boolean' }, multiline: { type: 'boolean' }, glob: { type: 'string' } }, required: ['pattern'] },
-      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const base = target(ctx, args.path || '.').file;
-        const r = grepWorkspace({ root: ctx.root, base, pattern: args.pattern, ignoreCase: args.ignoreCase === true, multiline: args.multiline === true, glob: typeof args.glob === 'string' && args.glob ? args.glob.slice(0, 200) : null, protectedRoots });
+      execute: async (args, execution) => { try { const ctx = ctxOf(execution, { councilReadAllowed: true }); const base = target(ctx, args.path || '.', { councilReadAllowed: true }).file;
+        const effProtected = ctx.councilResearchReadOnly === true ? [] : protectedRoots;
+        const r = await grepWorkspaceAsync({ root: ctx.root, base, pattern: args.pattern, ignoreCase: args.ignoreCase === true, multiline: args.multiline === true, glob: typeof args.glob === 'string' && args.glob ? args.glob.slice(0, 200) : null, protectedRoots: effProtected, councilResearchReadOnly: ctx.councilResearchReadOnly === true, signal: ctx.signal || null });
         ctx.emit({ type: 'tool', badge: 'GREP', target: `${String(args.pattern).slice(0, 120)} ${args.path || '.'} (${r.matchCount}${r.truncated ? '+' : ''} matches, ${r.filesSearched} files${r.skippedCount ? ', ' + r.skippedCount + ' skipped' : ''})` });
         return out({ ok: true, ...r }); } catch (e) { return fail(e); } } },
       { readOnly: true }),

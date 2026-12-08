@@ -43,7 +43,8 @@
     }
 
     .world-tag {
-      position: absolute; transform: translate(-50%, -100%);
+      position: absolute; transform: translate(-50%, -100%) scale(var(--tag-scale, 1));
+      transform-origin: 50% 100%;
       pointer-events: auto; cursor: pointer; transition: opacity 0.18s ease;
     }
 
@@ -422,11 +423,11 @@
     const CAPTURE_SOURCE_IDS = ['damar', 'claudecode', 'codex', 'antigravity', 'opencode', 'hermes'];
 
     const PANDAWA_DEF = [
-      { id: 'puntadewa', name: 'Puntadewa', role: 'Sub-Agent Strategi',     archetype: 'crown',  patrol: false, alcove: { x: -12.4, z: -5.6 }, accent: 0xfef08a, boltHex: 0xfef08a, skin: 0xdca982, scale: 1.05 },
-      { id: 'werkudara', name: 'Werkudara', role: 'Pengawas Seluruh Dunia', archetype: 'heavy',  patrol: true,  alcove: { x: -14.2, z: -1.8 }, accent: 0xf59e0b, boltHex: 0xf59e0b, skin: 0xc28a62, scale: 1.24 },
-      { id: 'janaka',    name: 'Janaka',    role: 'Sub-Agent Arsitektur',   archetype: 'archer', patrol: false, alcove: { x: -14.4, z:  2.2 }, accent: 0xfcd34d, boltHex: 0xfffbeb, skin: 0xe2b48c, scale: 1.04 },
-      { id: 'nakula',    name: 'Nakula',    role: 'Sub-Agent Data',         archetype: 'prism',  patrol: false, alcove: { x: -12.6, z:  6.0 }, accent: 0xea8c09, boltHex: 0xfbbf24, skin: 0xd8a87e, scale: 1.02 },
-      { id: 'sadewa',    name: 'Sadewa',    role: 'Sub-Agent Audit',        archetype: 'shield', patrol: false, alcove: { x:  -9.2, z:  8.8 }, accent: 0xfbbf24, boltHex: 0xfde68a, skin: 0xd4a278, scale: 1.02 }
+      { id: 'puntadewa', name: 'Puntadewa', role: 'Strategi, sintesis & arbitrase',       archetype: 'crown',  patrol: false, alcove: { x: -12.4, z: -5.6 }, accent: 0xfef08a, boltHex: 0xfef08a, skin: 0xdca982, scale: 1.05 },
+      { id: 'werkudara', name: 'Werkudara', role: 'Keamanan, infrastruktur & resiliensi', archetype: 'heavy',  patrol: true,  alcove: { x: -14.2, z: -1.8 }, accent: 0xf59e0b, boltHex: 0xf59e0b, skin: 0xc28a62, scale: 1.24 },
+      { id: 'janaka',    name: 'Janaka',    role: 'Rekayasa & implementasi',              archetype: 'archer', patrol: false, alcove: { x: -14.4, z:  2.2 }, accent: 0xfcd34d, boltHex: 0xfffbeb, skin: 0xe2b48c, scale: 1.04 },
+      { id: 'nakula',    name: 'Nakula',    role: 'Data, statistik & analitik spasial',   archetype: 'prism',  patrol: false, alcove: { x: -12.6, z:  6.0 }, accent: 0xea8c09, boltHex: 0xfbbf24, skin: 0xd8a87e, scale: 1.02 },
+      { id: 'sadewa',    name: 'Sadewa',    role: 'Riset, bukti & verifikasi',            archetype: 'shield', patrol: false, alcove: { x:  -9.2, z:  8.8 }, accent: 0xfbbf24, boltHex: 0xfde68a, skin: 0xd4a278, scale: 1.02 }
     ];
 
     const INITIAL_WORKERS = [
@@ -620,9 +621,9 @@
     function updateFoundryStageScale() {
       const vw = Math.max(320, window.innerWidth || FOUNDRY_STAGE_W);
       const vh = Math.max(240, window.innerHeight || FOUNDRY_STAGE_H);
-      const scale = Math.min(vw / FOUNDRY_STAGE_W, vh / FOUNDRY_STAGE_H);
-      const virtualW = vw / scale;
-      const virtualH = vh / scale;
+      const scale = Math.max(0.25, Math.min(1, vw / FOUNDRY_STAGE_W, vh / FOUNDRY_STAGE_H));
+      const virtualW = Math.round(vw / scale);
+      const virtualH = Math.round(vh / scale);
       for (const id of ['normal-hud-root', 'cinema-overlay', 'foundry-modals']) {
         const el = document.getElementById(id);
         if (!el) continue;
@@ -630,6 +631,8 @@
         el.style.height = `${virtualH}px`;
         el.style.transform = `scale(${scale})`;
       }
+      const lblLayer = document.getElementById('labels-layer');
+      if (lblLayer) lblLayer.style.setProperty('--tag-scale', String(Math.max(0.68, scale)));
     }
 
     let audioRequestEpoch = 0;
@@ -2507,7 +2510,7 @@
       div.innerHTML = `
         <div class="speech-slot hidden mb-1 px-2.5 py-1 speech-bubble text-[10.5px] text-ember-50 max-w-[215px] text-center leading-snug"></div>
         <div class="px-2.5 py-0.5 bg-void/85 border-l-2 ${type === 'damar' ? 'border-ember-200' : 'border-ember-400/70'} text-center whitespace-nowrap">
-          <div class="text-[10.5px] font-semibold ${type === 'damar' ? 'text-ember-50' : 'text-ember-100'} leading-tight">${escapeHtml(title)}</div>
+          <div class="tag-title text-[10.5px] font-semibold ${type === 'damar' ? 'text-ember-50' : 'text-ember-100'} leading-tight">${escapeHtml(title)}</div>
           <div class="tag-sub text-[8.5px] font-mono text-ember-300/80 leading-tight">${escapeHtml(sub)}</div>
         </div>`;
       div.addEventListener('click', (e) => { e.stopPropagation(); inspectWorldEntity(type, key); });
@@ -2522,6 +2525,8 @@
       el.style.left = `${(tmpVec.x * 0.5 + 0.5) * window.innerWidth}px`;
       el.style.top = `${(-tmpVec.y * 0.5 + 0.5) * window.innerHeight}px`;
       el.style.opacity = '1';
+      const titleEl = el.querySelector('.tag-title');
+      if (titleEl) titleEl.textContent = title;
       el.querySelector('.tag-sub').textContent = sub;
       const spEl = el.querySelector('.speech-slot');
       if (speechText) { spEl.textContent = speechText; spEl.classList.remove('hidden'); }
@@ -2797,13 +2802,15 @@
       return lerpAngleShortest(cur, tgt, alpha);
     }
 
-    let prevTime = performance.now(), lastMonitorRefresh = 0;
+    let prevTime = performance.now(), lastMonitorRefresh = 0, simClockSec = 0;
 
     function animate(now) {
       requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - prevTime) / 1000);
+      const rawDt = Math.min(0.05, (now - prevTime) / 1000);
       prevTime = now;
-      const t = now * 0.001;
+      const dt = state.simRunning ? rawDt : 0;
+      if (state.simRunning) simClockSec += rawDt;
+      const t = simClockSec;
 
       portalShaderMat.uniforms.uTime.value = t;
       portalShaderMat.uniforms.uSurge.value = state.portalSurge;
@@ -2869,6 +2876,9 @@
       const forgeCenter = new THREE.Vector3(0, holoCubeOuter ? holoCubeOuter.position.y : 3.55, 0);
 
       // 27-Bone Skinned Damar Animation (Core-driven Sovereign Orchestration, Delegation, & Calm Throne Idle!)
+      if (!state.simRunning) {
+        // Simulation paused via JEDA: hold character & worker kinematics cleanly while keeping camera & UI responsive
+      } else {
       if (damarRig && damarRig.bones) {
         const dPlan = motion.damar;
         damarRig.root.position.copy(damarAI.pos);
@@ -3153,6 +3163,7 @@
       const posAttr = emberDust.geometry.attributes.position;
       for (let i = 0; i < pCount; i++) { let y = posAttr.getY(i) + dt * 0.58; if (y > 19) y = 0.2; posAttr.setY(i, y); }
       posAttr.needsUpdate = true;
+      }
 
       // SMOOTH PORTAL EXIT: 3D WORLD -> GLIDE CALMLY INTO PANDAWA COUNCIL GATE -> DASHBOARD!
       if (state.portalExit && state.portalExit.active) {
@@ -3387,17 +3398,21 @@
     function renderDelegationPanelHtml() {
       const workerOpts = state.workers.map((w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}${w.connected ? ' (Terhubung)' : ''}</option>`).join('');
       const actList = state.activeDelegations.length
-        ? state.activeDelegations.map((d) => `
+        ? state.activeDelegations.map((d) => {
+          const wName = d.clientName || d.harness || d.targetWorker || d.workerId || 'worker';
+          const stLabel = String(d.state || d.status || 'aktif').toUpperCase();
+          return `
           <div class="p-2.5 bg-void/80 border-l-2 border-amber-400 text-xs flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="font-semibold text-ember-50 truncate">${escapeHtml(d.task)}</div>
-              <div class="text-[10px] font-mono text-ember-300/80">${escapeHtml(d.targetWorker || 'worker')} · Sesi: ${escapeHtml(d.sessionId || '-')}</div>
+              <div class="text-[10px] font-mono text-ember-300/80">${escapeHtml(wName)} · Sesi: ${escapeHtml(d.sessionId || '-')}</div>
             </div>
-            <span class="text-[10px] font-mono uppercase text-amber-300 shrink-0">${escapeHtml(d.status)}</span>
-          </div>`).join('')
+            <span class="text-[10px] font-mono uppercase text-amber-300 shrink-0">${escapeHtml(stLabel)}</span>
+          </div>`;
+        }).join('')
         : `<div class="p-2.5 bg-void/65 border-l-2 border-ember-500/30 text-[11px] font-mono text-ember-200/60">0 delegasi aktif dari sesi worker hidup.</div>`;
       const staleNote = state.staleDelegations.length
-        ? `<div class="p-2.5 bg-void/50 border border-ember-500/20 text-[10.5px] font-mono text-ember-200/55">${state.staleDelegations.length} riwayat delegasi lama dari sesi terputus (${escapeHtml(state.staleDelegations.map((d) => d.sessionId || d.targetWorker).filter(Boolean).join(', ') || 'lama')}) diarsipkan &amp; tidak menyalakan dock aktif.</div>`
+        ? `<div class="p-2.5 bg-void/50 border border-ember-500/20 text-[10.5px] font-mono text-ember-200/55">${state.staleDelegations.length} riwayat delegasi lama dari sesi terputus (${escapeHtml(state.staleDelegations.map((d) => d.clientName || d.harness || d.sessionId || d.targetWorker).filter(Boolean).join(', ') || 'lama')}) diarsipkan &amp; tidak menyalakan dock aktif.</div>`
         : '';
       return `
         <div class="space-y-2.5 pt-3 border-t border-ember-500/25">
@@ -3482,15 +3497,32 @@
     function renderMcpModal() {
       document.getElementById('foundry-mcp-ep').textContent = state.mcpEndpoint;
       const list = document.getElementById('mcp-list');
-      list.innerHTML = state.workers.map((w) => `
+      const cardsHtml = state.workers.map((w) => {
+        const latTxt = w.connected && typeof w.latencyMs === 'number' && Number.isFinite(w.latencyMs) ? ` · ${w.latencyMs}ms` : '';
+        return `
         <div class="p-3 bg-void/75 border-l-2 ${w.connected ? 'border-emerald-400' : 'border-ember-500/35'} space-y-1">
           <div class="flex items-center justify-between">
             <span class="text-sm font-semibold text-ember-50">${escapeHtml(w.name)}</span>
-            <span class="text-[10px] font-mono ${w.tty.active ? 'text-amber-300' : (w.connected ? 'text-emerald-300' : 'text-ember-400/60')}">${w.tty.active ? 'DELEGASI AKTIF' : (w.connected ? 'TERHUBUNG · IDLE' : 'IDLE · OFFLINE')}</span>
+            <span class="text-[10px] font-mono ${w.tty.active ? 'text-amber-300' : (w.connected ? 'text-emerald-300' : 'text-ember-400/60')}">${w.tty.active ? 'DELEGASI AKTIF' : (w.connected ? 'TERHUBUNG · IDLE' : 'IDLE · OFFLINE')}${escapeHtml(latTxt)}</span>
           </div>
           <div class="text-[10px] font-mono text-ember-200/65 truncate">${escapeHtml(w.tty.taskTitle)}</div>
           <div class="text-[10px] font-mono text-ember-300/80 pt-1">Sesi: ${escapeHtml(w.tty.sessionId)}</div>
-        </div>`).join('');
+        </div>`;
+      }).join('');
+      const staleHtml = state.staleDelegations.length
+        ? `<div class="sm:col-span-2 pt-2 border-t border-ember-500/20 space-y-1.5">
+             <div class="text-[10px] font-mono uppercase tracking-wider text-ember-200/55">Riwayat Delegasi Lama (Sesi Tidak Lagi Terhubung · Tidak Dihitung Aktif)</div>
+             ${state.staleDelegations.slice(-4).map((d) => `
+               <div class="p-2.5 bg-void/65 border-l border-ember-700 text-[10.5px] font-mono text-ember-200/60">
+                 <div class="flex items-center justify-between gap-2">
+                   <span class="text-ember-300/80 truncate">${escapeHtml(d.clientName || d.harness || d.sessionId || 'sesi-lama')}</span>
+                   <span class="text-ember-200/45 shrink-0">${d.ts ? escapeHtml(formatAge(d.ts)) : 'riwayat lama'}</span>
+                 </div>
+                 <div class="truncate mt-0.5">${escapeHtml(String(d.task || '').slice(0, 120))}</div>
+               </div>`).join('')}
+           </div>`
+        : '';
+      list.innerHTML = cardsHtml + staleHtml;
     }
 
     function openCouncilModal() {
@@ -3605,6 +3637,8 @@
         if (!w) return;
         const wasActive = w.tty.active;
         w.connected = fw.connected;
+        w.latencyMs = fw.latencyMs;
+        w.staleDelegationsCount = fw.staleDelegationsCount;
         w.endpoint = fw.endpoint;
         w.tool = fw.tool;
         w.tty.active = fw.active;

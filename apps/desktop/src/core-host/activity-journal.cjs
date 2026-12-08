@@ -16,7 +16,7 @@ const MAX_TEXT = 500;
 const TEXT_FIELDS = ['detail', 'error'];
 const KEEP_FIELDS = [
   'turnId', 'discussionId', 'sessionId', 'tool', 'status', 'verdict',
-  'detail', 'summary', 'member', 'round', 'error',
+  'detail', 'summary', 'member', 'memberName', 'memberRole', 'turnKind', 'targetMember', 'round', 'error',
   // Policy-denial rows (PRE-01) and harness test-hook rows (PRE-04).
   'category', 'rule', 'mode', 'args', 'effect', 'vector',
 ];
@@ -24,6 +24,17 @@ const KEEP_FIELDS = [
 function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
   if (!file || typeof appendDurable !== 'function' || typeof readJsonl !== 'function') {
     throw Error('ACTIVITY_JOURNAL_DEPS_REQUIRED');
+  }
+  let cachedSize = -1;
+  let cachedMtimeMs = -1;
+  let cachedTail = [];
+  function refreshCache() {
+    let st = null;
+    try { st = require('node:fs').statSync(file); } catch { cachedSize = 0; cachedMtimeMs = 0; cachedTail = []; return; }
+    if (st.size === cachedSize && st.mtimeMs === cachedMtimeMs) return;
+    cachedTail = readJsonl(file).slice(-1000);
+    cachedSize = st.size;
+    cachedMtimeMs = st.mtimeMs;
   }
   function record(row) {
     try {
@@ -40,12 +51,22 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
         out[k] = typeof v === 'string' && TEXT_FIELDS.includes(k) ? v.slice(0, MAX_TEXT) : v;
       }
       appendDurable(file, out);
+      try {
+        const st = require('node:fs').statSync(file);
+        if (cachedSize >= 0) {
+          cachedTail.push(out);
+          if (cachedTail.length > 1000) cachedTail = cachedTail.slice(-1000);
+          cachedSize = st.size;
+          cachedMtimeMs = st.mtimeMs;
+        }
+      } catch {}
     } catch {}
   }
   function recent(limit = 100) {
     try {
       const n = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 1000) : 100;
-      return readJsonl(file).slice(-n);
+      refreshCache();
+      return cachedTail.slice(-n);
     } catch { return []; }
   }
   return { record, recent, file };

@@ -1066,22 +1066,61 @@
     return html;
   }
   // ---- Pandawa team discussions (Core: /api/r9/pandawa/discussions) ----
+  var PANDAWA_CANONICAL_META = {
+    damar: { name: 'Damar', role: 'Ketua & Penentu Keputusan' },
+    puntadewa: { name: 'Puntadewa', role: 'Strategi, sintesis & arbitrase' },
+    werkudara: { name: 'Werkudara', role: 'Keamanan, infrastruktur & resiliensi' },
+    janaka: { name: 'Janaka', role: 'Rekayasa & implementasi' },
+    nakula: { name: 'Nakula', role: 'Data, statistik & analitik spasial' },
+    sadewa: { name: 'Sadewa', role: 'Riset, bukti & verifikasi' }
+  };
+  function formatDiscussionMember(e) {
+    var id = String(e.member || '').toLowerCase();
+    var c = PANDAWA_CANONICAL_META[id];
+    var nm = e.memberName || (c ? c.name : (e.member || 'Pandawa'));
+    var rl = e.memberRole || (c ? c.role : '');
+    return rl ? (nm + ' (' + rl + ')') : nm;
+  }
   function discussionEvent(e, of) {
-    // Conversation-style transcript: each turn is a bubble in chain order (member name, turn, model),
-    // Owner interjections sit on the right in gold, and DAMAR's closing decision is its own gold card.
-    if (e.type === 'round') return '<div class="discussion-cycle" style="margin-top:10px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Cycle') + ' ' + e.round) + '</div>';
+    // Conversation-style transcript: opening positions, Chair Damar's sharp challenges & returns, rebuttal rounds,
+    // autonomous out-of-order interjections (type='interjection'), Owner interjections, and Damar's closing synthesis.
+    if (e.type === 'round') {
+      var phaseLabel = e.phase === 'opening' ? ' · Posisi Pembuka' : (e.phase === 'rebuttal' ? ' · Putaran Sanggahan' : '');
+      return '<div class="discussion-cycle" style="margin-top:10px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Cycle') + ' ' + e.round + phaseLabel) + '</div>';
+    }
     if (e.type === 'continued') return '<div style="text-align:center;font-size:11px;color:var(--text-muted);margin:10px 0;">' + escapeHtml(L('Discussion continued by the Owner')) + '</div>';
+    if (e.type === 'chair_challenge') {
+      return '<div style="border-left:3px solid var(--gold-bright);background:rgba(245,158,11,0.08);border-radius:8px;padding:8px 12px;margin:8px 0;">' +
+        '<div style="font-size:11px;color:var(--gold-bright);font-family:var(--font-mono);">Damar (Ketua &amp; Penentu Keputusan) · Tantangan Ketua</div>' +
+        '<div style="font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;margin-top:3px;">' + escapeHtml(String(e.text || '')) + '</div></div>';
+    }
+    if (e.type === 'chair_return') {
+      return '<div style="font-size:11.5px;font-family:var(--font-mono);color:var(--gold-champagne);margin:5px 0 5px 12px;border-left:2px dashed var(--gold-champagne);padding-left:8px;">' +
+        '[Ketua Damar mengembalikan giliran ' + escapeHtml(String(e.targetMember || e.member || '-')) + ' · ' + escapeHtml(String(e.reason || 'WAJIB_BUKTI')) + '] ' +
+        escapeHtml(String(e.text || (e.resolved ? 'Diperbaiki dengan argumen & bukti baru.' : 'Dikembalikan karena suara kosong/tanpa bukti.'))) + '</div>';
+    }
+    if (e.type === 'interjection') {
+      var intWho = formatDiscussionMember(e);
+      var intTarget = e.targetMember ? (PANDAWA_CANONICAL_META[String(e.targetMember).toLowerCase()] ? PANDAWA_CANONICAL_META[String(e.targetMember).toLowerCase()].name : e.targetMember) : 'klaim meja';
+      var intMeta = 'SELAAN OTONOM DI LUAR URUTAN → menyanggah ' + intTarget + (e.turn ? ' · ' + L('Turn') + ' ' + e.turn : '');
+      return '<div style="display:flex;flex-direction:column;margin:8px 0;">' +
+        '<div style="font-size:11px;color:var(--gold-bright);font-family:var(--font-mono);font-weight:600;">⚡ ' + escapeHtml(intWho) + ' · ' + escapeHtml(intMeta) + '</div>' +
+        '<div style="max-width:94%;border:1px solid var(--gold-bright);background:rgba(245,158,11,0.10);border-radius:10px;padding:8px 12px;margin-top:3px;font-size:12.5px;color:var(--text-ivory);white-space:pre-wrap;">' + escapeHtml(String(e.text || '')) + '</div></div>';
+    }
     if (e.type === 'message' || e.type === 'owner') {
       var own = e.type === 'owner';
-      var who = own ? L('You (interjection)') : e.member;
-      var meta = (e.turn ? L('Turn') + ' ' + e.turn : L('round') + ' ' + e.round) + (e.model ? ' · ' + e.model : '');
+      var who = own ? L('You (interjection)') : formatDiscussionMember(e);
+      var kindBadge = !own && e.turnKind === 'rebuttal'
+        ? ('Sanggahan' + (e.targetMember ? ' → ' + (PANDAWA_CANONICAL_META[String(e.targetMember).toLowerCase()] ? PANDAWA_CANONICAL_META[String(e.targetMember).toLowerCase()].name : e.targetMember) : '') + ' · ')
+        : (!own && e.turnKind === 'opening' ? 'Posisi Pembuka · ' : '');
+      var meta = kindBadge + (e.turn ? L('Turn') + ' ' + e.turn : L('round') + ' ' + e.round);
       return '<div style="display:flex;flex-direction:column;' + (own ? 'align-items:flex-end;' : '') + 'margin:8px 0;">' +
         '<div style="font-size:11px;color:var(--damar-accent);font-family:var(--font-mono);">' + escapeHtml(who) + ' · ' + escapeHtml(meta) + '</div>' +
         '<div style="max-width:94%;border:1px solid ' + (own ? 'var(--gold-champagne)' : 'var(--border-subtle)') + ';border-radius:10px;padding:8px 12px;margin-top:3px;font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;">' + escapeHtml(String(e.text || '')) + '</div></div>';
     }
-    if (e.type === 'tool_step') return '<div style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);margin:4px 0 4px 12px;border-left:2px solid var(--damar-accent);padding-left:8px;">[' + escapeHtml(String(e.member || 'pandawa')) + ' · tool ' + escapeHtml(String(e.tool || '-')) + '] ' + escapeHtml(String(e.summary || (e.ok ? 'ok' : 'error'))) + '</div>';
-    if (e.type === 'member_error') return '<div style="font-size:11.5px;color:var(--status-critical);margin:6px 0;">' + escapeHtml(String(e.member || '?')) + ' ' + escapeHtml(L('did not reply')) + ' (' + escapeHtml(e.error || '') + ')</div>';
-    if (e.type === 'synthesis') return '<div style="border:1px solid var(--gold-bright);border-radius:10px;padding:10px 14px;margin:12px 0;"><div style="font-size:11px;color:var(--gold-bright);font-family:var(--font-mono);">DAMAR · ' + escapeHtml(L("DAMAR's decision")) + '</div><div style="font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;margin-top:4px;">' + escapeHtml(String(e.text || '')) + '</div></div>';
+    if (e.type === 'tool_step') return '<div style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);margin:4px 0 4px 12px;border-left:2px solid var(--damar-accent);padding-left:8px;">[' + escapeHtml(formatDiscussionMember(e)) + ' · tool ' + escapeHtml(String(e.tool || '-')) + '] ' + escapeHtml(String(e.summary || (e.ok ? 'ok' : 'error'))) + '</div>';
+    if (e.type === 'member_error') return '<div style="font-size:11.5px;color:var(--status-critical);margin:6px 0;">' + escapeHtml(formatDiscussionMember(e)) + ' ' + escapeHtml(L('did not reply')) + ' (' + escapeHtml(e.error || '') + ')</div>';
+    if (e.type === 'synthesis') return '<div style="border:1px solid var(--gold-bright);border-radius:10px;padding:10px 14px;margin:12px 0;"><div style="font-size:11px;color:var(--gold-bright);font-family:var(--font-mono);">Damar (Ketua &amp; Penentu Keputusan) · ' + escapeHtml(L("DAMAR's decision")) + '</div><div style="font-size:12.5px;color:var(--text-secondary);white-space:pre-wrap;margin-top:4px;">' + escapeHtml(String(e.text || '')) + '</div></div>';
     if (e.type === 'final') { var reasons = { CONSENSUS: 'Konvergen', DEADLOCK: 'Buntu substantif', SAFETY_CEILING: 'Batas pengaman siklus tercapai', TOKEN_BUDGET_REACHED: 'Anggaran token tercapai', NO_MEMBER_REPLIED: 'Tidak ada anggota yang menjawab', MEMBERS_UNREACHABLE: 'Anggota tidak terjangkau', CORE_RESTARTED: 'Core dimulai ulang' };
       return '<div style="margin-top:8px;">' + statusBadgeHtml(e.status) + (e.reason ? ' <span style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(reasons[e.reason] || e.reason) + '</span>' : '') + (Number.isSafeInteger(e.tokens) ? ' <span style="font-size:11.5px;color:var(--text-muted);">' + e.tokens + ' tokens</span>' : '') + '</div>'; }
     return '';

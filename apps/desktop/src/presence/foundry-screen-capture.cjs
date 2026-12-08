@@ -90,11 +90,17 @@ function hasVisibleAlpha(thumb) {
     const bmp = thumb.toBitmap();
     if (!Buffer.isBuffer(bmp) || bmp.length < 4) return false;
     const totalPixels = Math.floor(bmp.length / 4);
-    const step = Math.max(1, Math.floor(totalPixels / 64));
+    const step = Math.max(1, Math.floor(totalPixels / 256));
+    let hasOpaque = false;
+    let hasLuma = false;
     for (let p = 0; p < totalPixels; p += step) {
-      if (bmp[p * 4 + 3] > 0) return true;
+      const idx = p * 4;
+      if (bmp[idx + 3] > 0) {
+        hasOpaque = true;
+        if ((bmp[idx] | bmp[idx + 1] | bmp[idx + 2]) > 0) return true;
+      }
     }
-    return false;
+    return hasOpaque && hasLuma;
   } catch {
     return true;
   }

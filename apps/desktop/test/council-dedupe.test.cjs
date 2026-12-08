@@ -723,3 +723,193 @@ test('COUNCIL2-T6: In-flight occurrence absorption, HTTP /api/r9/pandawa/proposa
   assert.equal(team.list().length, 1);
 });
 
+test('COUNCIL2-T7: Cross-session durability — profile-scoped discussions survive fresh Core session rotation and backfill legacy session discussions without losing transcripts or spawning duplicate discussions', async () => {
+  const root = mkTmp('damar-council-cross-session-');
+  const profileDir = path.join(root, 'profile');
+  const sessionsDir = path.join(root, 'sessions');
+  const sess1 = path.join(sessionsDir, 'core-20261207-100000');
+  const sess2 = path.join(sessionsDir, 'core-20261207-120000');
+  const sess3 = path.join(sessionsDir, 'core-20261207-140000');
+  for (const d of [profileDir, sess1, sess2, sess3]) fs.mkdirSync(d, { recursive: true });
+
+  const autoSid = councilMod.AUTONOMOUS_SESSION_ID;
+  // Seed legacy per-session discussions across sess1 and sess2 (simulating session rotation where sess2 missed sess1's ledger!)
+  const discPuntadewa = 'disc_1111000000000000000000000001';
+  const discWerkudara = 'disc_2222000000000000000000000002';
+  appendDurable(path.join(sess1, 'discussions.jsonl'), {
+    t: 1796600001000,
+    discussionId: discPuntadewa,
+    type: 'started',
+    cliSession: autoSid,
+    mode: 'debate',
+    topic: '[CASE Pengawasan Werkudara] Vonis Kritis Werkudara (puntadewa) — Kejadian sesi 1',
+    members: ['puntadewa', 'werkudara'],
+    maxRounds: 2,
+    caseId: 'case_wk_sess1punta',
+    autonomous: true,
+  });
+  appendDurable(path.join(sess1, 'discussions.jsonl'), {
+    t: 1796600001010,
+    discussionId: discPuntadewa,
+    type: 'message',
+    member: 'puntadewa',
+    round: 1,
+    turn: 1,
+    text: 'Transkrip asli sesi 1 puntadewa yang wajib tetap utuh lintas sesi [Sumber: council-engine.cjs#L100].',
+    model: 'test-model',
+  });
+  appendDurable(path.join(sess1, 'discussions.jsonl'), {
+    t: 1796600001020,
+    discussionId: discPuntadewa,
+    type: 'synthesis',
+    text: 'Keputusan: Kunci batas waktu arbitrase sesi 1.\nDasar utama: Bukti sesi 1.\nSisa perbedaan: tidak ada.',
+    model: 'test-model',
+  });
+  appendDurable(path.join(sess1, 'discussions.jsonl'), {
+    t: 1796600001030,
+    discussionId: discPuntadewa,
+    type: 'final',
+    status: 'COMPLETED',
+    reason: 'CONSENSUS',
+    tokens: 40,
+  });
+
+  // sess2 had a separate discussion (without sess1's file copied!)
+  appendDurable(path.join(sess2, 'discussions.jsonl'), {
+    t: 1796610002000,
+    discussionId: discWerkudara,
+    type: 'started',
+    cliSession: autoSid,
+    mode: 'debate',
+    topic: '[CASE Pengawasan Werkudara] Vonis Kritis Werkudara (werkudara) — Kejadian sesi 2',
+    members: ['puntadewa', 'werkudara'],
+    maxRounds: 2,
+    caseId: 'case_wk_sess2wk',
+    autonomous: true,
+  });
+  appendDurable(path.join(sess2, 'discussions.jsonl'), {
+    t: 1796610002010,
+    discussionId: discWerkudara,
+    type: 'message',
+    member: 'werkudara',
+    round: 1,
+    turn: 1,
+    text: 'Transkrip asli sesi 2 werkudara [Sumber: pandawa-team.cjs#L200].',
+    model: 'test-model',
+  });
+  appendDurable(path.join(sess2, 'discussions.jsonl'), {
+    t: 1796610002020,
+    discussionId: discWerkudara,
+    type: 'synthesis',
+    text: 'Keputusan: Perkuat patroli sesi 2.\nDasar utama: Bukti sesi 2.\nSisa perbedaan: tidak ada.',
+    model: 'test-model',
+  });
+  appendDurable(path.join(sess2, 'discussions.jsonl'), {
+    t: 1796610002030,
+    discussionId: discWerkudara,
+    type: 'final',
+    status: 'COMPLETED',
+    reason: 'CONSENSUS',
+    tokens: 45,
+  });
+
+  const profileDiscussionsFile = path.join(profileDir, 'discussions.jsonl');
+  const proposalsFile = path.join(profileDir, 'council-proposals.jsonl');
+  const projectsFile = path.join(profileDir, 'council-projects.jsonl');
+  const stateFile = path.join(profileDir, 'council-state.json');
+  const journal = createActivityJournal({ file: path.join(profileDir, 'activity.jsonl'), appendDurable, readJsonl });
+
+  const capturedPrompts = [];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    capturedPrompts.push(body.messages);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: 'Menanggapi klaim lawan sebelumnya dengan bukti [Sumber: council-engine.cjs#L120]. PUTUSAN: KONVERGEN\nKeputusan: Perbarui strategi lintas sesi.\nDasar utama: Riwayat sesi 1 terbaca penuh.\nSisa perbedaan: tidak ada.',
+          },
+        }],
+        usage: { prompt_tokens: 25, completion_tokens: 25 },
+      }),
+    };
+  };
+
+  // Boot Core in brand-new sess3 using profile-scoped file + legacyFiles discovery across sessionsDir!
+  const legacySessionFiles = fs.readdirSync(sessionsDir)
+    .sort()
+    .map(name => path.join(sessionsDir, name, 'discussions.jsonl'));
+
+  let engine;
+  const team = createPandawaTeam({
+    registry: makeFakeRegistry(),
+    settings: { pandawa: () => ({ models: {}, discussion: { maxRounds: 2, tokenBudget: null, callTimeoutSec: 30 } }) },
+    file: profileDiscussionsFile,
+    legacyFiles: [...legacySessionFiles, path.join(sess3, 'discussions.jsonl')],
+    appendDurable,
+    readJsonl,
+    activityJournal: journal,
+    onDiscussionComplete: (disc, syn) => engine?.createProposalFromDiscussion(disc, syn),
+    fetchImpl,
+    roleOf: m => ({ label: m === 'damar' ? 'DAMAR (Ketua & Penentu Keputusan)' : m, mandate: 'role' }),
+  });
+
+  engine = createCouncilEngine({
+    activityJournal: journal,
+    team,
+    proposalsFile,
+    projectsFile,
+    stateFile,
+    appendDurable,
+    readJsonl,
+  });
+
+  // Both legacy sessions' discussions MUST be recovered in profileDiscussionsFile with exact original transcripts!
+  assert.equal(team.listAll().length, 2, 'discussions from both prior sessions must be consolidated into profile store');
+  assert.equal(
+    team.get(discPuntadewa).events.find(e => e.type === 'message').text,
+    'Transkrip asli sesi 1 puntadewa yang wajib tetap utuh lintas sesi [Sumber: council-engine.cjs#L100].'
+  );
+
+  // Trigger a new occurrence for puntadewa in sess3 -> MUST reopen discPuntadewa from sess1 (NOT create a 3rd discussion!)
+  journal.record({
+    t: Date.now(),
+    source: 'werkudara',
+    actor: 'puntadewa',
+    kind: 'teguran',
+    summary: 'teg-punta-sess3',
+    status: 'kritis',
+    detail: 'Kemunculan baru di sesi 3 sesudah rotasi sesi Core.',
+  });
+
+  const tick = engine.tickAutonomous();
+  assert.equal(tick.started, true);
+  assert.equal(tick.reopened, true, 'must reopen legacy session 1 discussion across session rotation');
+  assert.equal(tick.discussionId, discPuntadewa);
+
+  const settled = await waitForDiscussionSettled(team, tick.discussionId);
+  assert.equal(settled.state, 'COMPLETED');
+  assert.equal(settled.occurrenceCount, 2);
+  assert.equal(team.listAll().length, 2, 'zero new duplicate discussions created');
+  assert.ok(
+    capturedPrompts.some(msgs => String(msgs[1]?.content || '').includes('Transkrip asli sesi 1 puntadewa')),
+    'reopened deliberation in session 3 must receive session 1 transcript history'
+  );
+
+  // Idempotency: booting another new session sess4 with the same legacyFiles does NOT duplicate imported rows
+  const sizeBeforeReboot = fs.statSync(profileDiscussionsFile).size;
+  createPandawaTeam({
+    registry: makeFakeRegistry(),
+    settings: { pandawa: () => ({ models: {}, discussion: { maxRounds: 2, tokenBudget: null, callTimeoutSec: 30 } }) },
+    file: profileDiscussionsFile,
+    legacyFiles: legacySessionFiles,
+    appendDurable,
+    readJsonl,
+    fetchImpl,
+  });
+  assert.equal(fs.statSync(profileDiscussionsFile).size, sizeBeforeReboot, 'legacy backfill must be 100% idempotent on subsequent boots');
+});
+
+

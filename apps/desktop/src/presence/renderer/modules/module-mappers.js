@@ -926,12 +926,12 @@
   // (Autonomous Discussion Stream + Real Cases + Dossier + Brief/Project + Horvitz Ledger)
   // =========================================================================
   const COUNCIL_AGENT_META = Object.freeze({
-    damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Orchestrator' },
-    puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategy' },
-    werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Execution' },
-    janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Architecture' },
-    nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Literature' },
-    sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Risk & Proof' },
+    damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Ketua & Penentu Keputusan' },
+    puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategi, sintesis & arbitrase' },
+    werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Keamanan, infrastruktur & resiliensi' },
+    janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Rekayasa & implementasi' },
+    nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Data, statistik & analitik spasial' },
+    sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Riset, bukti & verifikasi' },
     user:      { id: 'user',      name: 'Commander', code: 'OWN',  role: 'Owner' },
   });
 
@@ -1022,18 +1022,21 @@
       if (Array.isArray(d.messages) && d.messages.length > 0) {
         d.messages.forEach((msg, mIdx) => {
           const sp = resolveCouncilAgent(msg.speaker || msg.agent || msg.worker);
-          const intr = msg.interruptedBy || msg.cutInFrom ? resolveCouncilAgent(msg.interruptedBy || msg.cutInFrom) : null;
+          const rawIntr = msg.interruptedBy || msg.cutInFrom || (msg.turnKind === 'interjection' ? (msg.targetMember || 'damar') : null);
+          const intr = rawIntr ? resolveCouncilAgent(rawIntr) : null;
           if (msg.literature) pushUnique(literature, msg.literature);
           if (msg.hypothesis) pushUnique(hypotheses, msg.hypothesis);
           stream.push({
             id: `disc-${d.id || idx}-m-${mIdx}`,
             speaker: sp,
-            speakerName: COUNCIL_AGENT_META[sp]?.name || 'Damar',
-            tag: String(msg.tag || (intr ? 'SELAAN INSTING' : 'DISKUSI PANDAWA')).toUpperCase(),
+            speakerName: COUNCIL_AGENT_META[sp]?.name || msg.speakerName || 'Damar',
+            speakerRole: COUNCIL_AGENT_META[sp]?.role || msg.speakerRole || 'Ketua & Penentu Keputusan',
+            turnKind: msg.turnKind || (intr ? 'interjection' : 'message'),
+            tag: String(msg.tag || (intr ? 'SELAAN OTONOM' : 'DISKUSI PANDAWA')).toUpperCase(),
             evidence: msg.evidence || (d.topic ? `Topik: ${d.topic}` : null),
             text: String(msg.text || msg.content || ''),
             interruptedBy: intr,
-            shot: msg.shot || (intr ? 'CLASH' : 'FOCUS'),
+            shot: msg.shot || (intr || msg.turnKind === 'interjection' ? 'CLASH' : 'FOCUS'),
             cycle: Number.isSafeInteger(msg.round) ? msg.round : (Number.isSafeInteger(d.round) ? d.round : mIdx + 1),
             at: parseTs(msg.at || d.updatedAt) || asOf,
             source: 'Diskusi Pandawa',
@@ -1047,7 +1050,9 @@
           id: `disc-${d.id || idx}`,
           speaker: sp,
           speakerName: COUNCIL_AGENT_META[sp]?.name || 'Damar',
-          tag: intr ? 'SELAAN INSTING' : (d.state === 'RUNNING' ? 'DISKUSI PANDAWA AKTIF' : `DISKUSI · ${String(d.state || 'STATUS').toUpperCase()}`),
+          speakerRole: COUNCIL_AGENT_META[sp]?.role || 'Ketua & Penentu Keputusan',
+          turnKind: intr ? 'interjection' : 'status',
+          tag: intr ? 'SELAAN OTONOM' : (d.state === 'RUNNING' ? 'DISKUSI PANDAWA AKTIF' : `DISKUSI · ${String(d.state || 'STATUS').toUpperCase()}`),
           evidence: d.topic ? `Topik: ${d.topic}` : `ID ${d.id || '-'} · ${roundStr}`,
           text: d.text || d.summary || `Diskusi Pandawa ${d.id || ''} sedang ${roundStr} (${d.state || 'RUNNING'}).`,
           interruptedBy: intr,
@@ -1749,6 +1754,9 @@
       mission: String(pr.mission || pr.synthesis || '').trim(),
       basis: String(pr.basis || '').trim(),
       dissent: String(pr.dissent || '').trim(),
+      literature: Array.isArray(pr.literature) ? pr.literature : [],
+      hypotheses: Array.isArray(pr.hypotheses) ? pr.hypotheses : [],
+      qualityGate: pr.qualityGate && typeof pr.qualityGate === 'object' ? pr.qualityGate : null,
       suggestedRoot: pr.suggestedRoot ? String(pr.suggestedRoot) : null,
       packages: Array.isArray(pr.packages) ? pr.packages : [],
       dataRequirements: Array.isArray(pr.dataRequirements) ? pr.dataRequirements : [],
@@ -1766,14 +1774,22 @@
       const id = String(d.discussionId || d.id || '');
       const state = String(d.state || 'UNKNOWN').toUpperCase();
       const evs = Array.isArray(d.events) ? d.events : (Array.isArray(d.messages) ? d.messages : []);
-      const normalizedEvents = evs.map(e => ({
-        type: String(e.type || (e.tag?.includes('TOOL') ? 'tool_step' : 'message')),
-        member: String(e.member || e.speaker || '').toLowerCase(),
-        tool: e.tool ? String(e.tool) : null,
-        text: String(e.summary || e.text || '').trim(),
-        round: Number.isSafeInteger(e.round) ? e.round : (Number.isSafeInteger(d.round) ? d.round : 1),
-        at: parseTs(e.t || e.at) || parseTs(d.updatedAt) || null,
-      }));
+      const normalizedEvents = evs.map(e => {
+        const evType = String(e.type || (e.turnKind === 'interjection' ? 'interjection' : (e.tag?.includes('TOOL') ? 'tool_step' : 'message')));
+        const rawMember = e.member || e.speaker || (['chair_challenge', 'synthesis'].includes(evType) ? 'damar' : '');
+        return {
+          type: evType,
+          turnKind: e.turnKind ? String(e.turnKind) : null,
+          member: String(rawMember).toLowerCase(),
+          memberName: e.memberName || e.speakerName || null,
+          memberRole: e.memberRole || e.speakerRole || null,
+          targetMember: e.targetMember || e.interruptedBy ? String(e.targetMember || e.interruptedBy).toLowerCase() : null,
+          tool: e.tool ? String(e.tool) : null,
+          text: String(e.summary || e.text || e.reason || '').trim(),
+          round: Number.isSafeInteger(e.round) ? e.round : (Number.isSafeInteger(d.round) ? d.round : 1),
+          at: parseTs(e.t || e.at) || parseTs(d.updatedAt) || null,
+        };
+      });
       return {
         id,
         discussionId: id,
@@ -1983,9 +1999,22 @@
     let latestSpeaker = null;
     if (activeDisc && Array.isArray(activeDisc.events)) {
       for (const ev of activeDisc.events) {
+        if (ev.type === 'chair_return') {
+          if (ev.text) latestDiscMsgByMember.set('damar', ev);
+          latestSpeaker = 'damar';
+          continue;
+        }
         if (ev.member && ev.text) {
           latestDiscMsgByMember.set(ev.member, ev);
-          if (ev.type === 'message' || ev.type === 'tool_step') latestSpeaker = ev.member;
+          if (
+            ev.type === 'message'
+            || ev.type === 'interjection'
+            || ev.type === 'tool_step'
+            || ev.type === 'chair_challenge'
+            || ev.type === 'synthesis'
+          ) {
+            latestSpeaker = ev.member;
+          }
         }
       }
     }
@@ -1996,12 +2025,12 @@
     }
 
     const pandawaDefs = [
-      { id: 'damar', name: 'Damar', role: 'Sovereign Orchestrator' },
-      { id: 'werkudara', name: 'Werkudara', role: 'Pengawas & Security Patrol' },
-      { id: 'puntadewa', name: 'Puntadewa', role: 'Arsitek Kepatuhan' },
-      { id: 'janaka', name: 'Janaka', role: 'Precision Engineering' },
-      { id: 'nakula', name: 'Nakula', role: 'Sub-Agent Data & Riset' },
-      { id: 'sadewa', name: 'Sadewa', role: 'Sub-Agent Audit Sistem' },
+      { id: 'damar', name: 'Damar', role: 'Ketua & Penentu Keputusan' },
+      { id: 'werkudara', name: 'Werkudara', role: 'Keamanan, infrastruktur & resiliensi' },
+      { id: 'puntadewa', name: 'Puntadewa', role: 'Strategi, sintesis & arbitrase' },
+      { id: 'janaka', name: 'Janaka', role: 'Rekayasa & implementasi' },
+      { id: 'nakula', name: 'Nakula', role: 'Data, statistik & analitik spasial' },
+      { id: 'sadewa', name: 'Sadewa', role: 'Riset, bukti & verifikasi' },
     ];
 
     const pandawaStates = {};

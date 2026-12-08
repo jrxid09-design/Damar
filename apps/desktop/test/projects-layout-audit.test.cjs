@@ -150,14 +150,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const captureModPath = path.resolve(__dirname, '../src/presence/foundry-screen-capture.cjs');
 
-function makeFakeImg({ width = 1280, height = 800, empty = false, alpha = 255 } = {}) {
+function makeFakeImg({ width = 1280, height = 800, empty = false, alpha = 255, rgb = [20, 28, 40] } = {}) {
   const mk = (w, h) => ({
     isEmpty: () => empty || w <= 0 || h <= 0,
     getSize: () => ({ width: w, height: h }),
     resize: ({ width: nw }) => mk(nw || w, Math.max(1, Math.round((h * (nw || w)) / Math.max(1, w)))),
     toBitmap: () => {
       const b = Buffer.alloc(64);
-      for (let i = 0; i < b.length; i += 4) { b[i] = 20; b[i + 1] = 28; b[i + 2] = 40; b[i + 3] = alpha; }
+      for (let i = 0; i < b.length; i += 4) { b[i] = rgb[0]; b[i + 1] = rgb[1]; b[i + 2] = rgb[2]; b[i + 3] = alpha; }
       return b;
     },
     toJPEG: () => Buffer.from([0xff, 0xd8, 0xff, 0xe0, w & 0xff, h & 0xff, 0xff, 0xd9]),
@@ -219,6 +219,18 @@ test('Temuan 2 — foundry-screen-capture: Damar monitor prioritizes (1) Presenc
   assert.ok(r1b.damar);
   assert.equal(r1b.damar.sourceKind, 'presence');
   assert.match(r1b.damar.label, /^Presence\b/);
+
+  // (1c) All-black GDI thumbnail (R=0,G=0,B=0,A=255) on WS_EX_LAYERED transparent Presence window -> rejected, falls through to capturePresenceWindow ('presence')!
+  nowMs += 5000;
+  sources = [
+    { id: 'screen:2528732444:0', display_id: '2528732444', name: 'Entire screen', thumbnail: makeFakeImg({ width: 2560, height: 1440 }) },
+    { id: 'window:99901:0', name: 'DAMAR Super AI Agent', thumbnail: makeFakeImg({ width: 1600, height: 960, alpha: 255, rgb: [0, 0, 0] }) },
+  ];
+  presenceFallbackImg = makeFakeImg({ width: 2560, height: 1392 });
+  const r1c = await capturer.capture();
+  assert.ok(r1c.damar);
+  assert.equal(r1c.damar.sourceKind, 'presence');
+  assert.equal(r1c.damar.matchedBy, 'browser-window', 'All-black layered GDI thumbnail must be rejected in favor of live BrowserWindow capturePage');
 
   // (2) Fallback 1: Presence window truly cannot be captured (neither windowSources nor capturePresenceWindow) -> falls back honestly to Desktop screen labeled 'Desktop'
   nowMs += 5000;
@@ -395,4 +407,48 @@ test('Temuan 5 & 4 — projects-audio.js + Foundry 3D + idle_present: total audi
   assert.ok(!/<div[^>]*\bhidden\s+lg:flex\b[^>]*>[\s\S]{0,200}data-cam="overview"/.test(f3dSrc), 'Foundry 3D camera tabs must remain visible on normal Presence module frame sizes');
   assert.ok(f3dSrc.includes('Project &amp; Delegasi'), 'Foundry 3D dock must display Project & Delegasi button');
   assert.ok(f3dSrc.includes('id="drw-add-task"'), 'Foundry 3D Project & Delegasi drawer must include real Core delegation form');
+});
+
+test('Temuan 1, 3, 4, 5 & 6 — Hardening: Foundry stage scale capped <= 1, real delegation fields & MCP modal history, hidden-tab audio silence, Dashboard active worker real latency + archive folder actions', () => {
+  const dashSrc = fs.readFileSync(dashboardPath, 'utf8');
+  const f3dSrc = fs.readFileSync(foundry3dPath, 'utf8');
+
+  // 1. Foundry 3D fit-scale stage must cap scale <= 1 so fullscreen windows stay 1:1 with browser design while small windows scale down proportionally
+  const foundryScaleFn = /function updateFoundryStageScale\(\)\s*\{([\s\S]*?)\n    \}/.exec(f3dSrc);
+  assert.ok(foundryScaleFn, 'Expected updateFoundryStageScale in Foundry 3D');
+  assert.match(foundryScaleFn[1], /Math\.min\(\s*1\s*,/, 'updateFoundryStageScale must cap scale <= 1 on large/fullscreen displays');
+
+  // 2. Foundry 3D delegation panel must read real Core delegation fields (d.clientName / d.harness and d.state), not undefined d.targetWorker / d.status alone
+  const delPanelFn = /function renderDelegationPanelHtml\(\)\s*\{([\s\S]*?)\n    \}/.exec(f3dSrc);
+  assert.ok(delPanelFn, 'Expected renderDelegationPanelHtml in Foundry 3D');
+  assert.ok(delPanelFn[1].includes('d.clientName') && delPanelFn[1].includes('d.harness'), 'Delegation panel must read real Core d.clientName / d.harness');
+  assert.ok(delPanelFn[1].includes('d.state'), 'Delegation panel must read real Core d.state');
+
+  // 3. Foundry 3D MCP modal must render stale dead-session delegations honestly as historical archive and display real worker latencyMs only when finite
+  const f3dMcpFn = /function renderMcpModal\(\)\s*\{([\s\S]*?)\n    \}/.exec(f3dSrc);
+  assert.ok(f3dMcpFn, 'Expected renderMcpModal in Foundry 3D');
+  assert.ok(f3dMcpFn[1].includes('staleDelegations'), 'Foundry 3D MCP modal must archive stale dead-session delegations honestly');
+  assert.ok(f3dMcpFn[1].includes('latencyMs'), 'Foundry 3D MCP modal must display real worker latencyMs when available');
+
+  // 4. projects-audio.js Tone.start() must resume whenever ctx.state is not 'running'/'closed' so rapid mute/unmute transitions never stay suspended
+  const audioSrc = fs.readFileSync(audioModPath, 'utf8');
+  assert.ok(audioSrc.includes("ctx.state !== 'running'"), 'Tone.start must resume any non-running open AudioContext');
+
+  // 5. Dashboard worker chips must show real latencyMs when available (without truncating worker names or fabricating numbers when unavailable), and Archive cards must wire folder opening
+  const renderWorkersFn = /function renderWorkers\(\)\s*\{([\s\S]*?)\n    \}/.exec(dashSrc);
+  assert.ok(renderWorkersFn, 'Expected renderWorkers in Dashboard');
+  assert.ok(/hasRealLat\s*\?\s*`\$\{w\.latencyMs\}ms`\s*:\s*\(w\.active\s*\?\s*'AKTIF'\s*:\s*w\.statusBadge\)/.test(renderWorkersFn[1]), 'Worker chip must show real latencyMs when available and honest state badge without fabricated ms when unavailable');
+
+  const openDetailFn = /function openProjectDetail\(id\)\s*\{([\s\S]*?)\n    \}/.exec(dashSrc);
+  assert.ok(openDetailFn && openDetailFn[1].includes('state.archive'), 'openProjectDetail must also inspect state.archive so archived project cards open cleanly');
+
+  // 6. Foundry 3D updateProjectedLabel must dynamically update .tag-title (not just .tag-sub) so DAMAR MONITOR · PRESENCE never stays stuck on frame-0 TERMINAL label after async JPEG decode!
+  const updLabelFn = /function updateProjectedLabel\([\s\S]*?\n    \}/.exec(f3dSrc);
+  assert.ok(updLabelFn && updLabelFn[0].includes('.tag-title'), 'updateProjectedLabel must update .tag-title dynamically when capture source changes from Terminal to Presence');
+
+  // 7. idle_present.html mountModuleFrame must wire iframe interaction events to resetIdleTimer() AND release setIgnoreMouse(false) when cursor enters iframe from transparent click-through gap!
+  const idleSrc = fs.readFileSync(idlePresentPath, 'utf8');
+  const mountFn = /function mountModuleFrame\([\s\S]*?\n    \}/.exec(idleSrc);
+  assert.ok(mountFn && mountFn[0].includes('resetIdleTimer'), 'mountModuleFrame must bind iframe user interactions to resetIdleTimer()');
+  assert.ok(mountFn && mountFn[0].includes('setIgnoreMouse(false)'), 'mountModuleFrame must release setIgnoreMouse(false) when pointer enters module iframe so cube clicks are never swallowed by click-through');
 });

@@ -375,7 +375,7 @@
           dl.wet.gain.value = dl.wetVal;
         } catch {}
       }
-      if (ctx.state === 'suspended') await ctx.resume();
+      if (ctx.state !== 'running' && ctx.state !== 'closed') await ctx.resume();
     },
     now() {
       return ensureCtx().currentTime;

@@ -1090,12 +1090,12 @@
     // AGENTS METADATA (6 Pandawa Council figures + Commander)
     // =========================================================================
     const AGENTS = {
-      damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Orchestrator' },
-      puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategy' },
-      werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Execution' },
-      janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Architecture' },
-      nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Literature' },
-      sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Risk & Proof' },
+      damar:     { id: 'damar',     name: 'Damar',     code: 'CORE', role: 'Ketua & Penentu Keputusan' },
+      puntadewa: { id: 'puntadewa', name: 'Puntadewa', code: 'P01',  role: 'Strategi, sintesis & arbitrase' },
+      werkudara: { id: 'werkudara', name: 'Werkudara', code: 'P02',  role: 'Keamanan, infrastruktur & resiliensi' },
+      janaka:    { id: 'janaka',    name: 'Janaka',    code: 'P03',  role: 'Rekayasa & implementasi' },
+      nakula:    { id: 'nakula',    name: 'Nakula',    code: 'P04',  role: 'Data, statistik & analitik spasial' },
+      sadewa:    { id: 'sadewa',    name: 'Sadewa',    code: 'P05',  role: 'Riset, bukti & verifikasi' },
       user:      { id: 'user',      name: 'Commander', code: 'OWN',  role: 'Owner' }
     };
 
@@ -1917,12 +1917,13 @@
 
       const spId = AGENTS[beat.speaker] ? beat.speaker : 'damar';
       const spName = AGENTS[spId].name.toUpperCase();
+      const spRole = beat.speakerRole || AGENTS[spId].role;
       state.activeSpeaker = spId;
 
       if (beat.interruptedBy && AGENTS[beat.interruptedBy]) {
         state.clashingSpeaker = beat.interruptedBy;
         state.interruptedInfo = { name: AGENTS[beat.interruptedBy].name };
-        document.getElementById('interrupted-who').textContent = `${spName} MENYELA ${AGENTS[beat.interruptedBy].name.toUpperCase()} · SELAAN INSTING`;
+        document.getElementById('interrupted-who').textContent = `${spName} MENYELA ${AGENTS[beat.interruptedBy].name.toUpperCase()} · SELAAN OTONOM DI LUAR URUTAN`;
         intStrip.classList.remove('hidden');
       } else {
         state.clashingSpeaker = null;
@@ -1930,7 +1931,7 @@
         intStrip.classList.add('hidden');
       }
 
-      document.getElementById('sub-speaker').textContent = spName;
+      document.getElementById('sub-speaker').textContent = `${spName} (${spRole})`;
       document.getElementById('sub-tag').textContent = beat.tag || 'DISKUSI PANDAWA';
 
       if (beat.evidence) {
@@ -2062,9 +2063,9 @@
         return;
       }
       body.innerHTML = items.map((l) => `
-        <div class="log-card ${l.speaker === 'user' ? 'is-user' : ''}">
+        <div class="log-card ${l.speaker === 'user' ? 'is-user' : ''}" ${l.turnKind === 'interjection' ? 'style="border-color:rgba(251,191,36,0.65);background:rgba(245,158,11,0.12);"' : ''}>
           <div class="card-meta">
-            <span style="color:var(--amber-200);font-weight:700;">${esc(l.speakerName || AGENTS[l.speaker]?.name || 'Damar')} · <span style="color:rgba(251,191,36,0.75);font-weight:400;">${esc(l.tag)}</span></span>
+            <span style="color:var(--amber-200);font-weight:700;">${esc(l.speakerName || AGENTS[l.speaker]?.name || 'Damar')} <span style="color:rgba(253,230,138,0.62);font-weight:400;">(${esc(l.speakerRole || AGENTS[l.speaker]?.role || 'Pandawa')})</span> · <span style="color:rgba(251,191,36,0.85);font-weight:600;">${esc(l.tag)}</span></span>
             <span style="color:rgba(252,211,77,0.50);">${l.at ? esc(formatTime(l.at)) : `S${l.cycle || 1}`}</span>
           </div>
           <p class="card-desc" style="color:rgba(255,251,235,0.90);">${esc(l.text)}</p>

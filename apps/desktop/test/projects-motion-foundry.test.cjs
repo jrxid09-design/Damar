@@ -115,6 +115,61 @@ test('deriveFoundryMotion: running Council discussion drives speaker speaking mo
   assert.equal(motion.pandawa.janaka.facingTarget, 'damar');
   assert.equal(motion.pandawa.janaka.loops, true);
 
+  // When Chair Damar speaks (chair_challenge / chair_return), latestSpeaker is 'damar', Damar speaks & gestures toward the addressed member/center, and all 5 Pandawa listen actively
+  const chairTruth = {
+    ...truth,
+    projectsLive: {
+      ...truth.projectsLive,
+      discussions: [
+        {
+          discussionId: 'disc_live_02',
+          topic: 'Tantangan Ketua Damar',
+          state: 'RUNNING',
+          round: 2,
+          maxRounds: 3,
+          events: [
+            { type: 'message', member: 'janaka', summary: 'Klaim awal arsitektur.', round: 1, t: '2026-12-07T04:09:50.000Z' },
+            { type: 'chair_challenge', member: 'damar', text: 'Janaka, buktikan klaimmu dengan berkas nyata.', round: 2, t: '2026-12-07T04:09:58.000Z' },
+          ],
+        },
+      ],
+    },
+  };
+  const chairMapped = mappers.mapProjects(chairTruth, now);
+  const chairMotion = mappers.deriveFoundryMotion(chairMapped);
+  assert.equal(chairMapped.pandawaStates.damar.speaking, true, 'Damar chair_challenge must mark Damar as speaking');
+  assert.equal(chairMotion.speakingActorId, 'damar');
+  assert.equal(chairMotion.damar.mode, 'lead_discussion');
+  assert.equal(chairMotion.damar.speaking, true);
+  assert.equal(chairMotion.pandawa.janaka.mode, 'council_listening');
+  assert.equal(chairMotion.pandawa.janaka.attentionTarget, 'damar');
+
+  // Autonomous out-of-order interjection (COUNCIL3) makes the interjecting member the active speaker, facing the interrupted targetMember (or Damar)
+  const interjTruth = {
+    ...truth,
+    projectsLive: {
+      ...truth.projectsLive,
+      discussions: [
+        {
+          discussionId: 'disc_live_03',
+          topic: 'Selaan Otonom Sadewa',
+          state: 'RUNNING',
+          round: 2,
+          maxRounds: 3,
+          events: [
+            { type: 'message', member: 'nakula', text: 'Distribusi latensi normal.', round: 2, t: '2026-12-07T04:09:52.000Z' },
+            { type: 'interjection', turnKind: 'interjection', member: 'sadewa', targetMember: 'nakula', text: 'Selaan: berkas log menunjukkan outlier 99p!', round: 2, t: '2026-12-07T04:09:59.000Z' },
+          ],
+        },
+      ],
+    },
+  };
+  const interjMapped = mappers.mapProjects(interjTruth, now);
+  const interjMotion = mappers.deriveFoundryMotion(interjMapped);
+  assert.equal(interjMotion.speakingActorId, 'sadewa');
+  assert.equal(interjMotion.pandawa.sadewa.mode, 'council_speaking');
+  assert.equal(interjMotion.damar.facingTarget, 'pandawa:sadewa');
+
   // Other Pandawa members (including Werkudara during discussion!) -> council_listening at council_ring channeling energy
   for (const peerId of ['puntadewa', 'werkudara', 'nakula', 'sadewa']) {
     assert.equal(motion.pandawa[peerId].mode, 'council_listening', `Expected ${peerId} to actively participate in Council discussion`);
@@ -361,6 +416,9 @@ test('Foundry 3D HTML: wires deriveFoundryMotion & Werkudara alert tracker witho
   assert.ok(f3dHtml.includes('sampleHeroMotionPose'), 'Foundry 3D must use cyclic sampleHeroMotionPose for active/idle hero states');
   assert.ok(f3dHtml.includes('sampleWorkerMotionPose'), 'Foundry 3D must use sampleWorkerMotionPose for worker dock states');
   assert.ok(f3dHtml.includes('lerpAngle'), 'Foundry 3D must preserve smooth shortest-arc angle interpolation');
+
+  // Verify simRunning pause gate freezes character/worker kinematics cleanly when user clicks JEDA
+  assert.ok(/if\s*\(\s*!state\.simRunning\s*\)/.test(f3dHtml), 'Foundry 3D animate loop must respect state.simRunning pause gate for kinematics');
 
   // Zero autonomous fake-activity choreography timers
   assert.ok(!f3dHtml.includes('runAutonomousChoreography'), 'Foundry 3D must not contain autonomous fake choreography timers');

@@ -373,14 +373,44 @@ function projectMissions(core, privacy = 'redacted', now = Date.now()) {
   const detailedDiscs = Array.isArray(core.councilDiscussions) ? core.councilDiscussions : [];
   const discussions = detailedDiscs.length ? detailedDiscs.map(d => {
     const evs = Array.isArray(d.events) ? d.events : [];
-    const messages = privacy === 'redacted' ? evs.filter(e => ['message', 'tool_step', 'owner', 'synthesis'].includes(e.type)).slice(-40).map(e => ({
-      speaker: e.type === 'owner' ? 'user' : (e.type === 'synthesis' ? 'damar' : (text(e.member, 24) || 'damar')),
-      tag: e.type === 'tool_step' ? `RISET TOOL · ${text(e.tool, 40) || 'TOOL'}` : (e.type === 'synthesis' ? 'KEPUTUSAN DAMAR' : (e.type === 'owner' ? 'INTERVENSI OWNER' : 'DISKUSI PANDAWA')),
-      text: text(e.summary || e.text || '', 600) || '',
-      evidence: e.type === 'tool_step' ? `Tool: ${text(e.tool, 40) || '-'} (${e.ok ? 'OK' : 'GAGAL'})` : (d.topic ? text('Topik: ' + d.topic, 140) : null),
-      round: intOrNull(e.round) || intOrNull(d.round) || 1,
-      at: intOrNull(e.t) || intOrNull(d.updatedAt),
-    })) : [];
+    const messages = privacy === 'redacted' ? evs.filter(e => ['message', 'interjection', 'chair_challenge', 'chair_return', 'tool_step', 'owner', 'synthesis'].includes(e.type)).slice(-50).map(e => {
+      const speaker = e.type === 'owner'
+        ? 'user'
+        : ((e.type === 'synthesis' || e.type === 'chair_challenge' || e.type === 'chair_return') ? 'damar' : (text(e.member, 24) || 'damar'));
+      const tag = e.type === 'interjection'
+        ? `SELAAN OTONOM · ${(text(e.memberRole, 34) || 'PANDAWA').toUpperCase()}`
+        : (e.type === 'chair_challenge'
+          ? 'TANTANGAN KETUA DAMAR'
+          : (e.type === 'chair_return'
+            ? 'DIKEMBALIKAN KETUA · WAJIB BUKTI'
+            : (e.type === 'tool_step'
+              ? `RISET TOOL · ${text(e.tool, 40) || 'TOOL'}`
+              : (e.type === 'synthesis'
+                ? 'KEPUTUSAN DAMAR'
+                : (e.type === 'owner'
+                  ? 'INTERVENSI OWNER'
+                  : (e.turnKind === 'rebuttal'
+                    ? `SANGGAHAN · MENANGGAPI ${(text(e.targetMember, 24) || 'LAWAN').toUpperCase()}`
+                    : (e.turnKind === 'opening' ? 'POSISI PEMBUKA' : 'DISKUSI PANDAWA')))))));
+      const bodyText = e.type === 'chair_return'
+        ? (text(e.text, 600) || `Ketua Damar mengembalikan giliran ${text(e.targetMember || e.member, 24) || 'anggota'} untuk dilengkapi bukti/argumen baru (${text(e.reason, 40) || 'SUBSTANCE_REQUIRED'}).`)
+        : (text(e.summary || e.text || '', 600) || '');
+      return {
+        speaker,
+        speakerName: text(e.memberName, 40) || null,
+        speakerRole: text(e.memberRole, 80) || null,
+        turnKind: text(e.turnKind || e.type, 24) || 'message',
+        interruptedBy: e.type === 'interjection' ? (text(e.targetMember, 24) || 'damar') : null,
+        targetMember: text(e.targetMember, 24) || null,
+        tag,
+        text: bodyText,
+        evidence: e.type === 'tool_step'
+          ? `Tool: ${text(e.tool, 40) || '-'} (${e.ok ? 'OK' : 'GAGAL'})`
+          : (e.memberRole ? text(`Peran: ${e.memberRole}`, 140) : (d.topic ? text('Topik: ' + d.topic, 140) : null)),
+        round: intOrNull(e.round) || intOrNull(d.round) || 1,
+        at: intOrNull(e.t) || intOrNull(d.updatedAt),
+      };
+    }) : [];
     return {
       id: text(d.discussionId, 60),
       topic: privacy === 'redacted' ? text(d.topic, 200) : null,
@@ -424,6 +454,12 @@ function projectMissions(core, privacy = 'redacted', now = Date.now()) {
       detail: text(p.detail, 320),
     })) : [],
     dataRequirements: Array.isArray(firstPending.dataRequirements) ? firstPending.dataRequirements.slice(0, 8).map(x => text(x, 260)).filter(Boolean) : [],
+    qualityGate: firstPending.qualityGate && typeof firstPending.qualityGate === 'object' ? {
+      passed: firstPending.qualityGate.passed === true,
+      consultedSourcesCount: intOrNull(firstPending.qualityGate.consultedSourcesCount) ?? 0,
+      scientificHypothesesCount: intOrNull(firstPending.qualityGate.scientificHypothesesCount) ?? 0,
+      deficiencies: Array.isArray(firstPending.qualityGate.deficiencies) ? firstPending.qualityGate.deficiencies.slice(0, 6).map(x => text(x, 260)).filter(Boolean) : [],
+    } : null,
     status: text(firstPending.status, 30),
     at: intOrNull(firstPending.createdAt),
   } : null;

@@ -21,8 +21,61 @@ const RESEARCH_TOOL_ALLOW = new Set([
   'skill_search',
   'skill_load',
 ]);
-const RESEARCH_PLUGIN_RE = /(?:^|[._-])(?:search|web|fetch|browse|read|list|get|status|check|inspect|query|find|lookup|docs|wiki|arxiv|paper|news|info|stats|health|summary|recall|overview|view|show|describe|exists)(?:$|[._-])/i;
-const MUTATING_TOOL_RE = /(?:write|edit|patch|delete|remove|erase|purge|wipe|drop|create|update|save|append|shell|exec|run|send|post|push|publish|pay|transfer|trade|swap|kill|stop|restart|install|uninstall|computer_use_)/i;
+const RESEARCH_PLUGIN_RE = /(?:^|[._-])(?:search|web|fetch|browse|read|readfile|list|listdirectory|get|head|status|check|inspect|query|find|lookup|docs|wiki|arxiv|paper|news|info|stats|health|summary|recall|overview|view|show|describe|exists|calculator|currenttime|currentweather|providers|assets_near)(?:$|[._-])/i;
+const MUTATING_TOOL_RE = /(?:write|writefile|edit|patch|delete|deletefile|movefile|copyfile|createdirectory|remove|erase|purge|wipe|drop|create|update|save|append|shell|exec|run|send|post|put|push|publish|pay|transfer|trade|swap|kill|stop|restart|install|uninstall|download|computer_use_)/i;
+
+const PLUGIN_SCHEMA_FALLBACKS = Object.freeze({
+  http__get: {
+    description: 'Fetch external web / literature / API URL via HTTP GET (e.g. arXiv API, Crossref, GitHub, docs, RFCs) to gather real research sources.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Full https:// URL to fetch (e.g. https://export.arxiv.org/api/query?search_query=all:llm&max_results=3 or https://api.crossref.org/works?query=...&rows=3).' },
+      },
+      required: ['url'],
+    },
+  },
+  http__head: {
+    description: 'Check external URL availability and headers via HTTP HEAD.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Full https:// URL to check.' },
+      },
+      required: ['url'],
+    },
+  },
+  filesystem__exists: {
+    description: 'Check whether a file or directory path exists.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to check.' },
+      },
+      required: ['path'],
+    },
+  },
+  filesystem__readFile: {
+    description: 'Read a text file from disk.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'File path to read.' },
+      },
+      required: ['path'],
+    },
+  },
+  filesystem__listDirectory: {
+    description: 'List entries inside a directory.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Directory path to list.' },
+      },
+      required: ['path'],
+    },
+  },
+});
 
 const clean = (s, n = 400) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').trim().slice(0, n);
 const hashId = (prefix, seed) => prefix + '_' + crypto.createHash('sha256').update(String(seed)).digest('hex').slice(0, 16);
@@ -183,15 +236,20 @@ function isResearchTool(t) {
 }
 
 function toOpenAiToolSchema(t) {
+  const fb = PLUGIN_SCHEMA_FALLBACKS[t.name] || null;
+  const rawParams = (t.parameters && typeof t.parameters === 'object') ? t.parameters : null;
+  const hasProps = rawParams && rawParams.properties && Object.keys(rawParams.properties).length > 0;
   return {
     type: 'function',
     function: {
       name: t.name,
-      description: clean(t.description || `Tool ${t.name}`, 320),
-      parameters: (t.parameters && typeof t.parameters === 'object') ? t.parameters : { type: 'object', properties: {} },
+      description: clean((fb && fb.description) || t.description || `Tool ${t.name}`, 320),
+      parameters: hasProps ? rawParams : (fb ? fb.parameters : (rawParams || { type: 'object', properties: {} })),
     },
   };
 }
+
+const LOOPBACK_OR_PRIVATE_URL_RE = /^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|\[::1?\])(?:[:/]|$)/i;
 
 function createDiscussionToolExecutor({
   getTools = () => [],
@@ -206,14 +264,15 @@ function createDiscussionToolExecutor({
     try {
       const all = Array.isArray(getTools()) ? getTools() : [];
       const seen = new Set();
-      const out = [];
+      const primary = [];
+      const secondary = [];
       for (const t of all) {
         if (!isResearchTool(t) || seen.has(t.name)) continue;
         seen.add(t.name);
-        out.push(t);
-        if (out.length >= 24) break;
+        if (RESEARCH_TOOL_ALLOW.has(t.name) || /^(?:http__(?:get|head)|git__git_|mataDewa__|calculator__)/.test(t.name)) primary.push(t);
+        else secondary.push(t);
       }
-      return out;
+      return [...primary, ...secondary].slice(0, 28);
     } catch { return []; }
   };
 
@@ -239,12 +298,18 @@ function createDiscussionToolExecutor({
         try { onDenial({ category: 'GATE_READ_ONLY', tool: toolName, args, rule: "Authority Gate mode 'read-only' refuses every consequential call", mode, actor: { kind: 'council-member', id: member, discussionId } }); } catch {}
         return { ok: false, error: 'READ_ONLY_PROFILE', summary: `${toolName}: ditolak oleh profil read-only` };
       }
+      // Block SSRF against loopback / private internal Core endpoints from HTTP research tools
+      if ((toolName === 'http__get' || toolName === 'http__head') && typeof args?.url === 'string' && LOOPBACK_OR_PRIVATE_URL_RE.test(args.url.trim())) {
+        try { onDenial({ category: 'DISCUSSION_GATE', tool: toolName, args, rule: 'Loopback/private network URLs are blocked in Council HTTP research', mode, actor: { kind: 'council-member', id: member, discussionId } }); } catch {}
+        return { ok: false, error: 'LOOPBACK_URL_BLOCKED_IN_DISCUSSION', summary: `${toolName}: URL internal/loopback ditolak pada riset eksternal` };
+      }
       const effRoot = (typeof root === 'string' && root && fs.existsSync(root))
         ? root
         : (typeof defaultRoot === 'string' && defaultRoot && fs.existsSync(defaultRoot) ? defaultRoot : process.cwd());
       const ctxKey = `council:${discussionId}:${member}:${crypto.randomUUID().slice(0, 8)}`;
       const ctx = {
         root: effRoot,
+        councilResearchReadOnly: true,
         cliSession: cliSession || AUTONOMOUS_SESSION_ID,
         turnId: discussionId,
         signal: signal || new AbortController().signal,
@@ -277,7 +342,12 @@ function createDiscussionToolExecutor({
         const ok = parsed?.ok !== false && !parsed?.error;
         const detail = parsed?.error
           ? String(parsed.error)
-          : (typeof args?.path === 'string' ? args.path : (typeof args?.query === 'string' ? args.query : (typeof args?.pattern === 'string' ? args.pattern : (typeof args?.name === 'string' ? args.name : 'selesai'))));
+          : (typeof args?.path === 'string' ? args.path
+            : (typeof args?.url === 'string' ? args.url.slice(0, 120)
+            : (typeof args?.query === 'string' ? args.query
+            : (typeof args?.pattern === 'string' ? args.pattern
+            : (typeof args?.name === 'string' ? args.name
+            : (typeof args?.repo === 'string' ? args.repo : 'selesai'))))));
         return {
           ...parsed,
           ok,
@@ -304,6 +374,100 @@ function parseSynthesisSections(synthesisText) {
     decision: pick('Keputusan') || txt.slice(0, 600),
     basis: pick('Dasar utama') || '',
     dissent: pick('Sisa perbedaan') || '',
+  };
+}
+
+const SCIENTIFIC_HYP_PARTS = [
+  { key: 'statement', re: /\b(?:pernyataan|statement)\s*:\s*([^;\n]+)/i },
+  { key: 'basis', re: /\b(?:dasar|basis|landasan)\s*:\s*([^;\n]+)/i },
+  { key: 'prediction', re: /\b(?:prediksi|prediction)\s*:\s*([^;\n]+)/i },
+  { key: 'test', re: /\b(?:cara\s+menguji(?:nya)?|pengujian|uji|how\s+to\s+test|test)\s*:\s*([^;\n]+)/i },
+];
+
+function extractScientificHypotheses(events) {
+  const out = [];
+  const seen = new Set();
+  for (const e of (Array.isArray(events) ? events : [])) {
+    if ((e.type !== 'message' && e.type !== 'interjection') || !e.text) continue;
+    const text = String(e.text);
+    const matched = SCIENTIFIC_HYP_PARTS.map(p => ({ key: p.key, m: p.re.exec(text) }));
+    if (matched.every(x => Boolean(x.m && x.m[1] && x.m[1].trim()))) {
+      const who = e.memberName || (e.member ? e.member.charAt(0).toUpperCase() + e.member.slice(1) : 'Pandawa');
+      const formatted = clean(
+        `[${who}] Pernyataan: ${matched[0].m[1].trim()} | Dasar: ${matched[1].m[1].trim()} | Prediksi: ${matched[2].m[1].trim()} | Cara menguji: ${matched[3].m[1].trim()}`,
+        460
+      );
+      const sig = formatted.toLowerCase();
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        out.push(formatted);
+      }
+    }
+  }
+  return out;
+}
+
+const SOURCE_CITATION_RE = /\[sumber\s*:[^\]]{3,}\]|https?:\/\/\S+|\b[A-Za-z0-9_./-]+\.(?:cjs|mjs|js|ts|tsx|py|md|json|jsonl|html|css|sql|yaml|yml)(?:#L\d+(?:-L?\d+)?)?\b|\b(?:arxiv|doi|rfc|cve|owasp|nist)\s*[:#-]?\s*[A-Za-z0-9._/-]+/i;
+const FACTUAL_OR_UNPROVEN_CLAIM_RE = /\b(?:faktanya|terbukti|pasti|disebabkan\s+oleh|akar\s+masalah(?:nya)?|menyebabkan|kebocoran|galat|kegagalan|menunjukkan\s+bahwa|berdasarkan\s+data|\d+(?:[.,]\d+)?\s*(?:%|mb|gb|kb|ms|detik|baris|kali))\b/i;
+const UNPROVEN_CLAIM_RE = /\b(?:hipotesis|dugaan|kemungkinan|diduga|berpotensi|belum\s+terbukti|prediksi|asumsi|perkiraan|diperkirakan)\b/i;
+const DISSENT_SIGNAL_RE = /\b(?:dissent|keberatan|tidak\s+setuju|tidak\s+sepakat|menolak|tetap\s+menolak|menyanggah|sanggahan\s+bertahan|berbeda\s+pendapat|catatan\s+keberatan|syarat\s+wajib\s+yang\s+belum\s+terpenuhi)\b/i;
+const FULL_CONCESSION_RE = /^\W*(?:setuju\s+penuh|sepenuhnya\s+setuju|saya\s+mencabut\s+keberatan)\b/i;
+
+function extractSurvivingDissent(events, synthesisDissent = '') {
+  const latestByMember = new Map();
+  for (const e of (Array.isArray(events) ? events : [])) {
+    if ((e.type === 'message' || e.type === 'interjection') && e.member && e.member !== 'damar' && e.text) {
+      latestByMember.set(e.member, e);
+    }
+  }
+  const surviving = [];
+  for (const [member, ev] of latestByMember.entries()) {
+    const txt = String(ev.text || '').trim();
+    if (!txt || FULL_CONCESSION_RE.test(txt)) continue;
+    if (DISSENT_SIGNAL_RE.test(txt) || ev.dissent === true) {
+      const who = ev.memberName || (member.charAt(0).toUpperCase() + member.slice(1));
+      surviving.push(`${who}: ${clean(txt, 220)}`);
+    }
+  }
+  const rawSyn = String(synthesisDissent || '').trim();
+  const synIsEmpty = !rawSyn || /^(?:tidak\s+ada|nihil|none|tidak\s+ada\s+perbedaan)\.?$/i.test(rawSyn);
+  if (!synIsEmpty) {
+    if (surviving.length) {
+      const missing = surviving.filter(s => !rawSyn.toLowerCase().includes(s.split(':')[0].toLowerCase()));
+      return clean([rawSyn, ...missing].join(' | '), 600);
+    }
+    return clean(rawSyn, 600);
+  }
+  if (surviving.length) return clean(surviving.join(' | '), 600);
+  return 'Tidak ada dissent yang bertahan (seluruh klaim konvergen berdasar bukti).';
+}
+
+function evaluateProposalQualityGate({ events = [], literature = [], hypotheses = [], dissent = '' } = {}) {
+  const memberTurns = (Array.isArray(events) ? events : []).filter(e => (e.type === 'message' || e.type === 'interjection') && e.member && e.member !== 'damar' && e.text);
+  const combinedText = memberTurns.map(e => String(e.text || '')).join('\n');
+  const makesFactualClaims = FACTUAL_OR_UNPROVEN_CLAIM_RE.test(combinedText);
+  const hasUnprovenClaims = UNPROVEN_CLAIM_RE.test(combinedText) || (makesFactualClaims && literature.length === 0);
+  const deficiencies = [];
+
+  if (makesFactualClaims && literature.length === 0) {
+    deficiencies.push('Diskusi membuat klaim faktual tetapi bidang literatur kosong (0 sumber/berkas/tool riset berhasil dikonsultasikan selama diskusi).');
+  }
+  if (hasUnprovenClaims && hypotheses.length === 0) {
+    deficiencies.push('Diskusi memuat klaim yang belum terbukti tanpa hipotesis berformat ilmiah lengkap (Pernyataan, Dasar, Prediksi, Cara menguji).');
+  }
+  if (!dissent || !String(dissent).trim()) {
+    deficiencies.push('Catatan dissent belum tercatat.');
+  }
+
+  return {
+    passed: deficiencies.length === 0,
+    consultedSourcesCount: literature.length,
+    scientificHypothesesCount: hypotheses.length,
+    makesFactualClaims,
+    hasUnprovenClaims,
+    hasDissentRecord: Boolean(dissent && String(dissent).trim()),
+    deficiencies,
+    checkedAt: Date.now(),
   };
 }
 
@@ -440,12 +604,13 @@ function createCouncilEngine({
       entries.sort((a, b) => ((a.prop.createdAt || 0) - (b.prop.createdAt || 0)) || String(a.prop.proposalId).localeCompare(String(b.prop.proposalId)));
       if (entries.length === 1) {
         const only = entries[0].prop;
-        if (only.caseSignature === sig && Array.isArray(only.occurrences) && only.occurrences.length >= 1) continue;
         const occs = mergeOccurrenceLists(only.occurrences, [legacyOccurrenceOfProposal(only)]);
         const latestDisc = team?.findLatestBySignature?.(sig) || null;
+        const targetDiscId = latestDisc?.discussionId || only.discussionId;
+        if (only.caseSignature === sig && only.discussionId === targetDiscId && Array.isArray(only.occurrences) && only.occurrences.length >= 1) continue;
         writeProposal({
           proposalId: only.proposalId,
-          discussionId: latestDisc?.discussionId || only.discussionId,
+          discussionId: targetDiscId,
           caseSignature: sig,
           signatureFields: entries[0].fields,
           occurrences: occs,
@@ -540,7 +705,7 @@ function createCouncilEngine({
       });
     };
 
-    const journalRows = activityJournal ? activityJournal.recent(300) : [];
+    const journalRows = activityJournal ? activityJournal.recent(1000) : [];
 
     // 1. Werkudara critical review verdicts in unified activity journal
     for (const r of journalRows) {
@@ -761,29 +926,60 @@ function createCouncilEngine({
     const events = Array.isArray(discussion.events) ? discussion.events : [];
     const sec = parseSynthesisSections(synthesisText);
     const literature = [];
-    const hypotheses = [];
     const packages = [];
     const dataRequirements = [];
 
+    // Literature ONLY includes tool_step events that genuinely succeeded (ok === true) during the discussion,
+    // plus verified citations explicitly grounded by successful tool steps.
     for (const e of events) {
-      if (e.type === 'tool_step' && e.summary) {
-        const line = `[${e.member || 'pandawa'}] ${e.summary}`;
+      if (e.type === 'tool_step' && e.ok === true && e.summary) {
+        const who = e.memberName || e.member || 'pandawa';
+        const line = `[${who}] ${e.summary}`;
         if (!literature.includes(line)) literature.push(line);
-      } else if (e.type === 'message' && e.member && e.text) {
-        const snippet = clean(e.text, 240);
-        if (hypotheses.length < 8) hypotheses.push(`${e.member}: ${snippet}`);
-        if (!packages.some(p => p.agent === e.member)) {
-          packages.push({
-            agent: e.member,
-            label: `Kontribusi ${e.member.charAt(0).toUpperCase() + e.member.slice(1)}`,
-            detail: snippet,
-          });
-        }
       }
     }
+
+    // Latest substantive contribution per member for strategy packages (preserving canonical name & role)
+    const latestMemberTurn = new Map();
+    for (const e of events) {
+      if ((e.type === 'message' || e.type === 'interjection') && e.member && e.member !== 'damar' && e.text) {
+        latestMemberTurn.set(e.member, e);
+      }
+    }
+    for (const [memberId, e] of latestMemberTurn.entries()) {
+      const displayName = e.memberName || (memberId.charAt(0).toUpperCase() + memberId.slice(1));
+      const roleTag = e.memberRole ? ` (${clean(e.memberRole, 60)})` : '';
+      packages.push({
+        agent: memberId,
+        label: `Kontribusi ${displayName}${roleTag}`,
+        detail: clean(e.text, 260),
+      });
+    }
+
+    const hypotheses = extractScientificHypotheses(events);
+    const finalDissent = extractSurvivingDissent(events, sec.dissent);
+    const qualityGate = evaluateProposalQualityGate({
+      events,
+      literature,
+      hypotheses,
+      dissent: finalDissent,
+    });
+
     if (sec.basis) dataRequirements.push(`Dasar bukti utama: ${clean(sec.basis, 280)}`);
-    if (literature.length) dataRequirements.push(`Sumber riset & berkas terverifikasi: ${literature.length} langkah tool.`);
+    if (literature.length) {
+      dataRequirements.push(`Sumber riset & berkas terverifikasi: ${literature.length} langkah tool berhasil.`);
+    }
+    if (!qualityGate.passed) {
+      for (const def of qualityGate.deficiencies) {
+        dataRequirements.push(`PERINGATAN MUTU PROPOSAL: ${clean(def, 260)}`);
+      }
+    }
     if (!dataRequirements.length) dataRequirements.push('Konfirmasi data & lingkup berkas pada folder tujuan project.');
+
+    const honestMissionPrefix = !qualityGate.passed && qualityGate.makesFactualClaims && literature.length === 0
+      ? '[PERINGATAN MUTU: Klaim faktual tanpa literatur terverifikasi] '
+      : '';
+    const missionText = clean(honestMissionPrefix + (sec.decision || synthesisText || discussion.topic), 800);
 
     const discOccurrences = Array.isArray(discussion.occurrences) && discussion.occurrences.length
       ? discussion.occurrences.map(o => ({ ...o, discussionId: o.discussionId || discussion.discussionId }))
@@ -808,7 +1004,12 @@ function createCouncilEngine({
           : [legacyOccurrenceOfProposal(existingBySig)],
         discOccurrences
       );
-      const mergedLit = [...new Set([...(Array.isArray(existingBySig.literature) ? existingBySig.literature : []), ...literature])].slice(-12);
+      const mergedLit = literature.length
+        ? [...new Set([...(Array.isArray(existingBySig.literature) ? existingBySig.literature : []), ...literature])].slice(-16)
+        : (qualityGate.makesFactualClaims ? [] : (Array.isArray(existingBySig.literature) ? existingBySig.literature.slice(-16) : []));
+      const mergedHyp = hypotheses.length
+        ? [...new Set([...(Array.isArray(existingBySig.hypotheses) ? existingBySig.hypotheses : []), ...hypotheses])].slice(-8)
+        : [];
       const allDiscussionIds = [...new Set([
         ...(Array.isArray(existingBySig.discussionIds) ? existingBySig.discussionIds : []),
         existingBySig.discussionId,
@@ -827,12 +1028,13 @@ function createCouncilEngine({
         title: clean(discussion.topic || existingBySig.title || 'Pengajuan Pandawa Council', 160),
         domain: existingBySig.domain || (discussion.caseId ? 'Kasus Otonom Core' : 'Pandawa Council'),
         trigger: clean(latestOcc?.evidence || discussion.topic || existingBySig.trigger || '', 360),
-        mission: clean(sec.decision || synthesisText || discussion.topic, 800),
+        mission: missionText,
         basis: clean(sec.basis, 600),
-        dissent: clean(sec.dissent, 400),
+        dissent: clean(finalDissent, 600),
         synthesis: clean(synthesisText, 2400),
         literature: mergedLit,
-        hypotheses: hypotheses.slice(-8),
+        hypotheses: mergedHyp,
+        qualityGate,
         packages: packages.slice(0, 5),
         dataRequirements: reqs,
         occurrences: mergedOccurrences,
@@ -872,12 +1074,13 @@ function createCouncilEngine({
       title: clean(discussion.topic || 'Pengajuan Pandawa Council', 160),
       domain: discussion.caseId ? 'Kasus Otonom Core' : 'Pandawa Council',
       trigger: clean(discussion.topic || '', 360),
-      mission: clean(sec.decision || synthesisText || discussion.topic, 800),
+      mission: missionText,
       basis: clean(sec.basis, 600),
-      dissent: clean(sec.dissent, 400),
+      dissent: clean(finalDissent, 600),
       synthesis: clean(synthesisText, 2400),
-      literature: literature.slice(0, 12),
+      literature: literature.slice(0, 16),
       hypotheses: hypotheses.slice(0, 8),
+      qualityGate,
       packages: packages.slice(0, 5),
       dataRequirements,
       suggestedRoot: typeof discussion.root === 'string' && discussion.root ? discussion.root : null,
@@ -1090,5 +1293,9 @@ module.exports = {
   computeCaseSignature,
   extractCaseSignatureFields,
   inferLegacyCaseSignature,
+  extractScientificHypotheses,
+  extractSurvivingDissent,
+  evaluateProposalQualityGate,
+  SOURCE_CITATION_RE,
   AUTONOMOUS_SESSION_ID,
 };

@@ -33,7 +33,7 @@ const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && cryp
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
+function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -184,7 +184,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
 
   // Agent-turn token receipts: the provider's own ledger entries for the turn, keyed by the CLI session (same ledger).
   function recordTurnUsage({ turnId, cliSession, entries }) {
-    for (const e of entries.filter(x => x.tools > 0 && !claimed.has(x.responseId))) {
+    for (const e of entries.filter(x => (x.turnId === turnId || x.tools > 0) && !x.subagentRunId && !claimed.has(x.responseId))) {
       claimed.add(e.responseId);
       const confirmed = e.usageReported && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens);
       const receipt = { receiptId: `${e.provider}:${e.responseId}`, runId: turnId, requestId: turnId, cliSession, provider: e.provider, model: e.model,
@@ -327,9 +327,16 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
       if (p === '/api/r9/logs' && req.method === 'GET' && !url.search) {
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
         const entries = [];
-        for (const f of ['agent-turns.jsonl', 'agent-turn-history.jsonl', 'discussions.jsonl', 'usage-receipts.jsonl', 'cli-sessions.jsonl']) {
+        const logSources = [
+          ['agent-turns.jsonl', path.join(directory, 'agent-turns.jsonl')],
+          ['agent-turn-history.jsonl', path.join(directory, 'agent-turn-history.jsonl')],
+          ['discussions.jsonl', discussionsFile || path.join(directory, 'discussions.jsonl')],
+          ['usage-receipts.jsonl', path.join(directory, 'usage-receipts.jsonl')],
+          ['cli-sessions.jsonl', path.join(directory, 'cli-sessions.jsonl')],
+        ];
+        for (const [f, fullPath] of logSources) {
           let rows = [];
-          try { rows = readJsonl(path.join(directory, f)).slice(-60); } catch {}
+          try { rows = readJsonl(fullPath).slice(-60); } catch {}
           for (const r of rows) {
             const ts = typeof r.t === 'number' ? r.t : (r.t ? Date.parse(r.t) || 0 : 0);
             // A bounded structured projection rides along so Control can render a human line per record
@@ -785,7 +792,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
   handle.usageForTurn = ({ cliSession, turnId }) => {
     if (!/^[a-f0-9]{64}$/.test(cliSession || '')) throw Error('CLI_SESSION_REQUIRED');
     const s = usageFor(cliSession);
-    const curAll = (registry.active().ledger || []).filter(e => e.turnId === turnId && e.tools > 0 && !e.subagentRunId && !claimed.has(e.responseId) && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens));
+    const curAll = (registry.active().ledger || []).filter(e => e.turnId === turnId && !e.subagentRunId && !claimed.has(e.responseId) && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens));
     const cur = curAll.filter(e => !e.estimated);
     const inputTokens = cur.reduce((n, e) => n + e.promptTokens, 0), outputTokens = cur.reduce((n, e) => n + e.completionTokens, 0);
     return { source: 'core-durable-receipts', session: { inputTokens: s.inputTokens, outputTokens: s.outputTokens, totalTokens: s.totalTokens, confirmedReceipts: s.confirmedReceipts,
