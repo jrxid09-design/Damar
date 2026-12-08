@@ -263,39 +263,74 @@ function drawEmoteRays(ctx, x, y, color) {
 function drawOrbStandby60fps(ctx, timeSec) {
       const r = 74;
       ctx.save();
-      ctx.shadowColor = 'rgba(245, 185, 66, 0.75)';
-      ctx.shadowBlur = 28;
-      const orbGrad = ctx.createRadialGradient(-22, -24, 8, 0, 0, r);
-      orbGrad.addColorStop(0, '#33497A');
-      orbGrad.addColorStop(0.55, '#0B1226');
-      orbGrad.addColorStop(0.88, '#9A5812');
-      orbGrad.addColorStop(1, '#FFE082');
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+
+      // Clip ketat pada permukaan bola orb: nol halo atau pendaran di luar bola
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.clip();
+
+      const orbGrad = ctx.createRadialGradient(-18, -20, 6, 0, 0, r);
+      orbGrad.addColorStop(0, '#241406');
+      orbGrad.addColorStop(0.55, '#0b0704');
+      orbGrad.addColorStop(0.86, '#4a2107');
+      orbGrad.addColorStop(1, '#b8731a');
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fillStyle = orbGrad;
       ctx.fill();
-      ctx.strokeStyle = '#FFE082';
-      ctx.lineWidth = 3;
-      ctx.stroke();
 
+      // Lapisan arus pusaran hologram gold-amber-ember di dalam bola
+      const swirlLayers = [
+        { speed: 0.85, tilt: 0.42, rx: 0.84, ry: 0.36, color: 'rgba(235, 112, 24, 0.52)', width: 5.0 },
+        { speed: -1.12, tilt: -0.68, rx: 0.76, ry: 0.44, color: 'rgba(245, 178, 52, 0.62)', width: 3.6 },
+        { speed: 1.38, tilt: 1.05, rx: 0.66, ry: 0.30, color: 'rgba(255, 228, 148, 0.72)', width: 2.4 },
+      ];
+      for (let i = 0; i < swirlLayers.length; i++) {
+        const sl = swirlLayers[i];
+        ctx.save();
+        ctx.rotate(sl.tilt + timeSec * sl.speed);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * sl.rx, r * sl.ry, 0.25 * Math.sin(timeSec + i), 0, Math.PI * 1.45);
+        ctx.strokeStyle = sl.color;
+        ctx.lineWidth = sl.width;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Partikel bara (gold ember) mengorbit di dalam bola
+      for (let k = 0; k < 14; k++) {
+        const ang = timeSec * (0.7 + (k % 4) * 0.22) * (k % 2 === 0 ? 1 : -1) + k * 0.95;
+        const elev = Math.sin(timeSec * 0.9 + k * 1.37) * 0.75;
+        const rad = r * (0.24 + (k % 5) * 0.13);
+        const px = Math.cos(ang) * Math.cos(elev) * rad;
+        const py = Math.sin(elev) * rad * 0.85 + Math.sin(ang) * rad * 0.25;
+        const tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * 3.1 + k * 1.7));
+        ctx.beginPath();
+        ctx.arc(px, py, 1.3 + (k % 3) * 0.65, 0, Math.PI * 2);
+        ctx.fillStyle = k % 3 === 0
+          ? `rgba(255, 236, 176, ${(tw * 0.9).toFixed(2)})`
+          : (k % 2 === 0 ? `rgba(255, 134, 36, ${(tw * 0.85).toFixed(2)})` : `rgba(242, 182, 54, ${(tw * 0.82).toFixed(2)})`);
+        ctx.fill();
+      }
+
+      // Kilau kaca hologram internal & tepi Fresnel tipis di dalam permukaan bola
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.86, Math.PI * 1.1, Math.PI * 1.65);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 3.5;
+      ctx.arc(0, 0, r * 0.88, Math.PI * 1.12, Math.PI * 1.62);
+      ctx.strokeStyle = 'rgba(255, 244, 206, 0.42)';
+      ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      ctx.save();
-      ctx.rotate(timeSec * 1.8);
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * 0.88, r * 0.34, 0.5, 0, Math.PI * 1.4);
-      ctx.strokeStyle = 'rgba(255, 224, 130, 0.82)';
-      ctx.lineWidth = 2.4;
+      ctx.arc(0, 0, r - 1.2, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(245, 196, 88, 0.58)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      ctx.restore();
-      ctx.restore();
 
-      drawDetailedDamarEmblem(ctx, 0, 2, 32);
+      ctx.restore();
     }
 
 function drawDamarNotchOutfit3D(ctx, outfit, eyeLX, eyeLY, eyeRX, eyeRY, mouthX, mouthY, timeSec) {
