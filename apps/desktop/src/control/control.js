@@ -504,7 +504,14 @@
     activeView: 'overview', sidebarCollapsed: false, mobileDrawerOpen: false, capabilityFilter: 'Tools',
     core: {}, models: {}, loaded: false, endpoint: '', usage: {}, checkpoints: {}, memory: null, settings: null, diagnostics: null, kapabilitas: null,
     skillsRegistry: null, skillsQuery: '', skillsSource: 'all', skillsOffset: 0,
-    picker: { open: {}, tests: {}, groupMsg: {}, advanced: false },
+    modelQuery: '', modelCapFilter: 'all', logFileFilter: 'all',
+    telemetryHistory: [],
+    picker: {
+      open: {}, tests: {}, groupMsg: {}, advanced: false,
+      customCompat: 'openai',
+      customDraft: { name: '', id: '', idTouched: false, baseUrl: '', model: '', remember: true, allowAll: true },
+      customStatus: null
+    },
     control: { id: null, client: null, held: {} }, workspace: ''
   };
   var core = null;
@@ -512,7 +519,7 @@
   var LIVE = { ok: function (k) { return !!(state.core[k] && state.core[k].ok); }, d: function (k) { return state.core[k] && state.core[k].ok ? state.core[k].data : null; } };
 
   // ==========================================================================
-  // 3. MARKUP HELPERS (prototype classes only)
+  // 3. MARKUP, CARD-GRID, 9ROUTER MODEL METADATA & GRAFANA PANEL HELPERS
   // ==========================================================================
   function statusBadgeHtml(status, customLabel) {
     var s = String(status || '').toUpperCase(), cls = 'badge-neutral', dot = 'dot-neutral';
@@ -528,25 +535,407 @@
   }
   function panel(title, body, opts) {
     opts = opts || {};
-    return '<section class="' + (opts.span ? 'col-span-' + opts.span + ' ' : '') + 'panel"><div class="panel-header"><div class="panel-title-wrap"><h2 class="panel-title">' + escapeHtml(L(title)) + '</h2></div>' +
+    var cls = (opts.span ? 'col-span-' + opts.span + ' ' : '') + 'panel' + (opts.extraClass ? ' ' + opts.extraClass : '');
+    var attrs = opts.attrs ? ' ' + opts.attrs : '';
+    return '<section class="' + cls + '"' + attrs + '><div class="panel-header"><div class="panel-title-wrap"><h2 class="panel-title">' + escapeHtml(L(title)) + '</h2></div>' +
       (opts.badge || '') + (opts.subtitle ? '<span class="panel-subtitle">' + escapeHtml(L(opts.subtitle)) + '</span>' : '') + '</div>' +
-      '<div class="' + (opts.flush ? 'panel-body-flush table-responsive' : 'panel-body') + '">' + body + '</div></section>';
+      '<div class="panel-body">' + body + '</div></section>';
   }
   function kv(label, value, mono) {
     return '<div style="display:flex;justify-content:space-between;gap:12px;"><span style="color:var(--text-muted);">' + escapeHtml(L(label)) + '</span><span style="' +
       (mono ? 'font-family:var(--font-mono);color:var(--damar-gold-bright);' : 'color:var(--text-ivory);') + 'text-align:right;overflow-wrap:anywhere;">' + escapeHtml(value) + '</span></div>';
   }
   function kvList(rows) { return '<div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">' + rows.join('') + '</div>'; }
-  function table(headers, rows, empty) {
-    if (!rows.length) return '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12px;">' + escapeHtml(L(empty || 'Nothing reported by Core.')) + '</div>';
-    return '<table class="data-table"><thead><tr>' + headers.map(function (h) { return '<th scope="col">' + escapeHtml(L(h)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+  function fmtInt(v) {
+    if (v === null || v === undefined || v === '' || (typeof v === 'number' && !isFinite(v))) return '-';
+    var n = Number(v);
+    if (!isFinite(n)) return String(v);
+    return Math.round(n).toLocaleString(LANG === 'id' ? 'id-ID' : 'en-US');
   }
+  function fmtCompact(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return '-';
+    var abs = Math.abs(n);
+    if (abs >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
+    return String(Math.round(n * 10) / 10);
+  }
+  function fmtDurationSec(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h > 0) return h + 'j ' + m + 'm';
+    if (m > 0) return m + 'm ' + r + 'd';
+    return r + ' dtk';
+  }
+  function cardGrid(cards, empty, extraClass) {
+    if (!cards || !cards.length) {
+      return '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12px;">' + escapeHtml(L(empty || 'Nothing reported by Core.')) + '</div>';
+    }
+    return '<div class="damar-card-grid' + (extraClass ? ' ' + extraClass : '') + '">' + cards.join('') + '</div>';
+  }
+  function gridCard(opts) {
+    opts = opts || {};
+    var metaHtml = '';
+    if (opts.meta && opts.meta.length) {
+      metaHtml = '<div class="dgc-meta">' + opts.meta.map(function (pair) {
+        return '<div class="dgc-kv"><span class="dgc-k">' + escapeHtml(L(pair[0])) + '</span><span class="dgc-v">' + pair[1] + '</span></div>';
+      }).join('') + '</div>';
+    }
+    return '<article class="damar-grid-card' + (opts.extraClass ? ' ' + opts.extraClass : '') + '"' + (opts.attrs ? ' ' + opts.attrs : '') + '>' +
+      '<div class="dgc-head"><div style="min-width:0;flex:1;"><div class="dgc-title">' + (opts.titleHtml || escapeHtml(opts.title || '-')) + '</div>' +
+      (opts.subHtml ? '<div class="dgc-sub">' + opts.subHtml + '</div>' : (opts.sub ? '<div class="dgc-sub">' + escapeHtml(opts.sub) + '</div>' : '')) +
+      '</div>' + (opts.badge || '') + '</div>' +
+      metaHtml +
+      (opts.bodyHtml ? '<div class="dgc-body">' + opts.bodyHtml + '</div>' : '') +
+      (opts.footHtml ? '<div class="dgc-foot">' + opts.footHtml + '</div>' : '') +
+      '</article>';
+  }
+  // Card-grid default replacement for tabular item collections (used by helpers.table across separately shipped views too).
+  function cardTable(headers, rows, empty) {
+    if (!rows || !rows.length) {
+      return '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12px;">' + escapeHtml(L(empty || 'Nothing reported by Core.')) + '</div>';
+    }
+    var cards = rows.map(function (r) {
+      var titleCell = r[0] || '-';
+      var badgeCell = '';
+      var actionCell = '';
+      var metaPairs = [];
+      for (var i = 1; i < r.length; i++) {
+        var h = headers[i] || '';
+        var cell = r[i] == null ? '' : String(r[i]);
+        if (!h && (cell.indexOf('<button') >= 0 || !cell.trim())) {
+          if (cell.trim()) actionCell += (actionCell ? ' ' : '') + cell;
+        } else if (!badgeCell && /^(state|status|online|availability|trusted|enabled|dispatch|outcome)$/i.test(h) && cell.indexOf('class="badge') >= 0 && cell.indexOf('<input') < 0) {
+          badgeCell = cell;
+        } else {
+          metaPairs.push([h || ('#' + (i + 1)), cell || '-']);
+        }
+      }
+      return gridCard({
+        titleHtml: titleCell,
+        badge: badgeCell,
+        meta: metaPairs,
+        footHtml: actionCell ? '<span style="flex:1;"></span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + actionCell + '</div>' : ''
+      });
+    });
+    return cardGrid(cards, empty);
+  }
+  function table(headers, rows, empty) { return cardTable(headers, rows, empty); }
   function mono(v) { return '<span style="font-family:var(--font-mono);font-size:11.5px;">' + escapeHtml(v) + '</span>'; }
   function tile(label, badge, value, tag, meta, jump) {
     return '<div class="signal-tile"' + (jump ? ' data-jump-view="' + jump + '"' : '') + '><div class="signal-top"><span class="signal-label">' + escapeHtml(L(label)) + '</span>' + badge + '</div>' +
       '<div class="signal-value-row"><div class="signal-value">' + escapeHtml(value) + '</div><span class="signal-index-tag">' + escapeHtml(tag) + '</span></div>' +
       '<div class="signal-meta"><span>' + escapeHtml(meta) + '</span></div></div>';
+  }
+
+  // ---- Grafana-style telemetry panels (100% real Core data, zero fabricated curves) ----
+  function grafanaSparkSvg(points, strokeColor) {
+    var pts = (points || []).filter(function (p) { return p && p.t > 0 && typeof p.v === 'number' && isFinite(p.v); }).sort(function (a, b) { return a.t - b.t; });
+    if (pts.length < 2) return '';
+    var w = 220, h = 36, pad = 3;
+    var minV = pts[0].v, maxV = pts[0].v;
+    pts.forEach(function (p) { if (p.v < minV) minV = p.v; if (p.v > maxV) maxV = p.v; });
+    var spanV = maxV - minV || (maxV || 1);
+    var minT = pts[0].t, maxT = pts[pts.length - 1].t, spanT = Math.max(1, maxT - minT);
+    var coords = pts.map(function (p, idx) {
+      var x = spanT > 1 ? pad + ((p.t - minT) / spanT) * (w - pad * 2) : pad + (idx / Math.max(1, pts.length - 1)) * (w - pad * 2);
+      var y = (h - pad) - ((p.v - minV) / spanV) * (h - pad * 2);
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    });
+    var col = strokeColor || 'var(--gold-bright)';
+    var area = 'M ' + coords[0].replace(',', ' ') + ' L ' + coords.join(' L ') + ' L ' + coords[coords.length - 1].split(',')[0] + ' ' + (h - 1) + ' L ' + coords[0].split(',')[0] + ' ' + (h - 1) + ' Z';
+    return '<svg class="grafana-spark-svg" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path d="' + area + '" fill="rgba(229,193,101,0.13)" />' +
+      '<polyline fill="none" stroke="' + col + '" stroke-width="1.8" points="' + coords.join(' ') + '" /></svg>';
+  }
+  function grafanaStatPanel(opts) {
+    opts = opts || {};
+    var span = opts.span || 3;
+    var tone = opts.tone ? ' tone-' + opts.tone : '';
+    var spark = opts.series && opts.series.length >= 2 ? grafanaSparkSvg(opts.series, opts.stroke) : '';
+    return '<div class="grafana-panel gf-span-' + span + '"' + (opts.jump ? ' data-jump-view="' + escapeHtml(opts.jump) + '" style="cursor:pointer;"' : '') + '>' +
+      '<div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span>' +
+      (opts.badge || (opts.source ? '<span class="grafana-source-tag">' + escapeHtml(opts.source) + '</span>' : '')) + '</div>' +
+      '<div class="grafana-body">' +
+      '<div><div class="grafana-stat-value' + tone + '">' + escapeHtml(opts.value == null ? '-' : String(opts.value)) +
+      (opts.unit ? '<span class="grafana-stat-unit">' + escapeHtml(opts.unit) + '</span>' : '') + '</div></div>' +
+      spark +
+      '<div class="grafana-sub"><span>' + escapeHtml(opts.subtitle || '') + '</span>' + (opts.rightNote ? '<span>' + escapeHtml(opts.rightNote) + '</span>' : '') + '</div>' +
+      '</div></div>';
+  }
+  function polarPoint(cx, cy, r, deg) {
+    var rad = (deg * Math.PI) / 180;
+    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+  }
+  function svgArcPath(cx, cy, r, startDeg, endDeg) {
+    if (endDeg <= startDeg + 0.2) return '';
+    var s = polarPoint(cx, cy, r, startDeg), e = polarPoint(cx, cy, r, endDeg);
+    var large = (endDeg - startDeg) > 180 ? 1 : 0;
+    return 'M ' + s[0].toFixed(2) + ' ' + s[1].toFixed(2) + ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + e[0].toFixed(2) + ' ' + e[1].toFixed(2);
+  }
+  function grafanaGaugePanel(opts) {
+    opts = opts || {};
+    var span = opts.span || 4;
+    var valNum = typeof opts.value === 'number' && isFinite(opts.value) ? opts.value : null;
+    var maxNum = typeof opts.max === 'number' && isFinite(opts.max) && opts.max > 0 ? opts.max : null;
+    if (valNum === null || maxNum === null) {
+      return grafanaStatPanel({
+        span: span,
+        title: opts.title,
+        value: valNum !== null ? fmtInt(valNum) : '-',
+        unit: opts.unit || '',
+        subtitle: opts.unboundedNote || 'Tanpa batas atas di pengaturan Core',
+        source: opts.source || 'CORE',
+        badge: opts.badge
+      });
+    }
+    var ratio = Math.max(0, Math.min(1, valNum / maxNum));
+    var pct = Math.round(ratio * 1000) / 10;
+    var startDeg = -210, sweep = 240, endDeg = startDeg + sweep * ratio;
+    var trackD = svgArcPath(90, 82, 60, startDeg, startDeg + sweep);
+    var valD = ratio > 0.002 ? svgArcPath(90, 82, 60, startDeg, endDeg) : '';
+    var stroke = ratio >= 0.9 ? 'var(--status-critical)' : ratio >= 0.72 ? 'var(--gold-champagne)' : (opts.color || 'var(--status-success)');
+    var ticks = [0, 0.25, 0.5, 0.75, 1].map(function (t) {
+      var deg = startDeg + sweep * t;
+      var p1 = polarPoint(90, 82, 68, deg), p2 = polarPoint(90, 82, 73, deg);
+      return '<line x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '" stroke="rgba(229,193,101,0.32)" stroke-width="1.2" />';
+    }).join('');
+    var centerText = opts.displayValue || (pct.toFixed(pct % 1 === 0 ? 0 : 1) + '%');
+    return '<div class="grafana-panel gf-span-' + span + '">' +
+      '<div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span>' +
+      (opts.badge || (opts.source ? '<span class="grafana-source-tag">' + escapeHtml(opts.source) + '</span>' : '')) + '</div>' +
+      '<div class="grafana-body"><div class="grafana-gauge-wrap">' +
+      '<svg class="grafana-gauge-svg" viewBox="0 0 180 120" role="img" aria-label="' + escapeHtml((opts.title || 'Gauge') + ': ' + centerText) + '">' +
+      ticks +
+      '<path d="' + trackD + '" fill="none" stroke="rgba(229,193,101,0.14)" stroke-width="11" stroke-linecap="round" />' +
+      (valD ? '<path d="' + valD + '" fill="none" stroke="' + stroke + '" stroke-width="11" stroke-linecap="round" />' : '') +
+      '<text x="90" y="79" text-anchor="middle" fill="var(--text-ivory)" font-family="var(--font-serif)" font-size="23" font-weight="600">' + escapeHtml(centerText) + '</text>' +
+      '<text x="90" y="98" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="9.5">' + escapeHtml(opts.subLabel || (fmtCompact(valNum) + ' / ' + fmtCompact(maxNum))) + '</text>' +
+      '</svg></div>' +
+      '<div class="grafana-sub"><span>' + escapeHtml(opts.subtitle || '') + '</span><span>' + escapeHtml(pct.toFixed(1) + '%') + '</span></div>' +
+      '</div></div>';
+  }
+  function grafanaTimeSeriesPanel(opts) {
+    opts = opts || {};
+    var span = opts.span || 8;
+    var rawSeries = (opts.series || []).map(function (s, idx) {
+      var pts = (s.points || []).filter(function (p) { return p && p.t > 0 && typeof p.v === 'number' && isFinite(p.v); }).sort(function (a, b) { return a.t - b.t; });
+      var colors = ['var(--gold-bright)', 'var(--status-success)', 'var(--status-info)'];
+      return { name: s.name || ('Seri ' + (idx + 1)), color: s.color || colors[idx % colors.length], fill: s.fill || 'rgba(247,223,148,0.14)', points: pts };
+    }).filter(function (s) { return s.points.length > 0; });
+    var maxPts = rawSeries.reduce(function (m, s) { return Math.max(m, s.points.length); }, 0);
+    if (maxPts < 2) {
+      var singleNote = maxPts === 1
+        ? '1 titik berstempel waktu tercatat dari Core (' + fmtInt(rawSeries[0].points[0].v) + (opts.unit ? ' ' + opts.unit : '') + '). Grafik deret waktu tampil otomatis saat ada >= 2 titik tanpa data karangan.'
+        : (opts.emptyText || 'Belum ada riwayat berstempel waktu di sesi Core ini. Panel ini tidak menampilkan deret karangan.');
+      return '<div class="grafana-panel gf-span-' + span + '">' +
+        '<div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span>' +
+        '<span class="grafana-source-tag">' + escapeHtml(opts.source || 'CORE') + '</span></div>' +
+        '<div class="grafana-body"><div style="padding:22px 10px;text-align:center;color:var(--text-secondary);font-size:12px;">' + escapeHtml(singleNote) + '</div></div></div>';
+    }
+    var allPts = [];
+    rawSeries.forEach(function (s) { s.points.forEach(function (p) { allPts.push(p); }); });
+    var minT = allPts[0].t, maxT = allPts[0].t, maxV = 0;
+    allPts.forEach(function (p) { if (p.t < minT) minT = p.t; if (p.t > maxT) maxT = p.t; if (p.v > maxV) maxV = p.v; });
+    if (maxV <= 0) maxV = 1;
+    var W = 560, H = 152, Lpad = 48, Rpad = 14, Tpad = 12, Bpad = 24;
+    var plotW = W - Lpad - Rpad, plotH = H - Tpad - Bpad;
+    var spanT = Math.max(1, maxT - minT);
+    var gridSvg = [0, 0.33, 0.66, 1].map(function (f) {
+      var y = Tpad + plotH * (1 - f);
+      var val = maxV * f;
+      return '<line x1="' + Lpad + '" y1="' + y.toFixed(1) + '" x2="' + (W - Rpad) + '" y2="' + y.toFixed(1) + '" stroke="rgba(229,193,101,0.13)" stroke-dasharray="3 3" stroke-width="1" />' +
+        '<text x="' + (Lpad - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="9.5">' + escapeHtml(fmtCompact(val)) + '</text>';
+    }).join('');
+    var fmtTs = function (t) { var d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString(LANG === 'id' ? 'id-ID' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
+    var xLabels = '<text x="' + Lpad + '" y="' + (H - 5) + '" text-anchor="start" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="9.5">' + escapeHtml(fmtTs(minT)) + '</text>' +
+      '<text x="' + (Lpad + plotW / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="9.5">' + escapeHtml(fmtTs(Math.round((minT + maxT) / 2))) + '</text>' +
+      '<text x="' + (W - Rpad) + '" y="' + (H - 5) + '" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="9.5">' + escapeHtml(fmtTs(maxT)) + '</text>';
+    var pathsSvg = rawSeries.map(function (s, sIdx) {
+      var coords = s.points.map(function (p, i) {
+        var x = maxT > minT ? Lpad + ((p.t - minT) / spanT) * plotW : Lpad + (i / Math.max(1, s.points.length - 1)) * plotW;
+        var y = Tpad + plotH - (Math.max(0, p.v) / maxV) * plotH;
+        return { x: x, y: y, p: p };
+      });
+      var poly = coords.map(function (c) { return c.x.toFixed(1) + ',' + c.y.toFixed(1); }).join(' ');
+      var area = sIdx === 0
+        ? '<path d="M ' + coords[0].x.toFixed(1) + ' ' + coords[0].y.toFixed(1) + ' L ' + coords.map(function (c) { return c.x.toFixed(1) + ' ' + c.y.toFixed(1); }).join(' L ') +
+          ' L ' + coords[coords.length - 1].x.toFixed(1) + ' ' + (Tpad + plotH).toFixed(1) + ' L ' + coords[0].x.toFixed(1) + ' ' + (Tpad + plotH).toFixed(1) + ' Z" fill="' + s.fill + '" />'
+        : '';
+      var dots = coords.map(function (c) {
+        return '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="3" fill="' + s.color + '" stroke="#08080c" stroke-width="1"><title>' +
+          escapeHtml(s.name + ' · ' + fmtTs(c.p.t) + ': ' + fmtInt(c.p.v) + (opts.unit ? ' ' + opts.unit : '')) + '</title></circle>';
+      }).join('');
+      return area + '<polyline fill="none" stroke="' + s.color + '" stroke-width="2" points="' + poly + '" />' + dots;
+    }).join('');
+    var legends = rawSeries.map(function (s) {
+      var minS = s.points[0].v, maxS = s.points[0].v, sumS = 0;
+      s.points.forEach(function (p) { if (p.v < minS) minS = p.v; if (p.v > maxS) maxS = p.v; sumS += p.v; });
+      var lastS = s.points[s.points.length - 1].v;
+      return '<div class="grafana-legend"><span class="grafana-legend-series"><span class="grafana-swatch" style="background:' + s.color + ';"></span>' + escapeHtml(s.name) + '</span>' +
+        '<span>Min: ' + escapeHtml(fmtInt(minS)) + ' · Maks: ' + escapeHtml(fmtInt(maxS)) + ' · Terakhir: ' + escapeHtml(fmtInt(lastS)) + ' · Total: ' + escapeHtml(fmtInt(sumS)) + '</span></div>';
+    }).join('');
+    return '<div class="grafana-panel gf-span-' + span + '" data-timeseries-points="' + maxPts + '">' +
+      '<div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span>' +
+      '<span class="grafana-source-tag">' + escapeHtml(opts.source || 'CORE') + '</span></div>' +
+      '<div class="grafana-body">' +
+      '<svg class="grafana-timeseries-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + escapeHtml(opts.title || 'Time series') + '">' +
+      gridSvg + pathsSvg + xLabels + '</svg>' + legends + '</div></div>';
+  }
+  function grafanaBarGaugePanel(opts) {
+    opts = opts || {};
+    var span = opts.span || 6;
+    var rows = (opts.rows || []).filter(function (r) { return r && typeof r.value === 'number' && isFinite(r.value); });
+    if (!rows.length) {
+      return '<div class="grafana-panel gf-span-' + span + '"><div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span><span class="grafana-source-tag">' + escapeHtml(opts.source || 'CORE') + '</span></div>' +
+        '<div class="grafana-body"><div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">' + escapeHtml(opts.emptyText || L('Nothing reported by Core.')) + '</div></div></div>';
+    }
+    var maxV = opts.max || rows.reduce(function (m, r) { return Math.max(m, r.value); }, 0) || 1;
+    var bars = rows.map(function (r) {
+      var pct = Math.max(0, Math.min(100, (r.value / maxV) * 100));
+      var fillCls = r.tone === 'ok' ? ' fill-ok' : r.tone === 'crit' ? ' fill-crit' : r.tone === 'info' ? ' fill-info' : '';
+      return '<div class="grafana-bar-row"><span class="grafana-bar-label" title="' + escapeHtml(r.label) + '">' + escapeHtml(r.label) + '</span>' +
+        '<div class="grafana-bar-track"><div class="grafana-bar-fill' + fillCls + '" style="width:' + pct.toFixed(1) + '%;"></div></div>' +
+        '<span class="grafana-bar-val">' + escapeHtml(r.displayValue != null ? r.displayValue : fmtInt(r.value) + (opts.unit ? ' ' + opts.unit : '')) + '</span></div>';
+    }).join('');
+    return '<div class="grafana-panel gf-span-' + span + '"><div class="grafana-head"><span class="grafana-title">' + escapeHtml(L(opts.title || '')) + '</span>' +
+      '<span class="grafana-source-tag">' + escapeHtml(opts.source || 'CORE') + '</span></div>' +
+      '<div class="grafana-body"><div class="grafana-bargauge">' + bars + '</div>' +
+      (opts.subtitle ? '<div class="grafana-sub"><span>' + escapeHtml(opts.subtitle) + '</span></div>' : '') + '</div></div>';
+  }
+
+  // ---- 9router-parity connection slug & deterministic model metadata resolver ----
+  function deriveConnectionId(rawName, compat) {
+    var pref = compat === 'anthropic' ? 'ac' : 'oc';
+    var slug = String(rawName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    if (!slug) slug = pref + '-custom';
+    if (slug === 'combos') slug = pref + '-combos';
+    slug = slug.slice(0, 32).replace(/-+$/g, '');
+    return /^[a-z0-9](?:[a-z0-9]|-(?!-)){0,31}$/.test(slug) && slug !== 'combos' ? slug : (pref + '-custom');
+  }
+  function fmtCtxCount(n) {
+    if (!n || typeof n !== 'number') return '';
+    if (n >= 1000000) return Math.round((n / 1000000) * 10) / 10 + 'M';
+    return Math.round(n / 1000) + 'K';
+  }
+  var MODEL_SPECS_EXACT = {
+    'deepseek-flash': { name: 'DeepSeek Flash', vision: true, reasoning: true, tools: true, contextWindow: 128000, maxOutput: 64000 },
+    'deepseek-v4-pro': { name: 'DeepSeek V4 Pro', vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 384000 },
+    'deepseek-v4.1-flash': { name: 'DeepSeek V4.1 Flash', vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 384000 },
+    'deepseek-v4-flash': { name: 'DeepSeek V4 Flash', vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 384000 },
+    'deepseek-chat': { name: 'DeepSeek Chat', vision: false, reasoning: false, tools: true, contextWindow: 128000, maxOutput: 8192 },
+    'deepseek-reasoner': { name: 'DeepSeek Reasoner', vision: false, reasoning: true, tools: true, contextWindow: 128000, maxOutput: 64000 }
+  };
+  var MODEL_SPECS_RULES = [
+    { re: /deepseek[-_.]v4/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 384000 } },
+    { re: /deepseek.*(reasoner|r1|r2)/i, caps: { reasoning: true, tools: true, contextWindow: 128000, maxOutput: 64000 } },
+    { re: /deepseek/i, caps: { reasoning: true, tools: true, contextWindow: 128000, maxOutput: 64000 } },
+    { re: /claude.*(opus|sonnet)[-_.]?(4\.[678]|4-[678]|5)/i, caps: { vision: true, pdf: true, reasoning: true, search: true, tools: true, contextWindow: 1000000, maxOutput: 128000 } },
+    { re: /claude.*(opus|sonnet|haiku)[-_.]?4/i, caps: { vision: true, pdf: true, reasoning: true, tools: true, contextWindow: 200000, maxOutput: 64000 } },
+    { re: /claude[-_.]?3/i, caps: { vision: true, tools: true, contextWindow: 200000, maxOutput: 8192 } },
+    { re: /claude/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 200000, maxOutput: 64000 } },
+    { re: /gemini[-_.]?(3|4)/i, caps: { vision: true, pdf: true, reasoning: true, search: true, tools: true, contextWindow: 1048576, maxOutput: 65536 } },
+    { re: /gemini[-_.]?2\.5/i, caps: { vision: true, reasoning: true, search: true, tools: true, contextWindow: 1048576, maxOutput: 65536 } },
+    { re: /gemini/i, caps: { vision: true, tools: true, contextWindow: 1048576, maxOutput: 32768 } },
+    { re: /gpt[-_.]?(5\.[456]|6)/i, caps: { vision: true, reasoning: true, search: true, tools: true, contextWindow: 1050000, maxOutput: 128000 } },
+    { re: /gpt[-_.]?5/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 400000, maxOutput: 128000 } },
+    { re: /gpt[-_.]?4\.1/i, caps: { vision: true, tools: true, contextWindow: 1000000, maxOutput: 32768 } },
+    { re: /gpt[-_.]?4o/i, caps: { vision: true, tools: true, contextWindow: 128000, maxOutput: 16384 } },
+    { re: /(?:^|\/)o[134](?:[-_.]|$)/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 200000, maxOutput: 100000 } },
+    { re: /grok[-_.]?4\.[567]/i, caps: { vision: true, reasoning: true, search: true, tools: true, contextWindow: 500000, maxOutput: 64000 } },
+    { re: /grok/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 256000 } },
+    { re: /qwen.*(3\.[567]|max|plus)/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 65536 } },
+    { re: /qwen.*(vl|omni)/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 262144 } },
+    { re: /qwq|qwen/i, caps: { reasoning: true, tools: true, contextWindow: 262144 } },
+    { re: /kimi[-_.]?k3/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 1048576, maxOutput: 131072 } },
+    { re: /kimi/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 262144, maxOutput: 65536 } },
+    { re: /glm[-_.]?5/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 1000000, maxOutput: 128000 } },
+    { re: /glm/i, caps: { reasoning: true, tools: true, contextWindow: 200000 } },
+    { re: /llama[-_.]?4/i, caps: { vision: true, tools: true, contextWindow: 1000000 } },
+    { re: /llama|mistral|codestral/i, caps: { tools: true, contextWindow: 128000 } },
+    { re: /minimax[-_.]?m3/i, caps: { vision: true, reasoning: true, tools: true, contextWindow: 512000, maxOutput: 128000 } },
+    { re: /sonar|perplexity/i, caps: { search: true, tools: true, contextWindow: 128000 } }
+  ];
+  function humanizeModelName(modelId) {
+    var base = String(modelId || '').split('/').pop();
+    return base.split(/[-_]+/).map(function (w) {
+      if (/^(gpt|vl|vlm|llm|ai|pro|max|xl)$/i.test(w)) return w.toUpperCase();
+      if (/^v\d/i.test(w)) return w.toUpperCase();
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join(' ');
+  }
+  function resolveModelMetadata(providerId, modelId, entry, providerObj) {
+    var raw = String(modelId || '');
+    var leaf = raw.indexOf('/') >= 0 ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
+    var spec = MODEL_SPECS_EXACT[leaf.toLowerCase()] || MODEL_SPECS_EXACT[raw.toLowerCase()] || null;
+    if (!spec) {
+      for (var i = 0; i < MODEL_SPECS_RULES.length; i++) {
+        if (MODEL_SPECS_RULES[i].re.test(raw) || MODEL_SPECS_RULES[i].re.test(leaf)) { spec = MODEL_SPECS_RULES[i].caps; break; }
+      }
+    }
+    var visionByKeyword = /(?:^|[-_/:.])(vision|vl|vlm|multimodal|omni|pixtral|llava)(?:[-_/:.]|$)/i.test(raw);
+    var visionByCore = !!(providerObj && providerObj.capabilities && providerObj.capabilities.imageInput === 'supported' && providerObj.model === raw);
+    var isEmbedOrAudio = /(?:^|[-_/:.])(embed|rerank|tts|stt|whisper|moderation)(?:[-_/:.]|$)/i.test(raw);
+    var vision = !!((spec && spec.vision) || visionByKeyword || visionByCore);
+    var reasoning = !!(spec && spec.reasoning);
+    var tools = isEmbedOrAudio ? false : (spec && spec.tools !== undefined ? !!spec.tools : true);
+    var pdf = !!(spec && spec.pdf);
+    var search = !!(spec && spec.search);
+    var ctx = spec && spec.contextWindow ? spec.contextWindow : null;
+    var maxOut = spec && spec.maxOutput ? spec.maxOutput : null;
+    var src = (entry && entry.source) || 'upstream';
+    return {
+      id: raw,
+      fullId: providerId ? (providerId + '/' + raw) : raw,
+      displayName: (spec && spec.name) || humanizeModelName(leaf),
+      source: src,
+      upstreamMissing: !!(entry && entry.upstreamMissing),
+      target: entry && entry.target ? entry.target : null,
+      vision: vision,
+      reasoning: reasoning,
+      tools: tools,
+      pdf: pdf,
+      search: search,
+      contextWindow: ctx,
+      maxOutput: maxOut,
+      contextLabel: ctx ? fmtCtxCount(ctx) + ' ctx' : '',
+      maxOutputLabel: maxOut ? fmtCtxCount(maxOut) + ' out' : ''
+    };
+  }
+  function renderModelCard(providerObj, modelName, entry, pv) {
+    var meta = resolveModelMetadata(providerObj.id, modelName, entry, providerObj);
+    var isActive = !!(pv && pv.active === providerObj.id && pv.model === modelName);
+    var iconSvg = isActive
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--status-success)" stroke-width="2.4" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--gold-champagne)" stroke-width="1.9" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"/><circle cx="9" cy="14" r="1.5"/><circle cx="15" cy="14" r="1.5"/><line x1="12" y1="3" x2="12" y2="8"/></svg>';
+    var pills = [];
+    if (meta.contextLabel) pills.push('<span class="model-cap-pill" title="Context window">' + escapeHtml(meta.contextLabel) + '</span>');
+    if (meta.maxOutputLabel) pills.push('<span class="model-cap-pill" title="Max output tokens">' + escapeHtml(meta.maxOutputLabel) + '</span>');
+    if (meta.vision) pills.push('<span class="model-cap-pill cap-vision" title="Supports image input">Vision</span>');
+    if (meta.reasoning) pills.push('<span class="model-cap-pill cap-reasoning" title="Supports reasoning / thinking">Reasoning</span>');
+    if (meta.tools) pills.push('<span class="model-cap-pill cap-tools" title="Supports tool / function calling">Tools</span>');
+    if (meta.pdf) pills.push('<span class="model-cap-pill" title="Supports PDF input">PDF</span>');
+    if (meta.search) pills.push('<span class="model-cap-pill" title="Supports grounded search">Search</span>');
+    pills.push('<span class="model-cap-pill">' + escapeHtml(meta.source) + (meta.target ? ' → ' + escapeHtml(meta.target) : '') + '</span>');
+    if (meta.upstreamMissing) pills.push('<span class="badge badge-blocked">absen di upstream</span>');
+    return '<article class="model-meta-card' + (isActive ? ' is-active' : '') + '" data-model-card="' + escapeHtml(meta.fullId) + '">' +
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0;">' +
+        '<div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;">' + iconSvg +
+          '<code class="model-code-pill">' + escapeHtml(meta.fullId) + '</code>' +
+        '</div>' +
+        (isActive ? statusBadgeHtml('ACTIVE', 'Aktif') : statusBadgeHtml(providerObj.executable ? 'READY' : 'BLOCKED', providerObj.executable ? 'Siap' : 'Perlu grant')) +
+      '</div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+        '<span class="model-meta-name">' + escapeHtml(meta.displayName) + '</span>' +
+        '<span style="font-size:10.5px;color:var(--text-muted);">' + escapeHtml(providerObj.label || providerObj.id) + '</span>' +
+      '</div>' +
+      '<div class="model-caps-row">' + pills.join('') + '</div>' +
+      '<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(229,193,101,0.12);">' +
+        btn('Salin', 'data-copy-model="' + escapeHtml(meta.fullId) + '"', 'btn-ghost') +
+        (providerObj.kind === 'live' && !providerObj.virtual ? btn('Uji', 'data-quick-model-test="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-ghost') : '') +
+        (isActive ? '' : btn('Aktifkan', 'data-select-model="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-primary')) +
+      '</div></article>';
   }
   // Uniform rendering of a read that is loading, failed, or not served.
   function readState(key, label) {
@@ -612,11 +1001,37 @@
   // ==========================================================================
   // 5. VIEW RENDERERS (pure: state -> HTML)
   // ==========================================================================
+  function sessionTokenSeries(ss) {
+    if (!ss || !Array.isArray(ss.sessions)) return [];
+    return ss.sessions.map(function (s) {
+      var t = Number(s.updatedAt || s.createdAt || 0);
+      var v = Number(s.tokens && s.tokens.total || 0);
+      return { t: t, v: v, label: s.title || s.sessionId };
+    }).filter(function (p) { return p.t > 0 && isFinite(p.v); }).sort(function (a, b) { return a.t - b.t; });
+  }
+  function sessionInputSeries(ss) {
+    if (!ss || !Array.isArray(ss.sessions)) return [];
+    return ss.sessions.map(function (s) {
+      var t = Number(s.updatedAt || s.createdAt || 0);
+      var v = Number(s.tokens && s.tokens.input || 0);
+      return { t: t, v: v };
+    }).filter(function (p) { return p.t > 0 && isFinite(p.v); }).sort(function (a, b) { return a.t - b.t; });
+  }
+  function receiptTokenSeriesFromLogs() {
+    return (state.logs || []).filter(function (e) {
+      return e && e.file === 'usage-receipts.jsonl' && e.t > 0 && e.row && (typeof e.row.inputTokens === 'number' || typeof e.row.outputTokens === 'number');
+    }).map(function (e) {
+      return { t: Number(e.t), v: Number(e.row.inputTokens || 0) + Number(e.row.outputTokens || 0) };
+    }).sort(function (a, b) { return a.t - b.t; });
+  }
+
   function renderOverviewView() {
-    var lc = LIVE.d('lifecycle'), pv = LIVE.d('provider'), runs = LIVE.d('runs'), ss = LIVE.d('sessions'), bd = LIVE.d('budget'), tl = LIVE.d('tools');
+    var lc = LIVE.d('lifecycle'), pv = LIVE.d('provider'), runs = LIVE.d('runs'), ss = LIVE.d('sessions'), bd = LIVE.d('budget'), tl = LIVE.d('tools'), cx = LIVE.d('context');
     var out = lc ? lc.outstanding : null;
     var active = runs ? runs.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length : null;
     var tokens = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0) : null;
+    var sSeries = sessionTokenSeries(ss);
+    var bdLimits = (bd && bd.limits) || {};
     var html = '<div class="page-header"><div class="page-title-group">' +
        '<h1 class="page-title" style="display:flex;align-items:center;gap:12px;"><img src="damaricon-clean.png" alt="DAMAR" style="width:32px;height:36px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(247,223,148,0.5));" /><span><span class="gold-gradient-text">DAMAR</span> ' + escapeHtml(L('Control Center')) + '</span></h1>' +
       '<p class="page-subtitle">' + escapeHtml(L('Manage intelligence, runtime operations, tools and system governance.')) + '</p></div>' +
@@ -628,44 +1043,96 @@
     html += tile('Outstanding Work', statusBadgeHtml(out && (out.activeTurns || out.activePandawaRuns || out.activeJobs) ? 'RUNNING' : 'IDLE'), out ? String(out.activeTurns + out.activePandawaRuns + out.activeJobs) : '-', 'SYS-02', out ? out.activeTurns + ' ' + L('turns') + ' • ' + out.activePandawaRuns + ' ' + L('runs') + ' • ' + out.activeJobs + ' ' + L('jobs') : readErr('lifecycle'), 'runtime');
     html += tile('Active Provider', statusBadgeHtml(pv ? (pv.executable ? 'EXECUTABLE' : 'BLOCKED') : 'UNAVAILABLE'), pv ? pv.active : '-', 'SYS-03', pv ? (pv.model || L('no model')) : readErr('provider'), 'providers');
     html += tile('Pandawa Runs', statusBadgeHtml(active ? 'RUNNING' : 'IDLE', active === null ? '-' : active + ' ' + L('active')), runs ? String(runs.runs.length) : '-', 'SYS-04', runs ? runs.queued + ' ' + L('queued (last 32 shown)') : readErr('runs'), 'pandawa');
-    html += tile('Session Tokens', statusBadgeHtml(ss ? 'CONFIRMED' : 'UNAVAILABLE', L('Core receipts')), tokens === null ? '-' : String(tokens), 'SYS-05', ss ? ss.sessions.length + ' ' + L('sessions') + ' • ' + L('cost unavailable') : readErr('sessions'), 'tasks');
-    html += tile('Capabilities', statusBadgeHtml(tl ? 'READY' : 'UNAVAILABLE'), tl ? String(tl.total) : '-', 'SYS-06', tl ? L('tools registered in Core') : readErr('tools'), 'capabilities');
+    html += tile('Session Tokens', statusBadgeHtml(ss ? 'CONFIRMED' : 'UNAVAILABLE', L('Core receipts')), tokens === null ? '-' : fmtInt(tokens), 'SYS-05', ss ? ss.sessions.length + ' ' + L('sessions') + ' • ' + L('cost unavailable') : readErr('sessions'), 'tasks');
+    html += tile('Capabilities', statusBadgeHtml(tl ? 'READY' : 'UNAVAILABLE'), tl ? fmtInt(tl.total) : '-', 'SYS-06', tl ? L('tools registered in Core') : readErr('tools'), 'capabilities');
     html += '</div>';
+
+    html += '<div class="grafana-grid">';
+    html += grafanaStatPanel({
+      span: 4,
+      title: 'Total Metered Tokens',
+      value: bd ? fmtInt(bd.totalTokens) : '-',
+      unit: bd ? 'tok' : '',
+      series: sSeries,
+      source: 'CORE METER',
+      subtitle: bd ? (fmtInt(bd.attempts) + ' permintaan · mode ' + (bd.mode || 'live')) : readErr('budget'),
+      jump: 'tasks'
+    });
+    html += grafanaGaugePanel({
+      span: 4,
+      title: 'Permintaan vs Batas Anggaran',
+      value: bd ? bd.attempts : null,
+      max: bdLimits.completions,
+      source: 'BUDGET GUARD',
+      subtitle: bdLimits.completions ? (fmtInt(bd.attempts) + ' / ' + fmtInt(bdLimits.completions) + ' req') : 'Tanpa batas permintaan',
+      unboundedNote: 'Tanpa batas permintaan di pengaturan Core'
+    });
+    html += cx && cx.system ? grafanaGaugePanel({
+      span: 4,
+      title: 'Memori Host (' + (cx.system.host || 'Host') + ')',
+      value: Number(cx.system.memory),
+      max: 100,
+      displayValue: cx.system.memory + '%',
+      subLabel: 'CPU ' + cx.system.cpu + '% · Up ' + fmtDurationSec(cx.system.uptime),
+      subtitle: 'Telemetri sistem langsung dari Core',
+      source: 'HOST'
+    }) : grafanaStatPanel({
+      span: 4,
+      title: 'Host Telemetry',
+      value: '-',
+      subtitle: readErr('context'),
+      source: 'HOST'
+    });
+    html += '</div>';
+
     html += '<div class="workspace-grid-12">';
     html += panel('Recent Pandawa Runs', runsTable(runs ? runs.runs.slice(-6).reverse() : [], !runs), { span: 7, flush: true, subtitle: 'From Core run ledger' });
-    html += panel('Provider Budget', readState('budget', 'budget') || kvList([kv('Mode', bd.mode), kv('Attempts', num(bd.attempts)), kv('Total tokens', num(bd.totalTokens)), kv('Blocked', bd.blocked ? 'YES' : 'no')]), { span: 5 });
+    html += panel('Provider Budget', readState('budget', 'budget') || kvList([kv('Mode', bd.mode), kv('Attempts', fmtInt(bd.attempts)), kv('Total tokens', fmtInt(bd.totalTokens)), kv('Blocked', bd.blocked ? 'YES' : 'no')]), { span: 5 });
     html += '</div>';
     return html;
   }
   // First run: connect a provider -> allow models (grant '*') -> start the CLI. Each step is derived from Core state.
   function onboarding() {
-    var pv = LIVE.d('provider'), gr = LIVE.d('grant'), ss = LIVE.d('sessions');
+    var pv = LIVE.d('provider'), ss = LIVE.d('sessions');
     if (!pv || state.onboardingHidden) return '';
     var live = pv.providers.filter(function (p) { return p.kind === 'live'; });
     var connected = live.length > 0;
     var granted = live.some(function (p) { return p.grantStatus === 'granted'; }), started = !!(ss && ss.sessions.length);
     if (connected && granted && started) return '';
-    var step = function (n, done, title, text, action) {
-      return '<li style="display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--border-subtle);">' + statusBadgeHtml(done ? 'COMPLETED' : 'PENDING', done ? 'Done' : String(n)) +
-        '<div style="flex:1;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(L(title)) + '</div><div style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(text) + '</div></div>' + (done ? '' : action) + '</li>';
-    };
     var id = LANG === 'id';
-    return panel('Get started', '<ol style="list-style:none;margin:0;padding:0;">' +
-      step(1, connected, 'Connect a model provider', id ? 'Endpoint OpenAI-compatible pilihan Anda (cloud atau lokal). API key dikirim ke Core sekali dan tidak pernah ditampilkan lagi.' : 'Any OpenAI-compatible endpoint you choose (cloud or local). The API key goes to Core once and is never shown again.', btn('Connect…', 'data-onboard="connect"', 'btn-primary')) +
-      step(2, granted, 'Allow models (grant *)', id ? 'Model grant mengizinkan inferensi live. Default: semua model (*), 30 hari, tanpa batas tambahan.' : 'A model grant allows live inference. Default: every model (*), 30 days, no extra limits.', btn('Grant…', 'data-onboard="grant"', 'btn-primary')) +
-      step(3, started, 'Start the DAMAR CLI', id ? 'Jalankan damar.cmd di terminal. Sesi CLI akan muncul di sini.' : 'Run damar.cmd in a terminal. Its sessions appear here.', mono('damar.cmd')) + '</ol>',
-      { badge: btn('Hide', 'data-hide-onboarding="1"', 'btn-ghost') });
+    var stepCard = function (n, done, title, text, action) {
+      return gridCard({
+        titleHtml: '<span style="color:var(--gold-champagne);font-family:var(--font-mono);margin-right:6px;">0' + n + '</span>' + escapeHtml(L(title)),
+        badge: statusBadgeHtml(done ? 'COMPLETED' : 'PENDING', done ? 'Done' : ('Langkah ' + n)),
+        bodyHtml: escapeHtml(text),
+        footHtml: done ? '' : ('<span style="flex:1;"></span>' + action)
+      });
+    };
+    return panel('Get started', cardGrid([
+      stepCard(1, connected, 'Connect a model provider', id ? 'Endpoint OpenAI atau Anthropic compatible pilihan Anda (cloud atau lokal). API key dikirim ke Core sekali dan tidak pernah ditampilkan lagi.' : 'Any OpenAI or Anthropic compatible endpoint you choose (cloud or local). The API key goes to Core once and is never shown again.', btn('Connect…', 'data-onboard="connect"', 'btn-primary')),
+      stepCard(2, granted, 'Allow models (grant *)', id ? 'Model grant mengizinkan inferensi live. Default: semua model (*), 30 hari, tanpa batas tambahan.' : 'A model grant allows live inference. Default: every model (*), 30 days, no extra limits.', btn('Grant…', 'data-onboard="grant"', 'btn-primary')),
+      stepCard(3, started, 'Start the DAMAR CLI', id ? 'Jalankan damar.cmd di terminal. Sesi CLI akan muncul di sini.' : 'Run damar.cmd in a terminal. Its sessions appear here.', mono('damar.cmd'))
+    ]), { badge: btn('Hide', 'data-hide-onboarding="1"', 'btn-ghost') });
   }
   function readErr(k) { var r = state.core[k]; return r && !r.ok ? 'Core: ' + r.error : 'loading…'; }
 
   function runsTable(list, loading) {
     if (loading) return readState('runs', 'Pandawa runs') || '';
-    return table(['Run', 'Worker', 'State', 'Provider / model', 'Attempts', 'Result', ''], list.map(function (r) {
-      return [mono(r.runId), '<span style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(r.worker) + '</span>', statusBadgeHtml(r.state) + (r.cancelRequested ? ' <span class="badge badge-review">' + escapeHtml(L('cancel requested')) + '</span>' : ''),
-        escapeHtml((r.provider || '-') + ' / ' + (r.model || '-')), '<span class="td-num">' + num(r.attempts) + '</span>',
-        '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(r.error || r.reason || r.outputPreview || '') + '</span>',
-        TERMINAL.indexOf(r.state) < 0 && !r.cancelRequested ? btn('Cancel', 'data-cancel-run="' + escapeHtml(r.runId) + '"', 'btn-danger') : ''];
-    }), 'No Pandawa runs recorded in this Core session.');
+    var cards = list.map(function (r) {
+      var canCancel = TERMINAL.indexOf(r.state) < 0 && !r.cancelRequested;
+      return gridCard({
+        titleHtml: '<span style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(r.worker || 'pandawa') + '</span>',
+        subHtml: mono(r.runId || '-'),
+        badge: statusBadgeHtml(r.state) + (r.cancelRequested ? ' <span class="badge badge-review">' + escapeHtml(L('cancel requested')) + '</span>' : ''),
+        meta: [
+          ['Provider / model', escapeHtml((r.provider || '-') + ' / ' + (r.model || '-'))],
+          ['Attempts', '<span class="td-num">' + fmtInt(r.attempts) + '</span>']
+        ],
+        bodyHtml: (r.error || r.reason || r.outputPreview) ? escapeHtml(String(r.error || r.reason || r.outputPreview).slice(0, 220)) : '',
+        footHtml: canCancel ? ('<span style="flex:1;"></span>' + btn('Cancel', 'data-cancel-run="' + escapeHtml(r.runId) + '"', 'btn-danger')) : ''
+      });
+    });
+    return cardGrid(cards, 'No Pandawa runs recorded in this Core session.');
   }
 
   function renderSessionsView() {
@@ -673,37 +1140,186 @@
     var html = pageHeader('WORKSPACE • CORE SESSION LEDGER', 'Sessions', 'CLI and Control sessions recorded by Core (append-only ledger). Open a session to inspect its conversation, operations and usage.');
     if (!ss) return html + panel('Sessions', readState('sessions', 'sessions'), { flush: true });
     if (ss.ledger && (ss.ledger.corruptLines.length || ss.ledger.tornTail)) html += '<div class="governance-strip"><div class="gov-strip-items">' + statusBadgeHtml('WARN', L('Ledger disclosure')) + '<span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Corrupt lines:')) + '</span><span class="gov-v">' + escapeHtml(ss.ledger.corruptLines.join(', ') || L('none')) + '</span></span><span class="gov-kv"><span class="gov-k">' + escapeHtml(L('Torn tail:')) + '</span><span class="gov-v">' + L(ss.ledger.tornTail ? 'yes' : 'no') + '</span></span></div></div>';
-    html += panel('Session Ledger', table(['Title', 'Session', 'Workspace', 'Model', 'State', 'Tokens', 'Updated', ''], ss.sessions.map(function (s) {
-      return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(s.title) + '</span>', mono(s.sessionId.slice(0, 12) + '…'), '<span style="font-size:11.5px;">' + escapeHtml(s.cwd) + '</span>',
-        escapeHtml((s.provider || '-') + ' / ' + (s.model || '-')), statusBadgeHtml(s.closed ? 'CLOSED' : s.attached ? 'ATTACHED' : 'IDLE') + (s.unresolvedOperations.length ? ' ' + statusBadgeHtml('OUTCOME_UNKNOWN', s.unresolvedOperations.length + ' ' + L('unknown')) : ''),
-        '<span class="td-num">' + num(s.tokens.total) + (s.tokens.complete ? '' : ' <span style="color:var(--text-muted);">' + escapeHtml(L('(incomplete)')) + '</span>') + '</span>', escapeHtml(when(s.updatedAt)),
-        btn('Inspect', 'data-inspect-session="' + escapeHtml(s.sessionId) + '"')];
-    }), 'No sessions yet. Sessions are created by the DAMAR CLI.'), { flush: true, subtitle: ss.sessions.length + ' ' + L('sessions') });
+    var totalTokens = ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0);
+    var totalMsgs = ss.sessions.reduce(function (n, s) { return n + (s.messages || 0); }, 0);
+    var attachedCount = ss.sessions.filter(function (s) { return s.attached && !s.closed; }).length;
+    var sSeries = sessionTokenSeries(ss);
+    html += '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 3, title: 'Total Sesi Tercatat', value: fmtInt(ss.sessions.length), subtitle: attachedCount + ' sesi sedang aktif terikat', source: 'LEDGER' }) +
+      grafanaStatPanel({ span: 3, title: 'Sesi Aktif (Attached)', value: fmtInt(attachedCount), tone: attachedCount > 0 ? 'ok' : '', subtitle: (ss.sessions.length - attachedCount) + ' sesi idle / tertutup', source: 'LEASE' }) +
+      grafanaStatPanel({ span: 3, title: 'Total Pesan Percakapan', value: fmtInt(totalMsgs), subtitle: 'Akumulasi lintas sesi ledger', source: 'LEDGER' }) +
+      grafanaStatPanel({ span: 3, title: 'Token Ledger Sesi', value: fmtInt(totalTokens), unit: 'tok', series: sSeries, subtitle: 'Dari tanda terima sesi Core', source: 'RECEIPTS' }) +
+      '</div>';
+    var cards = ss.sessions.map(function (s) {
+      var stBadge = statusBadgeHtml(s.closed ? 'CLOSED' : s.attached ? 'ATTACHED' : 'IDLE') +
+        (s.unresolvedOperations && s.unresolvedOperations.length ? ' ' + statusBadgeHtml('OUTCOME_UNKNOWN', s.unresolvedOperations.length + ' ' + L('unknown')) : '');
+      return gridCard({
+        title: s.title || 'Sesi DAMAR',
+        subHtml: mono(s.sessionId.slice(0, 16) + '…'),
+        badge: stBadge,
+        meta: [
+          ['Model', escapeHtml((s.provider || '-') + ' / ' + (s.model || '-'))],
+          ['Tokens', '<span class="td-num">' + fmtInt(s.tokens && s.tokens.total || 0) + (s.tokens && s.tokens.complete ? '' : ' <span style="color:var(--text-muted);">' + escapeHtml(L('(incomplete)')) + '</span>') + '</span>'],
+          ['In / Out', '<span class="td-num">' + fmtInt(s.tokens && s.tokens.input || 0) + ' / ' + fmtInt(s.tokens && s.tokens.output || 0) + '</span>'],
+          ['Messages', '<span class="td-num">' + fmtInt(s.messages || 0) + ' msg · ' + fmtInt(s.subagentRuns || 0) + ' sub-run</span>'],
+          ['Workspace', '<span style="font-family:var(--font-mono);font-size:11px;">' + escapeHtml(s.cwd || '-') + '</span>'],
+          ['Updated', escapeHtml(when(s.updatedAt))]
+        ],
+        footHtml: '<span style="flex:1;"></span>' + btn('Inspect', 'data-inspect-session="' + escapeHtml(s.sessionId) + '"', 'btn-primary')
+      });
+    });
+    html += panel('Session Ledger', cardGrid(cards, 'No sessions yet. Sessions are created by the DAMAR CLI.'), { flush: true, subtitle: ss.sessions.length + ' ' + L('sessions') });
     return html;
   }
 
   function renderUsageView() {
-    var ss = LIVE.d('sessions'), bd = LIVE.d('budget');
-    var html = pageHeader('WORKSPACE • TOKEN RECEIPTS', 'Usage', 'Token usage from Core durable receipts per session. Cost is shown only when Core has rate provenance.');
+    var ss = LIVE.d('sessions'), bd = LIVE.d('budget'), pa = LIVE.d('padmin');
+    var meter = pa && pa.meter ? pa.meter : null;
+    var html = pageHeader('WORKSPACE • TOKEN RECEIPTS & TELEMETRY', 'Usage', 'Token usage from Core durable receipts per session. Cost is shown only when Core has rate provenance.');
+    var bdLimits = (bd && bd.limits) || (meter && meter.limits) || {};
+    var bdLimit = function (v) { return v == null ? L('Tanpa batas') : fmtInt(v); };
+
+    var sessTotalPts = sessionTokenSeries(ss);
+    var sessInPts = sessionInputSeries(ss);
+    var logReceiptPts = receiptTokenSeriesFromLogs();
+    var tsSeries = [];
+    if (sessTotalPts.length >= 2) {
+      tsSeries.push({ name: 'Total token sesi', points: sessTotalPts, color: 'var(--gold-bright)', fill: 'rgba(247,223,148,0.16)' });
+      if (sessInPts.length >= 2) tsSeries.push({ name: 'Token input sesi', points: sessInPts, color: 'var(--status-success)' });
+    } else if (logReceiptPts.length >= 2) {
+      tsSeries.push({ name: 'Token receipt jurnal', points: logReceiptPts, color: 'var(--gold-bright)', fill: 'rgba(247,223,148,0.16)' });
+    } else if (sessTotalPts.length === 1) {
+      tsSeries.push({ name: 'Total token sesi', points: sessTotalPts, color: 'var(--gold-bright)' });
+    }
+
+    var sessionInSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.input || 0); }, 0) : null;
+    var sessionOutSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.output || 0); }, 0) : null;
+    var sessionTokSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0) : null;
+
+    html += '<div class="grafana-grid">';
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Total Token Meter Core',
+      value: bd ? fmtInt(bd.totalTokens) : '-',
+      unit: bd ? 'tok' : '',
+      series: sessTotalPts,
+      source: 'CORE METER',
+      subtitle: bd ? (fmtInt(bd.attempts) + ' permintaan · ' + (bd.blocked ? 'DIBLOKIR' : 'aktif')) : readErr('budget')
+    });
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Akumulasi Token Sesi',
+      value: sessionTokSum !== null ? fmtInt(sessionTokSum) : '-',
+      unit: sessionTokSum !== null ? 'tok' : '',
+      source: 'SESSION LEDGER',
+      subtitle: ss ? ('In ' + fmtInt(sessionInSum) + ' · Out ' + fmtInt(sessionOutSum)) : readErr('sessions')
+    });
+    html += grafanaGaugePanel({
+      span: 3,
+      title: 'Permintaan vs Batas',
+      value: bd ? bd.attempts : null,
+      max: bdLimits.completions,
+      source: 'BUDGET GUARD',
+      subtitle: bdLimits.completions ? (fmtInt(bd.attempts) + ' dari ' + fmtInt(bdLimits.completions)) : 'Tanpa batas permintaan',
+      unboundedNote: 'Tanpa batas permintaan di pengaturan Core'
+    });
+    html += grafanaGaugePanel({
+      span: 3,
+      title: 'Token vs Batas Anggaran',
+      value: bd ? bd.totalTokens : null,
+      max: bdLimits.totalTokens,
+      source: 'BUDGET GUARD',
+      subtitle: bdLimits.totalTokens ? (fmtCompact(bd.totalTokens) + ' dari ' + fmtCompact(bdLimits.totalTokens)) : 'Tanpa batas total token',
+      unboundedNote: 'Tanpa batas total token di pengaturan Core'
+    });
+
+    html += grafanaTimeSeriesPanel({
+      span: 8,
+      title: 'Deret Waktu Pemakaian Token (Stempel Waktu Nyata Core)',
+      source: 'CORE LEDGER',
+      unit: 'tok',
+      series: tsSeries,
+      emptyText: 'Belum ada riwayat sesi berstempel waktu untuk digambar sebagai deret waktu. Nilai kumulatif asli ditampilkan pada panel Stat di atas tanpa data karangan.'
+    });
+
+    var topSessionBars = ss && ss.sessions.length
+      ? ss.sessions.slice().sort(function (a, b) { return ((b.tokens && b.tokens.total) || 0) - ((a.tokens && a.tokens.total) || 0); }).slice(0, 6).map(function (s) {
+          return { label: s.title || s.sessionId.slice(0, 10), value: Number(s.tokens && s.tokens.total || 0), displayValue: fmtInt(s.tokens && s.tokens.total || 0) + ' tok' };
+        })
+      : [];
+    html += grafanaBarGaugePanel({
+      span: 4,
+      title: 'Distribusi Token per Sesi',
+      source: 'SESSIONS',
+      rows: topSessionBars,
+      emptyText: 'Belum ada sesi dengan pemakaian token.',
+      subtitle: meter ? ('In-flight: ' + fmtInt(meter.inFlight) + ' · Uncertain: ' + fmtInt(meter.uncertain)) : ''
+    });
+    html += '</div>';
+
     html += '<div class="workspace-grid-12">';
-    var bdLimits = (bd && bd.limits) || {};
-    var bdLimit = function (v) { return v == null ? L('Tanpa batas') : num(v); };
-    html += panel('Provider Budget', readState('budget', 'budget') || kvList([kv('Attempts', num(bd.attempts)), kv('Tokens used', num(bd.totalTokens)), kv('Blocked', bd.blocked ? L('Yes') : L('No')),
-      kv('Runaway guard, total tokens', bdLimit(bdLimits.totalTokens)), kv('Runaway guard, per request', bdLimit(bdLimits.maxTokens)), kv('Runaway guard, requests', bdLimit(bdLimits.completions)),
-      kv('Usage reporting', bd.usageReporting && Object.keys(bd.usageReporting).length ? L('Recorded by Core') : '-')]), { span: 4 });
-    var rows = ss ? ss.sessions.map(function (s) {
+    html += panel('Provider Budget', readState('budget', 'budget') || kvList([
+      kv('Attempts', fmtInt(bd.attempts)),
+      kv('Tokens used', fmtInt(bd.totalTokens)),
+      kv('Blocked', bd.blocked ? L('Yes') : L('No')),
+      kv('Runaway guard, total tokens', bdLimit(bdLimits.totalTokens)),
+      kv('Runaway guard, per request', bdLimit(bdLimits.maxTokens)),
+      kv('Runaway guard, requests', bdLimit(bdLimits.completions)),
+      kv('Usage reporting', bd.usageReporting && Object.keys(bd.usageReporting).length ? L('Recorded by Core') : '-')
+    ]), { span: 4 });
+
+    var sessionCards = ss ? ss.sessions.map(function (s) {
       var u = state.usage[s.sessionId];
-      return ['<span style="color:var(--text-ivory);">' + escapeHtml(s.title) + '</span>', mono(s.sessionId.slice(0, 12) + '…'),
-        u ? (u.ok ? '<span class="td-num">' + num(u.data.inputTokens) + ' / ' + num(u.data.outputTokens) + '</span>' : statusBadgeHtml('ERROR', u.error)) : '<span class="td-num">' + num(s.tokens.input) + ' / ' + num(s.tokens.output) + '</span>',
-        u && u.ok ? escapeHtml(u.data.confirmedReceipts + ' confirmed, ' + u.data.unknownUsageReceipts + ' unknown') : '-',
-        u && u.ok ? escapeHtml(typeof u.data.cost === 'number' ? num(u.data.cost) : L('Unavailable')) : statusBadgeHtml('UNAVAILABLE', 'Unavailable'), u && u.ok ? statusBadgeHtml(u.data.complete ? 'CONFIRMED' : 'PENDING', u.data.complete ? 'complete' : 'incomplete') : btn('Load receipts', 'data-load-usage="' + escapeHtml(s.sessionId) + '"')];
+      var inOut = u ? (u.ok ? (fmtInt(u.data.inputTokens) + ' / ' + fmtInt(u.data.outputTokens)) : statusBadgeHtml('ERROR', u.error)) : (fmtInt(s.tokens.input) + ' / ' + fmtInt(s.tokens.output));
+      var badge = u && u.ok ? statusBadgeHtml(u.data.complete ? 'CONFIRMED' : 'PENDING', u.data.complete ? 'complete' : 'incomplete') : statusBadgeHtml(s.tokens && s.tokens.complete ? 'CONFIRMED' : 'IDLE', s.tokens && s.tokens.complete ? 'ledger' : 'ringkasan');
+      return gridCard({
+        title: s.title || 'Sesi DAMAR',
+        subHtml: mono(s.sessionId.slice(0, 14) + '…'),
+        badge: badge,
+        meta: [
+          ['In / Out tokens', '<span class="td-num">' + inOut + '</span>'],
+          ['Total tokens', '<span class="td-num">' + fmtInt(u && u.ok ? u.data.totalTokens : (s.tokens && s.tokens.total || 0)) + '</span>'],
+          ['Receipts', u && u.ok ? escapeHtml(u.data.confirmedReceipts + ' confirmed, ' + u.data.unknownUsageReceipts + ' unknown') : '-'],
+          ['Cost', u && u.ok ? escapeHtml(typeof u.data.cost === 'number' ? fmtInt(u.data.cost) : L('Unavailable')) : statusBadgeHtml('UNAVAILABLE', 'Unavailable')]
+        ],
+        footHtml: u && u.ok ? '' : ('<span style="flex:1;"></span>' + btn('Load receipts', 'data-load-usage="' + escapeHtml(s.sessionId) + '"', 'btn-primary'))
+      });
     }) : [];
-    html += panel('Per-session usage', ss ? table(['Session', 'Id', 'In / Out tokens', 'Receipts', 'Cost', 'Status'], rows, 'No sessions recorded.') : readState('sessions', 'sessions'), { span: 8, flush: true });
+    html += panel('Per-session usage', ss ? cardGrid(sessionCards, 'No sessions recorded.') : readState('sessions', 'sessions'), { span: 8, flush: true });
+
     // Confirmed tokens per Pandawa member (Core usage receipts, byMember) for the sessions whose receipts are loaded.
     var members = {};
-    Object.keys(state.usage).forEach(function (sid) { var u = state.usage[sid]; if (u && u.ok && u.data.byMember) Object.keys(u.data.byMember).forEach(function (m) { var b = u.data.byMember[m], t = members[m] || (members[m] = { inputTokens: 0, outputTokens: 0, receipts: 0 }); t.inputTokens += b.inputTokens; t.outputTokens += b.outputTokens; t.receipts += b.receipts; }); });
-    html += panel('Usage by Pandawa member', table(['Member', 'In / Out tokens', 'Receipts'], Object.keys(members).sort().map(function (m) { return [escapeHtml(m), '<span class="td-num">' + members[m].inputTokens + ' / ' + members[m].outputTokens + '</span>', '<span class="td-num">' + members[m].receipts + '</span>']; }),
-      'Load a session\'s receipts to see which Pandawa member used how many tokens.'), { span: 12, flush: true });
+    Object.keys(state.usage).forEach(function (sid) {
+      var u = state.usage[sid];
+      if (u && u.ok && u.data.byMember) {
+        Object.keys(u.data.byMember).forEach(function (m) {
+          var b = u.data.byMember[m], t = members[m] || (members[m] = { inputTokens: 0, outputTokens: 0, receipts: 0 });
+          t.inputTokens += b.inputTokens; t.outputTokens += b.outputTokens; t.receipts += b.receipts;
+        });
+      }
+    });
+    var memberNames = Object.keys(members).sort();
+    var memberBars = memberNames.length ? '<div class="grafana-grid" style="margin-bottom:14px;">' + grafanaBarGaugePanel({
+      span: 12,
+      title: 'Proporsi Pemakaian Token per Anggota Pandawa',
+      source: 'RECEIPTS BY MEMBER',
+      rows: memberNames.map(function (m) {
+        var tot = members[m].inputTokens + members[m].outputTokens;
+        return { label: m, value: tot, displayValue: fmtInt(tot) + ' tok (' + fmtInt(members[m].receipts) + ' rcpt)' };
+      })
+    }) + '</div>' : '';
+    var memberCards = memberNames.map(function (m) {
+      return gridCard({
+        titleHtml: '<span style="color:var(--damar-gold-bright);font-weight:700;">' + escapeHtml(m) + '</span>',
+        badge: statusBadgeHtml('CONFIRMED', fmtInt(members[m].receipts) + ' receipts'),
+        meta: [
+          ['Input tokens', '<span class="td-num">' + fmtInt(members[m].inputTokens) + '</span>'],
+          ['Output tokens', '<span class="td-num">' + fmtInt(members[m].outputTokens) + '</span>'],
+          ['Total', '<span class="td-num">' + fmtInt(members[m].inputTokens + members[m].outputTokens) + '</span>']
+        ]
+      });
+    });
+    html += panel('Usage by Pandawa member', memberBars + cardGrid(memberCards, 'Load a session\'s receipts to see which Pandawa member used how many tokens.'), { span: 12, flush: true });
     html += '</div>';
     return html;
   }
@@ -713,32 +1329,112 @@
     var html = pageHeader('AI INFRASTRUCTURE • CAPABILITIES', 'Capabilities Hub', 'Kelola tool, plugin, agen, skill, dan server MCP yang terdaftar di DAMAR Core. Penambahan dan penghapusan berjalan lewat registry dan loader kanonis Core; rahasia tidak pernah ditampilkan.',
       '<div class="segmented-tabs">' + ['Tools', 'Plugins', 'Agents', 'Skills', 'MCP'].map(function (t) { return '<button type="button" class="seg-tab' + (t === tab ? ' active' : '') + '" data-cap-tab="' + t + '">' + escapeHtml(L(t)) + '</button>'; }).join('') + '</div>');
     var body;
-    if (tab === 'Tools') { var t = LIVE.d('tools'); body = t ? table(['Tool', 'Plugin', 'Description'], t.tools.map(function (x) { return [mono(x.id), escapeHtml(x.pluginId), '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(x.description) + '</span>']; })) : readState('tools', 'tools'); }
-    else if (tab === 'Plugins') {
+    if (tab === 'Tools') {
+      var t = LIVE.d('tools');
+      if (!t) body = readState('tools', 'tools');
+      else {
+        var byPlugin = {};
+        t.tools.forEach(function (x) { byPlugin[x.pluginId || 'core'] = (byPlugin[x.pluginId || 'core'] || 0) + 1; });
+        var statsHtml = '<div class="grafana-grid">' +
+          grafanaStatPanel({ span: 4, title: 'Tool Terdaftar di Core', value: fmtInt(t.total || t.tools.length), subtitle: Object.keys(byPlugin).length + ' modul penyedia tool', source: 'CORE REGISTRY' }) +
+          grafanaBarGaugePanel({
+            span: 8,
+            title: 'Distribusi Tool per Modul / Plugin',
+            source: 'TOOL REGISTRY',
+            rows: Object.keys(byPlugin).sort(function (a, b) { return byPlugin[b] - byPlugin[a]; }).slice(0, 6).map(function (k) {
+              return { label: k, value: byPlugin[k], displayValue: fmtInt(byPlugin[k]) + ' tool' };
+            })
+          }) + '</div>';
+        body = statsHtml + cardGrid(t.tools.map(function (x) {
+          return gridCard({
+            titleHtml: '<code class="model-code-pill">' + escapeHtml(x.id) + '</code>',
+            badge: '<span class="badge badge-gold">' + escapeHtml(x.pluginId || 'core') + '</span>',
+            bodyHtml: escapeHtml(x.description || '-')
+          });
+        }), 'Belum ada tool terdaftar di Core.');
+      }
+    } else if (tab === 'Plugins') {
       var kapP = state.kapabilitas; if (!kapP) ensureKapabilitas();
-      var addBarP = '<div style="display:flex;justify-content:flex-end;margin:0 0 10px;">' + btn('+ Pasang plugin…', 'data-kap-plugin-add="1"', 'btn-primary') + '</div>';
+      var addBarP = '<div style="display:flex;justify-content:flex-end;margin:0 0 12px;">' + btn('+ Pasang plugin…', 'data-kap-plugin-add="1"', 'btn-primary') + '</div>';
       if (kapP && kapP.ok) {
-        body = addBarP + table(['Plugin', 'Versi', 'Sumber', 'Status', 'Tool', ''], kapP.data.plugins.items.map(function (x) {
+        var pItems = kapP.data.plugins.items || [];
+        body = addBarP + cardGrid(pItems.map(function (x) {
           var status = x.loaded ? statusBadgeHtml('ACTIVE', 'Dimuat') : (x.valid === false ? statusBadgeHtml('ERROR', 'Manifest tidak valid') : statusBadgeHtml('DISABLED', 'Tidak dimuat'));
-          var acts = x.source === 'user' && x.id ? btn(x.loaded ? 'Nonaktifkan' : 'Aktifkan', 'data-kap-plugin-toggle="' + escapeHtml(x.id) + '" data-enabled="' + (x.loaded ? 'true' : 'false') + '"') + ' ' + btn('Hapus', 'data-kap-plugin-remove="' + escapeHtml(x.id) + '"', 'btn-danger') : '<span style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L('Bawaan Core')) + '</span>';
-          return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(x.name) + '</span>', mono(x.version || '-'), escapeHtml(x.source === 'user' ? L('Pengguna') : L('Bawaan')), status, '<span class="td-num">' + num(x.toolCount) + '</span>', acts];
-        }), 'Belum ada plugin yang terdaftar di Core.') + (kapP.data.plugins.items.some(function (x) { return x.valid === false; }) ? '<p style="padding:10px 14px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Plugin bertanda manifest tidak valid terpasang di folder pengguna tetapi ditolak loader. Hapus dari daftar di atas atau perbaiki manifestnya.')) + '</p>' : '');
-      } else { var p = LIVE.d('plugins'); body = addBarP + (kapP && !kapP.ok ? '<div style="padding:10px 14px;font-size:12px;">' + statusBadgeHtml('ERROR', kapP.error) + '</div>' : '') + (p ? table(['Plugin', 'Version', 'Category', 'Tools', 'Permissions', 'Description'], p.plugins.map(function (x) { return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(x.name) + '</span>', mono(x.version), escapeHtml(x.category), '<span class="td-num">' + num(x.toolCount) + '</span>', escapeHtml((x.permissions || []).join(', ') || '-'), '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(x.description) + '</span>']; })) : readState('plugins', 'plugins')); }
-    }
-    else if (tab === 'Agents') { var a = LIVE.d('agents'); body = a ? table(['Agent', 'Kind', 'Online', 'Description'], a.agents.map(function (x) { return ['<span style="color:var(--damar-gold-bright);font-weight:700;">' + escapeHtml(x.label || x.id) + '</span>', escapeHtml(x.kind), statusBadgeHtml(x.online ? 'ONLINE' : 'OFFLINE'), '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(shortRole(x)) + '</span>']; })) : readState('agents', 'agents'); }
-    else if (tab === 'MCP') {
+          var acts = x.source === 'user' && x.id
+            ? btn(x.loaded ? 'Nonaktifkan' : 'Aktifkan', 'data-kap-plugin-toggle="' + escapeHtml(x.id) + '" data-enabled="' + (x.loaded ? 'true' : 'false') + '"') + ' ' + btn('Hapus', 'data-kap-plugin-remove="' + escapeHtml(x.id) + '"', 'btn-danger')
+            : '<span style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L('Bawaan Core')) + '</span>';
+          return gridCard({
+            title: x.name || x.id,
+            subHtml: mono('v' + (x.version || '-')),
+            badge: status,
+            meta: [
+              ['Sumber', escapeHtml(x.source === 'user' ? L('Pengguna') : L('Bawaan'))],
+              ['Jumlah Tool', '<span class="td-num">' + fmtInt(x.toolCount || 0) + '</span>']
+            ],
+            footHtml: '<span style="flex:1;"></span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div>'
+          });
+        }), 'Belum ada plugin yang terdaftar di Core.') +
+        (pItems.some(function (x) { return x.valid === false; }) ? '<p style="padding:10px 4px 0;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Plugin bertanda manifest tidak valid terpasang di folder pengguna tetapi ditolak loader. Hapus dari daftar di atas atau perbaiki manifestnya.')) + '</p>' : '');
+      } else {
+        var p = LIVE.d('plugins');
+        body = addBarP + (kapP && !kapP.ok ? '<div style="padding:10px 0;font-size:12px;">' + statusBadgeHtml('ERROR', kapP.error) + '</div>' : '') +
+          (p ? cardGrid((p.plugins || []).map(function (x) {
+            return gridCard({
+              title: x.name,
+              subHtml: mono('v' + (x.version || '-')),
+              badge: '<span class="badge badge-gold">' + escapeHtml(x.category || 'plugin') + '</span>',
+              meta: [
+                ['Tools', '<span class="td-num">' + fmtInt(x.toolCount || 0) + '</span>'],
+                ['Permissions', escapeHtml((x.permissions || []).join(', ') || '-')]
+              ],
+              bodyHtml: escapeHtml(x.description || '')
+            });
+          })) : readState('plugins', 'plugins'));
+      }
+    } else if (tab === 'Agents') {
+      var a = LIVE.d('agents');
+      body = a ? cardGrid((a.agents || []).map(function (x) {
+        return gridCard({
+          titleHtml: '<span style="color:var(--damar-gold-bright);font-weight:700;">' + escapeHtml(x.label || x.id) + '</span>',
+          subHtml: mono(x.id || '-'),
+          badge: statusBadgeHtml(x.online ? 'ONLINE' : 'OFFLINE'),
+          meta: [['Kind', escapeHtml(x.kind || 'pandawa')]],
+          bodyHtml: escapeHtml(shortRole(x))
+        });
+      }), 'Belum ada agen terdaftar.') : readState('agents', 'agents');
+    } else if (tab === 'MCP') {
       var m = LIVE.d('mcp');
       var kapM = state.kapabilitas; if (!kapM) ensureKapabilitas();
-      var addBarM = '<div style="display:flex;justify-content:flex-end;margin:10px 0 0;">' + btn('+ Tambah server MCP…', 'data-kap-mcp-add="1"', 'btn-primary') + '</div>';
-      var noteM = '<p style="padding:10px 14px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Registry MCP Damar memakai transport stdio: server adalah proses lokal yang dijalankan Core lewat perintahnya. Server yang tersimpan langsung dijalankan; registry tidak memiliki status nonaktif, jadi menonaktifkan server berarti menghapusnya dari registry.')) + '</p>';
-      var srvTable;
-      if (kapM && kapM.ok) srvTable = table(['Server', 'Perintah', 'Status', 'Tool', ''], kapM.data.mcp.servers.map(function (x) {
-        return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(x.id) + '</span>', mono(x.command + (x.args && x.args.length ? ' ' + x.args.join(' ') : '')), statusBadgeHtml(x.running ? 'RUNNING' : 'IDLE', x.running ? 'Berjalan' : 'Terkonfigurasi'), escapeHtml((x.tools || []).join(', ') || (x.lastError ? String(x.lastError) : '-')), btn('Hapus', 'data-kap-mcp-remove="' + escapeHtml(x.id) + '"', 'btn-danger')];
-      }), 'Belum ada server MCP klien yang terkonfigurasi di Core.');
-      else srvTable = m ? table(['Server', 'Transport / command', 'State', 'Environment'], (m.servers || []).map(function (x) {
-        return [escapeHtml(x.name || x.id), mono(x.command || x.url || x.transport || '-'), statusBadgeHtml(x.online ? 'RUNNING' : 'IDLE'), escapeHtml(x.env ? Object.keys(x.env).map(function (k) { return k + '=' + REDACTED; }).join(', ') : '-')];
-      }), 'No MCP client servers configured in Core.') : readState('mcp', 'MCP servers');
-      body = (m ? kvList([kv('DAMAR MCP server', m.server ? m.server.name : '-'), kv('Exposed tools', m.server ? m.server.exposed + ' of ' + m.server.total + (m.server.destructiveHidden ? ' (destructive hidden)' : '') : '-'), kv('Client servers running', m.clients ? m.clients.running + ' running, ' + m.clients.bridged + ' bridged' : '-')]) : '') + addBarM + '<div style="margin-top:12px;">' + srvTable + '</div>' + noteM;
+      var addBarM = '<div style="display:flex;justify-content:flex-end;margin:10px 0 12px;">' + btn('+ Tambah server MCP…', 'data-kap-mcp-add="1"', 'btn-primary') + '</div>';
+      var noteM = '<p style="padding:12px 2px 0;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Registry MCP Damar memakai transport stdio: server adalah proses lokal yang dijalankan Core lewat perintahnya. Server yang tersimpan langsung dijalankan; registry tidak memiliki status nonaktif, jadi menonaktifkan server berarti menghapusnya dari registry.')) + '</p>';
+      var mcpStats = m ? '<div class="grafana-grid">' +
+        grafanaStatPanel({ span: 4, title: 'DAMAR MCP Server', value: m.server ? (m.server.name || 'damar-mcp') : '-', subtitle: m.server && m.server.destructiveHidden ? 'Tool destruktif disembunyikan' : 'Aktif', source: 'CORE MCP' }) +
+        grafanaGaugePanel({ span: 4, title: 'Tool MCP Terekspos', value: m.server ? m.server.exposed : null, max: m.server ? m.server.total : null, source: 'MCP EXPOSURE', subtitle: m.server ? (m.server.exposed + ' dari ' + m.server.total + ' tool') : '-' }) +
+        grafanaStatPanel({ span: 4, title: 'Klien MCP Berjalan', value: m.clients ? fmtInt(m.clients.running) : '0', subtitle: m.clients ? (fmtInt(m.clients.bridged) + ' bridged ke Core') : '-', source: 'MCP CLIENTS', tone: m.clients && m.clients.running > 0 ? 'ok' : '' }) +
+        '</div>' : '';
+      var srvGrid;
+      if (kapM && kapM.ok) {
+        srvGrid = cardGrid((kapM.data.mcp.servers || []).map(function (x) {
+          var cmdText = x.command + (x.args && x.args.length ? ' ' + x.args.join(' ') : '');
+          return gridCard({
+            title: x.id,
+            subHtml: mono(cmdText),
+            badge: statusBadgeHtml(x.running ? 'RUNNING' : 'IDLE', x.running ? 'Berjalan' : 'Terkonfigurasi'),
+            meta: [['Tool', escapeHtml((x.tools || []).join(', ') || (x.lastError ? String(x.lastError) : '-'))]],
+            footHtml: '<span style="flex:1;"></span>' + btn('Hapus', 'data-kap-mcp-remove="' + escapeHtml(x.id) + '"', 'btn-danger')
+          });
+        }), 'Belum ada server MCP klien yang terkonfigurasi di Core.');
+      } else {
+        srvGrid = m ? cardGrid((m.servers || []).map(function (x) {
+          return gridCard({
+            title: x.name || x.id,
+            subHtml: mono(x.command || x.url || x.transport || '-'),
+            badge: statusBadgeHtml(x.online ? 'RUNNING' : 'IDLE'),
+            meta: [['Environment', escapeHtml(x.env ? Object.keys(x.env).map(function (k) { return k + '=' + REDACTED; }).join(', ') : '-')]]
+          });
+        }), 'No MCP client servers configured in Core.') : readState('mcp', 'MCP servers');
+      }
+      body = mcpStats + addBarM + srvGrid + noteM;
     } else {
       var st = state.settings;
       if (!st) ensureSettings();
@@ -751,30 +1447,37 @@
       var curOff = sr && sr.ok && sr.data ? sr.data.offset : 0;
       var curLim = sr && sr.ok && sr.data ? sr.data.limit : 100;
       var summaryLine = counts
-        ? '<span style="font-size:12px;color:var(--text-secondary);">Total <strong>' + num(totalCount) + '</strong> skill (Bawaan: ' + num(counts.builtin) + ' · Lokal: ' + num(counts.local) + ' · Profil/Workspace: ' + num(counts.owner) + ')</span>'
+        ? '<span style="font-size:12px;color:var(--text-secondary);">Total <strong>' + fmtInt(totalCount) + '</strong> skill (Bawaan: ' + fmtInt(counts.builtin) + ' · Lokal: ' + fmtInt(counts.local) + ' · Profil/Workspace: ' + fmtInt(counts.owner) + ')</span>'
         : '<span style="font-size:12px;color:var(--text-secondary);">Memuat indeks registry skill Core…</span>';
       var filterBtns = [['all', 'Semua'], ['builtin', 'Bawaan'], ['local', 'Library Lokal'], ['owner', 'Profil']].map(function (pair) {
         return '<button type="button" class="seg-tab' + (state.skillsSource === pair[0] ? ' active' : '') + '" data-skills-source="' + pair[0] + '">' + escapeHtml(pair[1]) + '</button>';
       }).join('');
-      var toolbarS = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;">'
+      var toolbarS = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;">'
         + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">'
         + '<input type="text" class="input-field" id="skillsSearchInput" value="' + escapeHtml(state.skillsQuery || '') + '" placeholder="Cari skill (nama/deskripsi)..." style="min-width:220px;" />'
         + btn('Cari', 'data-skills-search="1"', 'btn-ghost')
         + '<div class="segmented-tabs">' + filterBtns + '</div>'
         + '</div>'
-        + '<div style="display:flex;align-items:center;gap:10px;">' + summaryLine + btn('+ Impor skill…', 'data-kap-skill-add="1"', 'btn-primary') + '</div>'
+        + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' + summaryLine + btn('+ Impor skill…', 'data-kap-skill-add="1"', 'btn-primary') + '</div>'
         + '</div>';
       var pagerS = filteredTotal > curLim
-        ? '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;font-size:12px;color:var(--text-secondary);border-top:1px solid var(--border);">'
-          + '<span>Menampilkan ' + num(curOff + 1) + '–' + num(Math.min(filteredTotal, curOff + srItems.length)) + ' dari ' + num(filteredTotal) + '</span>'
+        ? '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 4px 0;font-size:12px;color:var(--text-secondary);border-top:1px solid var(--border-subtle);margin-top:12px;">'
+          + '<span>Menampilkan ' + fmtInt(curOff + 1) + ' - ' + fmtInt(Math.min(filteredTotal, curOff + srItems.length)) + ' dari ' + fmtInt(filteredTotal) + '</span>'
           + '<div style="display:flex;gap:8px;">'
           + (curOff > 0 ? btn('Sebelumnya', 'data-skills-page="' + Math.max(0, curOff - curLim) + '"', 'btn-ghost') : '')
           + (curOff + curLim < filteredTotal ? btn('Berikutnya', 'data-skills-page="' + (curOff + curLim) + '"', 'btn-ghost') : '')
           + '</div></div>'
         : '';
-      body = toolbarS + ((sr && sr.ok) || (st && st.ok) ? table(['Skill', 'Description', 'Source', 'Enabled', ''], srItems.map(function (x) {
-        var acts = btn(x.enabled ? 'Nonaktifkan' : 'Aktifkan', 'data-kap-skill-toggle="' + escapeHtml(x.name) + '" data-enabled="' + (x.enabled ? 'true' : 'false') + '"') + (x.source === 'profile' ? ' ' + btn('Hapus', 'data-kap-skill-remove="' + escapeHtml(x.name) + '"', 'btn-danger') : '');
-        return ['<span style="color:var(--text-ivory);font-weight:600;">' + escapeHtml(x.name) + '</span>', '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(String(x.description || '').slice(0, 140)) + '</span>', escapeHtml(x.source), statusBadgeHtml(x.enabled ? 'ACTIVE' : 'DISABLED'), acts];
+      body = toolbarS + ((sr && sr.ok) || (st && st.ok) ? cardGrid(srItems.map(function (x) {
+        var acts = btn(x.enabled ? 'Nonaktifkan' : 'Aktifkan', 'data-kap-skill-toggle="' + escapeHtml(x.name) + '" data-enabled="' + (x.enabled ? 'true' : 'false') + '"') +
+          (x.source === 'profile' ? ' ' + btn('Hapus', 'data-kap-skill-remove="' + escapeHtml(x.name) + '"', 'btn-danger') : '');
+        return gridCard({
+          title: x.name,
+          sub: 'Sumber: ' + (x.source || 'builtin'),
+          badge: statusBadgeHtml(x.enabled ? 'ACTIVE' : 'DISABLED'),
+          bodyHtml: escapeHtml(String(x.description || '').slice(0, 180)),
+          footHtml: '<span style="flex:1;"></span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div>'
+        });
       }), 'No skills installed.') + pagerS
         : '<div style="padding:14px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(sr ? 'Gagal membaca registry skill dari Core.' : 'Memuat skill dari Core…')) + ' ' + (sr && !sr.ok ? statusBadgeHtml('ERROR', sr.error) : '') + '</div>');
     }
@@ -783,35 +1486,67 @@
 
   function renderModelsView() {
     var pv = LIVE.d('provider');
-    var html = pageHeader('AI INFRASTRUCTURE • MODEL CATALOG', 'Models', 'Models each provider offers (metadata only). Activating a model is an Owner action Core validates against the current configuration version.');
+    var html = pageHeader('AI INFRASTRUCTURE • MODEL CATALOG', 'Models', 'Katalog model setiap provider lengkap dengan metadata jendela konteks, batas output, dan kapabilitas setara 9router. Aktivasi model divalidasi oleh Core.');
     if (!pv) return html + panel('Models', readState('provider', 'providers'));
-    var rows = [];
+    var allCards = [];
+    var totalModels = 0, visionCount = 0, reasoningCount = 0;
+    var q = String(state.modelQuery || '').toLowerCase().trim();
+    var capF = state.modelCapFilter || 'all';
+    var loadingNotes = [];
+
     pv.providers.forEach(function (p) {
       var m = state.models[p.id];
-      if (!m) rows.push([escapeHtml(p.label), '<span style="color:var(--text-muted);">loading…</span>', '', '', '']);
-      else if (!m.ok) rows.push([escapeHtml(p.label), statusBadgeHtml('UNAVAILABLE', m.error), '', '', '']);
-      else if (!m.data.models.length) rows.push([escapeHtml(p.label), '<span style="color:var(--text-muted);">no models listed</span>', '', '', '']);
-      else m.data.models.forEach(function (name) {
-        var isActive = pv.active === p.id && pv.model === name;
-        rows.push([escapeHtml(p.label), mono(name), statusBadgeHtml(p.executable ? 'EXECUTABLE' : 'BLOCKED', p.executable ? 'executable' : (p.reason || 'not executable')),
-          isActive ? statusBadgeHtml('ACTIVE') : '', isActive ? '' : btn('Activate', 'data-select-model="' + escapeHtml(p.id) + '" data-model="' + escapeHtml(name) + '"')]);
+      var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
+      var entryMap = {};
+      if (m && m.ok && Array.isArray(m.data.entries)) {
+        m.data.entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
+      }
+      if (!m) loadingNotes.push(p.label + ': memuat daftar model…');
+      else if (!m.ok) loadingNotes.push(p.label + ': ' + m.error);
+      list.forEach(function (name) {
+        var meta = resolveModelMetadata(p.id, name, entryMap[name], p);
+        totalModels++;
+        if (meta.vision) visionCount++;
+        if (meta.reasoning) reasoningCount++;
+        if (capF === 'vision' && !meta.vision) return;
+        if (capF === 'reasoning' && !meta.reasoning) return;
+        if (capF === 'tools' && !meta.tools) return;
+        if (q && meta.fullId.toLowerCase().indexOf(q) < 0 && meta.displayName.toLowerCase().indexOf(q) < 0 && String(p.label || '').toLowerCase().indexOf(q) < 0) return;
+        allCards.push(renderModelCard(p, name, entryMap[name], pv));
       });
     });
-    return html + panel('Catalog', table(['Provider', 'Model', 'Dispatch', 'State', ''], rows), { flush: true });
+
+    html += '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 3, title: 'Total Model Tersedia', value: fmtInt(totalModels), subtitle: pv.providers.length + ' koneksi terdaftar di Core', source: 'MODEL CATALOG' }) +
+      grafanaStatPanel({ span: 3, title: 'Mendukung Vision', value: fmtInt(visionCount), subtitle: 'Input multimodal / gambar', source: '9ROUTER SPECS', tone: visionCount > 0 ? 'ok' : '' }) +
+      grafanaStatPanel({ span: 3, title: 'Mendukung Reasoning', value: fmtInt(reasoningCount), subtitle: 'Chain-of-thought / thinking', source: '9ROUTER SPECS', tone: reasoningCount > 0 ? 'ok' : '' }) +
+      grafanaStatPanel({ span: 3, title: 'Model Aktif Damar', value: pv.model || '-', subtitle: 'Provider: ' + (pv.active || '-'), source: 'ACTIVE DISPATCH', tone: pv.executable ? 'ok' : 'warn' }) +
+      '</div>';
+
+    var capTabs = [['all', 'Semua'], ['vision', 'Vision'], ['reasoning', 'Reasoning'], ['tools', 'Tools']].map(function (pair) {
+      return '<button type="button" class="seg-tab' + (capF === pair[0] ? ' active' : '') + '" data-model-cap="' + pair[0] + '">' + escapeHtml(pair[1]) + '</button>';
+    }).join('');
+    var toolbar = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">' +
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">' +
+      '<input type="text" class="input-field" id="modelsSearchInput" value="' + escapeHtml(state.modelQuery || '') + '" placeholder="Cari model atau provider (mis. deepseek-v4, flash, claude)..." style="min-width:260px;" />' +
+      btn('Cari', 'data-model-search="1"', 'btn-ghost') +
+      '<div class="segmented-tabs">' + capTabs + '</div>' +
+      '</div>' +
+      '<span style="font-size:12px;color:var(--text-secondary);">Menampilkan <strong>' + fmtInt(allCards.length) + '</strong> dari ' + fmtInt(totalModels) + ' model</span></div>';
+    var notesHtml = loadingNotes.length ? '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;">' + escapeHtml(loadingNotes.join(' · ')) + '</div>' : '';
+    var gridHtml = allCards.length
+      ? '<div class="model-card-grid">' + allCards.join('') + '</div>'
+      : '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12.5px;">Tidak ada model yang cocok dengan saringan saat ini.</div>';
+    return html + panel('Catalog', toolbar + notesHtml + gridHtml, { flush: true });
   }
 
-  // ---- Visual provider picker -------------------------------------------------------------
-  // Grouped like a router UI (connected / account login / API key / local), one row per provider
-  // with a status badge, per-group Test All, inline connect forms and discovered-model activation.
-  // Bindings only: the existing registry routes (/api/r9/connect, /api/r9/provider,
-  // /api/r9/models), provider-admin test, the model-grant route and the OAuth routes. Nothing is
-  // built in and nothing is a default: rows come from Core's own preset list and live connections.
+  // ---- 9router-style Provider surface: Top Custom API card + Provider Card Grids + Model Metadata Grid ----
   var PP_RISK = 'Menghubungkan akun lewat login berlangganan adalah keputusan masing-masing pengguna. Token hasil login disimpan terenkripsi di vault DPAPI Core (bukan berkas teks biasa) dan disegarkan otomatis sebelum kedaluwarsa.';
   function ppTile(id, label) {
     var h = 0; for (var i = 0; i < String(id).length; i++) h = (h * 31 + String(id).charCodeAt(i)) % 360;
     var words = String(label || id).split(/\s+/).filter(Boolean);
     var ini = ((words[0] || '?').charAt(0) + (words.length > 1 ? words[1].charAt(0) : (words[0] || '?').charAt(1) || '')).toUpperCase();
-    return '<span aria-hidden="true" style="width:34px;height:34px;border-radius:9px;flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;color:#fff;background:hsl(' + h + ',42%,34%);">' + escapeHtml(ini) + '</span>';
+    return '<span aria-hidden="true" style="width:36px;height:36px;border-radius:9px;flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;color:#fff;border:1px solid rgba(247,223,148,0.28);background:linear-gradient(145deg, hsl(' + h + ',40%,30%), hsl(' + h + ',46%,19%));">' + escapeHtml(ini) + '</span>';
   }
   function ppHumanError(e) {
     var s = String(e || '');
@@ -824,52 +1559,189 @@
     return s || 'Gagal';
   }
   function ppConnBadge(p, pv) {
-    if (pv.active === p.id) return statusBadgeHtml('ACTIVE', 'Aktif · ' + (pv.model || p.model || ''));
+    if (pv && pv.active === p.id) return statusBadgeHtml('ACTIVE', 'Aktif · ' + (pv.model || p.model || ''));
     if (!p.configured) return statusBadgeHtml('BLOCKED', 'Belum lengkap');
     if (p.grantStatus === 'needs-new-grant') return statusBadgeHtml('PENDING', 'Perlu izin model');
-    if (!p.executable) return statusBadgeHtml('BLOCKED', p.reason || 'Tidak bisa dipakai');
+    if (!p.executable) {
+      var rMap = {
+        LIVE_INFERENCE_NOT_AUTHORIZED: p.grantStatus === 'granted' ? 'Siap dipilih' : 'Perlu izin model',
+        LIVE_MODEL_NOT_AUTHORIZED: 'Perlu izin model',
+        MODEL_NOT_SELECTED: 'Pilih model',
+        API_KEY_REQUIRED: 'Perlu kunci API',
+        PROVIDER_NOT_CONFIGURED: 'Belum lengkap'
+      };
+      var lbl = rMap[p.reason] || (p.grantStatus === 'granted' ? 'Terhubung' : (p.reason || 'Perlu dicek'));
+      return statusBadgeHtml(p.grantStatus === 'granted' ? 'READY' : 'BLOCKED', lbl);
+    }
     return statusBadgeHtml('READY', 'Terhubung');
   }
   function ppTestChip(id) {
     var t = state.picker.tests[id]; if (!t) return '';
-    return ' <span style="font-size:11px;' + (t.ok ? 'color:var(--text-secondary);' : 'color:#e88;') + '">' + (t.ok ? 'Lolos uji ' + new Date(t.at).toLocaleTimeString() : 'Uji gagal: ' + escapeHtml(t.error)) + '</span>';
+    return '<div style="font-size:11px;margin-top:4px;' + (t.ok ? 'color:var(--status-success);' : 'color:var(--status-critical);') + '">' +
+      (t.ok ? 'Lolos uji /models ' + new Date(t.at).toLocaleTimeString('id-ID') : 'Uji gagal: ' + escapeHtml(t.error)) + '</div>';
   }
-  function ppRowConn(p, pv) {
+
+  // Always-visible top-most card in the Provider segment (zero clicks, never hidden behind Advanced settings).
+  function renderCustomProviderCard() {
+    var pk = state.picker || {};
+    var compat = pk.customCompat === 'anthropic' ? 'anthropic' : 'openai';
+    var draft = pk.customDraft || { name: '', id: '', idTouched: false, baseUrl: '', model: '', remember: true, allowAll: true };
+    var autoId = deriveConnectionId(draft.name || (compat === 'anthropic' ? 'anthropic-custom' : 'openai-custom'), compat);
+    var baseUrlPlaceholder = compat === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
+    var namePlaceholder = compat === 'anthropic' ? 'Mis. Anthropic Proxy / Claude Gateway' : 'Mis. OpenAI Compatible / vLLM / Proxy Kustom';
+    var modelPlaceholder = compat === 'anthropic' ? 'claude-sonnet-4-5 (opsional)' : 'gpt-4.1-mini / deepseek-chat (opsional)';
+    var compatNote = compat === 'anthropic'
+      ? 'Mode Anthropic Compatible: gunakan Base URL endpoint /v1 kompatibel Anthropic (mis. https://api.anthropic.com/v1 atau gateway lokal http://127.0.0.1:<port>/v1).'
+      : 'Mode OpenAI Compatible: gunakan Base URL endpoint /v1 kompatibel OpenAI (mis. https://api.openai.com/v1, https://api.deepseek.com, OpenRouter, Groq, Ollama, LM Studio, atau 9router lokal).';
+    var stBox = '';
+    if (state.picker.customStatus && state.picker.customStatus.text) {
+      var cs = state.picker.customStatus;
+      var bdColor = cs.busy ? 'rgba(229,193,101,0.4)' : (cs.ok ? 'rgba(114,209,156,0.45)' : 'rgba(229,115,115,0.5)');
+      var txColor = cs.busy ? 'var(--gold-champagne)' : (cs.ok ? 'var(--status-success)' : 'var(--status-critical)');
+      stBox = '<div id="cpStatusBox" style="margin-top:10px;padding:9px 12px;border-radius:8px;border:1px solid ' + bdColor + ';background:rgba(0,0,0,0.28);font-size:12px;color:' + txColor + ';">' +
+        escapeHtml(cs.text) + '</div>';
+    }
+    var body =
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">' +
+        '<div style="font-size:12.5px;color:var(--text-secondary);">Tambahkan provider API kustom secara langsung tanpa membuka pengaturan lanjutan. Koneksi yang sudah aktif tidak akan tertimpa otomatis.</div>' +
+        '<div class="segmented-tabs" role="group" aria-label="Kompatibilitas API">' +
+          '<button type="button" class="seg-tab' + (compat === 'openai' ? ' active' : '') + '" data-custom-compat="openai">OpenAI Compatible</button>' +
+          '<button type="button" class="seg-tab' + (compat === 'anthropic' ? ' active' : '') + '" data-custom-compat="anthropic">Anthropic Compatible</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="font-size:11.5px;color:var(--gold-champagne);margin-bottom:12px;padding:7px 11px;border-radius:7px;background:rgba(229,193,101,0.06);border:1px solid rgba(229,193,101,0.16);">' + escapeHtml(compatNote) + '</div>' +
+      '<div class="custom-connect-grid">' +
+        field('cpName', 'Nama Provider', '<input type="text" class="input-field" id="cpName" maxlength="64" style="width:100%;" placeholder="' + escapeHtml(namePlaceholder) + '" value="' + escapeHtml(draft.name || '') + '" autocomplete="off" />') +
+        field('cpId', 'ID / Prefix Koneksi (huruf kecil/angka/-; otomatis dari nama)', '<input type="text" class="input-field" id="cpId" maxlength="32" style="width:100%;font-family:var(--font-mono);" placeholder="' + escapeHtml(autoId) + '" value="' + escapeHtml(draft.id || '') + '" autocomplete="off" />') +
+        '<div class="span-2">' +
+          field('cpBaseUrl', 'Base URL Endpoint', '<input type="text" class="input-field" id="cpBaseUrl" style="width:100%;font-family:var(--font-mono);" placeholder="' + escapeHtml(baseUrlPlaceholder) + '" value="' + escapeHtml(draft.baseUrl || '') + '" autocomplete="off" />') +
+        '</div>' +
+        field('cpApiKey', 'Kunci API (write-only ke vault DPAPI; kosongkan untuk lokal tanpa kunci)', '<input type="password" class="input-field" id="cpApiKey" style="width:100%;" placeholder="sk-..." autocomplete="off" />') +
+        field('cpModel', 'Model Kustom / Default (opsional)', '<input type="text" class="input-field" id="cpModel" style="width:100%;font-family:var(--font-mono);" placeholder="' + escapeHtml(modelPlaceholder) + '" value="' + escapeHtml(draft.model || '') + '" autocomplete="off" />') +
+      '</div>' +
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:10px;border-top:1px solid rgba(229,193,101,0.14);">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;">' +
+          '<label style="font-size:12px;display:flex;gap:7px;align-items:center;color:var(--text-secondary);"><input type="checkbox" id="cpRemember"' + (draft.remember !== false ? ' checked' : '') + ' /> ' + escapeHtml(L('Ingat kunci di PC ini (Windows DPAPI)')) + '</label>' +
+          '<label style="font-size:12px;display:flex;gap:7px;align-items:center;color:var(--text-secondary);"><input type="checkbox" id="cpAllowAll"' + (draft.allowAll !== false ? ' checked' : '') + ' /> ' + escapeHtml(L('Izinkan semua model (*) selama 30 hari')) + '</label>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          btn('Bersihkan', 'data-custom-reset="1"', 'btn-ghost') +
+          btn('Validasi Input', 'data-custom-check="1"', 'btn-secondary') +
+          btn('+ Sambungkan Provider', 'data-custom-connect="1"', 'btn-primary') +
+        '</div>' +
+      '</div>' + stBox;
+    return panel('Sambungan API Kustom (OpenAI & Anthropic Compatible)', body, {
+      extraClass: 'custom-connect-card',
+      attrs: 'data-custom-provider-card="1"',
+      badge: '<span class="badge badge-gold">Direct Custom Endpoint</span>'
+    });
+  }
+
+  function ppCardConn(p, pv) {
     var m = state.models[p.id], models = m && m.ok ? m.data.models : (p.model ? [p.model] : []);
-    var cur = pv.active === p.id ? (pv.model || p.model || '') : (p.model || '');
-    var sel = '<select class="select-field" id="ppModel_' + escapeHtml(p.id) + '" style="min-width:170px;max-width:260px;">' +
+    var cur = pv.active === p.id ? (pv.model || p.model || '') : (p.model || (models[0] || ''));
+    var isActive = pv.active === p.id;
+    var sel = '<select class="select-field" id="ppModel_' + escapeHtml(p.id) + '" style="width:100%;font-family:var(--font-mono);font-size:11.5px;">' +
       (models.length ? models.map(function (x) { return '<option value="' + escapeHtml(x) + '"' + (x === cur ? ' selected' : '') + '>' + escapeHtml(x) + '</option>'; }).join('') : '<option value="">' + (m ? 'Tidak ada model' : 'Memuat model…') + '</option>') + '</select>';
-    return '<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile(p.id, p.label) +
-      '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(p.label) + ppTestChip(p.id) + '</div>' +
-      '<div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);overflow-wrap:anywhere;">' + escapeHtml(p.baseUrl || '-') + '</div></div>' +
-      ppConnBadge(p, pv) + sel +
-      '<span style="display:flex;gap:6px;flex-wrap:wrap;">' + btn('Uji', 'data-pp-test="' + escapeHtml(p.id) + '"') +
-      btn(pv.active === p.id ? 'Terapkan model' : p.grantStatus === 'granted' ? 'Jadikan aktif' : 'Izinkan & aktifkan', 'data-pp-activate="' + escapeHtml(p.id) + '"', 'btn-primary') +
-      btn('Putuskan', 'data-remove-provider="' + escapeHtml(p.id) + '"', 'btn-danger') + '</span></div>';
+    var keyBadge = p.hasKey ? (p.keyRemembered ? 'Kunci DPAPI' : 'Kunci sesi') : 'Tanpa kunci';
+    var grantBadge = p.grantStatus === 'granted' ? ('Grant ' + ((p.grant && p.grant.model) || '*')) : (p.grantStatus || 'Tanpa grant');
+    return '<article class="provider-card' + (isActive ? ' is-active' : '') + '" data-provider-card="' + escapeHtml(p.id) + '">' +
+      '<div class="provider-card-head">' +
+        '<div class="provider-card-ident">' + ppTile(p.id, p.label) +
+        '<div style="flex:1;min-width:0;">' +
+          '<div class="provider-card-title">' + escapeHtml(p.label) + '</div>' +
+          '<div class="provider-card-url">' + escapeHtml(p.baseUrl || '-') + '</div>' +
+        '</div></div>' +
+        ppConnBadge(p, pv) +
+      '</div>' +
+      '<div class="provider-card-meta">' +
+        '<code class="model-code-pill">' + escapeHtml(p.id) + '</code>' +
+        '<span class="model-cap-pill">' + escapeHtml(keyBadge) + '</span>' +
+        '<span class="model-cap-pill">' + escapeHtml(grantBadge) + '</span>' +
+        '<span class="model-cap-pill">' + fmtInt(models.length) + ' model</span>' +
+      '</div>' +
+      ppTestChip(p.id) +
+      '<div><label for="ppModel_' + escapeHtml(p.id) + '" style="display:block;font-size:10.5px;color:var(--text-muted);margin-bottom:4px;">Model pilihan untuk aktivasi</label>' + sel + '</div>' +
+      '<div class="provider-card-actions">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+          btn('Uji', 'data-pp-test="' + escapeHtml(p.id) + '"', 'btn-ghost') +
+          btn('Edit', 'data-connect-provider="' + escapeHtml(p.id) + '"', 'btn-ghost') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+          btn(isActive ? 'Terapkan model' : p.grantStatus === 'granted' ? 'Jadikan aktif' : 'Izinkan & aktifkan', 'data-pp-activate="' + escapeHtml(p.id) + '"', 'btn-primary') +
+          btn('Putuskan', 'data-remove-provider="' + escapeHtml(p.id) + '"', 'btn-danger') +
+        '</div>' +
+      '</div></article>';
   }
-  function ppRowPreset(x, groupKey) {
+
+  function ppCardPreset(x) {
     var open = !!state.picker.open[x.id];
-    var html = '<div id="ppRow_' + escapeHtml(x.id) + '" style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile(x.id, x.label) +
-      '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(x.label) + '</div>' +
-      '<div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);overflow-wrap:anywhere;">' + escapeHtml(x.baseUrl || '') + '</div></div>' +
-      statusBadgeHtml('NOT_CONFIGURED', 'Belum terhubung') +
-      (open ? btn('Batal', 'data-pp-toggle="' + escapeHtml(x.id) + '"') : btn('Hubungkan', 'data-pp-toggle="' + escapeHtml(x.id) + '"', 'btn-primary')) + '</div>';
+    var formHtml = '';
     if (open) {
-      html += '<div style="padding:4px 0 12px 46px;display:flex;flex-direction:column;gap:8px;">' +
+      formHtml = '<div style="padding-top:10px;border-top:1px solid rgba(229,193,101,0.14);display:flex;flex-direction:column;gap:8px;">' +
         (x.keyRequired !== false
           ? field('ppKey_' + x.id, 'API key (dikirim ke Core sekali; tidak pernah ditampilkan lagi)', '<input type="password" class="input-field" id="ppKey_' + escapeHtml(x.id) + '" style="width:100%;" autocomplete="off" />') +
-            '<label style="font-size:12px;display:flex;gap:8px;align-items:center;"><input type="checkbox" id="ppRemember_' + escapeHtml(x.id) + '" checked /> ' + escapeHtml(L('Ingat kunci di PC ini (Windows DPAPI)')) + '</label>' +
-            '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(L('Kuncimu terenkripsi dan tersimpan aman di Core. Setelah terhubung, daftar model penyedia terisi otomatis dan semua model diizinkan selama 30 hari (bisa diubah di panel Model Grant).')) + '</div>'
-          : '<div style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(L('Provider lokal ini berjalan di komputermu sendiri dan tidak membutuhkan kunci API.')) + '</div>') +
-        '<div style="display:flex;justify-content:flex-end;">' + btn('Sambungkan', 'data-pp-connect="' + escapeHtml(x.id) + '"', 'btn-primary') + '</div></div>';
+            '<label style="font-size:11.5px;display:flex;gap:8px;align-items:center;color:var(--text-secondary);"><input type="checkbox" id="ppRemember_' + escapeHtml(x.id) + '" checked /> ' + escapeHtml(L('Ingat kunci di PC ini (Windows DPAPI)')) + '</label>'
+          : '<div style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(L('Provider lokal ini berjalan di komputermu sendiri dan tidak membutuhkan kunci API.')) + '</div>') +
+        '<div style="display:flex;justify-content:flex-end;gap:6px;">' +
+          btn('Batal', 'data-pp-toggle="' + escapeHtml(x.id) + '"', 'btn-ghost') +
+          btn('Sambungkan', 'data-pp-connect="' + escapeHtml(x.id) + '"', 'btn-primary') +
+        '</div></div>';
     }
-    return html;
+    return '<article class="provider-card" id="ppRow_' + escapeHtml(x.id) + '" data-preset-card="' + escapeHtml(x.id) + '">' +
+      '<div class="provider-card-head">' +
+        '<div class="provider-card-ident">' + ppTile(x.id, x.label) +
+        '<div style="flex:1;min-width:0;">' +
+          '<div class="provider-card-title">' + escapeHtml(x.label) + '</div>' +
+          '<div class="provider-card-url">' + escapeHtml(x.baseUrl || '') + '</div>' +
+        '</div></div>' +
+        statusBadgeHtml('NOT_CONFIGURED', 'Siap dihubungkan') +
+      '</div>' +
+      '<div class="provider-card-meta">' +
+        '<code class="model-code-pill">' + escapeHtml(x.id) + '</code>' +
+        '<span class="model-cap-pill">' + (x.keyRequired === false ? 'Lokal · Tanpa kunci' : 'API Key · OpenAI-compatible') + '</span>' +
+      '</div>' +
+      (open ? formHtml : '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">Preset resmi Core</span>' + btn('Hubungkan', 'data-pp-toggle="' + escapeHtml(x.id) + '"', 'btn-primary') + '</div>') +
+      '</article>';
   }
+
+  function ppCardOAuth(oc) {
+    var isConn = oc.status === 'connected';
+    var isExp = oc.status === 'expired';
+    var isInv = oc.status === 'invalid';
+    var flowTag = oc.flow === 'device-code' ? 'Device Code' : (oc.pkce ? 'OAuth PKCE' : 'OAuth');
+    var badge = isConn ? statusBadgeHtml('READY', 'Terhubung') : isExp ? statusBadgeHtml('PENDING', 'Kedaluwarsa') : isInv ? statusBadgeHtml('BLOCKED', 'Login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum login');
+    var acts = isConn || isExp
+      ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"', 'btn-ghost') +
+        (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"', 'btn-secondary') : '') +
+        btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
+      : btn('Login OAuth', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
+    var metaPills = '<code class="model-code-pill">' + escapeHtml(oc.alias || oc.id) + '</code>' +
+      '<span class="model-cap-pill">' + escapeHtml(flowTag) + '</span>' +
+      (Array.isArray(oc.models) && oc.models.length ? '<span class="model-cap-pill">' + fmtInt(oc.models.length) + ' model</span>' : '');
+    var extraInfo = [];
+    if (oc.identity && oc.identity.label) extraInfo.push(L('Akun') + ': ' + oc.identity.label);
+    if (oc.expiresAt) extraInfo.push((isExp ? 'Kedaluwarsa ' : 'Berlaku s.d. ') + new Date(oc.expiresAt).toLocaleString('id-ID'));
+    return '<article class="provider-card' + (isConn ? ' is-active' : '') + '" data-oauth-card="' + escapeHtml(oc.id) + '">' +
+      '<div class="provider-card-head">' +
+        '<div class="provider-card-ident">' + ppTile(oc.id, oc.label) +
+        '<div style="flex:1;min-width:0;">' +
+          '<div class="provider-card-title">' + escapeHtml(oc.label) + '</div>' +
+          '<div class="provider-card-url">' + escapeHtml(extraInfo.join(' · ') || ('OAuth subscription · ' + oc.id)) + '</div>' +
+        '</div></div>' +
+        badge +
+      '</div>' +
+      '<div class="provider-card-meta">' + metaPills + '</div>' +
+      '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">Vault DPAPI</span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div></div>' +
+      '</article>';
+  }
+
   function ppGroupBar(groupKey, hint) {
-    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(hint)) + '</span>' +
-      btn('Uji semua', 'data-pp-test-all="' + groupKey + '"') + '</div>' +
-      (state.picker.groupMsg[groupKey] ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:6px;">' + escapeHtml(state.picker.groupMsg[groupKey]) + '</div>' : '');
+    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><span style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(hint)) + '</span>' +
+      btn('Uji semua', 'data-pp-test-all="' + groupKey + '"', 'btn-ghost') + '</div>' +
+      (state.picker.groupMsg[groupKey] ? '<div style="font-size:12px;color:var(--gold-champagne);margin-bottom:10px;">' + escapeHtml(state.picker.groupMsg[groupKey]) + '</div>' : '');
   }
+
   function renderProviderPicker(pv) {
     var presets = pv.presets || [];
     var live = pv.providers.filter(function (p) { return p.kind === 'live' && !p.virtual; });
@@ -877,11 +1749,27 @@
     var keyPresets = presets.filter(function (x) { return x.keyRequired !== false && x.id !== 'custom' && !liveIds[x.id]; });
     var localPresets = presets.filter(function (x) { return x.keyRequired === false && !liveIds[x.id]; });
     var errCount = live.filter(function (p) { return !p.executable; }).length;
-    var html = '<div class="panel" style="border-left:3px solid var(--damar-accent);"><div class="panel-body" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--text-secondary);">' +
-      '<span><strong style="color:var(--text-ivory);">' + live.length + '</strong> ' + escapeHtml(L('terhubung')) + '</span>' +
-      '<span><strong style="color:var(--text-ivory);">' + errCount + '</strong> ' + escapeHtml(L('bermasalah')) + '</span>' +
-      '<span>' + escapeHtml(L('Model aktif')) + ': <strong style="color:var(--text-ivory);">' + escapeHtml(pv.active || '-') + ' / ' + escapeHtml(pv.model || '-') + '</strong></span>' +
-      '<span style="color:var(--text-muted);">' + escapeHtml(L('Tidak ada provider bawaan dan tidak ada default. Semua koneksi adalah milikmu.')) + '</span></div></div>';
+
+    var connectedModelCards = [];
+    live.forEach(function (p) {
+      var m = state.models[p.id];
+      var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
+      var entryMap = {};
+      if (m && m.ok && Array.isArray(m.data.entries)) m.data.entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
+      list.forEach(function (name) {
+        connectedModelCards.push(renderModelCard(p, name, entryMap[name], pv));
+      });
+    });
+
+    var bd = LIVE.d('budget');
+    var bdLimits = (bd && bd.limits) || {};
+    var html = '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 3, title: 'Provider Tersambung', value: fmtInt(live.length), subtitle: (live.length - errCount) + ' siap eksekusi · ' + errCount + ' perlu perhatian', source: 'REGISTRY', tone: live.length > 0 && errCount === 0 ? 'ok' : '' }) +
+      grafanaStatPanel({ span: 3, title: 'Model Aktif', value: pv.model || '-', subtitle: 'Provider: ' + (pv.active || '-'), source: 'DISPATCH', tone: pv.liveInference ? 'ok' : 'warn' }) +
+      grafanaStatPanel({ span: 3, title: 'Model Koneksi Aktif', value: fmtInt(connectedModelCards.length), subtitle: 'Siap dipilih atau dibuat combo', source: '9ROUTER CATALOG' }) +
+      grafanaGaugePanel({ span: 3, title: 'Meter Permintaan Router', value: bd ? bd.attempts : null, max: bdLimits.completions, source: 'ROUTER METER', subtitle: bd ? (fmtInt(bd.totalTokens) + ' total token') : readErr('budget'), unboundedNote: bd ? (fmtInt(bd.totalTokens) + ' tok · Tanpa batas req') : 'Memuat meter Core' }) +
+      '</div>';
+
     if (pv.restoreNotice) {
       var rn = pv.restoreNotice, rnWhy = {
         PROVIDER_NOT_IN_REGISTRY: 'provider tersimpan sudah tidak ada lagi di daftar koneksi',
@@ -901,40 +1789,40 @@
           : 'Saat Core menyala, pilihan provider tersimpan <strong style="color:var(--text-ivory);">' + escapeHtml((rn.stored || {}).provider || '-') + ' / ' + escapeHtml((rn.stored || {}).model || '-') + '</strong> tidak bisa dipakai dan tidak bisa dipulihkan otomatis karena ' + escapeHtml(rnWhy) + '. Live inference belum aktif; pilih provider dan model secara manual di halaman ini.') +
         '</div></div>';
     }
-    html += panel('Tersambung (' + live.length + ')', ppGroupBar('connected', 'Koneksi yang sudah tersimpan di Core. Pilih model dari daftar hasil penemuan, lalu jadikan aktif.') +
-      (live.length ? live.map(function (p) { return ppRowConn(p, pv); }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Belum ada koneksi. Pilih provider di grup di bawah untuk menghubungkan.')) + '</div>'));
+
+    html += panel('Tersambung (' + live.length + ')', ppGroupBar('connected', 'Koneksi yang sudah tersimpan di Core. Pilih model dari daftar penemuan, uji /models, atau jadikan aktif.') +
+      (live.length ? '<div class="provider-card-grid">' + live.map(function (p) { return ppCardConn(p, pv); }).join('') + '</div>'
+        : '<div style="padding:14px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Belum ada koneksi. Gunakan formulir Sambungan API Kustom di paling atas atau pilih kartu provider di bawah.')) + '</div>'),
+      { attrs: 'data-provider-section="connected"' });
+
+    html += panel('Model Tersedia pada Koneksi Aktif (' + connectedModelCards.length + ')',
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><span style="font-size:12px;color:var(--text-secondary);">Kartu metadata model bergaya 9router untuk seluruh koneksi tersambung (kode provider/model, jendela konteks, batas output, dan kapabilitas).</span>' +
+      btn('Buka Katalog Penuh →', 'data-jump-view="models"', 'btn-ghost') + '</div>' +
+      (connectedModelCards.length ? '<div class="model-card-grid">' + connectedModelCards.join('') + '</div>'
+        : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">Memuat daftar model dari koneksi aktif…</div>'),
+      { attrs: 'data-provider-section="models"' });
+
     var oa = LIVE.d('oauth'), olist = (oa && Array.isArray(oa.connections) && oa.connections.length) ? oa.connections : [];
-    var orow = olist.length ? olist.map(function (oc) {
-      var isConn = oc.status === 'connected';
-      var isExp = oc.status === 'expired';
-      var isInv = oc.status === 'invalid';
-      var flowTag = oc.flow === 'device-code' ? 'Device Code' : (oc.pkce ? 'OAuth PKCE' : 'OAuth');
-      var desc = flowTag + (oc.alias ? ' · alias ' + oc.alias : '') + (Array.isArray(oc.models) && oc.models.length ? ' · ' + oc.models.length + ' model' : '');
-      if (oc.identity && oc.identity.label) desc += ' · ' + L('Akun') + ': ' + oc.identity.label;
-      if (oc.expiresAt) desc += ' · ' + (isExp ? 'Kedaluwarsa ' : 'Berlaku s.d. ') + new Date(oc.expiresAt).toLocaleString();
-      var badge = isConn ? statusBadgeHtml('READY', 'Terhubung') : isExp ? statusBadgeHtml('PENDING', 'Kedaluwarsa') : isInv ? statusBadgeHtml('BLOCKED', 'Token ditolak, login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum terhubung');
-      var acts = isConn || isExp
-        ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"') +
-          (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"') : '') +
-          btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
-        : btn('Login', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
-      return '<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' + ppTile(oc.id, oc.label) +
-        '<div style="flex:1;min-width:180px;"><div style="font-weight:600;color:var(--text-ivory);">' + escapeHtml(oc.label) + '</div>' +
-        '<div style="font-size:11.5px;color:var(--text-muted);">' + escapeHtml(desc) + '</div></div>' +
-        badge + '<span style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</span></div>';
-    }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Memuat daftar provider OAuth dari Core…')) + '</div>';
+    var ogrid = olist.length
+      ? '<div class="provider-card-grid">' + olist.map(ppCardOAuth).join('') + '</div>'
+      : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Memuat daftar provider OAuth dari Core…')) + '</div>';
     html += panel('Login akun & langganan (OAuth · paritas 9router)', ppGroupBar('oauth', 'Hubungkan akun langganan tanpa menempel API key manual. Token disimpan di vault DPAPI Core dan model otomatis disinkronkan.') +
-      '<div style="margin-top:8px;padding:9px 11px;border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(PP_RISK)) + '</div>' + orow);
-    html += panel('Kunci API (' + keyPresets.length + ')', ppGroupBar('apikey', 'Ketuk provider untuk menghubungkannya dengan kunci API.') +
-      (keyPresets.length ? keyPresets.map(function (x) { return ppRowPreset(x, 'apikey'); }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua provider kunci API sudah terhubung.')) + '</div>'));
+      '<div style="margin-bottom:12px;padding:9px 11px;border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(PP_RISK)) + '</div>' + ogrid,
+      { attrs: 'data-provider-section="oauth"' });
+
+    html += panel('Preset Kunci API (' + keyPresets.length + ')', ppGroupBar('apikey', 'Pilih kartu provider untuk menghubungkannya dengan kunci API.') +
+      (keyPresets.length ? '<div class="provider-card-grid">' + keyPresets.map(ppCardPreset).join('') + '</div>'
+        : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua preset provider kunci API sudah terhubung.')) + '</div>'),
+      { attrs: 'data-provider-section="apikey"' });
+
     html += panel('Lokal, tanpa kunci (' + localPresets.length + ')', ppGroupBar('local', 'Berjalan di komputermu sendiri, tanpa kunci API.') +
-      (localPresets.length ? localPresets.map(function (x) { return ppRowPreset(x, 'local'); }).join('') : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua provider lokal sudah terhubung.')) + '</div>'));
-    html += panel('Lanjutan', state.picker.advanced
-      ? '<p style="font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('Formulir lengkap endpoint + kunci manual: id koneksi khusus, endpoint apa pun yang kompatibel dengan OpenAI, dan tunjangan token sisipan. Untuk koneksi yang sudah ada, tombol Connect di panel detail di bawah membuka formulir yang sama.')) + '</p>' +
-        '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">' + btn('Sembunyikan', 'data-pp-advanced="1"') + btn('+ Add provider…', 'data-add-provider="1"', 'btn-primary') + '</div>'
-      : '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('Endpoint + kunci manual, id koneksi khusus, dan opsi lanjutan lain.')) + '</span>' + btn('Buka lanjutan', 'data-pp-advanced="1"') + '</div>');
+      (localPresets.length ? '<div class="provider-card-grid">' + localPresets.map(ppCardPreset).join('') + '</div>'
+        : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua provider lokal sudah terhubung.')) + '</div>'),
+      { attrs: 'data-provider-section="local"' });
+
     return html;
   }
+
   // Picker Test All: run the router key test (metadata only, no tokens) per connection, record the
   // per-row outcome for the inline chip, and summarize the group in plain language.
   function ppTestIds(ids, groupKey) {
@@ -956,9 +1844,12 @@
       refresh().then(renderAll);
     });
   }
+
   function renderProvidersView() {
     var pv = LIVE.d('provider'), gr = LIVE.d('grant'), bd = LIVE.d('budget');
     var html = pageHeader('PROVIDER GATEWAYS', 'Providers', 'Provider configuration as reported by Core. Keys are write-only: Control can send a key to Core but never reads one back.', btn('View Model Catalog →', 'data-jump-view="models"'));
+    // Top-most card in the Provider segment: always-visible custom API connection card (OpenAI & Anthropic Compatible).
+    html += renderCustomProviderCard();
     html += '<div class="panel" style="border-left:3px solid var(--damar-accent);"><div class="panel-body" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;"><div><div style="font-weight:600;color:var(--text-ivory);">Credential &amp; Secret Protection Boundary</div><div style="font-size:12px;color:var(--text-secondary);">Core stores provider keys (DPAPI, current user). Control shows only whether a key exists.</div></div><span class="badge badge-gold">Write-only credentials</span></div></div>';
     if (!pv) return html + panel('Providers', readState('provider', 'providers'));
     html += renderProviderPicker(pv);
@@ -976,14 +1867,25 @@
         (p.kind === 'live' && !p.virtual ? btn('Remove', 'data-remove-provider="' + escapeHtml(p.id) + '"', 'btn-danger') : '') + '</div>' + keysBlock(p),
         { span: 6, badge: statusBadgeHtml(isActive ? 'ACTIVE' : p.executable ? 'READY' : 'BLOCKED', isActive ? 'active' : p.executable ? 'ready' : 'blocked') });
     });
-    html += panel('Model Grant (live dispatch authority)', gr ? kvList([kv('Effective', gr.effective ? 'YES' : 'no'), kv('Revision', num(gr.revision)),
-      kv('Grants', (gr.grants || []).length ? gr.grants.map(function (g) { return g.provider + ' / ' + g.model + (g.effective ? ' until ' + when(g.expiresAt) : ' (expired)'); }).join('; ') : 'none'),
-      kv('Limits', (gr.grants || []).length ? gr.grants.map(function (g) { return g.provider + ': ' + JSON.stringify(g.limits); }).join('; ') : '-'), kv('Scope', gr.scopeId ? gr.scopeId.slice(0, 16) + '…' : '-', true)]) +
+    var grantCards = gr && Array.isArray(gr.grants) && gr.grants.length ? cardGrid(gr.grants.map(function (g) {
+      return gridCard({
+        titleHtml: '<code class="model-code-pill">' + escapeHtml(g.provider + ' / ' + g.model) + '</code>',
+        badge: statusBadgeHtml(g.effective ? 'ACTIVE' : 'BLOCKED', g.effective ? 'effective' : 'expired'),
+        meta: [
+          ['Berlaku hingga', escapeHtml(when(g.expiresAt))],
+          ['Batas tambahan', escapeHtml(g.limits && Object.keys(g.limits).length ? JSON.stringify(g.limits) : 'Tanpa batas tambahan')]
+        ]
+      });
+    })) : '';
+    html += panel('Model Grant (live dispatch authority)', gr ? kvList([kv('Effective', gr.effective ? 'YES' : 'no'), kv('Revision', fmtInt(gr.revision)),
+      kv('Scope', gr.scopeId ? gr.scopeId.slice(0, 16) + '…' : '-', true)]) +
+      (grantCards ? '<div style="margin-top:12px;">' + grantCards + '</div>' : '') +
       '<div style="display:flex;justify-content:flex-end;gap:8px;padding-top:10px;margin-top:10px;border-top:1px solid var(--border-subtle);">' + btn('Grant…', 'data-grant="1"') + ((gr.grants || []).length ? btn('Revoke grant…', 'data-revoke-grant="1"', 'btn-danger') : '') + '</div>'
       : readState('grant', 'model grant'), { span: 6 });
-    html += panel('Budget', bd ? kvList(Object.keys(bd).map(function (k) { return kv(k, typeof bd[k] === 'object' ? JSON.stringify(bd[k]) : String(bd[k])); })) : readState('budget', 'budget'), { span: 6 });
+    html += panel('Budget', bd ? kvList(Object.keys(bd).map(function (k) { return kv(k, typeof bd[k] === 'object' ? JSON.stringify(bd[k]) : (typeof bd[k] === 'number' ? fmtInt(bd[k]) : String(bd[k]))); })) : readState('budget', 'budget'), { span: 6 });
     return html + routerPanels() + '</div>';
   }
+
   // ---- Router-grade providers: keys + health per connection, combos, routing and the DAMAR /v1 gateway ----
   function padminConn(id) { var a = LIVE.d('padmin'); return a ? a.connections.filter(function (c) { return c.id === id; })[0] : null; }
   function keysBlock(p) {
@@ -996,9 +1898,9 @@
         btn('Test', 'data-key-test="' + id + '" data-kid="' + kid + '"') + (k.kid === 'primary' ? '' : ' ' + btn(k.enabled ? 'Disable' : 'Enable', 'data-key-toggle="' + id + '" data-kid="' + kid + '" data-enabled="' + (!k.enabled) + '"')) + ' ' + btn('Delete', 'data-key-delete="' + id + '" data-kid="' + kid + '"', 'btn-danger')];
     });
     return '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">' +
-      kvList([kv('Key rotation', L(c.strategy)), kv('Injected-token allowance', num(c.injectedTokens)), kv('Max parallel requests', num(c.maxConcurrency)), kv('Models added / aliases', (c.extraModels || []).join(', ') + (Object.keys(c.aliases || {}).length ? ' · ' + Object.keys(c.aliases).map(function (a) { return a + '→' + c.aliases[a]; }).join(', ') : '') || '-')]) +
-      table(['Key', 'Status', 'Last OK', 'Last error', ''], rows, 'No keys yet.') +
-      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;flex-wrap:wrap;">' + btn('Import keys…', 'data-keys-import="' + id + '"') + btn('Test all keys', 'data-keys-test-all="' + id + '"') +
+      kvList([kv('Key rotation', L(c.strategy)), kv('Injected-token allowance', fmtInt(c.injectedTokens)), kv('Max parallel requests', fmtInt(c.maxConcurrency)), kv('Models added / aliases', (c.extraModels || []).join(', ') + (Object.keys(c.aliases || {}).length ? ' · ' + Object.keys(c.aliases).map(function (a) { return a + '→' + c.aliases[a]; }).join(', ') : '') || '-')]) +
+      '<div style="margin-top:10px;">' + table(['Key', 'Status', 'Last OK', 'Last error', ''], rows, 'No keys yet.') + '</div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap;">' + btn('Import keys…', 'data-keys-import="' + id + '"') + btn('Test all keys', 'data-keys-test-all="' + id + '"') +
       btn('Test model… (spends tokens)', 'data-model-test="' + id + '"') + btn('Rotation…', 'data-key-strategy="' + id + '"') + btn('Limits…', 'data-conn-limits="' + id + '"') + btn('Catalog…', 'data-catalog="' + id + '"') + '</div></div>';
   }
   function routerPanels() {
@@ -1008,22 +1910,28 @@
       escapeHtml(c.available.length ? c.available.length + ' ' + L('granted') : L('no granted target')), btn('Delete', 'data-combo-delete="' + escapeHtml(c.id) + '"', 'btn-danger')]; });
     var html = panel('Combos (virtual models with fallback)', table(['Combo', 'Strategy', 'Targets', 'Available', ''], combos, 'No combos yet.') +
       '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">' + btn('New combo…', 'data-combo-new="1"') + btn('Routing…', 'data-routing="1"') + '</div>' +
-      '<p style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">' + escapeHtml(L('Cooldown after a failed key')) + ': ' + num(Math.round(a.routing.cooldownMs / 1000)) + ' s → ' + num(Math.round(a.routing.maxCooldownMs / 1000)) + ' s · ' + escapeHtml(L('Max parallel requests')) + ': ' + num(a.routing.maxConcurrency) + '</p>', { span: 6 });
+      '<p style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">' + escapeHtml(L('Cooldown after a failed key')) + ': ' + fmtInt(Math.round(a.routing.cooldownMs / 1000)) + ' s → ' + fmtInt(Math.round(a.routing.maxCooldownMs / 1000)) + ' s · ' + escapeHtml(L('Max parallel requests')) + ': ' + fmtInt(a.routing.maxConcurrency) + '</p>', { span: 6 });
     var m = a.meter;
-    if (m) html += panel('Usage meter', kvList([kv('In flight', num(m.inFlight) + ' (' + num(m.reservedTokens) + ' tok ' + L('reserved') + ')'), kv('Total tokens', num(m.totalTokens)),
-      kv('Estimated (model reports no usage)', num(m.estimated)), kv('Uncertain (usage lost; charged upper bound)', num(m.uncertain)), kv('Over the input bound', num(m.boundExceeded)),
+    if (m) html += panel('Usage meter', kvList([kv('In flight', fmtInt(m.inFlight) + ' (' + fmtInt(m.reservedTokens) + ' tok ' + L('reserved') + ')'), kv('Total tokens', fmtInt(m.totalTokens)),
+      kv('Estimated (model reports no usage)', fmtInt(m.estimated)), kv('Uncertain (usage lost; charged upper bound)', fmtInt(m.uncertain)), kv('Over the input bound', fmtInt(m.boundExceeded)),
       kv('Models without usage reports', Object.keys(m.usageReporting || {}).filter(function (k) { return m.usageReporting[k] === 'missing'; }).join(', ') || '-')]) +
-      table(['When', 'Provider / model', 'Status', 'Charged'], (m.recentUncertain || []).slice().reverse().map(function (u) { return [escapeHtml(when(u.t)), escapeHtml(u.provider + ' / ' + u.model + (u.gatewayKey ? ' · ' + u.gatewayKey : '')), escapeHtml(u.status), num(u.chargedTokens)]; }), 'No uncertain requests.'), { span: 6 });
+      '<div style="margin-top:10px;">' + table(['When', 'Provider / model', 'Status', 'Charged'], (m.recentUncertain || []).slice().reverse().map(function (u) { return [escapeHtml(when(u.t)), escapeHtml(u.provider + ' / ' + u.model + (u.gatewayKey ? ' · ' + u.gatewayKey : '')), escapeHtml(u.status), fmtInt(u.chargedTokens)]; }), 'No uncertain requests.') + '</div>', { span: 6 });
     var g = a.gateway;
     if (!g) return html;
     var keys = g.keys.filter(function (k) { return !k.revokedAt; }).map(function (k) { return [escapeHtml(k.label), mono(k.prefix), escapeHtml(k.models.join(', ')),
-      escapeHtml(num(k.usage.requests) + ' req · ' + num(k.usage.inputTokens + k.usage.outputTokens) + ' tok'), btn('Revoke', 'data-gw-key-revoke="' + escapeHtml(k.id) + '"', 'btn-danger')]; });
-    var s = g.snippets;
+      escapeHtml(fmtInt(k.usage.requests) + ' req · ' + fmtInt(k.usage.inputTokens + k.usage.outputTokens) + ' tok'), btn('Revoke', 'data-gw-key-revoke="' + escapeHtml(k.id) + '"', 'btn-danger')]; });
+    var s = g.snippets || {};
+    var snippetCards = [['opencode', 'opencode (opencode.json)'], ['hermes', 'Hermes Agent (config.yaml)'], ['continue', 'Continue.dev'], ['cline', 'Cline / Roo Code'], ['aider', 'Aider'], ['librechat', 'LibreChat'], ['openwebui', 'Open WebUI'], ['generic', L('Any OpenAI client')]].filter(function (x) { return s[x[0]]; }).map(function (x) {
+      return gridCard({
+        title: x[1],
+        bodyHtml: '<pre style="font-family:var(--font-mono);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(0,0,0,0.28);padding:8px;border-radius:6px;margin:0;">' + escapeHtml(s[x[0]]) + '</pre>'
+      });
+    });
     html += panel('DAMAR Gateway (OpenAI-compatible /v1)', kvList([kv('Status', g.listening ? L('listening on') + ' ' + g.listening.address + ':' + g.listening.port : L('off')),
-      kv('Bind', g.settings.bind === '0.0.0.0' ? L('LAN (all interfaces)') : L('this computer only')), kv('Base URL', s.baseUrl, true)]) +
-      table(['Key', 'Prefix', 'Models', 'Usage', ''], keys, 'No gateway keys yet.') +
-      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">' + btn('Gateway settings…', 'data-gw-settings="1"') + btn('Create key…', 'data-gw-key-new="1"', 'btn-primary') + '</div>' +
-      [['opencode', 'opencode (opencode.json)'], ['hermes', 'Hermes Agent (config.yaml)'], ['continue', 'Continue.dev'], ['cline', 'Cline / Roo Code'], ['aider', 'Aider'], ['librechat', 'LibreChat'], ['openwebui', 'Open WebUI'], ['generic', L('Any OpenAI client')]].filter(function (x) { return s[x[0]]; }).map(function (x) { var n = x[0]; return '<div style="margin-top:10px;"><div style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(x[1]) + '</div><pre style="font-family:var(--font-mono);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg-inset, rgba(0,0,0,.25));padding:8px;border-radius:6px;margin:4px 0 0;">' + escapeHtml(s[n]) + '</pre></div>'; }).join(''), { span: 6 });
+      kv('Bind', g.settings.bind === '0.0.0.0' ? L('LAN (all interfaces)') : L('this computer only')), kv('Base URL', s.baseUrl || '-', true)]) +
+      '<div style="margin-top:10px;">' + table(['Key', 'Prefix', 'Models', 'Usage', ''], keys, 'No gateway keys yet.') + '</div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin:10px 0;">' + btn('Gateway settings…', 'data-gw-settings="1"') + btn('Create key…', 'data-gw-key-new="1"', 'btn-primary') + '</div>' +
+      (snippetCards.length ? cardGrid(snippetCards) : ''), { span: 12 });
     return html;
   }
 
@@ -1034,6 +1942,10 @@
     var pr = LIVE.d('councilProposals');
     var projects = pj && Array.isArray(pj.projects) ? pj.projects : [];
     var pending = pr && Array.isArray(pr.pending) ? pr.pending : [];
+    html += '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 6, title: 'Project Council Disetujui', value: fmtInt(projects.length), subtitle: 'Aktif di workspace Damar', source: 'PANDAWA COUNCIL', tone: projects.length > 0 ? 'ok' : '' }) +
+      grafanaStatPanel({ span: 6, title: 'Pengajuan Menunggu ACC Owner', value: fmtInt(pending.length), subtitle: 'Menunggu persetujuan pemilik', source: 'PROPOSALS', tone: pending.length > 0 ? 'warn' : '' }) +
+      '</div>';
     if (pending.length) {
       html += panel('Pengajuan Menunggu ACC Owner (' + pending.length + ')', table(['Judul', 'Domain', 'Diskusi', 'Dibuat'], pending.map(function (p) {
         return [
@@ -1045,24 +1957,24 @@
       }), 'Tidak ada pengajuan menunggu.'), { flush: true });
     }
     if (!projects.length) {
-      html += panel('Projects', '<div style="padding:14px;font-size:12.5px;color:var(--text-secondary);">' + escapeHtml(L('No projects yet. Approved Council projects will appear here.')) + '</div>', { flush: true });
+      html += panel('Projects', cardGrid([], 'No projects yet. Approved Council projects will appear here.'), { flush: true });
       return html;
     }
-    html += panel('Projects (' + projects.length + ')', '<div style="display:flex;flex-direction:column;gap:12px;padding:14px;">' + projects.map(function (p) {
+    var projectCards = projects.map(function (p) {
       var kindLabel = p.projectKind === 'improvement' ? 'Perbaikan Project' : 'Project Baru';
       var strat = Array.isArray(p.strategy) ? p.strategy : [];
       var reqs = Array.isArray(p.dataRequirements) ? p.dataRequirements : [];
-      return '<div style="border:1px solid var(--border-subtle);border-radius:10px;padding:12px 14px;background:rgba(255,255,255,0.02);">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
-          '<div style="font-size:14px;font-weight:600;color:var(--text-ivory);">' + escapeHtml(p.title || 'Project Council') + '</div>' +
-          '<div style="display:flex;gap:6px;align-items:center;">' + statusBadgeHtml(p.status || 'ACTIVE') + '<span style="font-size:11px;color:var(--gold-champagne);font-family:var(--font-mono);">' + escapeHtml(kindLabel) + '</span></div>' +
-        '</div>' +
-        '<div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:4px;">Folder: ' + escapeHtml(p.targetDir || '-') + '</div>' +
-        '<div style="font-size:12.5px;color:var(--text-secondary);margin-top:8px;white-space:pre-wrap;"><strong>Misi:</strong> ' + escapeHtml(p.mission || '-') + '</div>' +
-        (strat.length ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:6px;"><strong>Strategi (' + strat.length + '):</strong> ' + strat.map(function (s) { return escapeHtml((s.agent || s.label || 'Pandawa') + ': ' + String(s.detail || '').slice(0, 140)); }).join(' · ') + '</div>' : '') +
-        (reqs.length ? '<div style="font-size:12px;color:var(--text-muted);margin-top:6px;"><strong>Kebutuhan Data:</strong> ' + reqs.map(function (r) { return escapeHtml(String(r)); }).join(' · ') + '</div>' : '') +
-      '</div>';
-    }).join('') + '</div>', { flush: true });
+      var bodyParts = '<div style="white-space:pre-wrap;"><strong>Misi:</strong> ' + escapeHtml(p.mission || '-') + '</div>' +
+        (strat.length ? '<div style="margin-top:6px;"><strong>Strategi (' + strat.length + '):</strong> ' + strat.map(function (s) { return escapeHtml((s.agent || s.label || 'Pandawa') + ': ' + String(s.detail || '').slice(0, 140)); }).join(' · ') + '</div>' : '') +
+        (reqs.length ? '<div style="margin-top:6px;color:var(--text-muted);"><strong>Kebutuhan Data:</strong> ' + reqs.map(function (r) { return escapeHtml(String(r)); }).join(' · ') + '</div>' : '');
+      return gridCard({
+        title: p.title || 'Project Council',
+        sub: 'Folder: ' + (p.targetDir || '-'),
+        badge: statusBadgeHtml(p.status || 'ACTIVE') + ' <span class="model-cap-pill">' + escapeHtml(kindLabel) + '</span>',
+        bodyHtml: bodyParts
+      });
+    });
+    html += panel('Projects (' + projects.length + ')', cardGrid(projectCards), { flush: true });
     return html;
   }
   // ---- Pandawa team discussions (Core: /api/r9/pandawa/discussions) ----
@@ -1129,16 +2041,23 @@
     var dl = LIVE.d('discussions'), x = state.discussion;
     var html = pageHeader('DAMAR INTELLIGENCE • PANDAWA TEAM', 'Discussions', 'Team debates run as a sequential chain: each member answers the previous speaker, short and sharp, until they converge or DAMAR rules a deadlock and closes with a decision. Delegations run in parallel.', btn('+ New discussion', 'data-new-discussion="1"', 'btn-primary'));
     if (!dl) return html + panel('Discussions', readState('discussions', 'discussions'), { flush: true });
+    var totalDiscTokens = dl.discussions.reduce(function (n, d) { return n + (Number(d.tokens) || 0); }, 0);
+    var runningDisc = dl.discussions.filter(function (d) { return d.state === 'RUNNING'; }).length;
+    html += '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 4, title: 'Total Diskusi Pandawa', value: fmtInt(dl.discussions.length), subtitle: runningDisc + ' sedang berlangsung', source: 'DISCUSSIONS' }) +
+      grafanaStatPanel({ span: 4, title: 'Diskusi Berjalan', value: fmtInt(runningDisc), tone: runningDisc > 0 ? 'ok' : '', subtitle: 'Debat & delegasi paralel', source: 'COUNCIL LIVE' }) +
+      grafanaStatPanel({ span: 4, title: 'Akumulasi Token Diskusi', value: fmtInt(totalDiscTokens), unit: 'tok', subtitle: 'Lintas seluruh meja diskusi sesi ini', source: 'RECEIPTS' }) +
+      '</div>';
     html += '<div class="workspace-grid-12">';
     html += panel('Discussions', table(['Topic', 'Mode', 'State', 'Cycle / Turn', 'Tokens', ''], dl.discussions.slice().reverse().map(function (d) {
-      return ['<span style="color:var(--text-ivory);">' + escapeHtml(String(d.topic || '-').slice(0, 80)) + '</span>', escapeHtml(d.mode), statusBadgeHtml(d.state), '<span class="td-num">' + d.round + ' / ' + (d.turns != null ? d.turns : '-') + '</span>', '<span class="td-num">' + num(d.tokens) + '</span>', btn('Open', 'data-open-discussion="' + escapeHtml(d.discussionId) + '"')];
+      return ['<span style="color:var(--text-ivory);">' + escapeHtml(String(d.topic || '-').slice(0, 80)) + '</span>', escapeHtml(d.mode), statusBadgeHtml(d.state), '<span class="td-num">' + d.round + ' / ' + (d.turns != null ? d.turns : '-') + '</span>', '<span class="td-num">' + fmtInt(d.tokens) + '</span>', btn('Open', 'data-open-discussion="' + escapeHtml(d.discussionId) + '"', 'btn-primary')];
     }), 'No discussions yet. Start one here, or with /discuss in the CLI.'), { span: 5, flush: true });
     if (!x || !x.data) html += panel('Discussion', '<div style="font-size:12px;color:var(--text-muted);">' + escapeHtml(L(x && x.error ? x.error : 'Open a discussion to follow it live.')) + '</div>', { span: 7 });
     else {
       var d = x.data, mine = d.cliSession && d.cliSession === state.control.id, of = d.maxRounds;
       var head = kvList([kv('Mode', d.mode), kv('State', d.state), kv('Cycle', d.round), kv('Turn', d.turns != null ? d.turns : '-'),
         kv('Team', Object.keys(d.models || {}).map(function (m) { var r = d.models[m]; return m + ' → ' + (r ? r.connection + '/' + r.model + (r.assigned ? '' : ' ' + L('(active)')) : '?'); }).join(' · '))]);
-      var usage = table(['Member', 'Model', 'Calls', 'In', 'Out'], (d.receipts || []).map(function (r) { return [escapeHtml(r.member), mono(r.connection + '/' + r.model), '<span class="td-num">' + r.calls + '</span>', '<span class="td-num">' + r.inputTokens + '</span>', '<span class="td-num">' + r.outputTokens + (r.estimated ? ' ~' : '') + '</span>']; }), 'No provider calls yet.');
+      var usage = table(['Member', 'Model', 'Calls', 'In', 'Out'], (d.receipts || []).map(function (r) { return [escapeHtml(r.member), mono(r.connection + '/' + r.model), '<span class="td-num">' + fmtInt(r.calls) + '</span>', '<span class="td-num">' + fmtInt(r.inputTokens) + '</span>', '<span class="td-num">' + fmtInt(r.outputTokens) + (r.estimated ? ' ~' : '') + '</span>']; }), 'No provider calls yet.');
       var controls = '';
       if (d.state === 'RUNNING') controls = mine
         ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><label for="discInterject" class="skip-link" style="position:absolute;left:-9999px;">' + escapeHtml(L('Interjection')) + '</label><input type="text" class="input-field" id="discInterject" maxlength="2000" style="flex:1;min-width:200px;" placeholder="' + escapeHtml(L('Add your view to the discussion…')) + '" />' + btn('Send', 'data-interject="1"', 'btn-primary') + btn('Stop', 'data-stop-discussion="1"', 'btn-danger') + '</div>'
@@ -1187,13 +2106,31 @@
     var workers = runs ? runs.workers : [];
     var byId = {}; (ag ? ag.agents : []).forEach(function (a) { byId[a.id] = a; });
     var effModel = function (w) { return tmModels[w] ? escapeHtml(tmModels[w]) + ' <span style="color:var(--text-muted);">(diatur)</span>' : escapeHtml(pv ? pv.active + '/' + (pv.model || '-') : '-') + ' <span style="color:var(--text-muted);">(waris)</span>'; };
-    html += panel('Pandawa Agent Registry', runs ? table(['Agent', 'Role', 'Model', 'Availability', 'Active runs', 'Completed'], workers.map(function (w) {
+    if (runs) {
+      var activeRuns = runs.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length;
+      var completedRuns = runs.runs.filter(function (r) { return r.state === 'COMPLETED'; }).length;
+      var failedRuns = runs.runs.filter(function (r) { return r.state === 'FAILED'; }).length;
+      html += '<div class="grafana-grid">' +
+        grafanaStatPanel({ span: 3, title: 'Total Run Pandawa', value: fmtInt(runs.runs.length), subtitle: 'Ledger sesi Core aktif', source: 'AGENT HUB' }) +
+        grafanaStatPanel({ span: 3, title: 'Sedang Berjalan', value: fmtInt(activeRuns), tone: activeRuns > 0 ? 'ok' : '', subtitle: fmtInt(runs.queued || 0) + ' dalam antrean', source: 'ACTIVE' }) +
+        grafanaStatPanel({ span: 3, title: 'Run Selesai', value: fmtInt(completedRuns), tone: completedRuns > 0 ? 'ok' : '', subtitle: 'Status COMPLETED', source: 'LEDGER' }) +
+        grafanaStatPanel({ span: 3, title: 'Run Gagal', value: fmtInt(failedRuns), tone: failedRuns > 0 ? 'crit' : '', subtitle: 'Status FAILED', source: 'LEDGER' }) +
+        '</div>';
+    }
+    html += panel('Pandawa Agent Registry', runs ? cardGrid(workers.map(function (w) {
       var mine = runs.runs.filter(function (r) { return r.worker === w; });
       var a = byId[w] || {};
-      return ['<div style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(a.label || w) + '</div><div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);">pandawa:' + escapeHtml(w) + '</div>',
-        '<span style="font-size:11.5px;color:var(--text-secondary);">' + escapeHtml(shortRole(a)) + '</span>',
-        '<span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-secondary);">' + effModel(w) + '</span>', statusBadgeHtml(a.online === false ? 'OFFLINE' : 'ONLINE'),
-        '<span class="td-num">' + mine.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length + '</span>', '<span class="td-num">' + mine.filter(function (r) { return r.state === 'COMPLETED'; }).length + '</span>'];
+      return gridCard({
+        titleHtml: '<span style="font-weight:700;color:var(--damar-gold-bright);">' + escapeHtml(a.label || w) + '</span>',
+        subHtml: mono('pandawa:' + w),
+        badge: statusBadgeHtml(a.online === false ? 'OFFLINE' : 'ONLINE'),
+        meta: [
+          ['Role', escapeHtml(shortRole(a))],
+          ['Model', '<span style="font-family:var(--font-mono);font-size:11px;">' + effModel(w) + '</span>'],
+          ['Active runs', '<span class="td-num">' + fmtInt(mine.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length) + '</span>'],
+          ['Completed', '<span class="td-num">' + fmtInt(mine.filter(function (r) { return r.state === 'COMPLETED'; }).length) + '</span>']
+        ]
+      });
     })) : readState('runs', 'Pandawa runs'), { flush: true });
     var refs = modelRefs();
     var ppSel = function (m) { var cur = tmModels[m] || ''; var opts = cur && refs.indexOf(cur) < 0 ? refs.concat([cur]) : refs;
@@ -1208,7 +2145,7 @@
   // Log page (Owner 2026-11-28): bound to GET /api/r9/logs, the session
   // journals Core always kept on disk. Real entries only; nothing simulated.
   function loadLogs() {
-    if (state.logsLoading || (state.logsAt && Date.now() - state.logsAt < 5000)) return;
+    if (!core || state.logsLoading || (state.logsAt && Math.abs(Date.now() - state.logsAt) < 5000)) return;
     state.logsLoading = true;
     core.get('/api/r9/logs').then(function (r) { state.logsLoading = false; state.logsAt = Date.now(); if (r.ok) { state.logs = (r.data && r.data.entries) || []; renderAll(); } });
   }
@@ -1233,8 +2170,56 @@
   function renderLogsView() {
     loadLogs();
     var entries = state.logs || [];
-    var body = entries.length ? entries.map(function (e) { return '<div style="display:flex;gap:10px;font-size:11.5px;padding:4px 0;border-top:1px solid rgba(255,255,255,.05);"><span style="color:var(--text-muted);flex:none;font-family:var(--font-mono);font-size:11px;">' + escapeHtml(e.t ? new Date(e.t).toLocaleTimeString('id-ID') : '·') + '</span><span style="color:var(--gold-champagne);flex:none;font-family:var(--font-mono);font-size:11px;">' + escapeHtml(e.file.replace('.jsonl', '')) + '</span><span style="color:var(--text-secondary);word-break:break-word;">' + escapeHtml(logLine(e)) + '</span></div>'; }).join('') : '<div style="font-size:12.5px;color:var(--text-secondary);">' + (state.logsAt ? 'Belum ada catatan pada sesi Core ini.' : 'Memuat log dari Core…') + '</div>';
-    return pageHeader('DEVELOPMENT • CORE LOGS', 'Log', 'Catatan jurnal sesi Core ini: giliran agen, diskusi, pemakaian, dan sesi. Data asli dari Core.') + '<section class="panel"><div class="panel-body">' + body + '</div></section>';
+    var byFile = {};
+    var latencyPts = [];
+    entries.forEach(function (e) {
+      var f = (e.file || 'log').replace('.jsonl', '');
+      byFile[f] = (byFile[f] || 0) + 1;
+      if (e.file === 'agent-turns.jsonl' && e.t > 0 && e.row && e.row.type === 'END' && e.row.metrics && typeof e.row.metrics.model_latency_detik === 'number') {
+        latencyPts.push({ t: Number(e.t), v: Number(e.row.metrics.model_latency_detik) });
+      }
+    });
+    var curFilter = state.logFileFilter || 'all';
+    var fileKeys = Object.keys(byFile).sort();
+    var filtered = curFilter === 'all' ? entries : entries.filter(function (e) { return (e.file || '').replace('.jsonl', '') === curFilter; });
+
+    var html = pageHeader('DEVELOPMENT • CORE LOGS', 'Log', 'Catatan jurnal sesi Core ini: giliran agen, diskusi, pemakaian, dan sesi. Data asli dari Core.');
+    html += '<div class="grafana-grid">' +
+      grafanaStatPanel({ span: 3, title: 'Entri Jurnal Sesi', value: fmtInt(entries.length), subtitle: fileKeys.length + ' berkas jurnal aktif', source: 'CORE JOURNALS' }) +
+      grafanaBarGaugePanel({
+        span: 4,
+        title: 'Distribusi Jurnal (.jsonl)',
+        source: 'JOURNAL FILES',
+        rows: fileKeys.map(function (k) { return { label: k, value: byFile[k], displayValue: fmtInt(byFile[k]) }; }),
+        emptyText: 'Belum ada jurnal tercatat.'
+      }) +
+      grafanaTimeSeriesPanel({
+        span: 5,
+        title: 'Latensi Model per Giliran (detik)',
+        source: 'AGENT-TURNS',
+        unit: 'dtk',
+        series: latencyPts.length ? [{ name: 'Latensi model (dtk)', points: latencyPts, color: 'var(--gold-bright)', fill: 'rgba(247,223,148,0.14)' }] : [],
+        emptyText: 'Belum cukup catatan giliran END untuk grafik latensi.'
+      }) +
+      '</div>';
+
+    var filterBar = fileKeys.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;"><div class="segmented-tabs">' +
+      [['all', 'Semua (' + entries.length + ')']].concat(fileKeys.map(function (k) { return [k, k + ' (' + byFile[k] + ')']; })).map(function (pair) {
+        return '<button type="button" class="seg-tab' + (curFilter === pair[0] ? ' active' : '') + '" data-log-filter="' + escapeHtml(pair[0]) + '">' + escapeHtml(pair[1]) + '</button>';
+      }).join('') + '</div></div>' : '';
+
+    var cards = filtered.map(function (e) {
+      var shortFile = (e.file || 'log').replace('.jsonl', '');
+      var rowStatus = e.row && (e.row.status || e.row.type) ? String(e.row.status || e.row.type) : 'INFO';
+      return gridCard({
+        titleHtml: '<code class="model-code-pill">' + escapeHtml(shortFile) + '</code>',
+        sub: e.t ? new Date(e.t).toLocaleTimeString('id-ID') : '-',
+        badge: statusBadgeHtml(rowStatus, rowStatus),
+        bodyHtml: '<span style="word-break:break-word;">' + escapeHtml(logLine(e)) + '</span>'
+      });
+    });
+    var emptyMsg = state.logsAt ? 'Belum ada catatan pada sesi Core ini.' : 'Memuat log dari Core…';
+    return html + panel('Catatan Jurnal (' + filtered.length + ')', filterBar + cardGrid(cards, emptyMsg), { flush: true });
   }
 
   function renderUnavailableView(id) {
@@ -1247,9 +2232,31 @@
   function renderMemoryView() {
     var ms = LIVE.d('memoryStats'), pm = state.memory;
     var html = pageHeader('DAMAR INTELLIGENCE • MEMORY & CONTINUITY', 'Memory & Continuity', 'Core memory statistics, Owner-approved project memory per workspace, and per-session undo/redo checkpoints.');
+    if (ms) {
+      html += '<div class="grafana-grid">' +
+        grafanaStatPanel({ span: 3, title: 'Memori Jangka Panjang', value: fmtInt(ms.memories.total), subtitle: fmtInt(ms.memories.pinned) + ' disematkan · ' + fmtInt(ms.memories.sensitive) + ' sensitif', source: 'MEMORY STORE' }) +
+        grafanaStatPanel({ span: 3, title: 'Entitas Pengetahuan', value: fmtInt(ms.entities.total), subtitle: 'Graf entitas tersimpan', source: 'ENTITIES' }) +
+        grafanaStatPanel({ span: 3, title: 'Potongan Dokumen', value: fmtInt(ms.documents.chunks), subtitle: fmtInt(ms.documents.total) + ' dokumen terindeks', source: 'DOCUMENTS' }) +
+        grafanaStatPanel({ span: 3, title: 'Vektor Embedding', value: fmtInt(ms.embeddings.vectors), tone: ms.embeddings.available ? 'ok' : 'warn', subtitle: ms.embeddings.available ? 'Endpoint embedding siap' : (ms.embeddings.lastError || 'Offline / indeks lokal'), source: 'VECTORS' }) +
+        grafanaBarGaugePanel({
+          span: 6,
+          title: 'Distribusi Memori menurut Jenis',
+          source: 'BY TYPE',
+          rows: (ms.memories.byType || []).map(function (x) { return { label: x.type, value: Number(x.total || 0), displayValue: fmtInt(x.total || 0) }; }),
+          emptyText: 'Belum ada klasifikasi jenis memori.'
+        }) +
+        grafanaBarGaugePanel({
+          span: 6,
+          title: 'Distribusi Memori menurut Sumber',
+          source: 'BY SOURCE',
+          rows: (ms.memories.bySource || []).map(function (x) { return { label: x.source, value: Number(x.total || 0), displayValue: fmtInt(x.total || 0) }; }),
+          emptyText: 'Belum ada klasifikasi sumber memori.'
+        }) +
+        '</div>';
+    }
     html += '<div class="workspace-grid-12">';
-    html += panel('Core Memory Store', ms ? kvList([kv('Memories', ms.memories.total + ' (' + ms.memories.pinned + ' pinned, ' + ms.memories.sensitive + ' sensitive)'), kv('Entities', num(ms.entities.total)),
-      kv('Documents', ms.documents.total + ' (' + ms.documents.chunks + ' chunks)'), kv('Embeddings', ms.embeddings.available ? 'available (' + ms.embeddings.vectors + ' vectors)' : 'unavailable' + (ms.embeddings.lastError ? ', ' + ms.embeddings.lastError : ''))]) : readState('memoryStats', 'memory stats'), { span: 5 });
+    html += panel('Core Memory Store', ms ? kvList([kv('Memories', fmtInt(ms.memories.total) + ' (' + fmtInt(ms.memories.pinned) + ' pinned, ' + fmtInt(ms.memories.sensitive) + ' sensitive)'), kv('Entities', fmtInt(ms.entities.total)),
+      kv('Documents', fmtInt(ms.documents.total) + ' (' + fmtInt(ms.documents.chunks) + ' chunks)'), kv('Embeddings', ms.embeddings.available ? 'available (' + fmtInt(ms.embeddings.vectors) + ' vectors)' : 'unavailable' + (ms.embeddings.lastError ? ', ' + ms.embeddings.lastError : ''))]) : readState('memoryStats', 'memory stats'), { span: 5 });
     var listing = '';
     if (pm && pm.ok) listing = table(['Note', 'Added', ''], (Array.isArray(pm.data) ? pm.data : []).map(function (n) { return [escapeHtml(n.text), escapeHtml(when(n.t || n.createdAt)), btn('Forget', 'data-forget-memory="' + escapeHtml(n.id) + '"', 'btn-danger')]; }), 'No project memory for this workspace.');
     else if (pm) listing = '<div style="font-size:12px;">' + statusBadgeHtml('ERROR', pm.error) + '</div>';
@@ -1270,32 +2277,133 @@
   function renderCliView() {
     var ss = LIVE.d('sessions');
     var html = pageHeader('DEVELOPMENT • DAMAR CLI', 'Damar CLI', 'The CLI is a terminal surface on the same Core. Control lists its sessions; it does not emulate a terminal.');
+    if (ss) {
+      var cliAttached = ss.sessions.filter(function (s) { return s.attached; }).length;
+      var cliSubruns = ss.sessions.reduce(function (n, s) { return n + (s.subagentRuns || 0); }, 0);
+      html += '<div class="grafana-grid">' +
+        grafanaStatPanel({ span: 4, title: 'Sesi CLI Tercatat', value: fmtInt(ss.sessions.length), subtitle: 'Berbagi Core yang sama', source: 'CLI LEDGER' }) +
+        grafanaStatPanel({ span: 4, title: 'Jendela CLI Terikat', value: fmtInt(cliAttached), tone: cliAttached > 0 ? 'ok' : '', subtitle: 'Memegang lease aktif', source: 'LEASE' }) +
+        grafanaStatPanel({ span: 4, title: 'Sub-agent Runs dari CLI', value: fmtInt(cliSubruns), subtitle: 'Delegasi pekerja sesi CLI', source: 'AGENT HUB' }) +
+        '</div>';
+    }
     html += '<div class="workspace-grid-12">';
     html += panel('Launch', kvList([kv('Command', 'damar.cmd', true), kv('Resume a session', 'damar resume <sessionId>', true), kv('Core endpoint', state.endpoint || L('same origin'), true)]), { span: 5 });
-    html += panel('CLI Sessions', ss ? table(['Title', 'Attached', 'Messages', 'Sub-agent runs'], ss.sessions.map(function (s) { return [escapeHtml(s.title), statusBadgeHtml(s.attached ? 'ATTACHED' : 'IDLE'), '<span class="td-num">' + num(s.messages) + '</span>', '<span class="td-num">' + num(s.subagentRuns) + '</span>']; }), 'No CLI sessions.') : readState('sessions', 'sessions'), { span: 7, flush: true });
+    html += panel('CLI Sessions', ss ? table(['Title', 'Attached', 'Messages', 'Sub-agent runs'], ss.sessions.map(function (s) { return [escapeHtml(s.title), statusBadgeHtml(s.attached ? 'ATTACHED' : 'IDLE'), '<span class="td-num">' + fmtInt(s.messages) + '</span>', '<span class="td-num">' + fmtInt(s.subagentRuns) + '</span>']; }), 'No CLI sessions.') : readState('sessions', 'sessions'), { span: 7, flush: true });
     return html + '</div>';
   }
 
   function renderRuntimeView() {
     var lc = LIVE.d('lifecycle'), sb = LIVE.d('sandbox'), cx = LIVE.d('context');
     var html = pageHeader('DEVELOPMENT • CORE RUNTIME', 'Runtime', 'Core lifecycle and enforced sandbox boundary. Restart is an Owner action: Core refuses while work is outstanding.');
+    var cpuHist = (state.telemetryHistory || []).filter(function (x) { return typeof x.cpu === 'number'; }).map(function (x) { return { t: x.t, v: x.cpu }; });
+    var memHist = (state.telemetryHistory || []).filter(function (x) { return typeof x.mem === 'number'; }).map(function (x) { return { t: x.t, v: x.mem }; });
+    html += '<div class="grafana-grid">' +
+      (cx && cx.system ? grafanaGaugePanel({
+        span: 3,
+        title: 'Beban CPU Host',
+        value: Number(cx.system.cpu),
+        max: 100,
+        displayValue: cx.system.cpu + '%',
+        subLabel: cx.system.host || 'Host',
+        subtitle: 'Penggunaan prosesor saat ini',
+        source: 'HOST CPU'
+      }) : grafanaStatPanel({ span: 3, title: 'Beban CPU Host', value: '-', subtitle: readErr('context'), source: 'HOST CPU' })) +
+      (cx && cx.system ? grafanaGaugePanel({
+        span: 3,
+        title: 'Memori Host',
+        value: Number(cx.system.memory),
+        max: 100,
+        displayValue: cx.system.memory + '%',
+        subLabel: cx.system.host || 'Host',
+        subtitle: 'Penggunaan RAM sistem saat ini',
+        source: 'HOST RAM'
+      }) : grafanaStatPanel({ span: 3, title: 'Memori Host', value: '-', subtitle: readErr('context'), source: 'HOST RAM' })) +
+      grafanaStatPanel({
+        span: 3,
+        title: 'Uptime DAMAR Core',
+        value: cx && cx.system ? fmtDurationSec(cx.system.uptime) : '-',
+        tone: lc && lc.state.state === 'READY' ? 'ok' : '',
+        series: cpuHist.length >= 2 ? cpuHist : memHist,
+        subtitle: cx && cx.system ? (fmtInt(Math.round(cx.system.uptime)) + ' detik aktif · ' + (cx.ai && cx.ai.model || '-')) : readErr('context'),
+        source: 'UPTIME'
+      }) +
+      grafanaGaugePanel({
+        span: 3,
+        title: 'Batas Restart Supervisor',
+        value: lc ? Number(lc.state.attempt || 0) : null,
+        max: lc ? Number(lc.restartLimit || 3) : null,
+        displayValue: lc ? (lc.state.attempt + ' / ' + lc.restartLimit) : '-',
+        subtitle: lc ? ('Jendela ' + lc.restartWindowSeconds + ' dtk') : readErr('lifecycle'),
+        source: 'SUPERVISOR'
+      }) +
+      '</div>';
+
     html += '<div class="workspace-grid-12">';
-    html += panel('Lifecycle', lc ? kvList([kv('State', lc.state.state), kv('Reason', lc.state.reason || '-'), kv('Updated', when(lc.state.updatedAt)), kv('Restart attempts', num(lc.state.attempt)),
-      kv('Active turns', num(lc.outstanding.activeTurns)), kv('Pending permissions', num(lc.outstanding.pendingPermissions)), kv('Active Pandawa runs', num(lc.outstanding.activePandawaRuns)),
-      kv('Queued Pandawa runs', num(lc.outstanding.queuedPandawaRuns)), kv('Active jobs', num(lc.outstanding.activeJobs)), kv('Job state available', L(lc.outstanding.jobStateAvailable ? 'yes' : 'no')),
+    html += panel('Lifecycle', lc ? kvList([kv('State', lc.state.state), kv('Reason', lc.state.reason || '-'), kv('Updated', when(lc.state.updatedAt)), kv('Restart attempts', fmtInt(lc.state.attempt)),
+      kv('Active turns', fmtInt(lc.outstanding.activeTurns)), kv('Pending permissions', fmtInt(lc.outstanding.pendingPermissions)), kv('Active Pandawa runs', fmtInt(lc.outstanding.activePandawaRuns)),
+      kv('Queued Pandawa runs', fmtInt(lc.outstanding.queuedPandawaRuns)), kv('Active jobs', fmtInt(lc.outstanding.activeJobs)), kv('Job state available', L(lc.outstanding.jobStateAvailable ? 'yes' : 'no')),
       kv('Restart limit', lc.restartLimit + ' per ' + lc.restartWindowSeconds + ' s')]) +
       '<div style="display:flex;justify-content:flex-end;margin-top:12px;">' + btn('Restart Core…', 'data-lifecycle-restart="1"', 'btn-danger') + '</div>' : readState('lifecycle', 'lifecycle'), { span: 6, badge: lc ? statusBadgeHtml(lc.state.state) : '' });
-    html += panel('Host', cx ? kvList([kv('Host', cx.system.host), kv('CPU', cx.system.cpu + ' %'), kv('Memory', cx.system.memory + ' %'), kv('Core uptime', Math.round(cx.system.uptime) + ' s'), kv('AI platform', cx.ai.platform), kv('Model', cx.ai.model || '-')]) : readState('context', 'context'), { span: 6 });
-    html += panel('Sandbox Boundary', sb ? kvList(Object.keys(sb).map(function (k) { return kv(k, Array.isArray(sb[k]) ? sb[k].join(' • ') : String(sb[k])); })) : readState('sandbox', 'sandbox'), { span: 12 });
+    html += panel('Host', cx ? kvList([kv('Host', cx.system.host), kv('CPU', cx.system.cpu + '%'), kv('Memory', cx.system.memory + '%'), kv('Core uptime', fmtInt(Math.round(cx.system.uptime)) + ' s'), kv('AI platform', cx.ai.platform), kv('Model', cx.ai.model || '-')]) : readState('context', 'context'), { span: 6 });
+    var sbCards = sb ? cardGrid(Object.keys(sb).map(function (k) {
+      var valText = Array.isArray(sb[k]) ? sb[k].join(' • ') : String(sb[k]);
+      return gridCard({ title: k, bodyHtml: '<span style="font-family:var(--font-mono);font-size:11.5px;">' + escapeHtml(valText) + '</span>' });
+    })) : readState('sandbox', 'sandbox');
+    html += panel('Sandbox Boundary', sbCards, { span: 12 });
     return html + '</div>';
   }
 
   function renderDiagnosticsView() {
     var html = pageHeader('DEVELOPMENT • DIAGNOSTICS', 'Diagnostics', 'Measured from this browser: status and latency of every Core read Control uses.', btn('Re-run checks', 'data-run-diagnostics="1"', 'btn-primary'));
     var keys = Object.keys(READS);
+    var measured = keys.map(function (k) { return { key: k, r: state.core[k] }; }).filter(function (x) { return x.r; });
+    var okCount = measured.filter(function (x) { return x.r.ok; }).length;
+    var withMs = measured.filter(function (x) { return typeof x.r.ms === 'number' && isFinite(x.r.ms); });
+    var avgMs = withMs.length ? Math.round(withMs.reduce(function (n, x) { return n + x.r.ms; }, 0) / withMs.length) : null;
+    var slowest = withMs.slice().sort(function (a, b) { return b.r.ms - a.r.ms; })[0] || null;
+
+    html += '<div class="grafana-grid">' +
+      grafanaGaugePanel({
+        span: 4,
+        title: 'Kesehatan Rute Core',
+        value: measured.length ? okCount : null,
+        max: keys.length,
+        displayValue: okCount + ' / ' + keys.length,
+        subtitle: 'Rute API merespons normal',
+        source: 'ROUTE PROBE'
+      }) +
+      grafanaStatPanel({
+        span: 4,
+        title: 'Rata-rata Latensi Baca',
+        value: avgMs !== null ? fmtInt(avgMs) : '-',
+        unit: avgMs !== null ? 'ms' : '',
+        tone: avgMs !== null && avgMs < 80 ? 'ok' : '',
+        subtitle: withMs.length + ' rute terukur dari browser',
+        source: 'HTTP TIMING'
+      }) +
+      grafanaStatPanel({
+        span: 4,
+        title: 'Latensi Puncak',
+        value: slowest ? fmtInt(slowest.r.ms) : '-',
+        unit: slowest ? 'ms' : '',
+        subtitle: slowest ? ('Rute: ' + slowest.key) : 'Menunggu pembacaan rute',
+        source: 'PEAK LATENCY'
+      }) +
+      grafanaBarGaugePanel({
+        span: 12,
+        title: 'Profil Latensi Rute API Core (ms)',
+        source: 'MEASURED LATENCY',
+        unit: 'ms',
+        rows: withMs.slice().sort(function (a, b) { return b.r.ms - a.r.ms; }).slice(0, 10).map(function (x) {
+          return { label: x.key + ' (' + READS[x.key] + ')', value: x.r.ms, tone: x.r.ok ? 'ok' : 'crit', displayValue: fmtInt(x.r.ms) + ' ms' };
+        }),
+        emptyText: 'Latensi rute tampil otomatis setelah pembacaan Core selesai.'
+      }) +
+      '</div>';
+
     return html + panel('Core route checks', table(['Read', 'Route', 'Status', 'Latency'], keys.map(function (k) {
       var r = state.core[k];
-      return [escapeHtml(k), mono(READS[k]), r ? statusBadgeHtml(r.ok ? 'OK' : 'ERROR', r.ok ? String(r.status) : (r.status || 'offline') + ' ' + r.error) : '-', '<span class="td-num">' + (r && r.ms !== undefined ? r.ms + ' ms' : '-') + '</span>'];
+      return [escapeHtml(k), mono(READS[k]), r ? statusBadgeHtml(r.ok ? 'OK' : 'ERROR', r.ok ? String(r.status) : (r.status || 'offline') + ' ' + r.error) : '-', '<span class="td-num">' + (r && r.ms !== undefined ? fmtInt(r.ms) + ' ms' : '-') + '</span>'];
     })), { flush: true });
   }
 
@@ -1314,17 +2422,24 @@
     if (!st || !st.ok) return panel('Mode Authority Gate', '<div style="font-size:12px;color:var(--text-secondary);">Pengaturan Core belum termuat. Buka halaman Pengaturan atau muat ulang halaman ini.</div>', { span: 12 });
     var mode = gateModeOf(st.data.autonomy);
     var opts = ['mandat', 'tanya', 'nonaktif']; if (mode === 'read-only') opts.push('read-only');
+    var modeCards = cardGrid(['mandat', 'tanya', 'nonaktif'].map(function (m) {
+      return gridCard({
+        title: gateModeLabel(m),
+        badge: m === mode ? statusBadgeHtml('ACTIVE', 'Aktif') : '',
+        bodyHtml: escapeHtml(GATE_MODE_INFO[m])
+      });
+    }));
     var body = '<div style="display:flex;flex-direction:column;gap:12px;">' +
-      '<div><div style="font-size:11.5px;color:var(--text-secondary);">Mode yang berlaku sekarang</div>' +
-      '<div style="font-size:20px;font-weight:700;color:var(--text-ivory);">' + escapeHtml(gateModeLabel(mode)) + '</div>' +
-      '<div style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(GATE_MODE_INFO[mode]) + '</div></div>' +
-      '<div><label for="gateMode" style="display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:5px;">Ubah mode</label>' +
-      '<select class="select-field" id="gateMode">' + opts.map(function (m) { return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>' + gateModeLabel(m) + '</option>'; }).join('') + '</select></div>' +
-      '<div style="font-size:11.5px;color:var(--text-muted);display:flex;flex-direction:column;gap:3px;">' +
-      '<div><strong style="color:var(--text-secondary);">Mandat</strong>: ' + escapeHtml(GATE_MODE_INFO.mandat) + '</div>' +
-      '<div><strong style="color:var(--text-secondary);">Tanya dulu</strong>: ' + escapeHtml(GATE_MODE_INFO.tanya) + '</div>' +
-      '<div><strong style="color:var(--text-secondary);">Nonaktif</strong>: ' + escapeHtml(GATE_MODE_INFO.nonaktif) + '</div></div>' +
-      '<div style="display:flex;justify-content:flex-end;">' + btn('Simpan mode…', 'data-save-gate-mode="1"', 'btn-primary') + '</div></div>';
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">' +
+        '<div><div style="font-size:11.5px;color:var(--text-secondary);">Mode yang berlaku sekarang</div>' +
+        '<div style="font-size:20px;font-weight:700;color:var(--text-ivory);">' + escapeHtml(gateModeLabel(mode)) + '</div></div>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+          '<label for="gateMode" style="font-size:11.5px;color:var(--text-secondary);">Ubah mode:</label>' +
+          '<select class="select-field" id="gateMode">' + opts.map(function (m) { return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>' + gateModeLabel(m) + '</option>'; }).join('') + '</select>' +
+          btn('Simpan mode…', 'data-save-gate-mode="1"', 'btn-primary') +
+        '</div>' +
+      '</div>' +
+      modeCards + '</div>';
     return panel('Mode Authority Gate', body, { span: 12 });
   }
 
@@ -1332,14 +2447,40 @@
     var sf = LIVE.d('safety'), lc = LIVE.d('lifecycle'), gr = LIVE.d('grant'), st = state.settings;
     if (!st) ensureSettings();
     var html = pageHeader('ADMINISTRATION • SECURITY & GOVERNANCE', 'Security & Governance', 'Safety state, agent permission profile and authority boundaries as Core enforces them.');
+    if (sf && sf.risk) {
+      html += '<div class="grafana-grid">' +
+        grafanaStatPanel({ span: 3, title: 'Emergency Stop', value: sf.stopped ? 'ENGAGED' : 'OFF', tone: sf.stopped ? 'crit' : 'ok', subtitle: sf.policy && sf.policy.enforcement && sf.policy.enforcement.enabled ? 'Policy enforcement aktif' : 'Policy standby', source: 'SAFETY' }) +
+        grafanaStatPanel({ span: 3, title: 'Permintaan Izin Tertunda', value: lc ? fmtInt(lc.outstanding.pendingPermissions) : '-', tone: lc && lc.outstanding.pendingPermissions > 0 ? 'warn' : 'ok', subtitle: st && st.ok ? ('Gate: ' + gateModeLabel(gateModeOf(st.data.autonomy))) : 'Memuat Gate', source: 'AUTHORITY GATE' }) +
+        grafanaBarGaugePanel({
+          span: 6,
+          title: 'Klasifikasi Risiko Tool Terdaftar (' + fmtInt(sf.risk.total) + ' tool)',
+          source: 'RISK REGISTRY',
+          max: Math.max(1, Number(sf.risk.total || 1)),
+          rows: [
+            { label: 'Tool Aman (Safe)', value: Number(sf.risk.safe || 0), tone: 'ok', displayValue: fmtInt(sf.risk.safe) + ' tool' },
+            { label: 'Tool Destruktif / Governed', value: Number(sf.risk.destructive || 0), tone: 'crit', displayValue: fmtInt(sf.risk.destructive) + ' tool' }
+          ]
+        }) +
+        '</div>';
+    }
     html += '<div class="workspace-grid-12">';
     html += gateModePanel(st);
-    html += panel('Safety', sf ? kvList([kv('Emergency stop', sf.stopped ? 'ENGAGED' + (sf.reason ? ', ' + sf.reason : '') : 'off'), kv('Engaged', sf.engaged ? 'yes' : 'no'), kv('Tools', sf.risk.total + ' total • ' + sf.risk.destructive + ' destructive • ' + sf.risk.safe + ' safe'),
+    html += panel('Safety', sf ? kvList([kv('Emergency stop', sf.stopped ? 'ENGAGED' + (sf.reason ? ', ' + sf.reason : '') : 'off'), kv('Engaged', sf.engaged ? 'yes' : 'no'), kv('Tools', fmtInt(sf.risk.total) + ' total • ' + fmtInt(sf.risk.destructive) + ' destructive • ' + fmtInt(sf.risk.safe) + ' safe'),
       kv('Policy enforcement', sf.policy && sf.policy.enforcement && sf.policy.enforcement.enabled ? 'enabled' : 'disabled')]) : readState('safety', 'safety'), { span: 6, badge: sf ? statusBadgeHtml(sf.stopped ? 'STOPPED' : 'READY', sf.stopped ? 'stopped' : 'running') : '' });
     var af = LIVE.d('activityFeed'), afAnswers = {}, afHist = [];
     if (af && af.events) { af.events.forEach(function (e) { if (e.kind === 'permission_answer') afAnswers[e.permissionId] = e; }); af.events.forEach(function (e) { if (e.kind === 'permission') afHist.push(e); }); afHist = afHist.slice(-8).reverse(); }
-    var afHistHtml = afHist.length ? '<div style="margin-top:10px;font-size:11.5px;color:var(--text-secondary);"><div style="color:var(--text-ivory);font-weight:600;margin-bottom:4px;">Riwayat persetujuan (sesi Core ini; jurnal lengkap di approvals.jsonl profil)</div>' + afHist.map(function (h) { var a = afAnswers[h.permissionId]; var dec = a ? (a.decision === 'once' && a.mode === 'nonaktif' ? 'Disetujui otomatis (Gate Nonaktif)' : a.decision === 'once' ? 'Disetujui sekali' : a.decision === 'session' ? 'Disetujui untuk sesi' : 'Ditolak') : 'Tanpa jawaban'; return '<div style="padding:3px 0;border-top:1px solid rgba(255,255,255,.05);">' + escapeHtml(h.tool || 'Tindakan') + ' · ' + dec + (h.detail ? ' · ' + escapeHtml(String(h.detail).slice(0, 80)) : '') + (h.at ? ' · ' + escapeHtml(new Date(h.at).toLocaleTimeString('id-ID')) : '') + '</div>'; }).join('') + '</div>' : '';
-    html += panel('Permissions', kvList([kv('Pending permission requests', lc ? String(lc.outstanding.pendingPermissions) : '-'), kv('Agent autonomy profile', st && st.ok ? gateModeLabel(gateModeOf(st.data.autonomy)) : 'load in Settings'),
+    var afHistHtml = afHist.length ? '<div style="margin-top:12px;"><div style="color:var(--text-ivory);font-weight:600;font-size:12px;margin-bottom:8px;">Riwayat persetujuan (sesi Core ini; jurnal lengkap di approvals.jsonl profil)</div>' +
+      cardGrid(afHist.map(function (h) {
+        var a = afAnswers[h.permissionId];
+        var dec = a ? (a.decision === 'once' && a.mode === 'nonaktif' ? 'Disetujui otomatis (Gate Nonaktif)' : a.decision === 'once' ? 'Disetujui sekali' : a.decision === 'session' ? 'Disetujui untuk sesi' : 'Ditolak') : 'Tanpa jawaban';
+        return gridCard({
+          titleHtml: '<code class="model-code-pill">' + escapeHtml(h.tool || 'Tindakan') + '</code>',
+          sub: h.at ? new Date(h.at).toLocaleTimeString('id-ID') : '-',
+          badge: statusBadgeHtml(a && a.decision !== 'deny' ? 'OK' : 'WARN', dec),
+          bodyHtml: h.detail ? escapeHtml(String(h.detail).slice(0, 120)) : ''
+        });
+      })) + '</div>' : '';
+    html += panel('Permissions', kvList([kv('Pending permission requests', lc ? fmtInt(lc.outstanding.pendingPermissions) : '-'), kv('Agent autonomy profile', st && st.ok ? gateModeLabel(gateModeOf(st.data.autonomy)) : 'load in Settings'),
       kv('Live model grant', gr ? (gr.effective ? 'effective' : 'none') : '-'), kv('Approvals', 'diputuskan di Presence (inline pada percakapan) atau CLI pemilik giliran')]) +
       '<div style="font-size:11.5px;color:var(--text-muted);margin-top:10px;">Persetujuan eksplisit hanya untuk tindakan yang menyentuh kredensial, penghapusan, target computer use, dan tool plugin yang mengubah sesuatu (git, arsip, browser); langkah biasa berjalan dengan mandat permintaan pemilik.</div>' + afHistHtml, { span: 6 });
     return html + '</div>';
@@ -1448,11 +2589,15 @@
        '</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--text-muted);">' + escapeHtml(L('Pitch and the Jarvis robot preset are post-processing on the local Supertonic output; Indonesian synthesis is unchanged.')) + '</span>' + btn('Save voice…', 'data-save-voice="1"', 'btn-primary') + '</div></div>', { span: 12 });
     html += panel('Mobile', '<div data-unavailable="mobile" style="font-size:12px;color:var(--text-secondary);">' + statusBadgeHtml('NOT_AVAILABLE', 'Belum tersedia') + ' Damar Mobile belum terhubung sebagai pendamping. Core saat ini tidak menyimpan pengaturan mobile; pengaturan tampil di sini saat pendamping terhubung.</div>', { span: 6 });
     var pv = LIVE.d('provider');
-    var pvRows = pv ? pv.providers.filter(function (p) { return p.kind === 'live' && !p.virtual; }).map(function (p) {
-      return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border-subtle);">' + ppTile(p.id, p.label) +
-        '<span style="flex:1;font-size:12.5px;color:var(--text-ivory);">' + escapeHtml(p.label) + '<br /><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">' + escapeHtml(p.model || '') + '</span></span>' + ppConnBadge(p, pv) + '</div>';
-    }).join('') : '';
-    html += panel('Providers & Models', kvList([kv('Active provider', pv ? pv.active : '-'), kv('Active model', pv ? (pv.model || '-') : '-'), kv('Live inference', pv ? (pv.liveInference ? 'authorized' : 'not authorized') : '-')]) + pvRows +
+    var pvCards = pv ? cardGrid(pv.providers.filter(function (p) { return p.kind === 'live' && !p.virtual; }).map(function (p) {
+      return gridCard({
+        titleHtml: '<span style="display:inline-flex;align-items:center;gap:8px;">' + ppTile(p.id, p.label) + '<span>' + escapeHtml(p.label) + '</span></span>',
+        subHtml: mono(p.model || '-'),
+        badge: ppConnBadge(p, pv)
+      });
+    })) : '';
+    html += panel('Providers & Models', kvList([kv('Active provider', pv ? pv.active : '-'), kv('Active model', pv ? (pv.model || '-') : '-'), kv('Live inference', pv ? (pv.liveInference ? 'authorized' : 'not authorized') : '-')]) +
+      (pvCards ? '<div style="margin-top:10px;">' + pvCards + '</div>' : '') +
       '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">' + btn('Providers →', 'data-jump-view="providers"') + btn('Models →', 'data-jump-view="models"') + '</div>', { span: 6 });
     html += helpPanel();
     html += panel('Project Plugins', table(['Plugin', 'Trusted', ''], (d.plugins || []).map(function (p) { return [escapeHtml(p.name), statusBadgeHtml(p.trusted ? 'TRUSTED' : p.error ? 'ERROR' : 'DISABLED', p.trusted ? 'trusted' : p.error || (p.changedSinceTrust ? 'changed since trust' : 'untrusted')), p.key ? btn(p.trusted ? 'Untrust…' : 'Trust…', 'data-trust-plugin="' + escapeHtml(p.key) + '" data-trusted="' + (!p.trusted) + '"') : '']; }), 'No project plugins in the Control session workspace.'), { span: 12, flush: true });
@@ -1467,11 +2612,12 @@
   }
   function helpPanel() {
     var sl = root.DAMAR_SUPPORT || {};
-    var link = function (href, text) { return href ? '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer" style="color:var(--gold-champagne);">' + escapeHtml(L(text)) + '</a>' : ''; };
-    return panel('Help & Support', '<ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.9;">' +
-      '<li>' + escapeHtml(L('Report a problem')) + ': ' + link(sl.issues, 'GitHub Issues') + '</li>' +
-      '<li>' + escapeHtml(L('Questions and ideas')) + ': ' + link(sl.discussions, 'GitHub Discussions') + '</li>' +
-      '<li>' + escapeHtml(L('License')) + ': ' + escapeHtml(sl.license || 'MIT') + ' · ' + escapeHtml(L('DAMAR is free and open source.')) + '</li></ul>', { span: 6 });
+    var link = function (href, text) { return href ? '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer" style="color:var(--gold-champagne);">' + escapeHtml(L(text)) + '</a>' : '-'; };
+    return panel('Help & Support', cardGrid([
+      gridCard({ title: L('Report a problem'), bodyHtml: link(sl.issues, 'GitHub Issues') }),
+      gridCard({ title: L('Questions and ideas'), bodyHtml: link(sl.discussions, 'GitHub Discussions') }),
+      gridCard({ title: L('License'), bodyHtml: escapeHtml((sl.license || 'MIT') + ' · ' + L('DAMAR is free and open source.')) })
+    ]), { span: 6 });
   }
   var VIEWS = {
     overview: renderOverviewView, activity: renderSessionsView, tasks: renderUsageView, capabilities: function () { return renderCapabilitiesView(); },
@@ -1491,11 +2637,22 @@
     return Promise.all(keys.map(function (k) { return core.get(READS[k]).then(function (r) { state.core[k] = r; }); })).then(function () {
       state.loaded = true;
       var cs = LIVE.d('cliSettings'); if (cs) LANG = (cs.cli || cs.defaults).language === 'id' ? 'id' : 'en';
+      var cx = LIVE.d('context'), bd = LIVE.d('budget');
+      if (cx && cx.system) {
+        if (!Array.isArray(state.telemetryHistory)) state.telemetryHistory = [];
+        state.telemetryHistory.push({
+          t: Date.now(),
+          cpu: Number(cx.system.cpu),
+          mem: Number(cx.system.memory),
+          tokens: bd ? Number(bd.totalTokens || 0) : null
+        });
+        if (state.telemetryHistory.length > 60) state.telemetryHistory = state.telemetryHistory.slice(-60);
+      }
       // Changes made in the CLI (or another Control) show up here: re-read session-bound settings while held.
       if (state.settings && state.settings.ok && state.control.id && state.control.held[state.control.id])
         core.post('/api/r9/settings', { action: 'read', cliSession: state.control.id, client: state.control.client }).then(function (r) { if (r.ok) state.settings = r; });
       var pv = LIVE.d('provider');
-      if (pv && (state.activeView === 'models' || !Object.keys(state.models).length))
+      if (pv && (state.activeView === 'models' || state.activeView === 'providers' || !Object.keys(state.models).length))
         return Promise.all(pv.providers.map(function (p) { return core.get('/api/r9/models?provider=' + encodeURIComponent(p.id)).then(function (r) { state.models[p.id] = r; }); }));
     });
   }
@@ -1544,12 +2701,12 @@
       .then(function (r) { state.skillsRegistry = r; }, function (r) { state.skillsRegistry = r && r.error ? r : { ok: false, error: 'SKILLS_REGISTRY_READ_FAILED' }; }).then(renderAll);
   }
   function ensureSkillsRegistry() {
-    if (state.skillsRegistry || state.skillsRegistryLoading) return;
+    if (!core || state.skillsRegistry || state.skillsRegistryLoading) return;
     state.skillsRegistryLoading = true;
     loadSkillsRegistry().then(function () { state.skillsRegistryLoading = false; }, function () { state.skillsRegistryLoading = false; });
   }
   function ensureKapabilitas() {
-    if (state.kapabilitas || state.kapabilitasLoading) return;
+    if (!core || state.kapabilitas || state.kapabilitasLoading) return;
     state.kapabilitasLoading = true;
     loadKapabilitas().then(function () { state.kapabilitasLoading = false; }, function () { state.kapabilitasLoading = false; });
   }
@@ -1568,7 +2725,7 @@
   // Settings back several pages (Pengaturan itself, the Skills tab, the Keamanan autonomy line): like every
   // other page they load on open instead of waiting for a manual "load" click. One request in flight at most.
   function ensureSettings() {
-    if (state.settings || state.settingsLoading) return;
+    if (!core || state.settings || state.settingsLoading) return;
     state.settingsLoading = true;
     loadSettings().then(function () { state.settingsLoading = false; }, function () { state.settingsLoading = false; });
   }
@@ -1610,8 +2767,14 @@
   function providerTest(body, title) { core.post('/api/r9/provider-admin/test', body).then(function (r) { if (!r.ok) return showToast(describeFailure(r)); showTestResult(title, tagProvider(r.data, body.provider)); refresh().then(renderAll); }); }
   function tagProvider(data, provider) { return Array.isArray(data) ? data.map(function (x) { return Object.assign({ provider: provider }, x); }) : Object.assign({ provider: provider }, data); }
   function version() { var pv = LIVE.d('provider'); return pv ? pv.configurationVersion || (pv.providers[0] && pv.providers[0].configurationVersion) : undefined; }
-  // Onboarding provider steps (see data-onboard): step 1 = Add provider (with "allow all models"), step 2 = Grant.
-  (root.DamarControl = root.DamarControl || {}).onboarding = { connect: function () { ACTIONS['data-add-provider'](); }, grant: function () { ACTIONS['data-grant'](); } };
+  // Onboarding provider steps (see data-onboard): step 1 = focus top Custom Provider Card on Providers, step 2 = Grant.
+  (root.DamarControl = root.DamarControl || {}).onboarding = {
+    connect: function () {
+      navigateTo('providers');
+      setTimeout(function () { var el = document.getElementById('cpName'); if (el) el.focus(); }, 30);
+    },
+    grant: function () { ACTIONS['data-grant'](); }
+  };
 
   var ACTIONS = {
     'data-select-provider': function (id) { ownerAction('Activate provider', '<p style="font-size:12.5px;">' + L('Make %s the active provider in Core?').replace('%s', '<strong>' + escapeHtml(id) + '</strong>') + '</p>', function () { return core.post('/api/r9/provider', { provider: id }); }); },
@@ -1748,9 +2911,133 @@
       ownerAction('Putuskan koneksi ' + pid, '<p style="font-size:12.5px;">' + escapeHtml(L('Token hasil login OAuth dihapus dari vault DPAPI Core dan dicabut dari koneksi provider.')) + '</p>',
         function () { return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/disconnect', {}); });
     },
-    // ---- Provider picker actions (bind to the same routes as the detail panels) ----
+    // ---- Provider picker & top Custom API card actions ----
     'data-pp-toggle': function (id) { state.picker.open[id] = !state.picker.open[id]; renderAll(); },
-    'data-pp-advanced': function () { state.picker.advanced = !state.picker.advanced; renderAll(); },
+    'data-custom-compat': function (mode) {
+      syncCustomDraftFromDom();
+      state.picker.customCompat = mode === 'anthropic' ? 'anthropic' : 'openai';
+      state.picker.customStatus = null;
+      renderAll();
+    },
+    'data-custom-reset': function () {
+      state.picker.customDraft = { name: '', id: '', idTouched: false, baseUrl: '', model: '', remember: true, allowAll: true };
+      state.picker.customStatus = null;
+      var keyEl = document.getElementById('cpApiKey'); if (keyEl) keyEl.value = '';
+      state.formDirty = false;
+      renderAll();
+    },
+    'data-custom-check': function () {
+      syncCustomDraftFromDom();
+      var compat = state.picker.customCompat === 'anthropic' ? 'anthropic' : 'openai';
+      var draft = state.picker.customDraft;
+      var id = draft.id ? deriveConnectionId(draft.id, compat) : deriveConnectionId(draft.name || (compat === 'anthropic' ? 'anthropic-custom' : 'openai-custom'), compat);
+      var baseUrl = String(draft.baseUrl || '').trim();
+      if (!baseUrl) {
+        state.picker.customStatus = { ok: false, text: 'Isi Base URL endpoint terlebih dahulu (mis. ' + (compat === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1') + ').' };
+        renderAll();
+        return;
+      }
+      var validHttps = /^https:\/\/[^\s]+$/i.test(baseUrl);
+      var validLocal = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[^\s]*)?$/i.test(baseUrl);
+      if (!validHttps && !validLocal) {
+        state.picker.customStatus = { ok: false, text: 'Base URL wajib memakai https:// (atau http://127.0.0.1:<port>/v1 untuk endpoint lokal di komputer ini).' };
+        renderAll();
+        return;
+      }
+      state.picker.customStatus = { ok: true, text: 'Format siap: ID koneksi "' + id + '" (' + (compat === 'anthropic' ? 'Anthropic Compatible' : 'OpenAI Compatible') + ') -> ' + baseUrl + '. Klik "+ Sambungkan Provider" untuk menguji /models di Core.' };
+      renderAll();
+    },
+    'data-custom-connect': function () {
+      syncCustomDraftFromDom();
+      var compat = state.picker.customCompat === 'anthropic' ? 'anthropic' : 'openai';
+      var draft = state.picker.customDraft;
+      var id = draft.id ? deriveConnectionId(draft.id, compat) : deriveConnectionId(draft.name || (compat === 'anthropic' ? 'anthropic-custom' : 'openai-custom'), compat);
+      var label = draft.name || id;
+      var baseUrl = String(draft.baseUrl || '').trim();
+      var keyEl = document.getElementById('cpApiKey');
+      var apiKey = keyEl ? keyEl.value.trim() : '';
+      if (keyEl) keyEl.value = '';
+      if (!baseUrl) {
+        state.picker.customStatus = { ok: false, text: 'Base URL wajib diisi sebelum menyambungkan provider.' };
+        showToast(state.picker.customStatus.text);
+        renderAll();
+        return;
+      }
+      var validHttps = /^https:\/\/[^\s]+$/i.test(baseUrl);
+      var validLocal = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[^\s]*)?$/i.test(baseUrl);
+      if (!validHttps && !validLocal) {
+        state.picker.customStatus = { ok: false, text: 'Base URL wajib memakai https:// (atau http://127.0.0.1:<port>/v1 untuk layanan lokal).' };
+        showToast(state.picker.customStatus.text);
+        renderAll();
+        return;
+      }
+      var connectBody = { provider: id, label: label, baseUrl: baseUrl };
+      if (apiKey) {
+        connectBody.apiKey = apiKey;
+        if (draft.remember !== false) connectBody.remember = true;
+      }
+      var customModel = String(draft.model || '').trim();
+      var allowAll = draft.allowAll !== false;
+      state.picker.customStatus = { busy: true, text: 'Menghubungi Core & memverifikasi katalog /models untuk ' + label + ' (' + id + ')…' };
+      renderAll();
+      return core.post('/api/r9/connect', connectBody).then(function (r) {
+        if (!r || !r.ok) {
+          state.picker.customStatus = { ok: false, text: 'Gagal menyambungkan ' + id + ': ' + describeFailure(r) };
+          showToast(state.picker.customStatus.text);
+          renderAll();
+          return;
+        }
+        var nextStep = Promise.resolve({ ok: true });
+        if (allowAll) {
+          nextStep = nextStep.then(function () {
+            return core.post('/api/r9/provider/model-grant', Object.assign(grantRequest(id, (r.data && r.data.baseUrl) || baseUrl, 'control-owner-' + Date.now(), '*', 30, '', Date.now()), { expectedVersion: r.data && r.data.configurationVersion }));
+          });
+        }
+        if (customModel) {
+          nextStep = nextStep.then(function () {
+            return core.post('/api/r9/provider-admin/catalog', { provider: id, addModel: customModel });
+          });
+        }
+        return nextStep.then(function () {
+          state.picker.customDraft = { name: '', id: '', idTouched: false, baseUrl: '', model: '', remember: true, allowAll: true };
+          state.picker.customStatus = { ok: true, text: 'Provider ' + label + ' (' + id + ') berhasil tersambung dan katalog modelnya sudah disinkronkan.' };
+          state.formDirty = false;
+          showToast(state.picker.customStatus.text);
+          return refresh().then(renderAll);
+        });
+      });
+    },
+    'data-copy-model': function (fullId) {
+      if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+        root.navigator.clipboard.writeText(fullId).then(function () { showToast('Disalin: ' + fullId); }, function () { showToast(fullId); });
+      } else {
+        showToast(fullId);
+      }
+    },
+    'data-quick-model-test': function (providerId, el) {
+      var model = el.getAttribute('data-model') || '';
+      ownerAction('Test model', '<p style="font-size:12.5px;">Jalankan uji inferensi singkat (maks. 8 token output) pada <strong>' + escapeHtml(providerId + '/' + model) + '</strong>?</p>',
+        function () {
+          return core.post('/api/r9/provider-admin/test', { provider: providerId, kind: 'model', model: model }).then(function (r) {
+            if (r.ok) setTimeout(function () { showTestResult('Model test', tagProvider(r.data, providerId)); }, 0);
+            return r;
+          });
+        }, 'Menggunakan 1 panggilan uji kecil yang tercatat di meter Core.');
+    },
+    'data-model-cap': function (cap) {
+      var inp = document.getElementById('modelsSearchInput');
+      if (inp) state.modelQuery = inp.value.trim();
+      state.modelCapFilter = cap || 'all';
+      renderAll();
+    },
+    'data-model-search': function () {
+      state.modelQuery = val('modelsSearchInput');
+      renderAll();
+    },
+    'data-log-filter': function (f) {
+      state.logFileFilter = f || 'all';
+      renderAll();
+    },
     'data-pp-apikey': function (id) {
       state.picker.open[id] = true; renderAll();
       setTimeout(function () { var el = document.getElementById('ppRow_' + id); if (el) el.scrollIntoView({ block: 'center' }); var k = document.getElementById('ppKey_' + id); if (k) k.focus(); }, 30);
@@ -2200,7 +3487,7 @@
   function navigateTo(viewId) {
     state.activeView = viewId; state.mobileDrawerOpen = false; state.formDirty = false;
     store('damar.control.view', viewId);
-    if (viewId === 'models') refresh().then(renderAll);
+    if (viewId === 'models' || viewId === 'providers') refresh().then(renderAll);
     if (viewId === 'settings' && state.control.id && !state.settings) loadSettings();
     renderAll(); window.scrollTo({ top: 0, behavior: 'auto' });
     var main = document.getElementById('mainWorkspaceContent'); main.setAttribute('tabindex', '-1'); main.focus({ preventScroll: true });
@@ -2244,6 +3531,18 @@
     Array.prototype.forEach.call(box.querySelectorAll('[data-cmd-idx]'), function (b) {
       b.addEventListener('click', function () { var m = matched[parseInt(this.getAttribute('data-cmd-idx'), 10)]; closeCc2Dialog(document.getElementById('cmdPaletteBackdrop')); if (m) m.action(); });
     });
+  }
+
+  function syncCustomDraftFromDom() {
+    if (typeof document === 'undefined') return;
+    if (!state.picker.customDraft) state.picker.customDraft = { name: '', id: '', idTouched: false, baseUrl: '', model: '', remember: true, allowAll: true };
+    var d = state.picker.customDraft;
+    var nEl = document.getElementById('cpName'); if (nEl) d.name = nEl.value.trim();
+    var iEl = document.getElementById('cpId'); if (iEl) d.id = iEl.value.trim();
+    var bEl = document.getElementById('cpBaseUrl'); if (bEl) d.baseUrl = bEl.value.trim();
+    var mEl = document.getElementById('cpModel'); if (mEl) d.model = mEl.value.trim();
+    var rEl = document.getElementById('cpRemember'); if (rEl) d.remember = !!rEl.checked;
+    var aEl = document.getElementById('cpAllowAll'); if (aEl) d.allowAll = !!aEl.checked;
   }
 
   function initGlobalEvents() {
@@ -2296,11 +3595,18 @@
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); state.sidebarCollapsed = !state.sidebarCollapsed; renderAll(); }
     });
     window.addEventListener('mousemove', function (e) {
-      Array.prototype.forEach.call(document.querySelectorAll('.signal-tile, .panel, .cap-card'), function (c) { var r = c.getBoundingClientRect(); c.style.setProperty('--mx', (e.clientX - r.left) + 'px'); c.style.setProperty('--my', (e.clientY - r.top) + 'px'); });
+      Array.prototype.forEach.call(document.querySelectorAll('.signal-tile, .panel, .cap-card, .provider-card, .model-meta-card, .damar-grid-card, .grafana-panel'), function (c) { var r = c.getBoundingClientRect(); c.style.setProperty('--mx', (e.clientX - r.left) + 'px'); c.style.setProperty('--my', (e.clientY - r.top) + 'px'); });
     });
     window.addEventListener('resize', updateMobileSidebarInert);
     // An edited, unsaved form is never replaced by the 5 s live refresh.
-    ['input', 'change'].forEach(function (t) { document.getElementById('mainWorkspaceContent').addEventListener(t, function (e) { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) state.formDirty = true; }); });
+    ['input', 'change'].forEach(function (t) {
+      document.getElementById('mainWorkspaceContent').addEventListener(t, function (e) {
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+          state.formDirty = true;
+          if (/^cp(Name|Id|BaseUrl|Model|Remember|AllowAll)$/.test(e.target.id || '')) syncCustomDraftFromDom();
+        }
+      });
+    });
   }
 
   function boot() {
@@ -2361,12 +3667,21 @@
     if (!found) { var g = NAV_GROUPS.filter(function (x) { return x.group === def.group; })[0] || NAV_GROUPS[2]; g.items.push({ id: id, label: def.label || id, icon: def.icon || '<circle cx="12" cy="12" r="9"/>' }); }
     if (typeof document !== 'undefined' && document.getElementById('dashboardShell')) renderAll();
   }
-  var helpers = { escapeHtml: escapeHtml, statusBadgeHtml: statusBadgeHtml, pageHeader: pageHeader, panel: panel, table: table, kv: kv, kvList: kvList, mono: mono, btn: btn,
+  var helpers = { escapeHtml: escapeHtml, statusBadgeHtml: statusBadgeHtml, pageHeader: pageHeader, panel: panel, table: table, cardTable: cardTable, cardGrid: cardGrid, gridCard: gridCard,
+    grafanaStatPanel: grafanaStatPanel, grafanaGaugePanel: grafanaGaugePanel, grafanaTimeSeriesPanel: grafanaTimeSeriesPanel, grafanaBarGaugePanel: grafanaBarGaugePanel,
+    kv: kv, kvList: kvList, mono: mono, btn: btn,
     get: function (route) { return core.get(route); }, post: function (route, body) { return core.post(route, body); }, refresh: function () { return refresh().then(renderAll); }, state: function () { return state; }, controlSession: function () { return controlSession(); } };
   root.DamarControl = root.DamarControl || {}; root.DamarControl.registerView = registerView;
 
   function setLanguage(l) { LANG = l === 'id' ? 'id' : 'en'; }
-  var api = { setLanguage: setLanguage, L: L, ERRORS: ERRORS, registerView: registerView, grantRequest: grantRequest, redact: redact, escapeHtml: escapeHtml, parseFragment: parseFragment, createCore: createCore, describeFailure: describeFailure, renderView: renderView, statusBadgeHtml: statusBadgeHtml, logLine: logLine, READS: READS, UNAVAILABLE: UNAVAILABLE, VIEWS: Object.keys(VIEWS) };
+  var api = {
+    setLanguage: setLanguage, L: L, ERRORS: ERRORS, registerView: registerView, grantRequest: grantRequest, redact: redact, escapeHtml: escapeHtml,
+    parseFragment: parseFragment, createCore: createCore, describeFailure: describeFailure, renderView: renderView, statusBadgeHtml: statusBadgeHtml,
+    logLine: logLine, deriveConnectionId: deriveConnectionId, resolveModelMetadata: resolveModelMetadata,
+    cardGrid: cardGrid, gridCard: gridCard, cardTable: cardTable,
+    grafanaStatPanel: grafanaStatPanel, grafanaGaugePanel: grafanaGaugePanel, grafanaTimeSeriesPanel: grafanaTimeSeriesPanel, grafanaBarGaugePanel: grafanaBarGaugePanel,
+    READS: READS, UNAVAILABLE: UNAVAILABLE, VIEWS: Object.keys(VIEWS)
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (typeof document !== 'undefined') boot();
 })(typeof window !== 'undefined' ? window : globalThis);

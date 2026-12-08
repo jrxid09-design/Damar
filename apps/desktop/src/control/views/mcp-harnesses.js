@@ -105,19 +105,22 @@
         + '<code>' + esc(d.endpoint) + '</code>.'
         + '</div>';
     } else {
-      body += '<div style="display:grid;gap:8px;margin-bottom:12px;">';
+      body += '<div class="damar-card-grid" style="margin-bottom:12px;">';
       sessions.forEach(function (s) {
-        body += '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,0.02);">'
+        body += '<article class="damar-grid-card">'
+          + '<div class="dgc-head">'
           + '<div>'
-          + '<div style="font-weight:600;font-size:13px;">' + esc(s.clientName) + ' <span style="font-weight:400;color:var(--text-muted);">(' + esc(s.harness) + ')</span></div>'
-          + '<div style="font-size:11.5px;color:var(--text-muted);">Sesi: <code>' + esc(s.sessionId) + '</code> · Terakhir aktif: ' + esc(formatTime(s.lastSeenAt))
-          + (s.detail ? ' · ' + esc(s.detail) : '') + '</div>'
+          + '<div class="dgc-title">' + esc(s.clientName) + ' <span style="font-weight:400;color:var(--text-muted);">(' + esc(s.harness) + ')</span></div>'
+          + '<div class="dgc-sub">Sesi: <code>' + esc(s.sessionId) + '</code></div>'
           + '</div>'
-          + '<div style="display:flex;align-items:center;gap:8px;">'
+          + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
           + (s.unreadNotifications > 0 ? '<span class="badge">' + esc(s.unreadNotifications) + ' notifikasi</span>' : '')
           + connBadge(s.state)
           + '</div>'
-          + '</div>';
+          + '</div>'
+          + '<div class="dgc-body">Terakhir aktif: ' + esc(formatTime(s.lastSeenAt))
+          + (s.detail ? ' · ' + esc(s.detail) : '') + '</div>'
+          + '</article>';
       });
       body += '</div>';
     }

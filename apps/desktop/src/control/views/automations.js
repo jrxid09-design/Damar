@@ -132,7 +132,22 @@
     var head = H.pageHeader('WORKSPACE • SCHEDULED WORK', 'Otomasi', T('subtitle'));
     if (!ot.data) return head + H.panel('Otomasi', ot.error ? H.statusBadgeHtml('UNAVAILABLE', 'Core · ' + ot.error) : '<div style="font-size:12px;color:var(--text-muted);">' + esc(T('loading')) + '</div>', { span: 12 });
     var d = ot.data;
-    var html = head + '<div class="workspace-grid-12">';
+    var html = head;
+    if (d.available) {
+      var st0 = d.status || {};
+      var bCount = Array.isArray(d.briefs) ? d.briefs.length : 0;
+      var gfStat = function (title, val, sub, tone) {
+        if (H.grafanaStatPanel) return H.grafanaStatPanel({ span: 3, title: title, value: val, subtitle: sub, source: 'DAEMON', tone: tone || '' });
+        return '<div class="grafana-panel gf-span-3"><div class="grafana-head"><span class="grafana-title">' + esc(title) + '</span></div><div class="grafana-body"><div class="grafana-stat-value">' + esc(val) + '</div><div class="grafana-sub"><span>' + esc(sub) + '</span></div></div></div>';
+      };
+      html += '<div class="grafana-grid">' +
+        gfStat(T('status'), st0.enabled ? T('active') : T('inactive'), T('briefPanel'), st0.enabled ? 'ok' : '') +
+        gfStat(T('schedule'), st0.time || '-', T('lastProcessed') + ': ' + (st0.lastSent || T('never'))) +
+        gfStat(T('scheduler'), st0.running ? T('running') : T('notRunning'), when(d.generatedAt), st0.running ? 'ok' : 'warn') +
+        gfStat(T('history'), String(bCount), T('srcDaemon')) +
+        '</div>';
+    }
+    html += '<div class="workspace-grid-12">';
     if (d.available) {
       var st = d.status || {};
       html += H.panel(T('briefPanel'), H.kvList([

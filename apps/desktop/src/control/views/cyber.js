@@ -90,7 +90,18 @@
     var head = H.pageHeader('DAMAR INTELLIGENCE • SECURITY POSTURE', 'Damar Cyber', T('subtitle'));
     if (!cy.data) return head + H.panel('Damar Cyber', cy.error ? H.statusBadgeHtml('UNAVAILABLE', 'Core · ' + cy.error) : '<div style="font-size:12px;color:var(--text-muted);">' + esc(T('loading')) + '</div>', { span: 12 });
     var d = cy.data, wk = d.werkudara || { runs: [], totalRuns: 0, completed: 0, failed: 0, lastRunAt: null }, dcd = d.dcd || { available: false };
-    var html = head + '<div class="workspace-grid-12">';
+    var gfStat = function (title, val, sub, tone) {
+      if (H.grafanaStatPanel) return H.grafanaStatPanel({ span: 3, title: title, value: val, subtitle: sub, source: 'CYBER', tone: tone || '' });
+      return '<div class="grafana-panel gf-span-3"><div class="grafana-head"><span class="grafana-title">' + esc(title) + '</span></div><div class="grafana-body"><div class="grafana-stat-value">' + esc(val) + '</div><div class="grafana-sub"><span>' + esc(sub) + '</span></div></div></div>';
+    };
+    var actInc = dcd.available && dcd.counts ? dcd.counts.active : null;
+    var totInc = dcd.available && dcd.counts ? dcd.counts.total : null;
+    var html = head + '<div class="grafana-grid">' +
+      gfStat(T('activeIncidents'), actInc !== null ? String(actInc) : '-', dcd.available ? 'DCD Engine' : reasonText(dcd.reason), actInc === 0 ? 'ok' : (actInc > 0 ? 'crit' : '')) +
+      gfStat(T('totalIncidents'), totInc !== null ? String(totInc) : '-', dcd.available ? when(dcd.generatedAt) : 'DCD standby') +
+      gfStat(T('totalRuns'), String(wk.totalRuns || 0), T('completed') + ': ' + String(wk.completed || 0), wk.totalRuns > 0 ? 'ok' : '') +
+      gfStat(T('failed'), String(wk.failed || 0), T('lastRun') + ': ' + when(wk.lastRunAt), wk.failed > 0 ? 'crit' : 'ok') +
+      '</div><div class="workspace-grid-12">';
     if (dcd.available) {
       html += H.panel(T('dcdStatus'), H.kvList([H.kv(T('engine'), 'DCD'), H.kv(T('activeIncidents'), String(dcd.counts ? dcd.counts.active : 0)),
         H.kv(T('totalIncidents'), String(dcd.counts ? dcd.counts.total : 0)), H.kv(T('readAt'), when(dcd.generatedAt)), H.kv(T('source'), T('srcDcd'))]),
