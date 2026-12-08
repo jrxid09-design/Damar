@@ -1394,16 +1394,14 @@
   if (document.body.classList.contains('siri-dock-active') && fsm.state === 'hidden') fsm.enterOrb();
   window.addEventListener('pagehide', () => { standbyObserver.disconnect(); setStandbyMode(false); }, { once: true });
 
-  // Orb standby 2D fallback drawing (only runs when #siriGlCanvas is not bound to WebGL)
+  // Orb standby drawing
   const orbCanvas = document.getElementById('siriGlCanvas');
   let argonRaf = 0, argonStart = performance.now();
   function argonFrame(now) {
-    if (!orbCanvas) return;
-    const octx = orbCanvas.getContext('2d');
-    if (!octx) { argonRaf = 0; return; }
     const t = (now - argonStart) / 1000;
     try {
-      if (typeof window.drawDamarNotch60fps === 'function' && fsm.state === 'orb') {
+      if (typeof window.drawDamarNotch60fps === 'function' && fsm.state === 'orb' && orbCanvas) {
+        const octx = orbCanvas.getContext('2d');
         octx.save();
         octx.clearRect(0, 0, orbCanvas.width, orbCanvas.height);
         octx.translate(orbCanvas.width / 2, orbCanvas.height / 2);
@@ -1413,7 +1411,7 @@
     } catch {}
     argonRaf = requestAnimationFrame(argonFrame);
   }
-  if (typeof window.drawDamarNotch60fps === 'function' && orbCanvas && orbCanvas.getContext('2d')) {
+  if (typeof window.drawDamarNotch60fps === 'function') {
     argonRaf = requestAnimationFrame(argonFrame);
     window.addEventListener('pagehide', () => cancelAnimationFrame(argonRaf), { once: true });
   }

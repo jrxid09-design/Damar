@@ -322,7 +322,7 @@
       opacity: 0 !important;
     }
 
-    /* WEBGL STANDBY / MINI-ORB HOST (SWIRLY HOLOGRAM GOLD EMBER — TANPA HALO ATAU PENDARAN LUAR) */
+    /* WEBGL STANDBY / MINI-ORB HOST (BOLA GOLD EMBER HOLOGRAFIK — TANPA HALO ATAU PENDARAN LUAR) */
     .siri-orb-dock {
       position: fixed;
       left: 50%;
@@ -356,9 +356,44 @@
         transform 0.52s cubic-bezier(0.16, 1, 0.3, 1),
         opacity 0.42s ease !important;
     }
-    html.damar-reduced-motion .orb-wrapper {
+    html.damar-reduced-motion body:not(.startup-pending) .orb-wrapper {
       transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s ease !important;
     }
+    html.damar-reduced-motion body:not(.startup-pending) .main-window,
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel {
+      transition: all 0.6s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    }
+    html.damar-reduced-motion body:not(.startup-pending) .window-header,
+    html.damar-reduced-motion body:not(.startup-pending) .greeting,
+    html.damar-reduced-motion body:not(.startup-pending) .prompt-area,
+    html.damar-reduced-motion body:not(.startup-pending) .panel-header,
+    html.damar-reduced-motion body:not(.startup-pending) .bottom-hint,
+    html.damar-reduced-motion body:not(.startup-pending) .outer-bracket-tl,
+    html.damar-reduced-motion body:not(.startup-pending) .inner-rim-tl,
+    html.damar-reduced-motion body:not(.startup-pending) #synapseCanvas {
+      transition: opacity 0.5s ease, transform 0.5s ease !important;
+    }
+    html.damar-reduced-motion body:not(.startup-pending) .solid-card {
+      transition:
+        transform 0.62s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 0.58s cubic-bezier(0.16, 1, 0.3, 1),
+        filter 0.58s ease,
+        background 0.55s ease,
+        border-color 0.28s ease,
+        box-shadow 0.28s ease !important;
+    }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(1),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(1) { transition-delay: 0.00s !important; }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(2),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(2) { transition-delay: 0.05s !important; }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(3),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(3) { transition-delay: 0.10s !important; }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(4),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(4) { transition-delay: 0.15s !important; }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(5),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(5) { transition-delay: 0.20s !important; }
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.left .interactive-card:nth-child(6),
+    html.damar-reduced-motion body:not(.startup-pending) .side-panel.right .interactive-card:nth-child(6) { transition-delay: 0.25s !important; }
 
     body.siri-dock-active .siri-orb-dock {
       opacity: 1;
@@ -409,6 +444,9 @@
       display: block;
       border-radius: 50%;
       pointer-events: none;
+      background: transparent;
+      box-shadow: none;
+      filter: none;
     }
 
     .outer-bracket-tl { position: absolute; top: -8px; left: -8px; width: 72px; height: 60px; border-top: 1.8px solid rgba(249, 228, 152, 0.7); border-left: 1.8px solid rgba(249, 228, 152, 0.7); border-top-left-radius: 24px; pointer-events: none; mask-image: radial-gradient(circle at top left, black 35%, transparent 85%); -webkit-mask-image: radial-gradient(circle at top left, black 35%, transparent 85%); transition: opacity 0.5s ease; }
@@ -1207,7 +1245,7 @@
     }
 
     // ============================================================================
-    // 1. WEBGL SHADER STANDBY / MINI-ORB (SWIRLY HOLOGRAM GOLD EMBER — TERKANDUNG DI DALAM BOLA, TANPA HALO LUAR)
+    // 1. WEBGL SHADER KHUSUS ORB IDLE / STANDBY (BOLA GOLD EMBER HOLOGRAFIK MODERN — TANPA PENDARAN DI LUAR BOLA)
     // ============================================================================
     const siriCanvas = document.getElementById('siriGlCanvas');
     let siriGl = null, siriProg = null, sTimeLoc, sSpecPhaseLoc, sVoiceLoc, sBandsLoc;
@@ -1226,111 +1264,148 @@
         const float ORB_R = 0.74;
         mat2 rot(float a){ float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
 
-        vec4 holoSwirl(vec3 p, float t, float dir) {
+        vec4 holoSwirl(vec3 p, float t, float dir, float layerPhase) {
           float r3 = length(p);
           vec3 q = p;
-          q.xz *= rot(t * 1.25 * dir + q.y * 2.25 - r3 * 1.35 * dir);
-          q.yz *= rot(0.62 * dir + sin(t * 0.58) * 0.36);
-          float vHarm = 1.0 + u_v * 0.45;
-          q += (0.28 * vHarm) * sin(q.yzx * (2.10 + u_bands.x * 0.4) + t * 1.40 * dir + u_specPhase * 0.55);
+          q.xz *= rot(t * 1.38 * dir + q.y * 2.45 - r3 * 1.45 * dir + layerPhase * 0.75);
+          q.yz *= rot(0.64 * dir + sin(t * 0.72 + layerPhase) * 0.38);
+          float vHarm = 1.0 + u_v * 0.48;
+          q += (0.30 * vHarm) * sin(q.yzx * (2.25 + u_bands.x * 0.45) + t * 1.55 * dir + u_specPhase * 0.60);
 
-          float waveA = q.y + 0.36 * sin(q.x * 2.40 + q.z * 1.50 + t * 1.15 * dir);
-          float silkDetail = 0.65 + 0.35 * sin(waveA * 22.0 - t * 2.4);
-          float goldRibbon = exp(-abs(waveA) * (5.2 - u_v * 1.4)) * silkDetail;
-          float goldCrest  = exp(-abs(waveA - 0.025) * 24.0) + exp(-abs(waveA + 0.14) * 32.0) * 0.45;
+          // Pita pusaran holografik emas berlapis dengan serat interferensi halus
+          float waveA = q.y + 0.38 * sin(q.x * 2.55 + q.z * 1.65 + t * 1.25 * dir);
+          float holoSilk = 0.62 + 0.38 * sin(waveA * 26.0 - t * 3.10 + q.x * 4.5);
+          float goldRibbon = exp(-abs(waveA) * (5.6 - u_v * 1.35)) * holoSilk;
+          float goldCrest  = exp(-abs(waveA - 0.022) * 26.0) + exp(-abs(waveA + 0.135) * 34.0) * 0.52;
 
+          // Arus pusaran bara (molten ember) berlawanan arah di dalam volume bola
           vec3 qe = p;
-          qe.xy *= rot(-t * 1.02 * dir + qe.z * 1.95);
-          qe.xz *= rot(-0.78 * dir);
-          qe += 0.24 * cos(qe.zxy * 2.15 - t * 1.20 * dir);
-          float waveB = qe.y - 0.34 * cos(qe.x * 2.30 - t * 1.00 * dir);
-          float emberRibbon = exp(-abs(waveB) * (4.5 - u_v * 1.2));
-          float emberCrest  = exp(-abs(waveB + 0.030) * 20.0);
+          qe.xy *= rot(-t * 1.14 * dir + qe.z * 2.15 - layerPhase * 0.5);
+          qe.xz *= rot(-0.82 * dir + cos(t * 0.54) * 0.28);
+          qe += 0.26 * cos(qe.zxy * 2.30 - t * 1.32 * dir);
+          float waveB = qe.y - 0.36 * cos(qe.x * 2.45 - t * 1.08 * dir);
+          float emberTex = 0.68 + 0.32 * cos(waveB * 20.0 + t * 2.4);
+          float emberRibbon = exp(-abs(waveB) * (4.8 - u_v * 1.15)) * emberTex;
+          float emberCrest  = exp(-abs(waveB + 0.026) * 22.0);
 
-          float glint = pow(0.5 + 0.5 * sin(q.x * 3.6 - q.z * 3.2 + t * 2.8), 2.4);
-          return vec4(goldRibbon, emberRibbon, goldCrest + emberCrest * 0.70, glint);
+          // Kilau spekular holografik yang bergerak mengikuti sudut aliran
+          float glint = pow(0.5 + 0.5 * sin(q.x * 4.1 - q.z * 3.7 + t * 3.2), 2.6);
+          return vec4(goldRibbon, emberRibbon, goldCrest + emberCrest * 0.72, glint);
         }
 
         float emberMotes(vec3 p, float t) {
           float r3 = length(p);
-          float inside = smoothstep(0.92, 0.20, r3);
+          float inside = smoothstep(0.89, 0.18, r3);
           if (inside < 0.005) return 0.0;
-          vec3 q1 = p;
-          q1.xz *= rot(t * 1.20 + p.y * 1.40);
-          q1.xy *= rot(-t * 0.58);
-          vec3 c1 = fract(q1 * 4.0) - 0.5;
-          float m1 = smoothstep(0.155, 0.02, length(c1)) * (0.55 + 0.45 * sin(t * 5.2 + dot(floor(q1 * 4.0), vec3(1.7, 2.3, 3.1))));
 
+          // Gugus partikel bara ukuran sedang mengorbit spiral 3D
+          vec3 q1 = p;
+          q1.xz *= rot(t * 1.36 + p.y * 1.55);
+          q1.xy *= rot(-t * 0.68);
+          vec3 id1 = floor(q1 * 4.2);
+          vec3 c1 = fract(q1 * 4.2) - 0.5;
+          vec3 jitter1 = 0.14 * sin(id1 * vec3(12.7, 7.3, 19.1) + t * 1.8);
+          float tw1 = 0.52 + 0.48 * sin(t * 5.6 + dot(id1, vec3(1.7, 2.3, 3.1)));
+          float m1 = smoothstep(0.150, 0.018, length(c1 - jitter1)) * tw1;
+
+          // Gugus mikro-percik bara emas halus di kedalaman volume bola
           vec3 q2 = p + vec3(0.31, -0.19, 0.27);
-          q2.yz *= rot(-t * 1.30);
-          vec3 c2 = fract(q2 * 5.8) - 0.5;
-          float m2 = smoothstep(0.125, 0.015, length(c2)) * (0.5 + 0.5 * cos(t * 6.4 + dot(floor(q2 * 5.8), vec3(2.9, 1.3, 1.9))));
-          return (m1 + m2 * 0.90) * inside;
+          q2.yz *= rot(-t * 1.48 + p.x * 1.15);
+          q2.xz *= rot(t * 0.82);
+          vec3 id2 = floor(q2 * 6.2);
+          vec3 c2 = fract(q2 * 6.2) - 0.5;
+          vec3 jitter2 = 0.13 * cos(id2 * vec3(9.1, 15.7, 5.9) - t * 2.1);
+          float tw2 = 0.48 + 0.52 * cos(t * 6.8 + dot(id2, vec3(2.9, 1.3, 1.9)));
+          float m2 = smoothstep(0.125, 0.014, length(c2 - jitter2)) * tw2;
+
+          return (m1 * 1.15 + m2 * 0.95) * inside;
         }
 
         void main(){
           float d = length(v_uv);
+          // Potong tegas di batas bola: nol halo, nol bloom, nol pendaran keluar bola
           if (d > ORB_R) { gl_FragColor = vec4(0.0); return; }
 
-          float edgeAlpha = smoothstep(ORB_R, ORB_R - 0.020, d);
+          float edgeAlpha = smoothstep(ORB_R, ORB_R - 0.018, d);
           vec2 sUv = v_uv / ORB_R;
           float sd = clamp(length(sUv), 0.0, 1.0);
           float zSurf = sqrt(max(0.0, 1.0 - sd * sd));
           vec3 nFront = normalize(vec3(sUv, max(zSurf, 0.001)));
 
-          vec3 cVoid      = vec3(0.016, 0.008, 0.003);
-          vec3 cEmberDeep = vec3(0.72, 0.17, 0.02);
-          vec3 cEmberHot  = vec3(0.98, 0.37, 0.04);
-          vec3 cAmberGold = vec3(0.97, 0.66, 0.14);
-          vec3 cChampagne = vec3(1.00, 0.89, 0.56);
+          // Refraksi kaca bola melengkung agar pusaran di dalam tampak benar-benar bervolume 3D
+          vec2 lensUv = sUv * mix(1.0, 0.86, zSurf * zSurf);
 
-          vec3 col = cVoid;
+          vec3 cVoid      = vec3(0.018, 0.008, 0.003);
+          vec3 cEmberDeep = vec3(0.76, 0.16, 0.02);
+          vec3 cEmberHot  = vec3(1.00, 0.38, 0.04);
+          vec3 cAmberGold = vec3(0.98, 0.68, 0.14);
+          vec3 cHoloWarm  = vec3(1.00, 0.54, 0.18);
+          vec3 cChampagne = vec3(1.00, 0.91, 0.58);
+
+          vec3 col = cVoid * (0.75 + 0.45 * zSurf);
           float holoAcc = 0.0;
 
-          for (int i = 0; i < 4; i++) {
-            float fi = float(i) / 3.0;
-            float zSample = mix(-zSurf * 0.84, zSurf * 0.92, fi);
-            vec3 p = vec3(sUv, zSample);
+          // 6 irisan kedalaman volumetrik ray-sphere (belakang ke depan)
+          for (int i = 0; i < 6; i++) {
+            float fi = float(i) / 5.0;
+            float zSample = mix(-zSurf * 0.86, zSurf * 0.92, fi);
+            vec3 p = vec3(lensUv, zSample);
             float r3 = length(p);
-            float shellFade = smoothstep(1.04, 0.08, r3);
-            float dir = fi < 0.4 ? -0.85 : 1.0;
-            vec4 sw = holoSwirl(p * 1.04, u_t, dir);
-            float depthW = mix(0.48, 1.0, fi);
+            float shellFade = smoothstep(1.02, 0.06, r3);
+            float dir = (i == 1 || i == 3) ? -0.88 : 1.0;
+            vec4 sw = holoSwirl(p * 1.06, u_t, dir, fi * 2.1);
+            float depthW = mix(0.44, 1.06, fi);
 
-            vec3 layerCol = cEmberDeep * sw.y * 0.95
-                          + cEmberHot * (sw.y * 0.92 + sw.x * 0.28)
-                          + cAmberGold * sw.x * 1.15
-                          + cChampagne * sw.z * (0.85 + sw.w * 0.82 + u_v * 0.55);
-            col += layerCol * shellFade * depthW * 0.52;
-            holoAcc += (sw.x + sw.y + sw.z) * shellFade * 0.34;
+            vec3 holoTint = mix(cAmberGold, cHoloWarm, 0.35 * sin(u_t * 1.4 + fi * 3.1));
+            vec3 layerCol = cEmberDeep * sw.y * 0.98
+                          + cEmberHot * (sw.y * 0.96 + sw.x * 0.30)
+                          + holoTint * sw.x * 1.22
+                          + cChampagne * sw.z * (0.88 + sw.w * 0.88 + u_v * 0.55);
+            col += layerCol * shellFade * depthW * 0.39;
+            holoAcc += (sw.x + sw.y + sw.z) * shellFade * 0.25;
           }
 
-          float sparks = emberMotes(vec3(sUv, zSurf * 0.50), u_t) + emberMotes(vec3(sUv, -zSurf * 0.34), u_t * 0.85) * 0.60;
-          col += mix(cEmberHot, cChampagne, 0.55) * sparks * (1.60 + u_v * 0.60);
+          // Filamen pilinan inti bara S-heliks di jantung bola (detail struktural, bukan gumpalan polos)
+          vec2 hUv = lensUv * rot(-u_t * 0.95);
+          float helixCurve = hUv.y - 0.24 * sin(hUv.x * 4.4 + u_t * 2.1);
+          float coreHelix = exp(-abs(helixCurve) * 14.0) * smoothstep(0.76, 0.08, sd) * (0.42 + u_bands.x * 0.35 + u_v * 0.35);
+          col += mix(cEmberHot, cChampagne, 0.48) * coreHelix;
 
+          // Partikel bara 3D berlapis (depan & belakang) di dalam volume bola
+          float sparksFront = emberMotes(vec3(lensUv, zSurf * 0.52), u_t);
+          float sparksMid   = emberMotes(vec3(lensUv * 1.08, -zSurf * 0.18), u_t * 0.92 + 1.7) * 0.78;
+          float sparksBack  = emberMotes(vec3(lensUv * 0.94, -zSurf * 0.62), u_t * 0.80 + 3.4) * 0.52;
+          col += cEmberHot * (sparksMid + sparksBack) * (1.35 + u_v * 0.50);
+          col += mix(cAmberGold, cChampagne, 0.62) * sparksFront * (1.72 + u_v * 0.65);
+
+          // Gelombang akustik holografik internal saat Damar berbicara / mendengarkan (terkandung 100% di dalam bola)
           if (u_v > 0.005) {
             float voiceEqWave =
               u_bands.x * sin(sUv.x * 5.6 + u_specPhase * 3.4) * 0.15 +
               u_bands.y * cos(sUv.x * 10.5 - u_specPhase * 4.3) * 0.10 +
               u_bands.z * sin(sUv.x * 16.0 + u_specPhase * 5.5) * 0.07;
-            float innerMask = smoothstep(0.95, 0.68, sd);
-            float eqLine = exp(-abs(sUv.y - voiceEqWave) * (16.0 - u_v * 5.0)) * u_v * innerMask;
-            col += mix(cAmberGold, cChampagne, 0.65) * eqLine * 1.15;
+            float innerMask = smoothstep(0.94, 0.66, sd);
+            float eqLine = exp(-abs(sUv.y - voiceEqWave) * (16.5 - u_v * 5.0)) * u_v * innerMask;
+            col += mix(cAmberGold, cChampagne, 0.68) * eqLine * 1.18;
           }
 
-          float coreEmber = exp(-sd * (3.2 - u_bands.x * 0.7)) * (0.22 + u_v * 0.30);
-          col += mix(cEmberHot, cAmberGold, 0.45) * coreEmber;
+          // Pendaran hangat terkandung di dalam pusat volume bola
+          float innerWarmth = exp(-sd * (3.4 - u_bands.x * 0.65)) * (0.18 + u_v * 0.24);
+          col += mix(cEmberDeep, cAmberGold, 0.42) * innerWarmth;
 
-          float sleekRim = pow(sd, 9.0) * smoothstep(1.0, 0.952, sd) * 0.45;
-          float rimHairline = exp(-abs(sd - 0.962) * 62.0) * 0.48;
-          col += mix(cEmberHot, cChampagne, 0.56) * (sleekRim + rimHairline);
+          // Tepi Fresnel kristal emas-bara & garis cincin hologram tipis DI DALAM permukaan bola (sd < 1.0)
+          float sleekRim = pow(sd, 7.5) * smoothstep(1.0, 0.945, sd) * 0.52;
+          float rimHairline = exp(-abs(sd - 0.958) * 64.0) * 0.54;
+          col += mix(cEmberHot, cChampagne, 0.58) * (sleekRim + rimHairline);
 
-          float spec = pow(max(0.0, dot(nFront, normalize(vec3(-0.34, 0.60, 0.72)))), 38.0);
-          col += cChampagne * spec * 0.30;
+          // Kilau kaca lengkung atas-kiri & pantulan kaustik bara bawah-kanan di dalam bola
+          float specTop = pow(max(0.0, dot(nFront, normalize(vec3(-0.36, 0.58, 0.73)))), 36.0);
+          float causticBot = pow(max(0.0, dot(nFront, normalize(vec3(0.42, -0.62, 0.66)))), 22.0) * smoothstep(1.0, 0.86, sd);
+          col += cChampagne * specTop * 0.34 + cEmberHot * causticBot * 0.22;
 
           float lum = dot(col, vec3(0.35, 0.53, 0.12));
-          col = col / (1.0 + lum * 0.34);
-          float alpha = edgeAlpha * clamp(0.93 + holoAcc * 0.07, 0.0, 1.0);
+          col = col / (1.0 + lum * 0.32);
+          float alpha = edgeAlpha * clamp(0.95 + holoAcc * 0.05, 0.0, 1.0);
           gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(0.92)), alpha);
         }
       `;
@@ -1356,14 +1431,18 @@
         sBandsLoc = siriGl.getUniformLocation(siriProg, 'u_bands');
       }
     }
+
     let siriTime = 0;
+    let lastSiriFrameMs = 0;
     let sBands = [0, 0, 0, 0];
 
     function renderSiriGlLoop() {
       if (uiSurfaceMode === 'DASHBOARD' || !siriGl || !siriProg) return;
 
-      // Rotasi dasar bola Siri tetap SLOW & TENANG setiap saat
-      siriTime += 0.0055;
+      const nowMs = performance.now();
+      const dt = lastSiriFrameMs > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastSiriFrameMs) / 1000)) : (1 / 60);
+      lastSiriFrameMs = nowMs;
+      siriTime += dt * 0.62;
 
       // Hitung spektrum suara 4-band halus saat Damar berbicara (damarIsSpeaking) atau mendengarkan mic
       if (damarIsSpeaking || damarState === 'EXECUTING') {
@@ -1573,6 +1652,7 @@
         return;
       }
       stopWakeWordRecognition();
+      window.__DAMAR_ISLAND__?.hide?.();
       playOrbIntroSound();
       uiSurfaceMode = 'DASHBOARD';
       cuActive = false;
@@ -2320,7 +2400,7 @@
     }
 
     // ============================================================================
-    // WEBGL ORB UTAMA DI CONTAINER TENGAH (FORMASI PUSARAN HOLOGRAM GOLD EMBER BERLAPIS — TANPA SILUET BOLA MULUS, TANPA HALO LUAR)
+    // WEBGL ORB UTAMA DI CONTAINER TENGAH (100% IDENTIK DENGAN VERSI ASLI v12/v14.0!)
     // ============================================================================
     const glCanvas = document.getElementById('orbGlCanvas'), pCanvas = document.getElementById('orbParticleCanvas'), pCtx = pCanvas.getContext('2d');
     let gl = null;
@@ -2335,224 +2415,72 @@
         uniform vec2 u_res, u_mouse; uniform vec3 u_palDeep, u_palMid, u_palHigh;
         mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
 
-        // Kontur organik formasi pusaran multi-lengan (bukan lingkaran mulus & nol pendaran/halo di luar formasi)
-        float vortexEnvelope(vec2 pUv, float t, float vAmp) {
-          vec2 eUv = pUv * vec2(0.75, 1.00);
-          float r = length(eUv);
-          float ang = atan(eUv.y, eUv.x);
-          float swirlLobes =
-            0.108 * sin(ang * 3.0 - t * 0.56 + sin(ang * 2.0 + t * 0.35) * 0.58) +
-            0.058 * cos(ang * 5.0 + t * 0.72) +
-            0.048 * sin(ang * 2.0 - t * 0.30 + 0.90) +
-            vAmp * 0.044 * sin(ang * 6.0 - t * 8.5);
-          float maxR = 0.76 + swirlLobes;
-          if (r > maxR) return 0.0;
-          return smoothstep(maxR, maxR - 0.16, r);
-        }
-
-        // Evaluasi analitik mulus (bebas artefak titik/stepping) pada lapisan manifold 3D pusaran hologram
-        // Puntiran diferensial (differential vortex curl) melengkungkan setiap pita secara tangensial sehingga membentuk pusaran utuh tanpa ujung terpotong
-        vec4 holoVortex(vec3 p3, float md, float t, float layerSeed, float side) {
-          vec3 q = p3;
-          float dir = (side > 0.0 ? 1.0 : -0.84) * (mod(layerSeed, 2.0) < 0.5 ? 1.0 : -0.76);
-          float vWave = 1.0 + u_voiceAmp * 0.36;
-
-          // Puntiran vorteks diferensial: makin ke tepi luar, pita melengkung melingkari arus pusaran secara organik
-          q.xy *= rot(md * 1.95 * dir - t * 0.32 * dir + layerSeed * 1.25);
-          q.xz *= rot(t * 0.42 * dir + layerSeed * 1.12 + q.y * 1.30 + u_mouse.x * 0.58 * side);
-          q.yz *= rot(0.56 * sin(layerSeed * 1.7 + 0.6) + sin(t * 0.26 + layerSeed) * 0.28 + u_mouse.y * 0.48 * side);
-
-          // Pita sutra hologram emas-amber yang mengalir anggun dalam kurva S 3D
-          float bendA = 0.32 * vWave * sin(q.x * 2.15 + q.z * 1.50 + t * 0.68 * dir)
-                      + 0.15 * cos(q.z * 2.85 - q.x * 1.75 - t * 0.50 * dir);
-          float waveGold = q.y + bendA;
-
-          // Serat kontur longitudinal halus sejajar aliran pita (tekstur hologram modern yang mulus & kaya detail)
-          float silkLongitudinal = 0.66 + 0.34 * sin(waveGold * 24.0 + q.x * 2.2 - t * 1.7 * dir);
-          float ribbonBody = exp(-abs(waveGold) * (5.8 - u_voiceAmp * 1.3)) * silkLongitudinal;
-          float ribbonCrest = exp(-abs(waveGold - 0.026) * 36.0) + exp(-abs(waveGold + 0.034) * 28.0) * 0.52;
-
-          // Arus silang bara oranye-emas (molten gold-ember counter-stream) dengan puntiran diferensial berlawanan
-          vec3 qe = p3;
-          qe.xy *= rot(-md * 1.75 * dir + t * 0.28 * dir + layerSeed * 1.60);
-          qe.xz *= rot(-0.70 + cos(t * 0.24 + layerSeed) * 0.28 - u_mouse.x * 0.44);
-          qe.yz *= rot(0.44 * cos(layerSeed * 1.3) - u_mouse.y * 0.36);
-          float bendB = 0.30 * vWave * cos(qe.x * 2.10 - qe.z * 1.60 - t * 0.62 * dir)
-                      + 0.13 * sin(qe.z * 2.75 + t * 0.46);
-          float waveEmber = qe.y - bendB;
-          float emberBody = exp(-abs(waveEmber) * (5.0 - u_voiceAmp * 1.1)) * (0.70 + 0.30 * cos(waveEmber * 19.0 + t * 1.4));
-          float emberCrest = exp(-abs(waveEmber + 0.028) * 30.0);
-
-          // Filamen kontur hologram tipis berpresisi tinggi yang mengiringi tepi arus
-          float holoFiligree = exp(-abs(waveGold - 0.140) * 50.0) * 0.72
-                             + exp(-abs(waveGold + 0.150) * 54.0) * 0.50
-                             + exp(-abs(waveEmber - 0.130) * 46.0) * 0.56;
-
-          // Kilau spekular hologram (holoGlint) yang bergerak dinamis mengikuti kelengkungan pita, rotasi, kursor, dan suara
-          vec3 surfNorm = normalize(vec3(
-            -cos(q.x * 2.15 + q.z * 1.50 + t * 0.68 * dir) * 0.75,
-            1.0,
-            -sin(qe.z * 1.60 + t * 0.62 * dir) * 0.65
-          ));
-          vec3 lightVec = normalize(vec3(
-            u_mouse.x * 0.82 + sin(t * 0.80 + layerSeed * 0.7) * 0.52,
-            u_mouse.y * 0.82 + cos(t * 0.62 + layerSeed * 0.5) * 0.46,
-            0.86
-          ));
-          float alongSweep = 0.5 + 0.5 * sin(q.x * 2.6 - q.z * 2.1 + t * 1.60 * dir + u_mouse.x * 1.4);
-          float holoGlint = pow(max(0.0, dot(surfNorm, lightVec)), 4.2) * (0.52 + 0.78 * pow(alongSweep, 2.2));
-
-          return vec4(ribbonBody + holoFiligree * 0.62, emberBody, ribbonCrest + emberCrest * 0.60 + holoFiligree * 0.72, holoGlint);
-        }
-
-        // Partikel bara mikro 3D yang tertanam di sepanjang lengan pusaran
-        float emberMotes(vec3 p, float t) {
-          vec3 q1 = p;
-          q1.xz *= rot(t * 0.60 + p.y * 1.30);
-          q1.xy *= rot(-t * 0.35);
-          vec3 c1 = fract(q1 * 4.5) - 0.5;
-          float id1 = dot(floor(q1 * 4.5), vec3(1.7, 2.3, 3.1));
-          float m1 = smoothstep(0.112, 0.018, length(c1)) * (0.45 + 0.55 * sin(t * 4.0 + id1));
-
-          vec3 q2 = p + vec3(0.29, -0.21, 0.17);
-          q2.yz *= rot(-t * 0.72 + p.x * 1.10);
-          vec3 c2 = fract(q2 * 6.5) - 0.5;
-          float id2 = dot(floor(q2 * 6.5), vec3(2.7, 1.5, 2.1));
-          float m2 = smoothstep(0.088, 0.014, length(c2)) * (0.42 + 0.58 * cos(t * 4.9 + id2));
-          return m1 + m2 * 0.82;
+        float silkField(vec3 p, float t) {
+          p.xz *= rot(t * 0.22 + u_mouse.x * 0.55);
+          p.yz *= rot(sin(t * 0.18) * 0.25 + u_mouse.y * 0.45);
+          float d = 0.0; vec3 q = p;
+          for (int i = 0; i < 4; i++) {
+            float voiceHarmonic = 1.0 + u_voiceAmp * 0.38 * sin(t * 14.0 + float(i) * 2.1);
+            q += (0.38 * voiceHarmonic) * sin(q.yzx * 2.1 + t * 0.65 + float(i) * 1.4 + u_mode * 0.7);
+            float ribbon = abs(dot(sin(q * 1.65), cos(q.zxy * 1.95))) - 0.12;
+            d += exp(-abs(ribbon) * (7.5 - u_voiceAmp * 1.8)) * (0.65 / float(i + 1));
+            q *= 1.32;
+          }
+          return d;
         }
 
         void main() {
           if (u_orbScale < 0.005) { gl_FragColor = vec4(0.0); return; }
-          float spatialScale = clamp(u_orbScale, 0.04, 1.04);
-          float surgeBoost = 1.0 + max(0.0, u_orbScale - 1.04) * 1.25;
-          vec2 pUv = v_uv / spatialScale;
-          pUv.x *= u_res.x / max(u_res.y, 1.0);
+          vec2 uv = (v_uv) / max(u_orbScale, 0.08);
+          uv.x *= u_res.x / u_res.y;
 
-          float envMask = vortexEnvelope(pUv, u_time, u_voiceAmp);
-          if (envMask <= 0.0) { gl_FragColor = vec4(0.0); return; }
+          vec2 cUv = uv - vec2(0.0, 0.03); float angle = atan(cUv.y, cUv.x);
+          float voiceRipple = u_voiceAmp * 0.11 * sin(angle * 6.0 - u_time * 12.0);
+          float lobeWave = 0.12 * cos(angle * 3.0 + u_time * 0.4) + 0.08 * sin(angle * 5.0 - u_time * 0.55) + 0.06 * cos(angle * 2.0 - 1.57) + voiceRipple;
+          vec2 warpedUv = cUv * vec2(0.82, 1.04); float rad = length(warpedUv) - lobeWave * 0.55;
 
-          // Palet murni emas 24K, amber hangat, dan bara oranye keemasan (tanpa pergeseran kuning-kehijauan; tetap mendukung ERROR merah)
-          float goldness = clamp((u_palMid.g - u_palMid.b) * 2.2, 0.0, 1.0);
-          vec3 cBronzeDeep = mix(u_palDeep * 0.85, vec3(0.46, 0.095, 0.012), 0.88 * goldness);
-          vec3 cEmberHot   = mix(u_palDeep * 1.35, vec3(0.98, 0.310, 0.028), 0.86 * goldness);
-          vec3 cAmberRich  = mix(u_palMid,         vec3(0.97, 0.530, 0.075), 0.84 * goldness);
-          vec3 cGold24k    = mix(u_palMid * 1.06,  vec3(0.98, 0.710, 0.195), 0.82 * goldness);
-          vec3 cChampagne  = mix(u_palHigh,        vec3(1.00, 0.875, 0.585), 0.78 * goldness);
+          vec3 ro = vec3(0.0, 0.0, 2.35), rd = normalize(vec3(uv * 1.15, -1.5));
+          float t = 0.9, alphaAcc = 0.0; vec3 col = vec3(0.0), warmRose = mix(u_palMid, vec3(0.72, 0.35, 0.22), 0.35);
 
-          vec2 eUv = pUv * vec2(0.75, 1.00);
-          float eRad = length(eUv);
-          float eAng = atan(eUv.y, eUv.x);
-
-          vec3 colAcc = vec3(0.0);
-          float transmittance = 1.0;
-          float energyBoost = (0.94 + 0.12 * clamp(u_energy, 0.5, 2.6)) * surgeBoost;
-
-          // 1. LIMA LAPISAN MANIFOLD BELAKANG (z < 0, berputar di balik inti pusaran untuk kedalaman 3D sejati)
-          for (int k = 0; k < 5; k++) {
-            float fk = float(k);
-            float shellR = 0.90 - fk * 0.105;
-            float warp = 1.0
-              + 0.13 * sin(eAng * 3.0 + u_time * 0.54 + fk * 1.65)
-              + 0.075 * cos(eAng * 2.0 - u_time * 0.40 + fk * 2.15)
-              + u_voiceAmp * 0.048 * sin(eAng * 5.0 - u_time * 8.0);
-            vec2 mUv = eUv / (shellR * warp);
-            float md2 = dot(mUv, mUv);
-            if (md2 < 0.96) {
-              float md = sqrt(md2);
-              float limbFade = smoothstep(0.96, 0.30, md);
-              vec3 p3 = vec3(mUv, -sqrt(max(0.0, 1.0 - md2)));
-              vec4 vx = holoVortex(p3, md, u_time, fk, -1.0);
-
-              float density = (vx.x * 0.74 + vx.y * 0.92 + vx.z * 0.92) * limbFade;
-              float stepA = clamp(density * (0.145 + u_voiceAmp * 0.04) * energyBoost, 0.0, 0.46);
-              vec3 sCol = cBronzeDeep * (vx.y * 0.95)
-                        + cEmberHot * (vx.y * 0.96 + vx.x * 0.26)
-                        + cAmberRich * (vx.x * 0.90)
-                        + cGold24k * (vx.z * (0.58 + vx.w * 0.85));
-              colAcc += transmittance * sCol * stepA * 1.18;
-              transmittance *= (1.0 - stepA * 0.70);
+          for (int i = 0; i < 22; i++) {
+            vec3 p = ro + rd * t;
+            float r3 = length(p * vec3(0.78, 0.95, 0.85)) / (1.0 + u_voiceAmp * 0.12);
+            float crown = 0.12 * sin(p.x * 3.2 + u_time * 0.5) * cos(p.y * 2.8 - u_time * 0.4);
+            float mask = smoothstep(1.08 + crown, 0.32, r3);
+            if (mask > 0.005) {
+              float f = silkField(p * 1.35, u_time);
+              float rim = pow(clamp(r3 / 0.95, 0.0, 1.0), 1.6);
+              float density = f * mask * (0.55 + 0.75 * rim) * (1.0 + u_voiceAmp * 0.45);
+              vec3 sampleCol = mix(u_palDeep, u_palMid, clamp(f * 0.85, 0.0, 1.0));
+              sampleCol = mix(sampleCol, warmRose, 0.25 * sin(p.y * 3.0 + p.x * 2.0));
+              sampleCol += u_palHigh * pow(max(f - 0.55, 0.0), 2.4) * (1.55 + u_voiceAmp * 0.85);
+              col += sampleCol * density * 0.095; alphaAcc += density * 0.065;
             }
+            t += 0.072;
           }
 
-          // 2. INTI ARUS TOROIDAL BARA-EMAS (aliran S-vortex lembut di jantung formasi, memberikan nyawa & kedalaman hangat)
-          vec2 cRot = eUv * rot(-u_time * 0.48 + eRad * 2.1 - u_mouse.x * 0.5);
-          float coreFoldA = exp(-abs(cRot.y + 0.16 * sin(cRot.x * 4.2 + u_time * 0.9)) * 7.2) * smoothstep(0.68, 0.06, eRad);
-          vec2 cRotB = eUv * rot(u_time * 0.38 - eRad * 1.85 + 1.05 + u_mouse.y * 0.5);
-          float coreFoldB = exp(-abs(cRotB.y - 0.14 * cos(cRotB.x * 3.8 - u_time * 0.8)) * 6.8) * smoothstep(0.64, 0.05, eRad);
-          float coreEmberHeart = exp(-eRad * (4.2 - u_voiceAmp * 0.7)) * (0.18 + u_voiceAmp * 0.22);
+          vec2 wUv = vec2(abs(uv.x), uv.y + 0.26);
+          float wingCurve = abs(wUv.y - 0.18 * sin(wUv.x * 3.6 - u_time * 0.7) + wUv.x * 0.22);
+          float wingMask = smoothstep(0.22, 0.0, wingCurve) * smoothstep(1.25, 0.25, wUv.x) * smoothstep(0.05, 0.35, wUv.x);
+          float wingRibs = 0.5 + 0.5 * sin(wUv.x * 28.0 - wUv.y * 18.0 - u_time);
+          col += mix(u_palDeep, u_palHigh, wingRibs) * wingMask * (0.42 + u_voiceAmp * 0.25);
+          alphaAcc += wingMask * 0.35;
 
-          float coreAlpha = clamp((coreFoldA * 0.28 + coreFoldB * 0.26 + coreEmberHeart * 0.26) * energyBoost, 0.0, 0.52);
-          vec3 coreCol = cEmberHot * (coreFoldB * 1.05 + coreEmberHeart * 1.15)
-                       + cAmberRich * (coreFoldA * 0.95 + coreEmberHeart * 0.65)
-                       + cGold24k * (coreFoldA * 0.85);
-          colAcc += transmittance * coreCol * coreAlpha * 1.30;
-          transmittance *= (1.0 - coreAlpha * 0.65);
+          float apexGlow = exp(-length(uv - vec2(0.02, -0.46)) * 7.5) * (0.65 + u_voiceAmp * 0.35);
+          col += mix(u_palMid, u_palHigh, 0.7) * apexGlow; alphaAcc += apexGlow * 0.6;
 
-          // 3. LIMA LAPISAN MANIFOLD DEPAN (z > 0, pita sutra hologram emas & kilau bergerak di depan inti)
-          for (int k = 0; k < 5; k++) {
-            float fk = float(k);
-            float shellR = 0.46 + fk * 0.108;
-            float warp = 1.0
-              + 0.14 * sin(eAng * 3.0 - u_time * 0.58 + fk * 1.95 + 0.8)
-              + 0.080 * cos(eAng * 5.0 + u_time * 0.72 - fk * 1.35)
-              + 0.055 * sin(eAng * 2.0 - u_time * 0.32 + fk)
-              + u_voiceAmp * 0.050 * cos(eAng * 6.0 - u_time * 8.5);
-            vec2 mUv = eUv / (shellR * warp);
-            float md2 = dot(mUv, mUv);
-            if (md2 < 0.96) {
-              float md = sqrt(md2);
-              float limbFade = smoothstep(0.96, 0.28, md);
-              vec3 p3 = vec3(mUv, sqrt(max(0.0, 1.0 - md2)));
-              vec4 vx = holoVortex(p3, md, u_time, fk + 5.0, 1.0);
-
-              float sparks = emberMotes(p3 * (1.05 + fk * 0.14), u_time) * limbFade * clamp((vx.x + vx.y) * 1.4, 0.12, 1.0);
-              float glint = vx.w * (1.15 + u_voiceAmp * 0.60);
-
-              float density = (vx.x * 0.95 + vx.y * 0.74 + vx.z * 1.22 + sparks * 0.85) * limbFade;
-              float stepA = clamp(density * (0.165 + u_voiceAmp * 0.05) * energyBoost, 0.0, 0.54);
-
-              vec3 sCol = cEmberHot * (vx.y * 0.94 + sparks * 1.35)
-                        + cAmberRich * (vx.x * 0.92 + vx.y * 0.26)
-                        + cGold24k * (vx.x * 0.76 + vx.z * 1.25)
-                        + cChampagne * (vx.z * (0.52 + glint * 1.35) + sparks * 0.95);
-              colAcc += transmittance * sCol * stepA * 1.36;
-              transmittance *= (1.0 - stepA * 0.74);
-            }
+          if (u_pulse > 0.01) {
+            float ring = exp(-abs(rad - (1.0 - u_pulse) * 1.15) * 18.0) * u_pulse;
+            col += u_palHigh * ring * 0.9; alphaAcc += ring * 0.5;
           }
 
-          // Gelombang denyut holografik mengikuti kontur pusaran saat interaksi klik / bicara / intro (tanpa bocor keluar)
-          float rawOpacity = (1.0 - transmittance) * envMask;
-          if (u_pulse > 0.01 && rawOpacity > 0.01) {
-            float swirlMod = 0.085 * sin(eAng * 3.0 - u_time * 1.3);
-            float pTarget = clamp((1.0 - clamp(u_pulse, 0.0, 1.35) * 0.64) * 0.64 + swirlMod, 0.06, 0.68);
-            float pulseRibbon = exp(-abs(eRad - pTarget) * 24.0) * clamp(u_pulse, 0.0, 1.35) * envMask;
-            colAcc += mix(cGold24k, cChampagne, 0.58) * pulseRibbon * 0.75;
-            rawOpacity = clamp(rawOpacity + pulseRibbon * 0.35, 0.0, 1.0);
-          }
-
-          // Potong tegas ekor kabut tipis agar latar luar di sekeliling formasi 100% bersih dan gelap (nol halo/bloom)
-          float crispMask = smoothstep(0.048, 0.175, rawOpacity);
-          float finalAlpha = clamp(rawOpacity * 1.28, 0.0, 0.97) * crispMask * clamp(u_orbScale * 2.2, 0.0, 1.0);
-          if (finalAlpha < 0.004) { gl_FragColor = vec4(0.0); return; }
-
-          // Tone-mapping anti-kliping puncak kanal R (mencegah saturasi R=1.0 yang menggeser hue ke kuning-hijau)
-          vec3 finalCol = colAcc / max(rawOpacity, 0.22) * (0.48 + 0.52 * rawOpacity);
-          float peakChan = max(finalCol.r, max(finalCol.g, finalCol.b));
-          finalCol = finalCol / (1.0 + peakChan * 0.48);
-          float specHighlight = smoothstep(0.75, 1.85, peakChan);
-          finalCol = mix(finalCol, cChampagne * 0.96, specHighlight * 0.34 * goldness);
-
-          gl_FragColor = vec4(pow(max(finalCol, vec3(0.0)), vec3(0.95)), finalAlpha);
+          float ambient = exp(-length(warpedUv) * 2.4) * (0.28 + u_voiceAmp * 0.15);
+          col += u_palMid * ambient; alphaAcc = clamp(alphaAcc + ambient * 0.65, 0.0, 1.0);
+          float edgeFade = smoothstep(1.42, 0.65, length(uv * vec2(0.75, 1.05)));
+          gl_FragColor = vec4(pow(col * edgeFade, vec3(0.92)), alphaAcc * edgeFade * clamp(u_orbScale * 1.5, 0.0, 1.0));
         }
       `;
-      const compile = (tp, sr) => {
-        const s = gl.createShader(tp);
-        gl.shaderSource(s, sr);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error('orbGl shader:', gl.getShaderInfoLog(s));
-        return s;
-      };
+      const compile = (tp, sr) => { const s = gl.createShader(tp); gl.shaderSource(s, sr); gl.compileShader(s); return s; };
       glProg = gl.createProgram();
       gl.attachShader(glProg, compile(gl.VERTEX_SHADER, vsSource));
       gl.attachShader(glProg, compile(gl.FRAGMENT_SHADER, fsSource));
@@ -2569,24 +2497,10 @@
       } else { glProg = null; }
     }
 
-    const goldSparks = Array.from({ length: 84 }, (_, idx) => ({
-      angle: (idx / 84) * Math.PI * 2 + (idx % 3) * ((Math.PI * 2) / 3),
-      arm: idx % 3,
-      band: 0.12 + ((idx * 19) % 84) / 84 * 0.70,
-      tilt: ((idx % 5) - 2) * 0.21,
-      speed: (0.0040 + (idx % 7) * 0.0011) * (idx % 4 === 0 ? -0.82 : 1),
-      size: 0.70 + (idx % 6) * 0.25,
-      phase: idx * 0.79,
-      tier: idx % 3
+    const goldSparks = Array.from({ length: 85 }, () => ({
+      angle: Math.random() * Math.PI * 2, elev: (Math.random() - 0.5) * Math.PI, r: 45 + Math.random() * 135,
+      speed: (0.002 + Math.random() * 0.006) * (Math.random() > 0.5 ? 1 : -1), size: 0.6 + Math.random() * 1.6, phase: Math.random() * Math.PI * 2, bright: Math.random() > 0.35
     }));
-
-    function vortexEnvelopeRadiusAt(ang, t, vAmp) {
-      return 0.76 +
-        0.108 * Math.sin(ang * 3.0 - t * 0.56 + Math.sin(ang * 2.0 + t * 0.35) * 0.58) +
-        0.058 * Math.cos(ang * 5.0 + t * 0.72) +
-        0.048 * Math.sin(ang * 2.0 - t * 0.30 + 0.90) +
-        vAmp * 0.044 * Math.sin(ang * 6.0 - t * 8.5);
-    }
 
     let simTime = 0;
     function animateOrb() {
@@ -2618,18 +2532,15 @@
       orbEnergy += (targetEnergy - orbEnergy) * 0.08; orbMode += (targetMode - orbMode) * 0.06;
       mouseX += (targetMouseX - mouseX) * 0.08; mouseY += (targetMouseY - mouseY) * 0.08;
       pulseWave *= 0.93;
-      simTime += 0.016 * orbEnergy;
+      simTime += 0.016 * orbEnergy; // Kecepatan asli Orb utama v12!
 
       if (uiSurfaceMode === 'DASHBOARD') {
-        const wrapEl = document.getElementById('orbWrapper');
-        const wrapW = (wrapEl && wrapEl.clientWidth) || glCanvas.width;
-        const wrapH = (wrapEl && wrapEl.clientHeight) || glCanvas.height;
         const cx = pCanvas.width / 2, cy = pCanvas.height / 2, isErr = damarState === 'ERROR';
         pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
 
         if (gl && glProg) {
           gl.viewport(0, 0, glCanvas.width, glCanvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-          gl.uniform1f(uTime, simTime); gl.uniform2f(uRes, wrapW, wrapH); gl.uniform2f(uMouse, mouseX, mouseY);
+          gl.uniform1f(uTime, simTime); gl.uniform2f(uRes, glCanvas.width, glCanvas.height); gl.uniform2f(uMouse, mouseX, mouseY);
           gl.uniform1f(uEnergy, orbEnergy); gl.uniform1f(uMode, orbMode); gl.uniform1f(uPulse, pulseWave);
           gl.uniform1f(uOrbScale, orbScale); gl.uniform1f(uVoiceAmp, voiceAmp);
           gl.uniform3fv(uPalDeep, curPalDeep); gl.uniform3fv(uPalMid, curPalMid); gl.uniform3fv(uPalHigh, curPalHigh);
@@ -2637,63 +2548,23 @@
         }
 
         if (orbScale > 0.05) {
-          const spatialScale = Math.min(1.04, Math.max(0.04, orbScale));
-          const aspect = wrapW / Math.max(1, wrapH);
-          const unitX = (spatialScale / aspect) * (pCanvas.width * 0.5) / 0.75;
-          const unitY = spatialScale * (pCanvas.height * 0.5) / 1.00;
-
-          // Clip poligon organik mengikuti kontur formasi pusaran multi-lengan (bukan lingkaran/elips polos, nol halo luar)
-          const SEGMENTS = 48;
-          pCtx.save();
-          pCtx.beginPath();
-          for (let k = 0; k < SEGMENTS; k++) {
-            const a = (k / SEGMENTS) * Math.PI * 2;
-            const envR = vortexEnvelopeRadiusAt(a, simTime, voiceAmp) * 0.86;
-            const vx = cx + Math.cos(a) * envR * unitX;
-            const vy = cy - Math.sin(a) * envR * unitY;
-            if (k === 0) pCtx.moveTo(vx, vy);
-            else pCtx.lineTo(vx, vy);
-          }
-          pCtx.closePath();
-          pCtx.clip();
-          pCtx.shadowBlur = 0;
-
           goldSparks.forEach(s => {
-            s.angle += s.speed * (0.85 + orbEnergy * 0.36 + voiceAmp * 0.45);
-            const logSpin = Math.log(Math.max(0.12, s.band)) * 1.45;
-            const eAng = s.angle - logSpin * 0.38 + s.arm * 2.094395;
-            const z3 = Math.sin(s.angle * 1.4 + s.phase);
-            const localEnv = vortexEnvelopeRadiusAt(eAng, simTime, voiceAmp);
-            const radial = (s.band * 0.66 + 0.045 * Math.sin(simTime * 1.8 + s.phase)) * localEnv;
-
-            const ex = Math.cos(eAng) * radial + mouseX * 0.04 * (1.0 - s.band);
-            const ey = (Math.sin(eAng) * Math.cos(s.tilt) + z3 * Math.sin(s.tilt) * 0.22) * radial * 0.92 + mouseY * 0.04 * (1.0 - s.band);
-
-            const x = cx + ex * unitX;
-            const y = cy - ey * unitY;
-            const depthFactor = 0.44 + 0.56 * (0.5 + 0.5 * z3);
-            const twinkle = (0.38 + 0.62 * (0.5 + 0.5 * Math.sin(simTime * 3.5 + s.phase))) * depthFactor;
-            const rad = s.size * (0.70 + 0.48 * depthFactor) * Math.min(1.12, orbScale);
-
-            pCtx.beginPath();
-            pCtx.arc(x, y, rad, 0, Math.PI * 2);
-            if (isErr) {
-              pCtx.fillStyle = s.tier === 2
-                ? `rgba(254, 202, 202, ${(twinkle * 0.88).toFixed(3)})`
-                : `rgba(239, 68, 68, ${(twinkle * 0.78).toFixed(3)})`;
-            } else if (s.tier === 0) {
-              pCtx.fillStyle = `rgba(255, 132, 34, ${(twinkle * 0.88).toFixed(3)})`;
-            } else if (s.tier === 1) {
-              pCtx.fillStyle = `rgba(244, 182, 52, ${(twinkle * 0.85).toFixed(3)})`;
-            } else {
-              pCtx.fillStyle = `rgba(255, 238, 184, ${(twinkle * 0.90).toFixed(3)})`;
-            }
-            pCtx.fill();
+            s.angle += s.speed * orbEnergy;
+            const radScale = s.r * orbScale * (1.0 + voiceAmp * 0.18);
+            const x = cx + Math.cos(s.angle) * Math.cos(s.elev) * radScale * 1.35 + mouseX * 12;
+            const y = cy + Math.sin(s.elev) * radScale * 0.82 + Math.sin(s.angle * 2) * 8 - mouseY * 10;
+            const twinkle = 0.35 + 0.65 * Math.sin(simTime * 3.0 + s.phase);
+            pCtx.beginPath(); pCtx.arc(x, y, s.size * Math.min(1.2, orbScale), 0, Math.PI * 2);
+            pCtx.fillStyle = isErr
+              ? (s.bright ? `rgba(254, 202, 202, ${twinkle * 0.9})` : `rgba(239, 68, 68, ${twinkle * 0.8})`)
+              : (s.bright ? `rgba(255, 246, 214, ${twinkle * 0.9})` : `rgba(212, 175, 55, ${twinkle * 0.75})`);
+            pCtx.shadowColor = isErr ? '#ef4444' : '#d4af37'; pCtx.shadowBlur = 6; pCtx.fill();
           });
-          pCtx.restore();
+          pCtx.shadowBlur = 0;
         }
       }
     }
+
     let voiceHudTick = 0, activeVoiceCapture = null, voiceTranscribing = false, orbToastTimer = null;
     function showOrbVoiceToast(message, durationMs = 5500) {
       const el = document.getElementById('siriOrbToast');
@@ -3930,13 +3801,16 @@
     }
 
     // Control Plane card icons are volumetric animated SVG in the markup; no canvas renderers remain for them.
-    // One demand-driven RAF owner. Standby & Main Orb run at a smooth 60fps via native RAF captured before adapter parking.
+    // One demand-driven RAF owner. Draw routines retain their original pixels and math; native RAF captured before
+    // adapter parking keeps Orb intro/outro/reactivity (at original 20fps budget) and Standby Orb (60fps) alive.
     const orbNativeRaf = window.requestAnimationFrame.bind(window);
     const orbNativeCaf = window.cancelAnimationFrame.bind(window);
     const visualAnimations = (() => {
       let rafId = null, rafUsesNative = false, cardsWereVisible = false, cardGraceUntil = 0, graceTimer = null;
       const active = new Set();
-      const frameBudget = { orb: 1000 / 60, gossamer: 1000 / 20, decorative: 1000 / 20, siri: 1000 / 60, computerUse: 1000 / 20, voice: 1000 / 20 };
+      // Per-layer frame budget. Main orb & gossamer keep exact original 20fps cadence (1000 / 20);
+      // idle/standby orb (siri) runs at smooth 60fps (1000 / 60).
+      const frameBudget = { orb: 1000 / 20, gossamer: 1000 / 20, decorative: 1000 / 20, siri: 1000 / 60, computerUse: 1000 / 20, voice: 1000 / 20 };
       const nextJobFrame = { orb: 0, gossamer: 0, decorative: 0, siri: 0, computerUse: 0, voice: 0 };
       const jobs = {
         siri: renderSiriGlLoop,
