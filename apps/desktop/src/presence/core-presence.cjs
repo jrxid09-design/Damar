@@ -648,21 +648,34 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     // queries GET /api/r9/voice/status so Presence can surface honest wake-word readiness.
     async transcribeVoice(payload = {}) {
       if (payload?.probe === true) {
-        const response = await transport(endpoint + '/api/r9/voice/status', {
-          method: 'GET', redirect: 'error', signal: AbortSignal.timeout(6000),
-          headers: { accept: 'application/json', authorization: 'Bearer ' + token('owner') },
-        });
+        let response;
+        try {
+          response = await transport(endpoint + '/api/r9/voice/status', {
+            method: 'GET', redirect: 'error', signal: AbortSignal.timeout(6000),
+            headers: { accept: 'application/json', authorization: 'Bearer ' + token('owner') },
+          });
+        } catch (err) {
+          return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_STT_UNREACHABLE', rebindNeeded: true };
+        }
+        if (response.status === 401 || response.status === 403) {
+          return { ok: false, status: response.status, error: 'CORE_AUTH_STALE', rebindNeeded: true };
+        }
         if (response.status === 404) {
           // Backward compatibility when bound to a Core session started before /api/r9/voice/status was mounted:
           // probing POST /api/r9/voice/transcribe with empty body hits the !voiceStt (503) check before wavBase64 (400).
-          const legacy = await transport(endpoint + '/api/r9/voice/transcribe', {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
-            headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
-            body: '{}',
-          });
+          let legacy;
+          try {
+            legacy = await transport(endpoint + '/api/r9/voice/transcribe', {
+              method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
+              headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+              body: '{}',
+            });
+          } catch (err) {
+            return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_STT_UNREACHABLE', rebindNeeded: true };
+          }
           if (legacy.status === 400) return { ok: true, status: 200, data: { stt: { engine: 'whisper.cpp', ready: true, legacyCore: true } } };
           const lParsed = await boundedResponse(legacy).catch(() => null);
-          return { ok: false, status: legacy.status, error: lParsed?.error || 'VOICE_STT_UNAVAILABLE' };
+          return { ok: false, status: legacy.status, error: lParsed?.error || 'VOICE_STT_UNAVAILABLE', ...(legacy.status === 401 || legacy.status === 403 ? { rebindNeeded: true } : {}) };
         }
         const parsed = await boundedResponse(response).catch(() => null);
         if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_STT_UNAVAILABLE' };
@@ -673,11 +686,19 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const body = { wavBase64 };
       if (['id', 'en', 'auto'].includes(payload.language)) body.language = payload.language;
       if (typeof payload.prompt === 'string' && payload.prompt.trim()) body.prompt = payload.prompt.trim().slice(0, 240);
-      const response = await transport(endpoint + '/api/r9/voice/transcribe', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(70000),
-        headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
-        body: JSON.stringify(body),
-      });
+      let response;
+      try {
+        response = await transport(endpoint + '/api/r9/voice/transcribe', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+          headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_STT_UNREACHABLE', rebindNeeded: true };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, status: response.status, error: 'CORE_AUTH_STALE', rebindNeeded: true };
+      }
       const parsed = await boundedResponse(response).catch(() => null);
       if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_TRANSCRIBE_FAILED' };
       const d = parsed.data || {};

@@ -966,7 +966,11 @@ async function child(directory, resume, recovered = false) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return res.end(JSON.stringify({ success: true, data: { owner: runtime.credentials.owner, console: process.env.DAMAR_TOKEN } }));
       }
-      if (url.pathname.startsWith('/api/r9/')) { r9(req, res, url).catch(() => { if (!res.headersSent) send(503, 'R9_UNAVAILABLE'); }); return; }
+      if (url.pathname.startsWith('/api/r9/')) {
+        if (url.pathname.startsWith('/api/r9/voice/')) { req.setTimeout(70000); res.setTimeout(70000); }
+        r9(req, res, url).catch(() => { if (!res.headersSent) send(503, 'R9_UNAVAILABLE'); });
+        return;
+      }
       if (url.pathname === '/api/v1/console/mcp/productivity/health' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return res.end(JSON.stringify({ success: true, data: mcpProductivity.healthSummary() }));
@@ -984,7 +988,12 @@ async function child(directory, resume, recovered = false) {
     lifecycleBridge.ready();
     // Pre-warm local Supertonic TTS service, skill registry index, and async provider catalog sync after READY.
     shutdownCatalogSync = () => { registry.stopCatalogSync(); oauthLogin.stopAutoRefresh?.(); };
-    setImmediate(() => { try { skillCatalog.warmIndex(); } catch {} });
+    setImmediate(() => {
+      try {
+        if (typeof skillCatalog.warmIndexAsync === 'function') skillCatalog.warmIndexAsync().catch(() => {});
+        else skillCatalog.warmIndex();
+      } catch {}
+    });
     if (process.env.DAMAR_CORE_TEST_FIXTURES !== '1') {
       setImmediate(() => {
         try { voiceEngines.ensureSupertonicServer?.().catch(() => {}); } catch {}

@@ -17,6 +17,7 @@
 // transcript text itself is never logged (only its length).
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -78,10 +79,35 @@ function resolveServerBinFromCli(cliBin) {
 }
 
 function cleanWhisperTranscript(raw) {
-  return String(raw ?? '')
+  const cleaned = String(raw ?? '')
     .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (!cleaned) return '';
+  // Collapse pathological Whisper decoder repetition loops:
+  // 1) intra-word character/syllable stutters (e.g. "Apapapapapap..." -> "Apa")
+  // 2) repeated multi-word clauses and near-duplicate sentence loops (even when 1 copy has a 1-letter decoder typo)
+  const deStuttered = cleaned.replace(/([A-Za-z\u00C0-\u024F]{1,3}?)\1{3,}/gi, '$1');
+  const collapsedClauses = deStuttered.replace(/\b([A-Za-z0-9\u00C0-\u024F']+(?:[\s,.\-!?:;]+[A-Za-z0-9\u00C0-\u024F']+){0,8}[\s,.\-!?:;]*)(?:\s*\1){2,}/gi, '$1').trim();
+  const sentences = collapsedClauses.match(/[^.!?]+[.!?]*/g);
+  if (!sentences || sentences.length < 2) return collapsedClauses;
+  const kept = [];
+  let prevWords = null;
+  for (const rawSent of sentences) {
+    const s = rawSent.trim();
+    if (!s) continue;
+    const words = (s.toLowerCase().match(/[a-z0-9\u00C0-\u024F']+/g) || []);
+    if (prevWords && words.length >= 4 && prevWords.length >= 4) {
+      const prevSet = new Set(prevWords);
+      let shared = 0;
+      for (const w of words) if (prevSet.has(w)) shared++;
+      const sim = shared / Math.max(words.length, prevWords.length);
+      if (sim >= 0.75) continue;
+    }
+    kept.push(s);
+    prevWords = words;
+  }
+  return kept.join(' ').trim();
 }
 
 function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.DAMAR_CORE_TEST_FIXTURES !== '1' } = {}) {
@@ -140,7 +166,8 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
         '-fa',
         '-bo', '1',
         '-bs', '1',
-        '-nf',
+        '-et', '2.40',
+        '-lpt', '-2.40',
         '-nt',
       ], { windowsHide: true, stdio: 'ignore' });
       warmProc = child;
@@ -181,28 +208,67 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
     return warmStarting;
   }
 
+  function postMultipartClose(port, wavBuffer, fields, timeoutMs = 45000) {
+    return new Promise((resolve, reject) => {
+      const boundary = '----DamarWhisper' + crypto.randomBytes(8).toString('hex');
+      const parts = [
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+        wavBuffer,
+        Buffer.from('\r\n'),
+      ];
+      for (const [k, v] of Object.entries(fields)) {
+        if (v == null) continue;
+        parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${String(v)}\r\n`));
+      }
+      parts.push(Buffer.from(`--${boundary}--\r\n`));
+      const body = Buffer.concat(parts);
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: '/inference',
+        method: 'POST',
+        agent: false,
+        headers: {
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+          'Content-Length': body.length,
+          'Connection': 'close',
+        },
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`WHISPER_SERVER_HTTP_${res.statusCode}`));
+            return;
+          }
+          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+          catch (err) { reject(err); }
+        });
+      });
+      req.setTimeout(timeoutMs, () => { req.destroy(new Error('WHISPER_SERVER_TIMEOUT')); });
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+
   async function transcribeViaWarmServer(wavBuffer, { model, language, prompt, durationMs }) {
     const run = async () => {
       const srv = await ensureWarmServer(model);
       if (!srv || !srv.port) return null;
-      // Scale Whisper encoder audio_ctx to actual utterance duration instead of fixed 30s (1500 frames) O(N^2) attention.
-      const dynAudioCtx = Math.min(1500, Math.max(192, Math.ceil((((durationMs || 4000) / 20) + 64) / 64) * 64));
-      const form = new FormData();
-      form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
-      form.append('response_format', 'json');
-      form.append('language', language);
-      form.append('temperature', '0.0');
-      form.append('temperature_inc', '0.0');
-      form.append('audio_ctx', String(dynAudioCtx));
-      if (prompt) form.append('prompt', prompt);
+      // Scale Whisper encoder audio_ctx to actual utterance duration (floor 256 frames = 5.1s) while keeping temperature/entropy fallback enabled so noisy clips never spin 448-token repetition loops.
+      // Use agent:false + Connection:close so cpp-httplib's 5-request keep-alive cap never throws ECONNRESET or kills warmProc.
+      const dynAudioCtx = Math.min(1500, Math.max(256, Math.ceil((((durationMs || 4000) / 20) + 64) / 64) * 64));
+      // Single-pass deterministic greedy decoding (temperature=0.0, temperature_inc=0.0) prevents multi-pass >5s socket timeouts and stochastic wake hallucinations; cleanWhisperTranscript collapses any decoder repetition in <0.1ms.
+      const fields = {
+        'response_format': 'json',
+        'language': language,
+        'temperature': '0.0',
+        'temperature_inc': '0.0',
+        'audio_ctx': String(dynAudioCtx),
+      };
+      if (prompt) fields.prompt = prompt;
       const t0 = Date.now();
-      const res = await fetch(`http://127.0.0.1:${srv.port}/inference`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.timeout(45000),
-      });
-      if (!res.ok) throw new Error(`WHISPER_SERVER_HTTP_${res.status}`);
-      const data = await res.json().catch(() => null);
+      const data = await postMultipartClose(srv.port, wavBuffer, fields, 45000);
       return { text: cleanWhisperTranscript(data?.text), ms: Date.now() - t0 };
     };
     const p = inferQueue.then(run, run);

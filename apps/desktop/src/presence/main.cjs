@@ -744,23 +744,37 @@ function stopLegacyWakeStt() {
   legacyWakeStt = null;
 }
 ipcMain.handle('damar-voice-transcribe', async (event, request) => {
-  if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
+  if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED' };
+  if (!core || !coreState?.reachable) {
+    bindCore(true);
+    ensureCoreRunning('stt-disconnected').catch(() => {});
+  }
   try {
     if (request?.probe === true) {
-      const pr = await core.transcribeVoice(request);
+      let pr = core ? await core.transcribeVoice(request) : null;
+      if ((!pr || (!pr.ok && pr.rebindNeeded)) && bindCore(true) && core) {
+        pr = await core.transcribeVoice(request);
+      }
       if (pr?.ok && pr.data?.stt && !pr.data.stt.legacyCore) {
         coreHasModernVoiceStatus = true;
         stopLegacyWakeStt();
-      } else if (pr?.ok && pr.data?.stt?.legacyCore && config.voiceEnabled) {
+        return pr;
+      }
+      if (pr?.ok && pr.data?.stt?.legacyCore && config.voiceEnabled) {
         coreHasModernVoiceStatus = false;
         getLegacyWakeStt();
+        return pr;
       }
-      return pr;
+      if (config.voiceEnabled) {
+        const localStt = getLegacyWakeStt();
+        if (localStt) return { ok: true, status: 200, data: { stt: { ...localStt.status(), mode: 'local-fallback' } } };
+      }
+      return pr || { ok: false, error: 'CORE_CONNECTING' };
     }
     // BRIEF-VOICE2 Bagian 3: When bound to a pre-restart Core session (!coreHasModernVoiceStatus),
     // serve BOTH wake-word and user-command transcriptions through the warm resident whisper-server
     // so command STT never falls back to cold-spawning whisper-cli.exe.
-    if (!coreHasModernVoiceStatus && config.voiceEnabled) {
+    if ((!coreHasModernVoiceStatus || !core) && config.voiceEnabled) {
       const localStt = getLegacyWakeStt();
       if (localStt) {
         try {
@@ -771,7 +785,24 @@ ipcMain.handle('damar-voice-transcribe', async (event, request) => {
         }
       }
     }
-    return await core.transcribeVoice(request || {});
+    let res = core ? await core.transcribeVoice(request || {}) : { ok: false, rebindNeeded: true, error: 'CORE_STT_UNREACHABLE' };
+    if (!res?.ok && res?.rebindNeeded) {
+      if (bindCore(true) && core) {
+        res = await core.transcribeVoice(request || {});
+      }
+      if (!res?.ok && config.voiceEnabled) {
+        const localStt = getLegacyWakeStt();
+        if (localStt) {
+          try {
+            const data = await localStt.transcribe(request || {});
+            return { ok: true, status: 200, data };
+          } catch (sttErr) {
+            if (sttErr?.code) return { ok: false, status: sttErr.status || 400, error: sttErr.code };
+          }
+        }
+      }
+    }
+    return res;
   } catch (e) { return { ok: false, error: e?.code || e?.message || 'VOICE_TRANSCRIBE_FAILED' }; }
 });
 ipcMain.handle('damar-pick-folder', async (event, opts) => {

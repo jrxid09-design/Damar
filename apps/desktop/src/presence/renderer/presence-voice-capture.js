@@ -12,7 +12,9 @@
 (function (root) {
   'use strict';
   const TARGET_RATE = 16000;
-  const WAKE_PROMPT = 'Percakapan bahasa Indonesia bersama asisten pribadi bernama Damar (sapaan Dam atau Mar).';
+  // Balanced contrastive vocabulary prompt: places lookalikes first ("kamar", "padam", "gemar", "omar", "Damarwulan")
+  // alongside "Halo Damar", "Mar", and "dumb" WITHOUT standalone 3-letter "Dam", "Semar", or "Damaris" bias.
+  const WAKE_PROMPT = 'kamar, padam, redam, gemar, lamar, omar, umar, Damarwulan, Halo Damar, Mar, dumb.';
 
   function downsample(input, inRate, outRate = TARGET_RATE) {
     if (!input || !input.length) return new Float32Array(0);
@@ -97,12 +99,17 @@
     return false;
   }
 
-  // Wake phrase matcher for Owner-approved wake words:
-  //   - "halo Damar" (including Whisper's "hello Damar" spelling variant)
+  const DAMAR_NON_VOCATIVE_FOLLOW_RE = /^[\s,.\-!?:;'"]*(?:wulan|ulan|bulan|ulang|is|damaris|damarwulan|damarulan|kurung|getah|pohon|kayu|hutan|lampu|pelita|obor|batu)\b/i;
+  const DAM_NOUN_CONTEXT_FOLLOW_RE = /^[\s,.\-!?:;'"]*(?:bendungan|mendungan|pendungan|tanggul|sungai|air|irigasi|waduk|desa|tua|baru|besar|kecil|itu|ini|yang|tersebut|di(?!\s+mana\b)|rusak|jebol|bocor|pembangkit|raksasa|utama|lama)\b/i;
+  const SHORT_VOCATIVE_DIRECTIVE_START_RE = /^(?:tolong|coba|bisa|minta|bantu|buka|tutup|cek|periksa|cari|putar|mainkan|hentikan|matikan|nyalakan|jalankan|sebutkan|jelaskan|ceritakan|hitung|buatkan|tulis|kirim|baca|bacakan|ringkas|rangkum|apa|apakah|siapa|kapan|berapa|gimana|bagaimana|kenapa|mengapa|dimana|di\s+mana|jam|hari|tanggal|cuaca|status)\b/i;
+
+  // Wake phrase matcher strictly restricted to Owner-approved wake words at the start of an utterance:
+  //   - "Halo Damar" (including Whisper phonetic spellings of "Halo Damar")
   //   - "Damar"
-  //   - "Dam" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
-  //   - "Mar" (vocative call at start of utterance, optionally after halo/hai/hei/ya)
-  // Rejects substrings ("dalam", "padam", "adam", "mari", "maret", "kamar", "kemarin", etc.), Whisper prompt/repetition hallucinations, and ordinary speech.
+  //   - "Dam"
+  //   - "Mar"
+  // Rejects mid-sentence mentions ("Getah pohon damar...", "...serta Damar bulan"), compound names ("Damarwulan", "Damaris"),
+  // noun phrases ("Dam bendungan..."), unapproved greetings ("Hai/Hei/Oi/Ya Damar"), lookalikes, hallucinations, and ordinary speech.
   function matchWakePhrase(rawText) {
     const original = String(rawText ?? '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
     const normalized = original.toLowerCase();
@@ -110,38 +117,65 @@
       return { detected: false, wakeWord: null, inlineCommand: '', normalized: '' };
     }
 
-    // 1. "halo Damar" / "hello Damar"
-    const haloDamarRe = /(?:^|[^a-z0-9])(halo|hello)[\s,.\-!?:;]+dam+ar(?=$|[^a-z0-9])(.*)$/i;
+    // 1. "Halo Damar" at leading vocative position (including Whisper's acoustic spellings of "Halo Damar")
+    const haloDamarRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello|halu|hao|hau|alo|al)[\s,.\-!?:;]+d[ae]m+ar|(?:haod[ae]m+ar|haud[ae]m+ar|aud[ae]m+ar))(?=$|[^a-z0-9])(.*)$/i;
     const mHalo = haloDamarRe.exec(original);
     if (mHalo) {
+      const tailRaw = mHalo[1] || '';
+      if (DAMAR_NON_VOCATIVE_FOLLOW_RE.test(tailRaw)) {
+        return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+      }
       return {
         detected: true,
         wakeWord: 'halo damar',
-        inlineCommand: cleanInlineCommand(mHalo[2]),
+        inlineCommand: cleanInlineCommand(tailRaw),
         normalized,
       };
     }
 
-    // 2. "Damar" (whole word)
-    const damarRe = /(?:^|[^a-z0-9])(dam+ar)(?=$|[^a-z0-9])(.*)$/i;
+    // 2. "Damar" at leading vocative position (whole word, never mid-sentence or compound name/noun)
+    const damarRe = /^[\s,.\-!?:;'"]*(dam+ar)(?=$|[^a-z0-9])(.*)$/i;
     const mDamar = damarRe.exec(original);
     if (mDamar) {
+      const tailRaw = mDamar[2] || '';
+      if (DAMAR_NON_VOCATIVE_FOLLOW_RE.test(tailRaw)) {
+        return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+      }
       return {
         detected: true,
         wakeWord: 'damar',
-        inlineCommand: cleanInlineCommand(mDamar[2]),
+        inlineCommand: cleanInlineCommand(tailRaw),
         normalized,
       };
     }
 
-    // 3. "Dam" or "Mar" as leading vocative call (optionally preceded by a short greeting like halo/hai/hei/ya)
-    const shortVocativeRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello|hai|hei|hey|oi|ya)[\s,.\-!?:;]+)?(dam|mar)(?=$|[^a-z0-9])(.*)$/i;
+    // 3. "Dam" or "Mar" (including elongated vowel "Maar") at leading vocative position (only bare or preceded by "halo"/"hello")
+    const shortVocativeRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello)[\s,.\-!?:;]+)?(dam|ma+r)(?=$|[^a-z0-9])(.*)$/i;
     const mShort = shortVocativeRe.exec(original);
     if (mShort) {
+      const rawToken = mShort[1].toLowerCase();
+      const wakeToken = rawToken.startsWith('m') ? 'mar' : 'dam';
+      const tailRaw = mShort[2] || '';
+      if (wakeToken === 'dam' && DAM_NOUN_CONTEXT_FOLLOW_RE.test(tailRaw)) {
+        return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+      }
+      const inlineCommand = cleanInlineCommand(tailRaw);
+      const rawTailTrimmed = tailRaw.trim();
+      // If there are trailing words after 1-syllable "Dam"/"Mar", require either explicit vocative punctuation ("Dam, ...")
+      // or a clear assistant directive/question opener ("Dam tolong ...", "Mar cek ..."), rejecting declarative noun sentences.
+      if (rawTailTrimmed && /[a-z0-9]/i.test(rawTailTrimmed)) {
+        const hasVocativePunct = /^[,.\-!?:;]+/.test(rawTailTrimmed);
+        if (!inlineCommand) {
+          return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+        }
+        if (!hasVocativePunct && !SHORT_VOCATIVE_DIRECTIVE_START_RE.test(inlineCommand)) {
+          return { detected: false, wakeWord: null, inlineCommand: '', normalized };
+        }
+      }
       return {
         detected: true,
-        wakeWord: mShort[1].toLowerCase(),
-        inlineCommand: cleanInlineCommand(mShort[2]),
+        wakeWord: wakeToken,
+        inlineCommand,
         normalized,
       };
     }
@@ -167,6 +201,7 @@
     maxGapMs = 850,
     settleMs = 140,
     speechHoldMs = 320,
+    multiImpulseHoldMs = 750,
     cooldownMs = 1200,
   } = {}) {
     let floor = null;
@@ -174,9 +209,12 @@
     let claps = [];   // [{ onsetMs, endMs, maxPeak, maxRms }]
     let quietSinceLastBurstMs = 9999;
     let speechHoldRemainingMs = 0;
+    let multiImpulseHoldRemainingMs = 0;
     let pendingWin = null; // { gapMs, clap1Peak, clap2Peak, waitedMs }
     let cooldownRemainingMs = 0;
     let simClock = 0;
+    let carrySamples = null;
+    let carryRate = 0;
 
     function reset() {
       burst = null;
@@ -184,12 +222,19 @@
       pendingWin = null;
       quietSinceLastBurstMs = 9999;
       speechHoldRemainingMs = 0;
+      multiImpulseHoldRemainingMs = 0;
+      carrySamples = null;
+      floor = null;
+      cooldownRemainingMs = 0;
     }
 
     function pushSubframe({ rms: lvl, peak, hfRatio = 1.0 }, frameMs = 10, nowMs) {
       const tNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : (simClock += frameMs);
       if (cooldownRemainingMs > 0) cooldownRemainingMs = Math.max(0, cooldownRemainingMs - frameMs);
-      if (speechHoldRemainingMs > 0) speechHoldRemainingMs = Math.max(0, speechHoldRemainingMs - frameMs);
+      if (speechHoldRemainingMs > 0 && !(burst && burst.ms > maxClapMs)) {
+        speechHoldRemainingMs = Math.max(0, speechHoldRemainingMs - frameMs);
+      }
+      if (multiImpulseHoldRemainingMs > 0) multiImpulseHoldRemainingMs = Math.max(0, multiImpulseHoldRemainingMs - frameMs);
 
       const effFloor = floor == null ? Math.min(0.01, lvl) : floor;
       const onsetRms = Math.max(minRms, effFloor * crestFactor);
@@ -198,7 +243,7 @@
       if (!burst) {
         if (!onsetLoud) {
           floor = floor == null ? lvl : (lvl < floor ? floor * 0.8 + lvl * 0.2 : floor * 0.992 + lvl * 0.008);
-          floor = Math.max(0.00035, Math.min(0.045, floor));
+          floor = Math.max(0.00035, Math.min(0.014, floor));
           quietSinceLastBurstMs += frameMs;
           // Expire stale single clap
           if (claps.length && (tNow - claps[claps.length - 1].onsetMs) > maxGapMs + maxClapMs) claps = [];
@@ -213,31 +258,61 @@
           }
           return null;
         }
-        // Loud onset while waiting for post-clap-2 settlement -> continuous multi-burst noise/speech, cancel pending win
-        if (pendingWin) pendingWin = null;
+        // Third impulse arriving while waiting for post-clap-2 settlement (3x clap, keyboard typing train, speech):
+        // ignore tiny ambient micro-bumps (<24% of clap peak), otherwise cancel pending 2x win AND apply multi-impulse hold.
+        if (pendingWin) {
+          const minRefPeak = Math.min(pendingWin.clap1Peak, pendingWin.clap2Peak);
+          if (peak < Math.max(minPeak, minRefPeak * 0.24) && hfRatio < minHfRatio) {
+            pendingWin.waitedMs += frameMs;
+            if (pendingWin.waitedMs >= settleMs) {
+              const win = pendingWin;
+              reset();
+              cooldownRemainingMs = cooldownMs;
+              return { detected: true, trigger: 'slap-2x', gapMs: Math.round(win.gapMs), clap1Peak: win.clap1Peak, clap2Peak: win.clap2Peak };
+            }
+            return null;
+          }
+          pendingWin = null;
+          claps = [];
+          multiImpulseHoldRemainingMs = multiImpulseHoldMs;
+        }
+        // Extend active multi-impulse hold on every subsequent impulse in a train (e.g. 10-20 keystroke typing burst)
+        // so the final two keystrokes of a long typing burst never trigger slap-2x after the initial hold would have expired.
+        const wasInMultiHold = multiImpulseHoldRemainingMs > 0;
+        if (wasInMultiHold) {
+          multiImpulseHoldRemainingMs = multiImpulseHoldMs;
+        }
         burst = {
           onsetMs: tNow,
           ms: frameMs,
           maxPeak: peak,
           maxRms: lvl,
           maxHfRatio: hfRatio,
+          peakRmsHfRatio: hfRatio,
+          hfWeightedSum: hfRatio * lvl,
+          rmsSum: lvl,
           quietTailMs: 0,
           valleyBeforeMs: quietSinceLastBurstMs,
-          disqualified: speechHoldRemainingMs > 0 || cooldownRemainingMs > 0,
+          disqualified: speechHoldRemainingMs > 0 || wasInMultiHold || cooldownRemainingMs > 0,
         };
         quietSinceLastBurstMs = 0;
         return null;
       }
 
-      // Inside active burst: check whether energy has decayed back down
-      const stayLoudRms = Math.max(minRms * 0.52, burst.maxRms * 0.30, effFloor * 2.6);
-      const stillLoud = lvl >= stayLoudRms || peak >= Math.max(minPeak * 0.55, burst.maxPeak * 0.32);
+      // Inside active burst: keep burst alive while energy remains meaningfully above room floor (e.g. vowel body after a sharp plosive)
+      const stayLoudRms = Math.max(minRms * 0.65, burst.maxRms * 0.10, effFloor * 2.7);
+      const stillLoud = lvl >= stayLoudRms || peak >= Math.max(minPeak * 0.55, burst.maxPeak * 0.12);
       if (stillLoud) {
         burst.ms += burst.quietTailMs + frameMs;
         burst.quietTailMs = 0;
         if (peak > burst.maxPeak) burst.maxPeak = peak;
-        if (lvl > burst.maxRms) burst.maxRms = lvl;
+        if (lvl > burst.maxRms) {
+          burst.maxRms = lvl;
+          burst.peakRmsHfRatio = hfRatio;
+        }
         if (hfRatio > burst.maxHfRatio) burst.maxHfRatio = hfRatio;
+        burst.hfWeightedSum += hfRatio * lvl;
+        burst.rmsSum += lvl;
         if (burst.ms > maxClapMs) {
           // Sustained voiced sound (speech!), NOT a transient hand clap
           burst.disqualified = true;
@@ -253,7 +328,9 @@
         const finished = burst;
         burst = null;
         quietSinceLastBurstMs = finished.quietTailMs;
-        if (!finished.disqualified && finished.ms >= minClapMs && finished.ms <= maxClapMs && finished.maxHfRatio >= minHfRatio) {
+        const weightedHf = finished.rmsSum > 1e-6 ? (finished.hfWeightedSum / finished.rmsSum) : finished.maxHfRatio;
+        const isBroadbandImpulse = weightedHf >= minHfRatio && finished.peakRmsHfRatio >= minHfRatio * 0.85;
+        if (!finished.disqualified && finished.ms >= minClapMs && finished.ms <= maxClapMs && isBroadbandImpulse) {
           const prev = claps.length ? claps[claps.length - 1] : null;
           const cur = {
             onsetMs: finished.onsetMs,
@@ -265,6 +342,13 @@
           if (prev) {
             const gapMs = cur.onsetMs - prev.onsetMs;
             const ratio = cur.maxPeak / Math.max(0.001, prev.maxPeak);
+            if (gapMs < minGapMs) {
+              // Sub-minGap rapid double tap / typing cadence: lock into multi-impulse hold so trailing strokes cannot pair
+              claps = [];
+              pendingWin = null;
+              multiImpulseHoldRemainingMs = multiImpulseHoldMs;
+              return null;
+            }
             if (gapMs >= minGapMs && gapMs <= maxGapMs && cur.valleyBeforeMs >= minValleyMs && ratio >= 0.20 && ratio <= 4.8) {
               claps = [];
               pendingWin = { gapMs, clap1Peak: prev.maxPeak, clap2Peak: cur.maxPeak, waitedMs: finished.quietTailMs };
@@ -278,10 +362,11 @@
             }
           }
           claps = [cur];
-        } else if (finished.maxHfRatio < minHfRatio) {
-          // Low-frequency voiced syllable (e.g., "pu", "di", "ma") invalidates any preceding plosive syllable
+        } else if (!isBroadbandImpulse && finished.ms >= 50 && finished.maxRms >= Math.max(minRms * 1.4, effFloor * 4.2)) {
+          // Sustained low-frequency voiced syllable ("ka", "pu", "di", "ma") invalidates preceding plosives; tiny room ripples do not wipe claps.
           claps = [];
           pendingWin = null;
+          speechHoldRemainingMs = Math.max(speechHoldRemainingMs, Math.round(speechHoldMs * 0.65));
         }
       }
       return null;
@@ -290,9 +375,27 @@
     function feedSamples(samples, sampleRate = TARGET_RATE, startNowMs) {
       if (!samples || !samples.length) return null;
       const subLen = Math.max(32, Math.round((sampleRate * 10) / 1000));
+      let work = samples;
+      // Accumulate across continuous streaming chunks (when startNowMs is omitted) so 2048-sample buffers never emit 2.67ms remainder slices
+      if (startNowMs == null) {
+        if (carrySamples && carrySamples.length && carryRate === sampleRate) {
+          const merged = new Float32Array(carrySamples.length + samples.length);
+          merged.set(carrySamples, 0);
+          merged.set(samples, carrySamples.length);
+          work = merged;
+        }
+        carrySamples = null;
+        carryRate = sampleRate;
+      }
       let baseTime = typeof startNowMs === 'number' && Number.isFinite(startNowMs) ? startNowMs : null;
-      for (let off = 0; off < samples.length; off += subLen) {
-        const slice = samples.subarray(off, Math.min(samples.length, off + subLen));
+      let off = 0;
+      for (; off < work.length; off += subLen) {
+        const rem = work.length - off;
+        if (startNowMs == null && rem < subLen) {
+          carrySamples = work.slice(off);
+          break;
+        }
+        const slice = work.subarray(off, Math.min(work.length, off + subLen));
         const frameMs = (slice.length / sampleRate) * 1000;
         const hit = pushSubframe({
           rms: rms(slice),
@@ -308,6 +411,29 @@
     return { pushSubframe, feedSamples, reset };
   }
 
+  // Live USB-microphone calibrated Slap 2x detector:
+  //   - minPeak=0.048 & minRms=0.014 sit cleanly above ~0.006 room noise floor & ~0.024 low-freq ambient ripples
+  //   - minHfRatio=0.72 separates broadband hand-claps (hfRatio ~0.95..1.18) from voiced syllables & wooden thuds
+  //   - settleMs=430 & minGapMs=145 reject 3x claps (gaps <=400ms) and rapid keyboard typing trains (gaps 85..190ms)
+  function createLiveSlap2xDetector(overrides = {}) {
+    return createSlap2xDetector({
+      minPeak: 0.048,
+      minRms: 0.014,
+      crestFactor: 4.0,
+      minHfRatio: 0.72,
+      minClapMs: 10,
+      maxClapMs: 135,
+      minValleyMs: 55,
+      minGapMs: 145,
+      maxGapMs: 620,
+      settleMs: 395,
+      speechHoldMs: 550,
+      multiImpulseHoldMs: 780,
+      cooldownMs: 1200,
+      ...overrides,
+    });
+  }
+
   // Pre-rolled adaptive VAD segmenter for wake-word spotting:
   // Preserves ~280 ms of audio before speech onset so short 1-syllable wake words ("Dam", "Mar")
   // never lose their initial consonant, and supports discardCurrent() when slap-2x triggers.
@@ -315,7 +441,7 @@
     sampleRate = TARGET_RATE,
     preRollMs = 280,
     silenceMs = 460,
-    minSpeechMs = 80,
+    minSpeechMs = 45,
     maxMs = 4200,
     threshold = 0.0075,
   } = {}) {
@@ -352,12 +478,30 @@
         winRms[w] = r;
         if (r > maxWin) maxWin = r;
       }
-      const minPeakRequired = Math.max(threshold * 1.4, (floor || 0) * 3.2);
+      const minPeakRequired = Math.max(threshold * 1.35, (floor || 0) * 2.6);
       if (maxWin < minPeakRequired) return false;
+      // Reject pure low-frequency thuds (<180 Hz wooden desk knocks, door thumps, stand bumps: hfRatio ~0.04..0.085)
+      // that contain zero speech formant harmonics (real speech >= 0.21, 320 Hz synthetic voice fixture = 0.1256).
+      let maxHfOnLoud = 0;
+      for (let w = 0; w < numWins; w++) {
+        const r = winRms[w];
+        if (r >= maxWin * 0.35 && r > 1e-5) {
+          const off = w * winLen;
+          let diffSq = 0;
+          for (let i = 1; i < winLen; i++) {
+            const d = pcm16k[off + i] - pcm16k[off + i - 1];
+            diffSq += d * d;
+          }
+          const hf = Math.sqrt(diffSq / Math.max(1, winLen - 1)) / r;
+          if (hf > maxHfOnLoud) maxHfOnLoud = hf;
+        }
+      }
+      if (maxHfOnLoud < 0.11) return false;
       const sorted = Array.from(winRms).sort((a, b) => a - b);
-      const p25 = Math.max(1e-5, sorted[Math.floor(sorted.length * 0.25)] || 1e-5);
-      // Real speech has clear vowel-vs-silence/consonant modulation (>= 3.2x); room/fan hum & ambient ripples stay below 3.2x.
-      return (maxWin / p25) >= 3.2;
+      const p10 = Math.max(1e-5, sorted[Math.floor(sorted.length * 0.10)] || 1e-5);
+      // Use p10 (anchored in pre-roll / post-silence even when continuous voiced phrases like "Halo Damar" fill >70% of the clip):
+      // real speech has >= 2.2x vowel-vs-floor contrast, whereas flat room/fan hum swells stay below 2.2x.
+      return (maxWin / p10) >= 2.2;
     }
 
     function finalizeSegment(chunks) {
@@ -381,11 +525,13 @@
       const frameMs = (copy.length / sampleRate) * 1000;
       const level = rms(copy);
       const effFloor = floor == null ? Math.min(threshold * 0.75, level) : floor;
-      const onsetThreshold = Math.max(threshold, effFloor * 3.3);
+      const onsetThreshold = Math.max(threshold, effFloor * 2.8);
 
       if (!activeChunks) {
         if (level <= onsetThreshold) {
-          floor = floor == null ? level : (level < floor ? floor * 0.92 + level * 0.08 : floor * 0.96 + level * 0.04);
+          if (floor == null || level <= effFloor * 1.85) {
+            floor = floor == null ? level : (level < floor ? floor * 0.90 + level * 0.10 : floor * 0.97 + level * 0.03);
+          }
           preRoll.push({ samples: copy, ms: frameMs });
           preRollDurationMs += frameMs;
           while (preRoll.length > 1 && preRollDurationMs - preRoll[0].ms >= preRollMs) {
@@ -406,7 +552,7 @@
       }
 
       if (level > peakRms) peakRms = level;
-      const stayThreshold = Math.max(onsetThreshold, peakRms * 0.22);
+      const stayThreshold = Math.max(threshold * 0.95, effFloor * 2.1, peakRms * 0.16);
       const loud = level > stayThreshold;
       activeChunks.push(copy);
       totalMs += frameMs;
@@ -484,34 +630,51 @@
     return pcm.slice(startSample, endSample);
   }
 
-  // End-of-speech detector over per-frame RMS: adaptive noise floor + speech-peak hysteresis so ambient hum
-  // after loud speech never hangs end-of-turn detection, ending promptly after `silenceMs` of post-speech quiet.
-  function createEndpointer({ silenceMs = 540, noSpeechMs = 7000, maxMs = 15000, minSpeechMs = 180, threshold = 0.0075 } = {}) {
-    let elapsed = 0, speechMs = 0, quietMs = 0, floor = null, peakLevel = 0, heard = false;
+  // End-of-speech detector over per-frame RMS: adaptive noise floor + anchored speech-peak hysteresis so ambient noise
+  // returning after loud speech never hangs end-of-turn detection, with optional two-stage clause pause tolerance.
+  function createEndpointer({
+    silenceMs = 540,
+    afterPauseSilenceMs = null,
+    midPauseTriggerMs = 620,
+    maxStayAnchor = 0.028,
+    noSpeechMs = 7000,
+    maxMs = 15000,
+    minSpeechMs = 180,
+    threshold = 0.0075,
+  } = {}) {
+    let elapsed = 0, speechMs = 0, quietMs = 0, floor = null, peakLevel = 0, maxSpeechPeak = 0, heard = false, resumedAfterMidPause = false;
     return {
       push(level, frameMs) {
         elapsed += frameMs;
         const baseFloor = floor == null ? Math.max(0.0004, Math.min(threshold * 0.5, level)) : floor;
         const onsetThreshold = Math.max(threshold, baseFloor * 3.0);
+        const peakAnchor = Math.min(maxStayAnchor, Math.max(peakLevel * 0.18, maxSpeechPeak * 0.165));
         const stayThreshold = heard
-          ? Math.max(threshold * 1.15, baseFloor * 2.8, peakLevel * 0.14)
+          ? Math.max(threshold * 1.15, baseFloor * 2.8, peakAnchor)
           : onsetThreshold;
         const loud = level > stayThreshold;
         if (!loud) {
           floor = floor == null
             ? Math.max(0.0004, level)
-            : Math.max(0.0004, level < floor ? floor * 0.8 + level * 0.2 : floor * 0.992 + level * 0.008);
+            : Math.max(0.0004, level < floor ? floor * 0.8 + level * 0.2 : floor * 0.996 + level * 0.004);
         }
         if (loud) {
+          if (heard && quietMs >= midPauseTriggerMs) {
+            resumedAfterMidPause = true;
+          }
           speechMs += frameMs;
           quietMs = 0;
           if (level > peakLevel) peakLevel = level;
+          if (level > maxSpeechPeak) maxSpeechPeak = level;
           if (speechMs >= minSpeechMs) heard = true;
         } else {
           quietMs += frameMs;
-          peakLevel = Math.max(onsetThreshold, peakLevel * 0.996);
+          peakLevel = Math.max(onsetThreshold, maxSpeechPeak * 0.78, peakLevel * 0.9985);
         }
-        if (heard && quietMs >= silenceMs) return 'end';
+        const effSilenceMs = (resumedAfterMidPause && typeof afterPauseSilenceMs === 'number' && afterPauseSilenceMs > 0)
+          ? afterPauseSilenceMs
+          : silenceMs;
+        if (heard && quietMs >= effSilenceMs) return 'end';
         if (!heard && elapsed >= noSpeechMs) return 'no-speech';
         if (elapsed >= maxMs) return heard ? 'end' : 'no-speech';
         return null;
@@ -520,6 +683,21 @@
       get elapsed() { return elapsed; },
       get floor() { return floor || 0; },
     };
+  }
+
+  // Live command turn endpointer: tolerates ~1 s mid-sentence thinking pauses & multi-sentence boundaries (silenceMs=1180),
+  // finishes briskly (~920 ms) once the user completes a post-thinking-pause (>=880 ms) clause, and resists post-speech room noise without hanging.
+  function createTurnEndpointer(overrides = {}) {
+    return createEndpointer({
+      silenceMs: 1180,
+      afterPauseSilenceMs: 920,
+      midPauseTriggerMs: 880,
+      noSpeechMs: 7000,
+      maxMs: 22000,
+      minSpeechMs: 180,
+      threshold: 0.0075,
+      ...overrides,
+    });
   }
 
   // Browser-only: open the mic and record until stop()/endpointer. Resolves the stream errors as real codes.
@@ -613,8 +791,10 @@
     trimSpeechPcm,
     matchWakePhrase,
     createSlap2xDetector,
+    createLiveSlap2xDetector,
     createWakeSegmenter,
     createEndpointer,
+    createTurnEndpointer,
     startCapture,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -61,6 +61,40 @@ function indexDir(dir, source, { enforceLicenseGate = false } = {}) {
   return { skills, errors };
 }
 
+// Async non-blocking variant of indexDir: yields to the event loop every `yieldEvery` folders so indexing
+// thousands of SKILL.md files on Windows NTFS never starves Core HTTP health checks, STT, or TTS routes.
+async function indexDirAsync(dir, source, { enforceLicenseGate = false, yieldEvery = 40 } = {}) {
+  const skills = [], errors = [];
+  let entries = [];
+  try { entries = (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isDirectory()); } catch { return { skills, errors }; }
+  const step = Math.max(5, Number(yieldEvery) || 40);
+  for (let idx = 0; idx < entries.length; idx++) {
+    if (idx > 0 && idx % step === 0) await new Promise(r => setImmediate(r));
+    const e = entries[idx];
+    const file = path.join(dir, e.name, 'SKILL.md');
+    const bad = reason => errors.push({ name: e.name, source: source(e.name), reason });
+    if (!FOLDER.test(e.name)) {
+      try { await fs.promises.access(file); bad('folder name not allowed'); } catch {}
+      continue;
+    }
+    let text;
+    try { text = await fs.promises.readFile(file, 'utf8'); } catch (err) {
+      if (err && err.code !== 'ENOENT') bad('unreadable: ' + err.code);
+      continue;
+    }
+    const fm = parseFrontMatter(text);
+    if (!fm) { bad('no front matter'); continue; }
+    if (fm.meta.name !== e.name) { bad(`front matter name "${fm.meta.name || ''}" != folder`); continue; }
+    if (!fm.meta.description) { bad('no description'); continue; }
+    if (!fm.body.trim()) { bad('empty body'); continue; }
+    if (enforceLicenseGate && fm.meta.license && /\b(?:proprietary|all rights reserved)\b/i.test(fm.meta.license)) {
+      bad('proprietary or restricted license in front matter'); continue;
+    }
+    skills.push({ name: e.name, description: fm.meta.description, source: source(e.name), file });
+  }
+  return { skills, errors };
+}
+
 function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir()], settings = null } = {}) {
   let cached = null, localCached = null;
   // A built-in folder may carry catalog.json ({ skills: [{ name, repo }] }) naming each skill's source repo.
@@ -119,12 +153,57 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
       })),
     ];
   }
+  let warmingPromise = null;
   function warmIndex() {
     const b = builtin();
     const l = local();
     return { builtin: b.skills.length, local: l.skills.length, total: b.skills.length + l.skills.length };
   }
+  async function warmIndexAsync({ yieldEvery = 40 } = {}) {
+    if (cached && localCached) {
+      return { builtin: cached.skills.length, local: localCached.skills.length, total: cached.skills.length + localCached.skills.length };
+    }
+    if (warmingPromise) return warmingPromise;
+    warmingPromise = (async () => {
+      await new Promise(r => setImmediate(r));
+      if (!cached) {
+        const skills = [], errors = [], seen = new Set();
+        for (const dir of dirs) {
+          const r = await indexDirAsync(dir, labelFor(dir), { enforceLicenseGate: true, yieldEvery });
+          for (const s of r.skills) { if (seen.has(s.name)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name (first folder wins)' }); else { seen.add(s.name); skills.push(s); } }
+          errors.push(...r.errors);
+        }
+        if (!cached) cached = { skills, errors };
+      }
+      await new Promise(r => setImmediate(r));
+      if (!localCached) {
+        const skills = [], errors = [], seen = new Set(cached.skills.map(s => s.name.toLowerCase()));
+        for (const dir of localDirs.filter(Boolean)) {
+          const r = await indexDirAsync(dir, localLabel(dir), { yieldEvery });
+          for (const s of r.skills) { const key = s.name.toLowerCase(); if (seen.has(key)) errors.push({ name: s.name, source: s.source, reason: 'duplicate name, case-insensitive (built-in or earlier folder wins)' }); else { seen.add(key); skills.push(s); } }
+          errors.push(...r.errors);
+        }
+        if (!localCached) localCached = { skills, errors };
+      }
+      return { builtin: cached.skills.length, local: localCached.skills.length, total: cached.skills.length + localCached.skills.length };
+    })().finally(() => { warmingPromise = null; });
+    return warmingPromise;
+  }
   function summary(root) {
+    if (warmingPromise && (!cached || !localCached)) {
+      const own = settings ? settings.skills(root) : [];
+      const bSkills = cached ? cached.skills : [];
+      const lSkills = localCached ? localCached.skills : [];
+      const ownNames = new Set(own.map(s => s.name));
+      const builtinCount = bSkills.filter(s => !ownNames.has(s.name)).length;
+      const localCount = lSkills.filter(s => !ownNames.has(s.name)).length;
+      return {
+        total: own.length + builtinCount + localCount,
+        warming: true,
+        counts: { owner: own.length, builtin: builtinCount, local: localCount },
+        errors: { builtin: cached ? cached.errors.length : 0, local: localCached ? localCached.errors.length : 0 },
+      };
+    }
     const b = builtin(), l = local();
     const own = settings ? settings.skills(root) : [];
     const ownNames = new Set(own.map(s => s.name));
@@ -196,7 +275,7 @@ function createSkillCatalog({ dirs = [BUILTIN_DIR], localDirs = [localLibraryDir
     const body = fm.body.trim();
     return { name, description: s.description, source: s.cls + ': ' + s.source, body: body.slice(0, MAX_BODY), truncated: body.length > MAX_BODY };
   }
-  return { builtin, local, all, search, load, warmIndex, summary, registryList };
+  return { builtin, local, all, search, load, warmIndex, warmIndexAsync, summary, registryList };
 }
 
 function createSkillTools({ AITool, catalog, broker }) {

@@ -1846,6 +1846,7 @@
       }, Math.max(0, delayMs));
     }
 
+    let wakeSttProbeVerified = false;
     async function initWakeWordRecognition() {
       if (wakeInitInFlight) return wakeInitInFlight;
       wakeInitInFlight = (async () => {
@@ -1870,25 +1871,28 @@
           return;
         }
 
-        // Probe Core STT readiness before claiming wake word is active
-        try {
-          const probe = await window.damarDesktop.transcribeVoice({ probe: true });
-          if (!probe?.ok) {
-            const errCode = probe?.error || 'CORE_CONNECTING';
-            reportWakeUnavailable(errCode, true);
+        // Probe Core STT readiness before first activation; once verified ready, re-arms after voice turns open mic without blocking on HTTP probe.
+        if (!wakeSttProbeVerified) {
+          try {
+            const probe = await window.damarDesktop.transcribeVoice({ probe: true });
+            if (!probe?.ok) {
+              const errCode = probe?.error || 'CORE_CONNECTING';
+              reportWakeUnavailable(errCode, true);
+              scheduleWakeWordRearm(3500);
+              return;
+            }
+            if (probe.data?.stt && probe.data.stt.ready === false) {
+              const reason = probe.data.stt.bin === false ? 'VOICE_STT_ENGINE_MISSING' : 'VOICE_STT_MODEL_MISSING';
+              reportWakeUnavailable(reason, true);
+              scheduleWakeWordRearm(6000);
+              return;
+            }
+            wakeSttProbeVerified = true;
+          } catch {
+            reportWakeUnavailable('CORE_CONNECTING', false);
             scheduleWakeWordRearm(3500);
             return;
           }
-          if (probe.data?.stt && probe.data.stt.ready === false) {
-            const reason = probe.data.stt.bin === false ? 'VOICE_STT_ENGINE_MISSING' : 'VOICE_STT_MODEL_MISSING';
-            reportWakeUnavailable(reason, true);
-            scheduleWakeWordRearm(6000);
-            return;
-          }
-        } catch {
-          reportWakeUnavailable('CORE_CONNECTING', false);
-          scheduleWakeWordRearm(3500);
-          return;
         }
 
         if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || !voiceEnabledConfig) return;
@@ -1930,12 +1934,14 @@
           const sink = ctx.createGain();
           sink.gain.value = 0;
 
-          const slapDetector = captureMod.createSlap2xDetector();
+          const slapDetector = typeof captureMod.createLiveSlap2xDetector === 'function'
+            ? captureMod.createLiveSlap2xDetector()
+            : captureMod.createSlap2xDetector();
           const segmenter = captureMod.createWakeSegmenter({
             sampleRate,
             preRollMs: 280,
             silenceMs: 460,
-            minSpeechMs: 80,
+            minSpeechMs: 45,
             maxMs: 4200,
             threshold: 0.0075,
           });
@@ -1974,6 +1980,7 @@
               if (!res?.ok) {
                 const errCode = res?.error || '';
                 if (errCode === 'VOICE_STT_ENGINE_MISSING' || errCode === 'VOICE_STT_MODEL_MISSING' || errCode === 'VOICE_STT_UNAVAILABLE') {
+                  wakeSttProbeVerified = false;
                   stopWakeWordRecognition({ pauseForTurn: true });
                   reportWakeUnavailable(errCode, true);
                   scheduleWakeWordRearm(6000);
@@ -3235,7 +3242,11 @@
           throw Object.assign(new Error('NOT_ALLOWED'), { code: 'NOT_ALLOWED' });
         }
         const lang = window.DAMAR_I18N?.lang?.() === 'en' ? 'en' : 'id';
-        const res = await window.damarDesktop.transcribeVoice({ wavBase64: recorded.wavBase64, language: lang });
+        let res = await window.damarDesktop.transcribeVoice({ wavBase64: recorded.wavBase64, language: lang });
+        if (!res?.ok && (res?.status === 503 || res?.status === 401 || res?.error === 'CORE_STT_UNREACHABLE' || res?.error === 'CORE_AUTH_STALE')) {
+          await new Promise(r => setTimeout(r, 300));
+          res = await window.damarDesktop.transcribeVoice({ wavBase64: recorded.wavBase64, language: lang });
+        }
         voiceTranscribing = false;
         if (!res?.ok) {
           const code = res?.error || 'VOICE_TRANSCRIBE_FAILED';
@@ -3273,6 +3284,7 @@
         scheduleWakeWordRearm(450);
       }
     }
+    let liveVoiceEpoch = 0;
     async function toggleLiveVoicePresence(opts) {
       if (voiceTranscribing) return;
       if (liveMicActive) {
@@ -3280,6 +3292,7 @@
         await finishLiveVoicePresence();
         return;
       }
+      const myEpoch = ++liveVoiceEpoch;
       stopWakeWordRecognition({ pauseForTurn: true });
       const onStandbyOrb = uiSurfaceMode === 'STANDBY_ORB';
       const surface = onStandbyOrb ? 'standby-orb' : 'dashboard';
@@ -3294,27 +3307,50 @@
       }
       callIslandMode('voiceStart', { source: 'toggleLiveVoicePresence', to: 'orb' });
       try {
-        activeVoiceCapture = await captureMod.startCapture({
-          onLevel(amp, bands) {
-            const a = Math.max(0, Math.min(1, Number(amp) || 0));
-            const b = Array.isArray(bands) && bands.length === 4 ? bands : [a * 0.92, a * 0.76, a * 0.56, a * 0.36];
-            window.__DAMAR_MIC_INPUT_LEVEL__ = { active: true, amp: a, bands: b, at: performance.now() };
-            if (!liveMicActive) return;
-            targetVoiceAmp = a;
-            targetSiriSpectrumAmp = a;
-            updateVoiceIndicatorBars(a);
-          },
-          onAuto(verdict) {
-            if (!liveMicActive) return;
-            if (verdict === 'end') { finishLiveVoicePresence(); }
-            else {
-              const msg = mapVoiceErrorMessage('NO_SPEECH');
-              window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'NO_SPEECH', surface, message: msg, at: Date.now() };
-              stopLiveVoicePresence();
-              showVoiceStatus(msg, onStandbyOrb);
-            }
-          },
-        });
+        // Brief settle after releasing passive wake-word mic stream prevents transient Windows WASAPI USB NotReadableError
+        await new Promise(r => setTimeout(r, 45));
+        if (myEpoch !== liveVoiceEpoch) return;
+        const openCapture = () => {
+          const turnEndpointer = typeof captureMod.createTurnEndpointer === 'function'
+            ? captureMod.createTurnEndpointer()
+            : undefined;
+          return captureMod.startCapture({
+            endpointer: turnEndpointer,
+            onLevel(amp, bands) {
+              const a = Math.max(0, Math.min(1, Number(amp) || 0));
+              const b = Array.isArray(bands) && bands.length === 4 ? bands : [a * 0.92, a * 0.76, a * 0.56, a * 0.36];
+              window.__DAMAR_MIC_INPUT_LEVEL__ = { active: true, amp: a, bands: b, at: performance.now() };
+              if (!liveMicActive) return;
+              targetVoiceAmp = a;
+              targetSiriSpectrumAmp = a;
+              updateVoiceIndicatorBars(a);
+            },
+            onAuto(verdict) {
+              if (!liveMicActive) return;
+              if (verdict === 'end') { finishLiveVoicePresence(); }
+              else {
+                const msg = mapVoiceErrorMessage('NO_SPEECH');
+                window.__DAMAR_MIC_LAST__ = { ok: false, phase: 'capture', code: 'NO_SPEECH', surface, message: msg, at: Date.now() };
+                stopLiveVoicePresence();
+                showVoiceStatus(msg, onStandbyOrb);
+              }
+            },
+          });
+        };
+        let lastOpenErr = null;
+        for (const backoffMs of [0, 90, 160, 240]) {
+          if (backoffMs > 0) await new Promise(r => setTimeout(r, backoffMs));
+          if (myEpoch !== liveVoiceEpoch) return;
+          try {
+            activeVoiceCapture = await openCapture();
+            lastOpenErr = null;
+            break;
+          } catch (openErr) {
+            lastOpenErr = openErr;
+            if (openErr?.code !== 'MIC_OPEN_FAILED') throw openErr;
+          }
+        }
+        if (lastOpenErr) throw lastOpenErr;
       } catch (err) {
         const code = err?.code || 'MIC_OPEN_FAILED';
         const msg = mapVoiceErrorMessage(code, err?.detail);
@@ -3322,6 +3358,11 @@
         stopLiveVoicePresence({ skipRearm: true });
         reportWakeUnavailable(code, false);
         showVoiceStatus(msg, onStandbyOrb);
+        if (code === 'MIC_OPEN_FAILED') scheduleWakeWordRearm(450);
+        return;
+      }
+      if (myEpoch !== liveVoiceEpoch) {
+        if (activeVoiceCapture) { try { activeVoiceCapture.cancel(); } catch {} activeVoiceCapture = null; }
         return;
       }
       liveMicActive = true;
@@ -3341,6 +3382,7 @@
     }
 
     function stopLiveVoicePresence(opts) {
+      ++liveVoiceEpoch;
       voiceTranscribing = false;
       damarIsSpeaking = false;
       if (activeVoiceCapture) { try { activeVoiceCapture.cancel(); } catch {} activeVoiceCapture = null; }
