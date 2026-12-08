@@ -221,20 +221,35 @@
     }
     return { ctx, analyser: voiceAnalyser };
   }
+  function clearVoiceOutputLevel() {
+    window.__DAMAR_VOICE_OUTPUT_LEVEL__ = { active: false, amp: 0, bands: [0, 0, 0, 0], rms: 0, at: performance.now() };
+  }
+  clearVoiceOutputLevel();
   function stopVoiceLoop() {
     if (voiceRaf) { nativeCancel(voiceRaf); voiceRaf = 0; }
+    clearVoiceOutputLevel();
   }
   function startVoiceLoop(session) {
-    stopVoiceLoop();
+    if (voiceRaf) { nativeCancel(voiceRaf); voiceRaf = 0; }
     const step = () => {
-      if (!activeSession || activeSession.runId !== session.runId || !activeSource || !voiceAnalyser) { voiceRaf = 0; return; }
+      if (!activeSession || activeSession.runId !== session.runId || !activeSource || !voiceAnalyser) { voiceRaf = 0; clearVoiceOutputLevel(); return; }
       try {
         voiceAnalyser.getByteTimeDomainData(voiceTime);
         voiceAnalyser.getByteFrequencyData(voiceFreq);
         let sq = 0;
         for (let i = 0; i < voiceTime.length; i++) { const d = (voiceTime[i] - 128) / 128; sq += d * d; }
         const rms = Math.sqrt(sq / voiceTime.length);
-        const amp = Math.min(1.0, rms * 4.2);
+        const amp = Math.min(1.0, Math.max(0, (rms - 0.0022) * 4.5));
+        const bands = amp > 0.004
+          ? [(voiceFreq[2] || 0) / 255, (voiceFreq[6] || 0) / 255, (voiceFreq[12] || 0) / 255, (voiceFreq[20] || 0) / 255]
+          : [0, 0, 0, 0];
+        window.__DAMAR_VOICE_OUTPUT_LEVEL__ = {
+          active: true,
+          amp,
+          bands,
+          rms: Math.round(rms * 10000) / 10000,
+          at: performance.now(),
+        };
         session.peakAmp = Math.max(session.peakAmp, amp);
         if (amp > 0.004) session.nonZeroFrames++;
         if (!session.waveSamples) session.waveSamples = [];
@@ -245,12 +260,12 @@
         if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = amp;
         if (amp > 0.26 && typeof pulseWave !== 'undefined' && pulseWave < 0.45) pulseWave = 0.85;
         if (typeof sBands !== 'undefined' && Array.isArray(sBands)) {
-          sBands[0] = (voiceFreq[2] || 0) / 255;
-          sBands[1] = (voiceFreq[6] || 0) / 255;
-          sBands[2] = (voiceFreq[12] || 0) / 255;
-          sBands[3] = (voiceFreq[20] || 0) / 255;
+          sBands[0] = bands[0];
+          sBands[1] = bands[1];
+          sBands[2] = bands[2];
+          sBands[3] = bands[3];
         }
-        if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = Math.min(0.9, 0.2 + amp * 0.8);
+        if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = amp;
       } catch {}
       voiceRaf = nativeRAF(step);
     };
@@ -278,70 +293,102 @@
   function splitFinalChunks(text, unchunked) {
     const clean = String(text || '').trim();
     if (!clean) return [];
-    if (unchunked || clean.length <= 62) return [clean];
-    const parts = clean.match(/[^.!?;:\n]+[.!?;:]*(?:\s+|$)/g) || [clean];
+    if (unchunked || clean.length <= 28) return [clean];
     const out = [];
-    let cur = '';
-    for (const rawPart of parts) {
-      const p = rawPart.trim();
-      if (!p) continue;
-      const maxLen = out.length === 0 ? 65 : 120;
-      const minJoin = out.length === 0 ? 26 : 42;
-      if (!cur) {
-        if (p.length <= maxLen + 20) { cur = p; continue; }
-        // Split long clause at comma first if available, else word boundary
-        const clauses = p.match(/[^,]+,?(?:\s+|$)/g) || [p];
-        for (const clRaw of clauses) {
-          const cl = clRaw.trim();
-          if (!cl) continue;
-          const cap = out.length === 0 ? 65 : 120;
-          if (!cur) {
-            if (cl.length <= cap + 20) { cur = cl; continue; }
-            for (const w of cl.split(/\s+/)) {
-              const wCap = out.length === 0 ? 60 : 120;
-              if (cur && cur.length + 1 + w.length > wCap) { out.push(cur); cur = w; }
-              else cur = cur ? cur + ' ' + w : w;
-            }
-          } else if (cur.length + 1 + cl.length <= cap) {
-            cur += ' ' + cl;
-          } else {
-            out.push(cur);
-            cur = cl;
+    let rem = clean;
+    while (rem.length > 0) {
+      const isFirst = out.length === 0;
+      const maxCap = isFirst ? 34 : 115;
+      const minPunct = isFirst ? 8 : 28;
+      const minComma = isFirst ? 14 : 42;
+      if (rem.length <= maxCap + (isFirst ? 4 : 18)) {
+        if (isFirst) {
+          const earlySent = /[.!?;:\n]+\s+(?=\S)/.exec(rem);
+          if (earlySent && (earlySent.index + earlySent[0].trimEnd().length) >= minPunct && (rem.length - (earlySent.index + earlySent[0].length)) >= 12) {
+            const cutEnd = earlySent.index + earlySent[0].trimEnd().length;
+            out.push(rem.slice(0, cutEnd).trim());
+            rem = rem.slice(earlySent.index + earlySent[0].length).trim();
+            continue;
           }
         }
-      } else if (cur.length < minJoin || cur.length + 1 + p.length <= maxLen) {
-        cur += ' ' + p;
-      } else {
-        out.push(cur);
-        cur = p;
+        out.push(rem);
+        break;
       }
+      let cutIdx = -1, nextStart = -1;
+      const sentRe = /[.!?;:\n]+\s+(?=\S)/g;
+      let m;
+      while ((m = sentRe.exec(rem)) !== null) {
+        const endPos = m.index + m[0].trimEnd().length;
+        if (endPos < minPunct) continue;
+        if (endPos <= maxCap + (isFirst ? 8 : 20)) {
+          cutIdx = endPos;
+          nextStart = m.index + m[0].length;
+          if (isFirst) break;
+        } else {
+          break;
+        }
+      }
+      if (cutIdx < 0) {
+        const commaRe = /,\s+(?=\S)/g;
+        while ((m = commaRe.exec(rem)) !== null) {
+          const endPos = m.index + 1;
+          if (endPos < minComma) continue;
+          if (endPos <= maxCap + 6) {
+            cutIdx = endPos;
+            nextStart = m.index + m[0].length;
+            if (isFirst) break;
+          } else {
+            break;
+          }
+        }
+      }
+      if (cutIdx < 0) {
+        const sp = rem.lastIndexOf(' ', maxCap);
+        if (sp >= minPunct) {
+          cutIdx = sp;
+          nextStart = sp + 1;
+        } else {
+          const fwd = rem.indexOf(' ', maxCap);
+          if (fwd > 0) { cutIdx = fwd; nextStart = fwd + 1; }
+          else { out.push(rem); break; }
+        }
+      }
+      const piece = rem.slice(0, cutIdx).trim();
+      if (piece) out.push(piece);
+      rem = rem.slice(nextStart).trim();
     }
-    if (cur) out.push(cur);
     return out;
   }
 
   // Incremental sentence slicer on normalized streaming deltas: extracts completed sentences/clauses
-  // followed by whitespace + next token, keeping Chunk 0 short (~24-65 chars) for fast first-audio start.
+  // followed by whitespace + next token, keeping Chunk 0 short (~8-40 chars) for sub-second first-audio start.
   function takeReadyStreamingSlices(fullNormalized, consumedChars, hasFirstChunk) {
     const rem = fullNormalized.slice(consumedChars);
-    const minNeeded = hasFirstChunk ? 36 : 24;
-    if (rem.length < minNeeded + 4) return { slices: [], nextConsumed: consumedChars };
+    const minNeeded = hasFirstChunk ? 28 : 8;
+    if (rem.length < minNeeded + 2) return { slices: [], nextConsumed: consumedChars };
     const slices = [];
     let offset = 0, firstDone = hasFirstChunk;
     while (offset < rem.length) {
       const sub = rem.slice(offset);
-      const minCut = firstDone ? 32 : 20;
-      if (sub.length < minCut + 4) break;
+      const minCut = firstDone ? 28 : 8;
+      if (sub.length < minCut + 2) break;
       let cut = -1;
-      const re = firstDone ? /[.!?;:]\s+(?=[A-Z0-9"'(])/g : /[.!?;:,]\s+(?=\S)/g;
+      const sentRe = /[.!?;:\n]+\s+(?=\S)/g;
       let m;
-      while ((m = re.exec(sub)) !== null) {
-        const endIdx = m.index + 1;
+      while ((m = sentRe.exec(sub)) !== null) {
+        const endIdx = m.index + m[0].trimEnd().length;
         if (endIdx >= minCut) { cut = endIdx; break; }
       }
-      const forceAt = firstDone ? 125 : 68;
+      if (cut < 0 && !firstDone) {
+        const commaRe = /,\s+(?=\S)/g;
+        while ((m = commaRe.exec(sub)) !== null) {
+          const endIdx = m.index + 1;
+          if (endIdx >= 14) { cut = endIdx; break; }
+        }
+      }
+      const forceAt = firstDone ? 115 : 42;
       if (cut < 0 && sub.length >= forceAt) {
-        const sp = sub.lastIndexOf(' ', forceAt - 6);
+        const sp = sub.lastIndexOf(' ', forceAt - 4);
         if (sp >= minCut) cut = sp;
       }
       if (cut < 0) break;
@@ -427,6 +474,7 @@
       },
     };
     activeSession = session;
+    try { const { ctx } = getAudioGraph(); if (ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch {}
     window.__DAMAR_VOICE_LAST__ = session.telemetry();
     return session;
   }
@@ -603,6 +651,7 @@
       startVoiceLoop(session);
       src.onended = () => {
         if (activeSource === src) activeSource = null;
+        clearVoiceOutputLevel();
         try { src.disconnect(); } catch {}
         item.state = 'done';
         session.playingNow = false;
@@ -708,7 +757,7 @@
         return fresh.donePromise;
       }
       const chunks = splitFinalChunks(clean, false);
-      for (let i = 0; i < chunks.length; i++) enqueueSpeechChunk(s, chunks[i], chunks.length > 1 && i === 0 ? 3 : 5);
+      for (let i = 0; i < chunks.length; i++) enqueueSpeechChunk(s, chunks[i], i === 0 ? 3 : 5);
       s.finalized = true;
       window.__DAMAR_VOICE_LAST__ = s.telemetry();
       finishSessionIfComplete(s);
@@ -719,7 +768,7 @@
     const session = createSpeechSession({ ...opts, t0: now, t2: now });
     const chunks = splitFinalChunks(clean, opts?.unchunked === true);
     for (let i = 0; i < chunks.length; i++) {
-      const steps = Number.isInteger(opts?.steps) ? opts.steps : (chunks.length > 1 && i === 0 ? 3 : 5);
+      const steps = Number.isInteger(opts?.steps) ? opts.steps : (opts?.unchunked === true ? 5 : (i === 0 ? 3 : 5));
       enqueueSpeechChunk(session, chunks[i], steps);
     }
     session.finalized = true;

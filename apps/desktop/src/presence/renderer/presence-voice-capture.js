@@ -389,16 +389,73 @@
     };
   }
 
-  // End-of-speech detector over per-frame RMS: adaptive noise floor, speech once a frame is clearly above it,
-  // end after `silenceMs` of quiet following speech, give up after `noSpeechMs` without speech, hard cap `maxMs`.
-  function createEndpointer({ silenceMs = 1100, noSpeechMs = 7000, maxMs = 15000, minSpeechMs = 200, threshold = 0.0075 } = {}) {
-    let elapsed = 0, speechMs = 0, quietMs = 0, floor = null, heard = false;
+  // Trim excessive leading/trailing silence from 16 kHz mono PCM before STT while keeping natural pre/post speech margins.
+  function trimSpeechPcm(pcm, sampleRate = TARGET_RATE, { prePadMs = 200, postPadMs = 180, minClipMs = 280 } = {}) {
+    if (!pcm || !pcm.length) return new Float32Array(0);
+    const minSamples = Math.round((sampleRate * minClipMs) / 1000);
+    if (pcm.length <= minSamples) return pcm;
+    const winLen = Math.max(64, Math.round(sampleRate * 0.02));
+    const numWins = Math.floor(pcm.length / winLen);
+    if (numWins < 4) return pcm;
+    const winRms = new Float32Array(numWins);
+    let maxWin = 0;
+    for (let w = 0; w < numWins; w++) {
+      const off = w * winLen;
+      let sq = 0;
+      for (let i = 0; i < winLen; i++) { const v = pcm[off + i]; sq += v * v; }
+      const r = Math.sqrt(sq / winLen);
+      winRms[w] = r;
+      if (r > maxWin) maxWin = r;
+    }
+    const sorted = Array.from(winRms).sort((a, b) => a - b);
+    const quietFloor = Math.max(0.0005, sorted[Math.floor(sorted.length * 0.15)] || 0.0005);
+    const speechThr = Math.max(0.006, quietFloor * 2.8, maxWin * 0.10);
+    let firstWin = -1, lastWin = -1;
+    for (let w = 0; w < numWins; w++) {
+      if (winRms[w] >= speechThr) {
+        if (firstWin < 0) firstWin = w;
+        lastWin = w;
+      }
+    }
+    if (firstWin < 0 || lastWin < 0) return pcm;
+    const preSamples = Math.round((sampleRate * prePadMs) / 1000);
+    const postSamples = Math.round((sampleRate * postPadMs) / 1000);
+    const startSample = Math.max(0, firstWin * winLen - preSamples);
+    let endSample = Math.min(pcm.length, (lastWin + 1) * winLen + postSamples);
+    if (endSample - startSample < minSamples) {
+      endSample = Math.min(pcm.length, startSample + minSamples);
+    }
+    if (startSample === 0 && endSample === pcm.length) return pcm;
+    return pcm.slice(startSample, endSample);
+  }
+
+  // End-of-speech detector over per-frame RMS: adaptive noise floor + speech-peak hysteresis so ambient hum
+  // after loud speech never hangs end-of-turn detection, ending promptly after `silenceMs` of post-speech quiet.
+  function createEndpointer({ silenceMs = 540, noSpeechMs = 7000, maxMs = 15000, minSpeechMs = 180, threshold = 0.0075 } = {}) {
+    let elapsed = 0, speechMs = 0, quietMs = 0, floor = null, peakLevel = 0, heard = false;
     return {
       push(level, frameMs) {
         elapsed += frameMs;
-        floor = floor == null ? level : (level < floor ? level : floor * 0.995 + level * 0.005);
-        const loud = level > Math.max(threshold, (floor || 0) * 3);
-        if (loud) { speechMs += frameMs; quietMs = 0; if (speechMs >= minSpeechMs) heard = true; } else quietMs += frameMs;
+        const baseFloor = floor == null ? Math.max(0.0004, Math.min(threshold * 0.5, level)) : floor;
+        const onsetThreshold = Math.max(threshold, baseFloor * 3.0);
+        const stayThreshold = heard
+          ? Math.max(threshold * 1.15, baseFloor * 2.8, peakLevel * 0.14)
+          : onsetThreshold;
+        const loud = level > stayThreshold;
+        if (!loud) {
+          floor = floor == null
+            ? Math.max(0.0004, level)
+            : Math.max(0.0004, level < floor ? floor * 0.8 + level * 0.2 : floor * 0.992 + level * 0.008);
+        }
+        if (loud) {
+          speechMs += frameMs;
+          quietMs = 0;
+          if (level > peakLevel) peakLevel = level;
+          if (speechMs >= minSpeechMs) heard = true;
+        } else {
+          quietMs += frameMs;
+          peakLevel = Math.max(onsetThreshold, peakLevel * 0.996);
+        }
         if (heard && quietMs >= silenceMs) return 'end';
         if (!heard && elapsed >= noSpeechMs) return 'no-speech';
         if (elapsed >= maxMs) return heard ? 'end' : 'no-speech';
@@ -406,6 +463,7 @@
       },
       get heard() { return heard; },
       get elapsed() { return elapsed; },
+      get floor() { return floor || 0; },
     };
   }
 
@@ -414,15 +472,31 @@
     const md = root.navigator && root.navigator.mediaDevices;
     if (!md || typeof md.getUserMedia !== 'function') throw Object.assign(new Error('MIC_API_MISSING'), { code: 'MIC_API_MISSING' });
     let stream;
-    try { stream = await md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-    catch (e) {
-      const code = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'MIC_PERMISSION_DENIED' : e && e.name === 'NotFoundError' ? 'MIC_NOT_FOUND' : 'MIC_OPEN_FAILED';
-      throw Object.assign(new Error(code), { code, detail: e && e.name });
+    try {
+      // Disable WebRTC autoGainControl so post-speech silence is never amplified above the endpointer threshold.
+      stream = await md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+    } catch (e1) {
+      if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'TypeError')) {
+        try { stream = await md.getUserMedia({ audio: true }); }
+        catch (e2) { e1 = e2; }
+      }
+      if (!stream) {
+        const code = e1 && (e1.name === 'NotAllowedError' || e1.name === 'SecurityError') ? 'MIC_PERMISSION_DENIED' : e1 && e1.name === 'NotFoundError' ? 'MIC_NOT_FOUND' : 'MIC_OPEN_FAILED';
+        throw Object.assign(new Error(code), { code, detail: e1 && e1.name });
+      }
     }
     const AC = root.AudioContext || root.webkitAudioContext;
     const ctx = new AC();
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
     const src = ctx.createMediaStreamSource(stream);
+    const analyser = typeof ctx.createAnalyser === 'function' ? ctx.createAnalyser() : null;
+    let freqBuf = null;
+    if (analyser) {
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.52;
+      src.connect(analyser);
+      freqBuf = new Uint8Array(analyser.frequencyBinCount);
+    }
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const sink = ctx.createGain(); sink.gain.value = 0;
     const chunks = []; let stopped = false, autoFired = false;
@@ -432,13 +506,26 @@
       const data = ev.inputBuffer.getChannelData(0), copy = new Float32Array(data);
       chunks.push(copy);
       const level = rms(copy);
-      try { onLevel && onLevel(Math.min(1, level * 8)); } catch {}
+      const noiseFloor = typeof ep.floor === 'number' ? ep.floor : 0.0012;
+      const cleanAmp = Math.min(1, Math.max(0, (level - Math.max(0.0022, noiseFloor * 1.75)) * 8.5));
+      let bands = [0, 0, 0, 0];
+      if (analyser && freqBuf && cleanAmp > 0.004) {
+        try {
+          analyser.getByteFrequencyData(freqBuf);
+          bands = [(freqBuf[2] || 0) / 255, (freqBuf[6] || 0) / 255, (freqBuf[12] || 0) / 255, (freqBuf[20] || 0) / 255];
+        } catch {}
+      } else if (cleanAmp > 0.004) {
+        bands = [cleanAmp * 0.92, cleanAmp * 0.76, cleanAmp * 0.56, cleanAmp * 0.36];
+      }
+      try { onLevel && onLevel(cleanAmp, bands); } catch {}
       const verdict = ep.push(level, (copy.length / ctx.sampleRate) * 1000);
       if (verdict && !autoFired) { autoFired = true; try { onAuto && onAuto(verdict); } catch {} }
     };
     src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
     const release = () => {
       stopped = true;
+      try { onLevel && onLevel(0, [0, 0, 0, 0]); } catch {}
+      try { analyser && analyser.disconnect(); } catch {}
       try { proc.disconnect(); src.disconnect(); sink.disconnect(); } catch {}
       try { stream.getTracks().forEach(t => t.stop()); } catch {}
       try { ctx.close(); } catch {}
@@ -452,9 +539,10 @@
         release();
         let total = 0; for (const c of chunks) total += c.length;
         const all = new Float32Array(total); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
-        const pcm = downsample(all, rate, TARGET_RATE);
+        const rawPcm = downsample(all, rate, TARGET_RATE);
+        const pcm = ep.heard ? trimSpeechPcm(rawPcm, TARGET_RATE) : rawPcm;
         const wav = encodeWav(pcm, TARGET_RATE);
-        return { wav, wavBase64: bytesToBase64(wav), durationMs: Math.round(pcm.length / TARGET_RATE * 1000), inputRate: rate, heard: ep.heard };
+        return { wav, wavBase64: bytesToBase64(wav), durationMs: Math.round(pcm.length / TARGET_RATE * 1000), rawDurationMs: Math.round(rawPcm.length / TARGET_RATE * 1000), inputRate: rate, heard: ep.heard };
       },
     };
   }
@@ -467,6 +555,7 @@
     bytesToBase64,
     rms,
     framePeak,
+    trimSpeechPcm,
     matchWakePhrase,
     createSlap2xDetector,
     createWakeSegmenter,

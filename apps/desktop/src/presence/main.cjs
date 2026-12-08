@@ -459,8 +459,14 @@ function getLegacyWakeStt() {
   if (legacyWakeStt) return legacyWakeStt;
   try {
     const voiceEngines = require(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'voice', 'local', 'engines.js'));
-    const { createVoiceStt } = require('../core-host/voice-stt.cjs');
-    legacyWakeStt = createVoiceStt({ engines: voiceEngines });
+    const { createVoiceStt, voiceLog } = require('../core-host/voice-stt.cjs');
+    const coreLogPath = path.join(require('./core-presence.cjs').dataRoot(), 'logs', 'core.log');
+    const logToCoreAndStdout = (kind, fields) => {
+      voiceLog(kind, fields, line => {
+        try { fs.appendFileSync(coreLogPath, line + '\n', 'utf8'); } catch {}
+      });
+    };
+    legacyWakeStt = createVoiceStt({ engines: voiceEngines, log: logToCoreAndStdout });
     legacyWakeStt.warm?.().catch(() => {});
     return legacyWakeStt;
   } catch { return null; }
@@ -484,11 +490,18 @@ ipcMain.handle('damar-voice-transcribe', async (event, request) => {
       }
       return pr;
     }
-    if (!coreHasModernVoiceStatus && config.voiceEnabled && typeof request?.prompt === 'string' && request.prompt) {
+    // BRIEF-VOICE2 Bagian 3: When bound to a pre-restart Core session (!coreHasModernVoiceStatus),
+    // serve BOTH wake-word and user-command transcriptions through the warm resident whisper-server
+    // so command STT never falls back to cold-spawning whisper-cli.exe.
+    if (!coreHasModernVoiceStatus && config.voiceEnabled) {
       const localStt = getLegacyWakeStt();
       if (localStt) {
-        const data = await localStt.transcribe(request);
-        return { ok: true, status: 200, data };
+        try {
+          const data = await localStt.transcribe(request || {});
+          return { ok: true, status: 200, data };
+        } catch (sttErr) {
+          if (sttErr?.code) return { ok: false, status: sttErr.status || 400, error: sttErr.code };
+        }
       }
     }
     return await core.transcribeVoice(request || {});

@@ -413,64 +413,35 @@
     }
 
     .siri-orb-toast {
-      position: fixed;
-      left: 50%;
-      top: calc(100vh - 104px);
-      transform: translate(-50%, 6px);
-      max-width: min(460px, 86vw);
-      padding: 8px 14px;
-      border-radius: 999px;
-      background: rgba(14, 15, 19, 0.92);
-      border: 1px solid rgba(212, 175, 55, 0.42);
-      color: #fbeecb;
-      font-size: 12.5px;
-      line-height: 1.35;
-      text-align: center;
-      z-index: 481;
+      display: none;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.2s ease, transform 0.2s ease;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     }
 
-    .siri-orb-toast.visible {
-      opacity: 1;
-      transform: translate(-50%, 0);
+    body.siri-dock-active .siri-orb-toast {
+      display: none !important;
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
     }
 
     .idle-voice-indicator {
-      position: fixed;
-      left: 50%;
-      bottom: 2px;
-      transform: translateX(-50%);
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      max-width: min(440px, 92vw);
-      height: 16px;
-      padding: 0 9px;
-      border-radius: 999px;
-      background: rgba(11, 12, 16, 0.80);
-      border: 1px solid rgba(212, 175, 55, 0.26);
-      color: rgba(246, 232, 190, 0.82);
-      font-size: 9.5px;
-      font-weight: 500;
-      letter-spacing: 0.2px;
-      line-height: 1;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      z-index: 480;
+      display: none;
       opacity: 0;
       pointer-events: none;
       box-shadow: none;
       filter: none;
     }
-    body.siri-dock-active .idle-voice-indicator:not([data-state="idle"]) {
-      opacity: 1;
-    }
-    body.siri-dock-active[data-island-notch] .idle-voice-indicator {
+    body.siri-dock-active .idle-voice-indicator {
+      display: none !important;
       opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    body.siri-dock-active .toast-banner {
+      display: none !important;
+      opacity: 0 !important;
+      visibility: hidden !important;
       pointer-events: none !important;
     }
     .dashboard-voice-indicator {
@@ -561,6 +532,8 @@
       background: transparent;
       box-shadow: none;
       filter: none;
+      transform: scale(var(--siri-voice-scale, 1));
+      transform-origin: 50% 50%;
     }
 
     .outer-bracket-tl { position: absolute; top: -8px; left: -8px; width: 72px; height: 60px; border-top: 1.8px solid rgba(249, 228, 152, 0.7); border-left: 1.8px solid rgba(249, 228, 152, 0.7); border-top-left-radius: 24px; pointer-events: none; mask-image: radial-gradient(circle at top left, black 35%, transparent 85%); -webkit-mask-image: radial-gradient(circle at top left, black 35%, transparent 85%); transition: opacity 0.5s ease; }
@@ -869,11 +842,11 @@
   <canvas id="computerUseCanvas"></canvas>
 
   <!-- WEBGL SIRI STANDBY/MICRO-ORB DOCK (DENGAN SPEKTRUM SUARA HALUS SAAT DAMAR BICARA) -->
-  <div class="siri-orb-toast" id="siriOrbToast" role="status" aria-live="polite"></div>
-  <div class="siri-orb-dock" id="siriOrbDock" title="Ucapkan 'Damar', 'Halo Damar', 'Dam', 'Mar', atau tepuk 2x. Klik: bicara manual. Klik kanan: Idle Presence. Klik kanan 2x: Notch.">
+  <div class="siri-orb-toast" id="siriOrbToast" aria-hidden="true"></div>
+  <div class="siri-orb-dock" id="siriOrbDock" data-voice-state="idle">
     <canvas id="siriGlCanvas" width="200" height="200"></canvas>
   </div>
-  <div class="idle-voice-indicator" id="idleVoiceIndicator" data-state="idle" role="status" aria-live="polite">
+  <div class="idle-voice-indicator" id="idleVoiceIndicator" data-state="idle" aria-hidden="true">
     <span class="ivi-dot"></span>
     <span class="ivi-bars" aria-hidden="true"><i style="--bar-h:4px"></i><i style="--bar-h:8px"></i><i style="--bar-h:5px"></i></span>
     <span class="ivi-text" id="idleVoiceIndicatorText"></span>
@@ -1371,7 +1344,7 @@
     // 1. WEBGL SHADER KHUSUS ORB IDLE / STANDBY (BOLA GOLD EMBER HOLOGRAFIK MODERN — TANPA PENDARAN DI LUAR BOLA)
     // ============================================================================
     const siriCanvas = document.getElementById('siriGlCanvas');
-    let siriGl = null, siriProg = null, sTimeLoc, sSpecPhaseLoc, sVoiceLoc, sBandsLoc;
+    let siriGl = null, siriProg = null, sTimeLoc, sSpecPhaseLoc, sVoiceLoc, sBandsLoc, sStateLoc;
     try { siriGl = siriCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false }); } catch (e) {}
 
     if (siriGl) {
@@ -1383,6 +1356,7 @@
         uniform float u_specPhase;
         uniform float u_v;
         uniform vec4 u_bands;
+        uniform float u_state;
 
         const float ORB_R = 0.74;
         mat2 rot(float a){ float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
@@ -1526,6 +1500,16 @@
           float causticBot = pow(max(0.0, dot(nFront, normalize(vec3(0.42, -0.62, 0.66)))), 22.0) * smoothstep(1.0, 0.86, sd);
           col += cChampagne * specTop * 0.34 + cEmberHot * causticBot * 0.22;
 
+          // Keadaan visual jujur pada bola orb sendiri (tanpa teks & tetap 100% di dalam ORB_R):
+          // u_state > 0.5 (recording/processing) menghangatkan inti emas-bara; u_state < -0.5 (unavailable) meredupkan bola.
+          if (u_state > 0.5 && u_state < 1.5) {
+            col += mix(cAmberGold, cChampagne, 0.55) * exp(-sd * 2.8) * 0.11;
+          } else if (u_state >= 1.5) {
+            col += mix(cEmberHot, cChampagne, 0.65) * coreHelix * 0.32;
+          } else if (u_state < -0.5) {
+            col *= 0.44;
+          }
+
           float lum = dot(col, vec3(0.35, 0.53, 0.12));
           col = col / (1.0 + lum * 0.32);
           float alpha = edgeAlpha * clamp(0.95 + holoAcc * 0.05, 0.0, 1.0);
@@ -1552,12 +1536,16 @@
         sSpecPhaseLoc = siriGl.getUniformLocation(siriProg, 'u_specPhase');
         sVoiceLoc = siriGl.getUniformLocation(siriProg, 'u_v');
         sBandsLoc = siriGl.getUniformLocation(siriProg, 'u_bands');
+        sStateLoc = siriGl.getUniformLocation(siriProg, 'u_state');
       }
     }
 
     let siriTime = 0;
     let lastSiriFrameMs = 0;
     let sBands = [0, 0, 0, 0];
+    let siriVoiceScale = 1.0;
+    window.__DAMAR_MIC_INPUT_LEVEL__ = { active: false, amp: 0, bands: [0, 0, 0, 0], at: 0 };
+    window.__DAMAR_VOICE_OUTPUT_LEVEL__ = window.__DAMAR_VOICE_OUTPUT_LEVEL__ || { active: false, amp: 0, bands: [0, 0, 0, 0], at: 0 };
 
     function renderSiriGlLoop() {
       if (uiSurfaceMode === 'DASHBOARD' || !siriGl || !siriProg) return;
@@ -1565,36 +1553,62 @@
       const nowMs = performance.now();
       const dt = lastSiriFrameMs > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastSiriFrameMs) / 1000)) : (1 / 60);
       lastSiriFrameMs = nowMs;
-      siriTime += dt * 0.62;
 
-      // Hitung spektrum suara 4-band halus saat Damar berbicara (damarIsSpeaking) atau mendengarkan mic
-      if (damarIsSpeaking || damarState === 'EXECUTING') {
-        const now = performance.now() * 0.007;
-        // Modulasi 4 pita spektrum (Bass, Low-Mid, High-Mid, Treble) yang hidup mengikuti ritme kalimat Damar
-        const b0 = 0.45 + 0.45 * Math.sin(now * 1.9) * Math.cos(now * 0.7);
-        const b1 = 0.40 + 0.45 * Math.sin(now * 2.8 + 1.1) * Math.sin(now * 1.1);
-        const b2 = 0.35 + 0.45 * Math.cos(now * 3.7 + 2.3);
-        const b3 = 0.30 + 0.40 * Math.sin(now * 4.9 + 0.5);
-        sBands[0] += (Math.max(0.1, b0) - sBands[0]) * 0.14;
-        sBands[1] += (Math.max(0.1, b1) - sBands[1]) * 0.14;
-        sBands[2] += (Math.max(0.1, b2) - sBands[2]) * 0.14;
-        sBands[3] += (Math.max(0.1, b3) - sBands[3]) * 0.14;
-        targetSiriSpectrumAmp = 0.78;
-        siriSpecPhase += 0.042;
-      } else if (liveMicActive && micAnalyser && micDataArray) {
-        micAnalyser.getByteFrequencyData(micDataArray);
-        sBands[0] += ((micDataArray[2] / 255) - sBands[0]) * 0.18;
-        sBands[1] += ((micDataArray[6] / 255) - sBands[1]) * 0.18;
-        sBands[2] += ((micDataArray[12] / 255) - sBands[2]) * 0.18;
-        sBands[3] += ((micDataArray[20] / 255) - sBands[3]) * 0.18;
-        targetSiriSpectrumAmp = Math.min(0.85, (sBands[0] + sBands[1] + sBands[2]) / 2.2);
-        siriSpecPhase += 0.038;
-      } else {
-        targetSiriSpectrumAmp = 0.0;
-        for (let k = 0; k < 4; k++) sBands[k] *= 0.9;
+      // Reaktivitas waktu nyata dari level audio sungguhan:
+      // - Saat Damar menjawab: level keluaran suara WebAudio AnalyserNode (__DAMAR_VOICE_OUTPUT_LEVEL__)
+      // - Saat user berbicara (mendengar/merekam): level mikrofon perekaman (__DAMAR_MIC_INPUT_LEVEL__)
+      // - Saat hening (termasuk selagi berpikir sebelum suara keluar): kembali ke standby tenang (amp=0, scale=1.0).
+      const outLvl = window.__DAMAR_VOICE_OUTPUT_LEVEL__;
+      const micLvl = window.__DAMAR_MIC_INPUT_LEVEL__;
+      let rawAmp = 0;
+      let rawBands = [0, 0, 0, 0];
+      let reactiveSource = 'standby';
+
+      if (outLvl && outLvl.active && damarIsSpeaking) {
+        rawAmp = Math.max(0, Math.min(1, Number(outLvl.amp) || 0));
+        if (Array.isArray(outLvl.bands) && outLvl.bands.length === 4) rawBands = outLvl.bands;
+        reactiveSource = rawAmp > 0.006 ? 'tts-output' : 'standby';
+      } else if (micLvl && (liveMicActive || micLvl.active)) {
+        rawAmp = Math.max(0, Math.min(1, Number(micLvl.amp) || 0));
+        if (Array.isArray(micLvl.bands) && micLvl.bands.length === 4) rawBands = micLvl.bands;
+        reactiveSource = rawAmp > 0.006 ? 'mic-input' : 'standby';
       }
 
-      siriSpectrumAmp += (targetSiriSpectrumAmp - siriSpectrumAmp) * 0.1;
+      targetSiriSpectrumAmp = rawAmp;
+      const ampAlpha = rawAmp > siriSpectrumAmp ? 0.38 : 0.16;
+      siriSpectrumAmp += (targetSiriSpectrumAmp - siriSpectrumAmp) * ampAlpha;
+      if (siriSpectrumAmp < 0.001) siriSpectrumAmp = 0;
+
+      for (let k = 0; k < 4; k++) {
+        const tb = Math.max(0, Math.min(1, Number(rawBands[k]) || 0));
+        const bAlpha = tb > sBands[k] ? 0.36 : 0.16;
+        sBands[k] += (tb - sBands[k]) * bAlpha;
+        if (sBands[k] < 0.001) sBands[k] = 0;
+      }
+
+      const vState = document.getElementById('siriOrbDock')?.dataset?.voiceState || document.body?.dataset?.wakeVoiceState || 'wake-listening';
+      const stateUniform = vState === 'unavailable' ? -1.0 : (vState === 'recording' ? 1.0 : (vState === 'processing' ? 2.0 : 0.0));
+      const baseRate = vState === 'unavailable' ? 0.24 : 0.62;
+      siriTime += dt * (baseRate + siriSpectrumAmp * 2.05);
+      siriSpecPhase += dt * (0.25 + siriSpectrumAmp * 5.2);
+
+      const curScale = typeof siriVoiceScale === 'number' ? siriVoiceScale : 1.0;
+      const targetScale = 1.0 + siriSpectrumAmp * (reactiveSource === 'mic-input' ? 0.24 : 0.21);
+      siriVoiceScale = curScale + (targetScale - curScale) * (targetScale > curScale ? 0.36 : 0.18);
+      if (Math.abs(siriVoiceScale - 1.0) < 0.0008) siriVoiceScale = 1.0;
+      if (siriCanvas?.style?.setProperty) {
+        siriCanvas.style.setProperty('--siri-voice-scale', siriVoiceScale.toFixed(4));
+      }
+
+      window.__DAMAR_ORB_REACTIVITY__ = {
+        source: reactiveSource,
+        voiceState: vState,
+        amp: Math.round(siriSpectrumAmp * 1000) / 1000,
+        rawAmp: Math.round(rawAmp * 1000) / 1000,
+        scale: Math.round(siriVoiceScale * 10000) / 10000,
+        bands: sBands.map(v => Math.round(v * 1000) / 1000),
+        siriTime: Math.round(siriTime * 1000) / 1000,
+      };
 
       siriGl.viewport(0, 0, siriCanvas.width, siriCanvas.height);
       siriGl.clearColor(0, 0, 0, 0);
@@ -1603,6 +1617,7 @@
       siriGl.uniform1f(sSpecPhaseLoc, siriSpecPhase);
       siriGl.uniform1f(sVoiceLoc, siriSpectrumAmp);
       siriGl.uniform4f(sBandsLoc, sBands[0], sBands[1], sBands[2], sBands[3]);
+      if (sStateLoc !== undefined && sStateLoc !== null) siriGl.uniform1f(sStateLoc, stateUniform);
       siriGl.drawArrays(siriGl.TRIANGLES, 0, 6);
     }
 
@@ -1680,7 +1695,9 @@
       }
 
       if (idleEl) idleEl.dataset.state = state;
-      if (idleTxt) idleTxt.textContent = shortMsg;
+      if (idleTxt) idleTxt.textContent = '';
+      const orbDock = document.getElementById('siriOrbDock');
+      if (orbDock) orbDock.dataset.voiceState = state;
       if (dashEl) dashEl.dataset.state = state;
       if (dashTxt) dashTxt.textContent = fullMsg;
 
@@ -1714,12 +1731,8 @@
 
     function reportWakeUnavailable(code, notifyOnce) {
       const msg = mapWakeUnavailableReason(code);
-      const changed = lastWakeUnavailableCode !== code;
       lastWakeUnavailableCode = code;
       setWakeVoiceIndicator('unavailable', msg.full, code);
-      if (notifyOnce && changed && code !== 'CORE_CONNECTING' && code !== 'NOT_ALLOWED') {
-        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(msg.full, 5500);
-      }
     }
 
     function isIdleOrbWakeEligible() {
@@ -1995,11 +2008,17 @@
 
             // 2) Pre-rolled adaptive VAD wake-word spotter ("Damar", "halo Damar", "Dam", "Mar")
             const seg = segmenter.push(data);
-            if (segmenter.speaking && uiSurfaceMode === 'STANDBY_ORB') {
+            if (!liveMicActive && !damarIsSpeaking) {
               const lvl = captureMod.rms(data);
-              targetSiriSpectrumAmp = Math.min(0.28, lvl * 3.8);
-            } else if (!damarIsSpeaking && !liveMicActive && uiSurfaceMode === 'STANDBY_ORB') {
-              targetSiriSpectrumAmp = 0;
+              const wakeAmp = segmenter.speaking
+                ? Math.min(1, Math.max(0, (lvl - Math.max(0.0028, segmenter.levelFloor * 1.9)) * 6.8))
+                : 0;
+              window.__DAMAR_MIC_INPUT_LEVEL__ = {
+                active: wakeAmp > 0.005,
+                amp: wakeAmp,
+                bands: wakeAmp > 0.005 ? [wakeAmp * 0.9, wakeAmp * 0.72, wakeAmp * 0.52, wakeAmp * 0.32] : [0, 0, 0, 0],
+                at: performance.now(),
+              };
             }
             if (seg && seg.wavBase64) {
               st.pendingSeg = seg;
@@ -2131,8 +2150,7 @@
 
       if (inlineCmd) {
         setWakeVoiceIndicator('processing', 'Memproses perintah suara...');
-        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(inlineCmd, 4500);
-        else document.getElementById('presenceTranscript').textContent = inlineCmd;
+        if (uiSurfaceMode !== 'STANDBY_ORB') document.getElementById('presenceTranscript').textContent = inlineCmd;
         processUserInstruction(inlineCmd, true);
         return;
       }
@@ -3032,10 +3050,10 @@
       const el = document.getElementById('siriOrbToast');
       if (!el) return;
       clearTimeout(orbToastTimer);
-      if (!message) { el.classList.remove('visible'); el.textContent = ''; return; }
-      el.textContent = message;
-      el.classList.add('visible');
-      if (durationMs > 0) orbToastTimer = setTimeout(() => { el.classList.remove('visible'); }, durationMs);
+      el.classList.remove('visible');
+      el.textContent = '';
+      // BRIEF-VOICE2 Bagian 1: Di mode orb tidak ada teks apa pun di bawah/sekitar orb.
+      if (uiSurfaceMode === 'STANDBY_ORB' || document.body?.classList?.contains?.('siri-dock-active')) return;
     }
     function mapVoiceErrorMessage(code, detail) {
       switch (code) {
@@ -3065,6 +3083,7 @@
     function releaseVoiceUi(keepIslandVoice) {
       liveMicActive = false;
       window.__DAMAR_MIC_ACTIVE__ = false;
+      window.__DAMAR_MIC_INPUT_LEVEL__ = { active: false, amp: 0, bands: [0, 0, 0, 0], at: performance.now() };
       targetVoiceAmp = 0;
       targetSiriSpectrumAmp = 0;
       document.getElementById('presenceVoiceHud')?.classList.remove('visible');
@@ -3083,8 +3102,9 @@
       try { recorded = cap.stop(); } catch { recorded = null; }
       liveMicActive = false;
       window.__DAMAR_MIC_ACTIVE__ = false;
+      window.__DAMAR_MIC_INPUT_LEVEL__ = { active: false, amp: 0, bands: [0, 0, 0, 0], at: performance.now() };
       targetVoiceAmp = 0;
-      targetSiriSpectrumAmp = 0.25;
+      targetSiriSpectrumAmp = 0;
       updateVoiceIndicatorBars(0);
       document.getElementById('micBtn')?.classList.remove('live-mic');
       document.getElementById('siriOrbDock')?.classList.remove('live-mic');
@@ -3100,8 +3120,7 @@
       }
       setWakeVoiceIndicator('processing', 'Memproses suara...');
       setDamarState('PROCESSING', 'Memproses suara');
-      if (onStandbyOrb) showOrbVoiceToast('Memproses suara di Core...', 0);
-      else document.getElementById('presenceTranscript').textContent = 'Memproses suara di Core...';
+      if (!onStandbyOrb) document.getElementById('presenceTranscript').textContent = 'Memproses suara di Core...';
       try {
         if (typeof window.damarDesktop?.transcribeVoice !== 'function') {
           throw Object.assign(new Error('NOT_ALLOWED'), { code: 'NOT_ALLOWED' });
@@ -3131,8 +3150,7 @@
           return;
         }
         window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'transcribed', text, engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, chars: text.length, at: Date.now() };
-        if (onStandbyOrb) showOrbVoiceToast(text, 4500);
-        else document.getElementById('presenceTranscript').textContent = text;
+        if (!onStandbyOrb) document.getElementById('presenceTranscript').textContent = text;
         releaseVoiceUi(true);
         processUserInstruction(text, true);
       } catch (err) {
@@ -3168,11 +3186,14 @@
       try { window.__DAMAR_ISLAND__?.voiceStart?.(); } catch {}
       try {
         activeVoiceCapture = await captureMod.startCapture({
-          onLevel(amp) {
+          onLevel(amp, bands) {
+            const a = Math.max(0, Math.min(1, Number(amp) || 0));
+            const b = Array.isArray(bands) && bands.length === 4 ? bands : [a * 0.92, a * 0.76, a * 0.56, a * 0.36];
+            window.__DAMAR_MIC_INPUT_LEVEL__ = { active: true, amp: a, bands: b, at: performance.now() };
             if (!liveMicActive) return;
-            targetVoiceAmp = amp;
-            targetSiriSpectrumAmp = Math.max(0.22, amp);
-            updateVoiceIndicatorBars(amp);
+            targetVoiceAmp = a;
+            targetSiriSpectrumAmp = a;
+            updateVoiceIndicatorBars(a);
           },
           onAuto(verdict) {
             if (!liveMicActive) return;
@@ -3201,11 +3222,7 @@
       document.getElementById('micBtn')?.classList.add('live-mic');
       document.getElementById('siriOrbDock')?.classList.add('live-mic');
       setWakeVoiceIndicator('recording', wakeTag ? `Merekam (${wakeTag})...` : 'Merekam ucapan...');
-      if (onStandbyOrb) {
-        showOrbVoiceToast(wakeTag
-          ? `Mendengarkan (${wakeTag})... otomatis terkirim saat selesai bicara.`
-          : 'Mendengarkan... otomatis terkirim saat selesai bicara (atau klik orb).', 0);
-      } else {
+      if (!onStandbyOrb) {
         document.getElementById('presenceTranscript').textContent = wakeTag
           ? `Terpicu (${wakeTag}) · bicara sekarang, otomatis terkirim saat jeda.`
           : 'Mendengarkan... bicara lalu jeda untuk kirim otomatis (atau klik mikrofon).';
@@ -3401,7 +3418,6 @@
           window.__damarReconnectBannerActive = true;
           setDamarState('PLANNING', 'Menghubungkan');
           streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
-          if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast(streamEl.textContent, 6000);
           capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer();
           scheduleWakeWordRearm(450);
           try { window.damarDesktop?.ensureCore?.().catch(() => {}); } catch {}
@@ -3409,7 +3425,6 @@
         }
         const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
         setDamarState('ERROR', err.code || 'Tidak tersedia');
-        if (uiSurfaceMode === 'STANDBY_ORB') showOrbVoiceToast('Percakapan tidak tersedia' + (detail ? ' (' + detail + ')' : ''), 6500);
         presentTruthUnavailable('Percakapan', detail);
         resetIdleTimer();
         scheduleWakeWordRearm(450);
@@ -3421,10 +3436,13 @@
       // Display only a runtime-returned answer. No local assistant synthesis or typing simulation.
       returnToOrb();
       const capsule = document.getElementById('aiDialogueCapsule');
-      let answer = canonicalDisplayText(result);
-      const turns = await canonicalAdapter.history(presenceTruth.conversationId);
-      const lastAssistant = Array.isArray(turns) ? [...turns].reverse().find(turn => turn?.role === 'assistant' && typeof turn.content === 'string') : null;
-      if (lastAssistant && lastAssistant.content.trim()) answer = lastAssistant.content;
+      let answer = typeof runtime?.answer === 'string' && runtime.answer.trim() ? runtime.answer : '';
+      if (!answer) {
+        answer = canonicalDisplayText(result);
+        const turns = await canonicalAdapter.history(presenceTruth.conversationId);
+        const lastAssistant = Array.isArray(turns) ? [...turns].reverse().find(turn => turn?.role === 'assistant' && typeof turn.content === 'string') : null;
+        if (lastAssistant && lastAssistant.content.trim()) answer = lastAssistant.content;
+      }
       // Failure record (Owner 2026-11-28): when the turn failed, the snippet's
       // final lines ARE the failure log (last steps + which step failed + the
       // actual cause, ellipsis-cut) and replace the generic notice text; the
@@ -3442,11 +3460,8 @@
       capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
-      // Turn suara mengucapkan teks tampilan kapsul; riwayat Core tetap kanonik.
+      // Turn suara mengucapkan teks tampilan kapsul; di mode orb teks jawaban TIDAK ditampilkan (cukup suara), sedangkan di Idle Presence penuh (#aiStreamText) & Control tetap ada.
       const displayAns = capsuleDisplayText(answer);
-      if (uiSurfaceMode === 'STANDBY_ORB' && displayAns) {
-        showOrbVoiceToast(displayAns.length > 180 ? displayAns.slice(0, 177) + '...' : displayAns, 7500);
-      }
       if (viaVoice) {
         Promise.resolve(speakWithOrbReactivity(displayAns, true)).finally(() => {
           wakeMuteUntilMs = performance.now() + 550;

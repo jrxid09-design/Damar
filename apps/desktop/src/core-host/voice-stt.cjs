@@ -127,7 +127,8 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
     warmStarting = (async () => {
       const port = await allocateFreeLoopbackPort();
       if (!port || closed) return null;
-      const threads = String(Math.min(8, Math.max(2, os.cpus().length)));
+      // 4 P-core threads + Flash Attention + greedy decoding avoids E-core contention & redundant beam/temp fallback passes.
+      const threads = String(Math.min(4, Math.max(2, os.cpus().length)));
       const child = spawn(srvBin, [
         '-m', modelFile,
         '--host', '127.0.0.1',
@@ -136,6 +137,11 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
         '-l', 'id',
         '-nc',
         '-sns',
+        '-fa',
+        '-bo', '1',
+        '-bs', '1',
+        '-nf',
+        '-nt',
       ], { windowsHide: true, stdio: 'ignore' });
       warmProc = child;
       warmModel = model;
@@ -175,15 +181,19 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
     return warmStarting;
   }
 
-  async function transcribeViaWarmServer(wavBuffer, { model, language, prompt }) {
+  async function transcribeViaWarmServer(wavBuffer, { model, language, prompt, durationMs }) {
     const run = async () => {
       const srv = await ensureWarmServer(model);
       if (!srv || !srv.port) return null;
+      // Scale Whisper encoder audio_ctx to actual utterance duration instead of fixed 30s (1500 frames) O(N^2) attention.
+      const dynAudioCtx = Math.min(1500, Math.max(192, Math.ceil((((durationMs || 4000) / 20) + 64) / 64) * 64));
       const form = new FormData();
       form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
       form.append('response_format', 'json');
       form.append('language', language);
       form.append('temperature', '0.0');
+      form.append('temperature_inc', '0.0');
+      form.append('audio_ctx', String(dynAudioCtx));
       if (prompt) form.append('prompt', prompt);
       const t0 = Date.now();
       const res = await fetch(`http://127.0.0.1:${srv.port}/inference`, {
@@ -233,7 +243,7 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
       try {
         let out = null;
         if (useWarmServer && !closed) {
-          try { out = await transcribeViaWarmServer(wav, { model, language, prompt }); } catch { stopWarmServer(); out = null; }
+          try { out = await transcribeViaWarmServer(wav, { model, language, prompt, durationMs: info.durationMs }); } catch { stopWarmServer(); out = null; }
         }
         if (!out) {
           const cliOpts = { model, language, timeoutMs: 60000 };
