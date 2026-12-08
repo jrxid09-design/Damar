@@ -47,13 +47,17 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   }),
   // Now-playing controls from the notch media pill; main validates the action against the SMTC allowlist.
   mediaControl: action => ipcRenderer.invoke('damar-media-control', { action: String(action || '') }),
-  // Local Supertonic TTS synthesis through Core (Owner-authenticated in main).
+  // Local Supertonic TTS synthesis through Core (Owner-authenticated in main; BRIEF-VOICE3 per-turn M1..M5 audit & recovery).
   synthesizeVoice: request => ipcRenderer.invoke('damar-voice-synthesize', {
     text: typeof request === 'string' ? request.slice(0, 2000) : String(request?.text || '').slice(0, 2000),
     voice: typeof request?.voice === 'string' ? request.voice.slice(0, 32) : undefined,
     pitchSemitones: typeof request?.pitchSemitones === 'number' ? request.pitchSemitones : undefined,
     style: typeof request?.style === 'string' ? request.style.slice(0, 16) : undefined,
     steps: Number.isInteger(request?.steps) && request.steps >= 3 && request.steps <= 8 ? request.steps : undefined,
+    turnId: typeof request?.turnId === 'string' && request.turnId.trim() ? request.turnId.trim().slice(0, 80) : undefined,
+    chunkIndex: Number.isInteger(request?.chunkIndex) && request.chunkIndex >= 0 ? request.chunkIndex : undefined,
+    recover: request?.recover === true ? true : undefined,
+    surface: typeof request?.surface === 'string' && request.surface.trim() ? request.surface.trim().slice(0, 32) : undefined,
   }),
   // Local whisper.cpp STT through Core (OE-19 & BRIEF-VOICE): base64 PCM16 WAV + language/prompt or probe flag.
   transcribeVoice: request => ipcRenderer.invoke('damar-voice-transcribe', request?.probe === true

@@ -157,7 +157,11 @@
       micEl.innerHTML = `<span class="dot"></span>Mikrofon: ${model.micOptIn ? 'Diizinkan' : 'Nonaktif'}`;
 
       const casa = document.getElementById('casaBanner');
-      if (model.activeFallback) {
+      if (model.activeSpeechHeld) {
+        casa.classList.add('show');
+        document.getElementById('casaText').textContent =
+          `Ucapan ditahan (0 suara Windows): sintesis ${model.latestEvent?.synthesisSource || model.expectedIdentity} gagal dipulihkan. Sebab: ${model.latestEvent?.errorReason || 'SUPERTONIC_UNAVAILABLE'}.`;
+      } else if (model.activeFallback) {
         casa.classList.add('show');
         document.getElementById('casaText').textContent =
           `Fallback suara aktif (${model.latestEvent?.engine || 'fallback'}): identitas suara menyimpang dari ${model.expectedIdentity}. Alasan: ${model.latestEvent?.fallbackReason || 'TTS utama gagal'}.`;
@@ -169,11 +173,13 @@
       document.getElementById('kStyleSub').textContent = `Style: ${model.config.style} · Pitch: ${model.config.pitch} st`;
       document.getElementById('kMode').textContent = model.config.mode.toUpperCase();
       document.getElementById('kTts').textContent = String(model.ttsCount);
-      document.getElementById('kFallbackSub').textContent = model.fallbackCount > 0 ? `${model.fallbackCount} kali fallback` : '0 fallback diam-diam';
+      document.getElementById('kFallbackSub').textContent = model.heldCount > 0
+        ? `${model.heldCount} ucapan ditahan · 0 suara Windows`
+        : (model.fallbackCount > 0 ? `${model.fallbackCount} kali fallback` : '0 fallback suara Windows');
       document.getElementById('kStt').textContent = String(model.sttCount);
 
       document.getElementById('waveMeta').textContent = model.latestEvent
-        ? `Terakhir: ${model.latestEvent.kind.toUpperCase()} · ${model.latestEvent.engine} · ${formatAge(model.latestEvent.at)}`
+        ? `Terakhir: ${model.latestEvent.kind.toUpperCase()} · ${model.latestEvent.synthesisSource || model.latestEvent.engine}${model.latestEvent.speechHeld ? ' (DITAHAN)' : ''} · ${formatAge(model.latestEvent.at)}`
         : 'Diam — menunggu peristiwa audio asli';
 
       // Per-agent CASA identity table
@@ -181,7 +187,7 @@
         <div class="row">
           <div class="row-top">
             <span class="row-main">Damar (Utama)</span>
-            <span class="badge ${model.activeFallback ? 'alert' : 'ok'}"><span class="dot"></span>${model.activeFallback ? 'Fallback Aktif' : 'Terkunci Konsisten'}</span>
+            <span class="badge ${(model.activeSpeechHeld || model.activeFallback) ? 'alert' : 'ok'}"><span class="dot"></span>${model.activeSpeechHeld ? 'Ucapan Ditahan' : (model.activeFallback ? 'Fallback Aktif' : 'Terkunci Konsisten')}</span>
           </div>
           <div class="row-sub">Identitas: <span class="mono">${esc(model.expectedIdentity)}</span> · Mode: ${esc(model.config.mode)}</div>
         </div>
@@ -198,15 +204,15 @@
       document.getElementById('evCount').textContent = model.events.length + ' peristiwa';
       const eList = document.getElementById('eventList');
       if (!model.events.length) {
-        eList.innerHTML = '<div class="empty"><strong>Belum ada peristiwa TTS/STT pada sesi ini</strong><span>Saat Damar berbicara atau menerima input mikrofon, detail engine, preset, durasi, dan status fallback tercatat di sini.</span></div>';
+        eList.innerHTML = '<div class="empty"><strong>Belum ada peristiwa TTS/STT pada sesi ini</strong><span>Saat Damar berbicara atau menerima input mikrofon, detail engine, preset, giliran, durasi, dan status tercatat di sini.</span></div>';
       } else {
         eList.innerHTML = model.events.map(e => `
           <div class="row">
             <div class="row-top">
-              <span class="row-main">${esc(e.kind.toUpperCase())} · ${esc(e.engine)}${e.preset ? ' (' + esc(e.preset) + ')' : ''}</span>
-              <span class="badge ${e.fallbackUsed ? 'alert' : 'ok'}"><span class="dot"></span>${e.fallbackUsed ? 'Fallback' : 'Asli'}</span>
+              <span class="row-main">${esc(e.kind.toUpperCase())} · ${esc(e.synthesisSource || e.engine)}${(!e.synthesisSource && e.preset) ? ' (' + esc(e.preset) + ')' : ''}</span>
+              <span class="badge ${(e.speechHeld || e.fallbackUsed) ? 'alert' : 'ok'}"><span class="dot"></span>${e.speechHeld ? 'Ditahan' : (e.fallbackUsed ? 'Fallback' : 'Asli')}</span>
             </div>
-            <div class="row-sub">${e.durationMs != null ? e.durationMs + ' ms · ' : ''}${e.peakAmp != null ? 'peak ' + e.peakAmp.toFixed(2) + ' · ' : ''}${e.at ? esc(formatTime(e.at)) : ''}</div>
+            <div class="row-sub">${e.turnId ? esc(e.turnId.slice(0, 18)) + ' · ' : ''}${e.speechHeld && e.errorReason ? esc(e.errorReason.slice(0, 64)) + ' · ' : ''}${e.durationMs != null ? e.durationMs + ' ms · ' : ''}${e.peakAmp != null ? 'peak ' + e.peakAmp.toFixed(2) + ' · ' : ''}${e.at ? esc(formatTime(e.at)) : ''}</div>
           </div>
         `).join('');
       }

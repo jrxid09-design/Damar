@@ -34,7 +34,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: files.SCHEME, privileges: { stan
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let win = null, tray = null, savedBounds = null, isClosingConfirmed = false, appQuitting = false, cliFocusYielded = false, brandIcon = null;
-let sessionDirectory = null, config = { source: 'defaults-not-loaded', ...DEFAULTS }, core = null, coreState = null, projection = project(null), lang = 'id', watcher = null;
+let sessionDirectory = null, config = { source: 'defaults-not-loaded', ...DEFAULTS }, core = null, coreState = null, projection = project(null), lang = 'id', watcher = null, lastKnownTurnId = null;
 let activityBaseline = null; // feed rows older than the first poll are history: not replayed as live ticker/emotes
 let permDetail = { id: null, detail: null }; // owner-credential command detail for the pending permission (renderer feed redacts it)
 let histCache = { at: 0, rows: [] }; // approval history for the Authority surface (owner read, 10 s cache)
@@ -349,8 +349,12 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     const runTurn = () => core.chat(String(request?.body?.text ?? ''), delta => {
       // Progressive reply: partial text is pushed on the presence channel;
       // the final answer still returns with this request (identical text).
-      try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta }); } catch {}
+      const tid = core?.lastTurnId?.() || lastKnownTurnId || null;
+      if (tid) lastKnownTurnId = tid;
+      try { event.sender.send('damar-presence', { kind: 'chat-delta', text: delta, turnId: tid }); } catch {}
     }, phase => {
+      const tid = core?.lastTurnId?.() || null;
+      if (tid) lastKnownTurnId = tid;
       // Single turn-status statement: Core accepted the turn (Berpikir).
       try { event.sender.send('damar-presence', { kind: 'chat-phase', phase }); } catch {}
     }, (step, key) => {
@@ -363,18 +367,20 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
         logBridgeFailure({ route, method, status: r.status || 503, code: r.error || 'CORE_CONNECTING', message: 'Rebinding Core session before retry.' });
         if (bindCore(true) && core) r = await runTurn();
       }
+      if (r?.turnId) lastKnownTurnId = r.turnId;
+      else if (core?.lastTurnId?.()) lastKnownTurnId = core.lastTurnId();
       if (!r.ok) {
         // Error containment: a failed turn answers inside the conversation
         // (Indonesian notice from core-presence) and never flips the surface
         // to UNAVAILABLE; only transport-level failures stay errors.
-        if (typeof r.notice === 'string' && r.notice) return { ok: true, status: 200, data: { success: true, data: { answer: r.notice, sessionId: 'dsc_presence', turnFailed: true, failLines: Array.isArray(r.failLines) ? r.failLines : [] } } };
+        if (typeof r.notice === 'string' && r.notice) return { ok: true, status: 200, data: { success: true, data: { answer: r.notice, turnId: r.turnId || core?.lastTurnId?.() || lastKnownTurnId || null, sessionId: 'dsc_presence', turnFailed: true, failLines: Array.isArray(r.failLines) ? r.failLines : [] } } };
         const errCode = r.error || 'TURN_FAILED';
         const errStatus = r.status || 502;
         const errKind = r.rebindNeeded ? 'CONNECTING' : 'TURN_FAILED';
         logBridgeFailure({ route, method, status: errStatus, code: errCode, message: errKind });
         return { ok: false, error: { kind: errKind, status: errStatus, code: errCode, message: errCode } };
       }
-      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, sessionId: 'dsc_presence', turnStatus: r.turnStatus || 'COMPLETED', ...(r.turnStatus === 'COMPLETED_NO_ARTIFACT' ? { turnNoArtifact: true, artifacts: r.artifacts || null } : {}) } } };
+      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, turnId: r.turnId || core?.lastTurnId?.() || lastKnownTurnId || null, sessionId: 'dsc_presence', turnStatus: r.turnStatus || 'COMPLETED', ...(r.turnStatus === 'COMPLETED_NO_ARTIFACT' ? { turnNoArtifact: true, artifacts: r.artifacts || null } : {}) } } };
     } catch (e) {
       const msg = String(e?.code || e?.message || 'CORE_UNREACHABLE');
       logBridgeFailure({ route, method, status: 503, code: 'CORE_UNREACHABLE', message: msg });
@@ -444,10 +450,271 @@ ipcMain.handle('damar-media-control', async (event, request) => {
   if (!fromMain(event) || !core) return { ok: false };
   try { await core.mediaControl(String(request?.action || '')); return { ok: true }; } catch { return { ok: false }; }
 });
+function readConfiguredVoiceSettings() {
+  const candidates = [
+    arg('--profile') ? path.join(arg('--profile'), 'core-settings.json') : null,
+    path.join(dataRoot(), 'profile', 'core-settings.json'),
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed.voice === 'object' && parsed.voice) return parsed.voice;
+    } catch {}
+  }
+  if (sessionDirectory) {
+    try {
+      const vf = path.join(sessionDirectory, 'canonical', 'configs', 'voice.json');
+      if (fs.existsSync(vf)) {
+        const vj = JSON.parse(fs.readFileSync(vf, 'utf8'));
+        return {
+          preset: vj?.tts?.voice || 'supertonic-M2',
+          pitchSemitones: vj?.runtime?.pitchSemitones ?? 0,
+          style: vj?.runtime?.style || 'normal',
+          ...(vj?.runtime || {}),
+        };
+      }
+    } catch {}
+  }
+  return { preset: 'supertonic-M2', pitchSemitones: 0, style: 'normal' };
+}
+
+function appendBridgeVoiceTtsTrace(fields) {
+  try {
+    const { logTts, voiceLog } = require('../core-host/voice-stt.cjs');
+    const coreLogPath = path.join(dataRoot(), 'logs', 'core.log');
+    fs.mkdirSync(path.dirname(coreLogPath), { recursive: true });
+    logTts(fields, (kind, payload) => {
+      voiceLog(kind, payload, line => {
+        try { fs.appendFileSync(coreLogPath, line + '\n', 'utf8'); } catch {}
+      });
+      if (sessionDirectory) {
+        try {
+          fs.appendFileSync(path.join(sessionDirectory, 'voice-tts.jsonl'), JSON.stringify({ t: Date.now(), ...payload }) + '\n', 'utf8');
+        } catch {}
+      }
+    });
+  } catch {}
+}
+
+async function synthesizeViaLocalSupertonicRecovery(text, { voice, pitchSemitones, style, steps, cfg }) {
+  if (process.env.DAMAR_VOICE_FORCE_SUPERTONIC_UNAVAILABLE === '1') {
+    const err = new Error('SUPERTONIC_FORCED_UNAVAILABLE: Supertonic sengaja dinonaktifkan dalam uji terkendali');
+    err.code = 'SUPERTONIC_FORCED_UNAVAILABLE';
+    throw err;
+  }
+  const voiceEngines = require(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'voice', 'local', 'engines.js'));
+  const { computeEnvelope } = require(path.resolve(__dirname, '..', '..', '..', '..', 'src', 'voice', 'providers', 'speechEnvelope.js'));
+  const pitch = typeof pitchSemitones === 'number' && Number.isFinite(pitchSemitones) ? pitchSemitones : (Number(cfg?.pitchSemitones) || 0);
+  const effStyle = style === 'jarvis' || style === 'normal' ? style : (cfg?.style === 'jarvis' ? 'jarvis' : 'normal');
+  const effSteps = Number.isInteger(steps) && steps >= 3 && steps <= 8 ? steps : 5;
+  const fx = (pitch === 0 && effStyle === 'normal') ? null : {
+    pitch_semitones: pitch,
+    style: effStyle,
+    fx: {
+      pitch_semitones: cfg?.jarvisPitchSemitones ?? -2,
+      ring_hz: cfg?.jarvisRingModHz ?? 32,
+      ring_depth: cfg?.jarvisRingModDepth ?? 0.4,
+      reverb_wet: cfg?.jarvisReverbWet ?? 0.15,
+      reverb_decay_ms: cfg?.jarvisReverbDecayMs ?? 110,
+      eq_low_db: cfg?.jarvisEqLowDb ?? 2,
+      eq_presence_db: cfg?.jarvisEqPresenceDb ?? 3,
+      eq_high_db: cfg?.jarvisEqHighDb ?? 2,
+    },
+  };
+  await voiceEngines.recoverSupertonicServer();
+  const out = await voiceEngines.synthesize(text, { voice, steps: effSteps, fx });
+  let env = null;
+  try { env = computeEnvelope(out.audio, { frameMs: 40 }); } catch {}
+  return {
+    out,
+    data: {
+      wavBase64: out.audio.toString('base64'),
+      engine: 'supertonic-3',
+      voice: out.voice,
+      pitchSemitones: pitch,
+      style: effStyle,
+      synthMs: out.ms,
+      fxMs: out.fxMs || 0,
+      durationMs: env ? Math.round(env.durationMs) : null,
+      envelope: env ? { frameMs: env.frameMs, frames: env.frames } : null,
+    },
+  };
+}
+
 ipcMain.handle('damar-voice-synthesize', async (event, request) => {
-  if (!fromMain(event) || !core) return { ok: false, error: 'NOT_ALLOWED' };
-  try { return await core.synthesizeVoice(request || {}); }
-  catch (e) { return { ok: false, error: e?.message || 'VOICE_SYNTHESIS_FAILED' }; }
+  if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED', speechHeld: true };
+  const { resolveDamarSupertonicVoice, formatSupertonicIdentity, supertonicPresetShort } = require('../core-host/voice-stt.cjs');
+  const cfg = readConfiguredVoiceSettings();
+  const enforcedVoice = resolveDamarSupertonicVoice(request?.voice, cfg.preset);
+  const synthesisSource = formatSupertonicIdentity(enforcedVoice);
+  const preset = supertonicPresetShort(enforcedVoice);
+  const text = typeof request?.text === 'string' ? request.text.trim().slice(0, 2000) : '';
+  if (!text) return { ok: false, status: 400, error: 'VOICE_TEXT_INVALID', speechHeld: true };
+
+  if (!core || !coreState?.reachable) {
+    bindCore(true);
+    ensureCoreRunning('tts-disconnected').catch(() => {});
+  }
+  const turnId = (typeof request?.turnId === 'string' && request.turnId.trim())
+    ? request.turnId.trim().slice(0, 80)
+    : (core?.lastTurnId?.() || lastKnownTurnId || null);
+  const chunkIndex = Number.isInteger(request?.chunkIndex) && request.chunkIndex >= 0 ? request.chunkIndex : null;
+  const surface = typeof request?.surface === 'string' && request.surface.trim() ? request.surface.trim().slice(0, 32) : 'presence';
+  const wantRecover = request?.recover === true;
+  const tStart = Date.now();
+
+  if (process.env.DAMAR_VOICE_FORCE_SUPERTONIC_UNAVAILABLE === '1') {
+    const forcedErr = 'SUPERTONIC_FORCED_UNAVAILABLE: Supertonic sengaja dinonaktifkan dalam uji terkendali';
+    appendBridgeVoiceTtsTrace({ turnId, chunkIndex, surface, requested: enforcedVoice, speechHeld: true, recoveryAttempted: wantRecover, traceOrigin: 'presence-bridge', error: forcedErr });
+    logBridgeFailure({ route: '/api/r9/voice/synthesize', method: 'POST', status: 503, code: 'SUPERTONIC_FORCED_UNAVAILABLE', message: `turnId=${turnId || '-'} voice=${synthesisSource} speechHeld=true` });
+    return { ok: false, status: 503, error: forcedErr, speechHeld: true, turnId, voice: enforcedVoice, synthesisSource };
+  }
+
+  const enrichedReq = {
+    ...(request || {}),
+    text,
+    voice: enforcedVoice,
+    turnId: turnId || undefined,
+    chunkIndex: chunkIndex !== null ? chunkIndex : undefined,
+    surface,
+  };
+
+  let res = null;
+  if (core && !wantRecover) {
+    try {
+      res = await core.synthesizeVoice(enrichedReq);
+      if (!res?.ok && res?.rebindNeeded) {
+        if (bindCore(true) && core) res = await core.synthesizeVoice(enrichedReq);
+      }
+    } catch (e) {
+      res = { ok: false, status: 503, error: e?.message || 'CORE_TTS_UNREACHABLE' };
+    }
+  }
+
+  // BRIEF-VOICE3 Bagian 2: Saat percobaan pertama gagal, adapter langsung memicu permintaan pemulihan (recover: true):
+  // pulihkan service Supertonic lokal lalu sintesis dengan suara M1..M5 sesuai pengaturan; bila tetap gagal, catat speechHeld jujur.
+  if (!res?.ok && wantRecover) {
+    try {
+      const rec = await synthesizeViaLocalSupertonicRecovery(text, {
+        voice: enforcedVoice,
+        pitchSemitones: request?.pitchSemitones,
+        style: request?.style,
+        steps: request?.steps,
+        cfg,
+      });
+      const totalMs = Date.now() - tStart;
+      appendBridgeVoiceTtsTrace({
+        turnId,
+        chunkIndex,
+        surface,
+        requested: enforcedVoice,
+        out: rec.out,
+        text,
+        totalMs,
+        recovered: true,
+        traceOrigin: 'presence-recovery',
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ...rec.data,
+          preset,
+          synthesisSource,
+          turnId,
+          chunkIndex,
+          recovered: true,
+          loggedTurnTrace: true,
+        },
+      };
+    } catch (recErr) {
+      // One more attempt via Core after rebind in case Core owns Supertonic in an isolated root
+      if (bindCore(true) && core) {
+        try {
+          const retryCore = await core.synthesizeVoice({ ...enrichedReq, recover: true });
+          if (retryCore?.ok && retryCore?.data?.wavBase64) res = retryCore;
+        } catch {}
+      }
+      if (!res?.ok) {
+        const finalErr = String(recErr?.code || recErr?.message || res?.error || 'SUPERTONIC_SYNTHESIS_FAILED').slice(0, 200);
+        if (wantRecover) {
+          // Final failure after recovery attempt: log held speech once with turnId & Supertonic identity
+          appendBridgeVoiceTtsTrace({
+            turnId,
+            chunkIndex,
+            surface,
+            requested: enforcedVoice,
+            speechHeld: true,
+            recoveryAttempted: true,
+            traceOrigin: 'presence-bridge',
+            error: finalErr,
+          });
+          logBridgeFailure({
+            route: '/api/r9/voice/synthesize',
+            method: 'POST',
+            status: res?.status || 503,
+            code: 'SUPERTONIC_SPEECH_HELD',
+            message: `turnId=${turnId || '-'} voice=${synthesisSource} error=${finalErr}`,
+          });
+        }
+        return {
+          ok: false,
+          status: res?.status || 503,
+          error: finalErr,
+          speechHeld: true,
+          recoveryAttempted: Boolean(wantRecover),
+          turnId,
+          voice: enforcedVoice,
+          synthesisSource,
+        };
+      }
+    }
+  }
+  if (!res?.ok) {
+    return {
+      ok: false,
+      status: res?.status || 503,
+      error: String(res?.error || 'CORE_TTS_FAILED').slice(0, 200),
+      speechHeld: true,
+      recoveryAttempted: false,
+      turnId,
+      voice: enforcedVoice,
+      synthesisSource,
+    };
+  }
+
+  // Success via Core: ensure per-turn synthesisSource + turnId trace exists even when bound to pre-restart Core
+  const outVoice = resolveDamarSupertonicVoice(res.data?.voice || enforcedVoice, cfg.preset);
+  const outSource = formatSupertonicIdentity(outVoice);
+  const outPreset = supertonicPresetShort(outVoice);
+  if (!res.data?.loggedTurnTrace) {
+    let wavBuf = null;
+    try { wavBuf = res.data?.wavBase64 ? Buffer.from(res.data.wavBase64, 'base64') : null; } catch {}
+    appendBridgeVoiceTtsTrace({
+      turnId,
+      chunkIndex,
+      surface,
+      requested: enforcedVoice,
+      out: { audio: wavBuf, voice: outVoice, ms: res.data?.synthMs ?? null, fxMs: res.data?.fxMs || 0 },
+      text,
+      totalMs: Date.now() - tStart,
+      traceOrigin: 'presence-turn-correlator',
+    });
+  }
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      ...res.data,
+      engine: 'supertonic-3',
+      voice: outVoice,
+      preset: outPreset,
+      synthesisSource: outSource,
+      turnId,
+      chunkIndex,
+    },
+  };
 });
 // OE-19 & BRIEF-VOICE: Presence mic audio (renderer-recorded WAV) -> Core whisper.cpp STT, Owner-authenticated here.
 // When Core is still running a pre-restart session (e.g. blocked by an active Pandawa Council debate so it has not

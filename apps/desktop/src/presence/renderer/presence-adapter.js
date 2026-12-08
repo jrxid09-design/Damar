@@ -181,9 +181,9 @@
     window.startComputerUseMode = () => { try { presentTruthUnavailable(T('cuNotice')); } catch {} };
   }
 
-  // Local Supertonic TTS playback via Core + WebAudio AnalyserNode orb reactivity + per-chunk streaming (OE-14, OE-20).
-  // Honest fallback: OS speechSynthesis is used ONLY when Core synthesis is unreachable or fails.
-  const fallbackSpeak = typeof window.speakWithOrbReactivity === 'function' ? window.speakWithOrbReactivity.bind(window) : null;
+  // Local Supertonic TTS playback via Core + WebAudio AnalyserNode orb reactivity + per-chunk streaming (OE-14, OE-20, BRIEF-VOICE3).
+  // BRIEF-VOICE3: Windows speechSynthesis is STRICTLY FORBIDDEN from speaking in place of Damar.
+  // If Supertonic synthesis fails, attempt Supertonic recovery once; if recovery still fails, withhold speech and report diagnostic cause honestly.
   let voiceRunSeq = 0, activeSession = null, activeSource = null, voiceAnalyser = null, voiceFreq = null, voiceTime = null, voiceRaf = 0;
 
   function translateSpeech(raw) {
@@ -282,7 +282,11 @@
     if (activeSession) {
       const prev = activeSession; activeSession = null;
       prev.cancelled = true;
-      prev.resolve?.(prev.telemetry());
+      prev.endedAt = performance.now();
+      prev.endedAtIso = new Date().toISOString();
+      const snap = prev.telemetry();
+      window.__DAMAR_VOICE_LAST__ = snap;
+      prev.resolve?.(snap);
     }
     if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
     if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
@@ -422,6 +426,9 @@
       endedAtIso: null,
       engine: 'pending',
       voice: null,
+      synthesisSource: null,
+      turnId: typeof opts.turnId === 'string' && opts.turnId.trim() ? opts.turnId.trim() : (window.__DAMAR_ACTIVE_TURN_ID__ || null),
+      surface: typeof opts.surface === 'string' && opts.surface.trim() ? opts.surface.trim() : 'presence',
       pitchSemitones: null,
       style: null,
       error: null,
@@ -436,16 +443,27 @@
       finalized: false,
       cancelled: false,
       fallbackUsed: false,
+      speechHeld: false,
+      recoveryAttempted: false,
+      recovered: false,
       resolve: resolveDone,
       donePromise,
       telemetry() {
         return {
           runId: session.runId,
+          turnId: session.turnId,
+          surface: session.surface,
           engine: session.engine,
           voice: session.voice,
+          synthesisSource: session.synthesisSource,
           pitchSemitones: session.pitchSemitones,
           style: session.style,
           error: session.error,
+          cancelled: session.cancelled,
+          speechHeld: session.speechHeld,
+          fallbackUsed: false,
+          recoveryAttempted: session.recoveryAttempted,
+          recovered: session.recovered,
           chunkCount: session.queue.length,
           totalWavBytes: session.queue.reduce((n, c) => n + (c.wavBytes || 0), 0),
           firstWavHash: session.queue[0]?.wavHash || null,
@@ -469,7 +487,7 @@
           t3_voiceStartMs: session.t3 != null ? Math.round(session.t3 - session.t0) : null,
           totalDoneMs: session.endedAt != null ? Math.round(session.endedAt - session.t0) : null,
           voiceAfterTextDoneMs: session.t3 != null && session.t2 != null ? Math.round(session.t3 - session.t2) : null,
-          chunks: session.queue.map(c => ({ idx: c.idx, chars: c.text.length, steps: c.steps, synthMs: c.synthMs, fxMs: c.fxMs, ipcMs: c.ipcMs, durationMs: c.durationMs, wavBytes: c.wavBytes, wavHash: c.wavHash })),
+          chunks: session.queue.map(c => ({ idx: c.idx, chars: c.text.length, steps: c.steps, retryCount: c.retryCount || 0, synthMs: c.synthMs, fxMs: c.fxMs, ipcMs: c.ipcMs, durationMs: c.durationMs, wavBytes: c.wavBytes, wavHash: c.wavHash })),
         };
       },
     };
@@ -499,9 +517,14 @@
       window.dispatchEvent(new CustomEvent('damar-voice-event', {
         detail: {
           kind: 'tts',
-          engine: snap.engine || 'supertonic',
+          ok: true,
+          turnId: snap.turnId || null,
+          engine: snap.engine || 'supertonic-3',
           preset: snap.voice || null,
+          synthesisSource: snap.synthesisSource || null,
+          speechHeld: false,
           fallbackUsed: false,
+          recovered: snap.recovered === true,
           peakAmp: snap.peakAmp,
           durationMs: snap.totalDoneMs,
           waveform: Array.isArray(session.waveSamples) ? session.waveSamples.slice(0, 64) : [],
@@ -513,38 +536,79 @@
     session.resolve?.(snap);
   }
 
-  function runFallbackSpeech(session, fullText, errCode) {
+  function formatSupertonicSource(voice) {
+    const m = /^(?:supertonic-)?(M[1-5])$/i.exec(String(voice || '').trim());
+    return m ? ('Supertonic ' + m[1].toUpperCase()) : null;
+  }
+
+  // BRIEF-VOICE3: Hold speech honestly when Supertonic cannot be recovered; NEVER speak with Windows speechSynthesis.
+  function holdFailedSpeech(session, errCode) {
+    if (session.cancelled || session.speechHeld || activeSession?.runId !== session.runId) return;
+    stopVoiceLoop();
+    if (activeSource) {
+      const s = activeSource; activeSource = null;
+      try { s.onended = null; s.stop(0); } catch {}
+      try { s.disconnect(); } catch {}
+    }
+    if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch {} }
+    session.speechHeld = true;
+    session.fallbackUsed = false;
+    session.engine = session.engine === 'pending' ? 'supertonic-3' : session.engine;
+    session.error = String(errCode || 'SUPERTONIC_SYNTHESIS_FAILED');
+    session.endedAt = performance.now();
+    session.endedAtIso = new Date().toISOString();
+    if (typeof damarIsSpeaking !== 'undefined') damarIsSpeaking = false;
+    if (typeof targetVoiceAmp !== 'undefined') targetVoiceAmp = 0.0;
+    if (typeof targetSiriSpectrumAmp !== 'undefined') targetSiriSpectrumAmp = 0.0;
+    if (typeof damarState !== 'undefined' && damarState === 'EXECUTING' && typeof setDamarState === 'function') setDamarState('IDLE');
+    if (typeof resetIdleTimer === 'function') resetIdleTimer();
+    if (!window.__DAMAR_MIC_ACTIVE__ && island()?.isVoiceActive?.()) {
+      try { island().voiceEnd(); } catch {}
+    }
+    const snap = session.telemetry();
+    window.__DAMAR_VOICE_LAST__ = snap;
+    const nowAt = Date.now();
+    try {
+      window.dispatchEvent(new CustomEvent('damar-tts-held', {
+        detail: {
+          turnId: snap.turnId || null,
+          surface: snap.surface || 'presence',
+          voice: snap.voice || null,
+          synthesisSource: snap.synthesisSource || formatSupertonicSource(snap.voice) || 'Supertonic',
+          error: snap.error,
+          recoveryAttempted: snap.recoveryAttempted === true,
+          at: nowAt,
+        },
+      }));
+    } catch {}
     try {
       window.dispatchEvent(new CustomEvent('damar-voice-event', {
         detail: {
           kind: 'tts',
-          engine: 'speechSynthesis',
-          preset: session.voice || null,
-          fallbackUsed: true,
-          fallbackReason: String(errCode || 'CORE_TTS_FAILED'),
+          ok: false,
+          turnId: snap.turnId || null,
+          engine: 'supertonic-3',
+          preset: snap.voice || null,
+          synthesisSource: snap.synthesisSource || formatSupertonicSource(snap.voice) || null,
+          speechHeld: true,
+          fallbackUsed: false,
+          recoveryAttempted: snap.recoveryAttempted === true,
+          errorReason: snap.error,
           peakAmp: null,
           durationMs: null,
           waveform: [],
-          at: Date.now(),
+          at: nowAt,
         },
       }));
     } catch {}
-    if (session.cancelled || activeSession?.runId !== session.runId) return;
-    session.fallbackUsed = true;
-    session.engine = 'speechSynthesis-fallback';
-    session.error = errCode || 'CORE_TTS_UNAVAILABLE';
-    session.t3 = performance.now();
-    window.__DAMAR_VOICE_LAST__ = session.telemetry();
     activeSession = null;
-    if (fallbackSpeak && fullText) fallbackSpeak(fullText, true);
-    session.resolve?.(session.telemetry());
+    session.resolve?.(snap);
   }
 
   function pumpSynthesis(session) {
-    if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
+    if (session.cancelled || session.speechHeld || activeSession?.runId !== session.runId) return;
     if (typeof desktop.synthesizeVoice !== 'function') {
-      const joined = session.queue.map(c => c.text).join(' ');
-      runFallbackSpeech(session, joined, 'BRIDGE_SYNTHESIZE_MISSING');
+      holdFailedSpeech(session, 'BRIDGE_SYNTHESIZE_MISSING');
       return;
     }
     while (session.inFlightSynth < 1) {
@@ -557,24 +621,34 @@
         session.tTtsStart = reqStart;
         session.ttsStartAt = new Date().toISOString();
       }
+      const isRecoveryAttempt = (next.retryCount || 0) > 0;
+      if (isRecoveryAttempt) session.recoveryAttempted = true;
       desktop.synthesizeVoice({
         text: next.text,
         voice: session.opts.voice,
         pitchSemitones: session.opts.pitchSemitones,
         style: session.opts.style,
         steps: next.steps,
+        turnId: session.turnId || window.__DAMAR_ACTIVE_TURN_ID__ || undefined,
+        chunkIndex: next.idx,
+        surface: session.surface,
+        ...(isRecoveryAttempt ? { recover: true } : {}),
       }).then(async res => {
         session.inFlightSynth = Math.max(0, session.inFlightSynth - 1);
-        if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
+        if (session.cancelled || session.speechHeld || activeSession?.runId !== session.runId) return;
+        if (res?.turnId && !session.turnId) session.turnId = res.turnId;
+        if (res?.voice && !session.voice) session.voice = res.voice;
+        if (res?.synthesisSource && !session.synthesisSource) session.synthesisSource = res.synthesisSource;
         if (!res?.ok || !res?.data?.wavBase64) {
-          if (session.playCursor === 0 && next.idx === 0) {
-            const joined = session.queue.map(c => c.text).join(' ');
-            runFallbackSpeech(session, joined, res?.error || 'CORE_TTS_FAILED');
+          if ((next.retryCount || 0) < 1) {
+            next.retryCount = (next.retryCount || 0) + 1;
+            session.recoveryAttempted = true;
+            next.state = 'queued';
+            pumpSynthesis(session);
             return;
           }
           next.state = 'failed';
-          pumpSynthesis(session);
-          pumpPlayback(session);
+          holdFailedSpeech(session, res?.error || 'CORE_TTS_FAILED');
           return;
         }
         try {
@@ -585,8 +659,11 @@
           next.synthMs = res.data.synthMs ?? null;
           next.fxMs = res.data.fxMs ?? 0;
           next.durationMs = res.data.durationMs ?? null;
-          session.engine = 'supertonic';
+          session.engine = res.data.engine || 'supertonic-3';
           session.voice = res.data.voice || session.voice;
+          session.synthesisSource = res.data.synthesisSource || formatSupertonicSource(session.voice) || session.synthesisSource;
+          if (res.data.turnId && !session.turnId) session.turnId = res.data.turnId;
+          if (res.data.recovered || isRecoveryAttempt) session.recovered = true;
           session.pitchSemitones = res.data.pitchSemitones ?? session.pitchSemitones;
           session.style = res.data.style || session.style;
           const { ctx } = getAudioGraph();
@@ -595,32 +672,30 @@
           next.state = 'ready';
           window.__DAMAR_VOICE_LAST__ = session.telemetry();
         } catch (decErr) {
-          if (session.playCursor === 0 && next.idx === 0) {
-            const joined = session.queue.map(c => c.text).join(' ');
-            runFallbackSpeech(session, joined, decErr?.message || 'WAV_DECODE_FAILED');
-            return;
-          }
           next.state = 'failed';
+          holdFailedSpeech(session, decErr?.message || 'WAV_DECODE_FAILED');
+          return;
         }
         pumpSynthesis(session);
         pumpPlayback(session);
       }).catch(err => {
         session.inFlightSynth = Math.max(0, session.inFlightSynth - 1);
-        if (session.cancelled || session.fallbackUsed || activeSession?.runId !== session.runId) return;
-        if (session.playCursor === 0 && next.idx === 0) {
-          const joined = session.queue.map(c => c.text).join(' ');
-          runFallbackSpeech(session, joined, err?.message || 'IPC_SYNTH_FAILED');
+        if (session.cancelled || session.speechHeld || activeSession?.runId !== session.runId) return;
+        if ((next.retryCount || 0) < 1) {
+          next.retryCount = (next.retryCount || 0) + 1;
+          session.recoveryAttempted = true;
+          next.state = 'queued';
+          pumpSynthesis(session);
           return;
         }
         next.state = 'failed';
-        pumpSynthesis(session);
-        pumpPlayback(session);
+        holdFailedSpeech(session, err?.message || 'IPC_SYNTH_FAILED');
       });
     }
   }
 
   async function pumpPlayback(session) {
-    if (session.cancelled || session.fallbackUsed || session.playingNow || activeSession?.runId !== session.runId) return;
+    if (session.cancelled || session.speechHeld || session.playingNow || activeSession?.runId !== session.runId) return;
     while (session.playCursor < session.queue.length && session.queue[session.playCursor].state === 'failed') {
       session.playCursor++;
     }
@@ -670,10 +745,10 @@
 
   function enqueueSpeechChunk(session, text, stepsOverride) {
     const trimmed = String(text || '').trim();
-    if (!trimmed || session.cancelled || session.fallbackUsed) return;
+    if (!trimmed || session.cancelled || session.speechHeld) return;
     const idx = session.queue.length;
     const steps = Number.isInteger(stepsOverride) ? stepsOverride : (Number.isInteger(session.opts.steps) ? session.opts.steps : (idx === 0 ? 3 : 5));
-    session.queue.push({ idx, text: trimmed, steps, state: 'queued', audioBuffer: null, wavBytes: 0, wavHash: null, synthMs: null, fxMs: 0, ipcMs: null, durationMs: null });
+    session.queue.push({ idx, text: trimmed, steps, retryCount: 0, state: 'queued', audioBuffer: null, wavBytes: 0, wavHash: null, synthMs: null, fxMs: 0, ipcMs: null, durationMs: null });
     pumpSynthesis(session);
   }
 
@@ -708,8 +783,10 @@
     const baseSendConv = window.sendCanonicalConversation.bind(window);
     window.sendCanonicalConversation = async function (text, viaVoice) {
       stopCoreSpeech();
+      window.__DAMAR_ACTIVE_TURN_ID__ = null;
       const t0 = performance.now();
-      turnVoiceSession = viaVoice ? createSpeechSession({ t0, streamingTurn: true }) : null;
+      const surface = (typeof uiSurfaceMode !== 'undefined' && uiSurfaceMode === 'STANDBY_ORB') ? 'standby-orb' : 'dashboard';
+      turnVoiceSession = viaVoice ? createSpeechSession({ t0, streamingTurn: true, surface }) : null;
       const mySession = turnVoiceSession;
       let pending;
       suppressDismissStop = true;
@@ -736,6 +813,8 @@
     if (turnVoiceSession && !turnVoiceSession.cancelled && !turnVoiceSession.finalized && !opts?.voice && !opts?.unchunked) {
       const s = turnVoiceSession;
       turnVoiceSession = null;
+      if (opts?.turnId && !s.turnId) s.turnId = opts.turnId;
+      if (opts?.surface) s.surface = opts.surface;
       s.t2 = performance.now();
       if (s.spokenNormPrefix && clean.startsWith(s.spokenNormPrefix)) {
         const tail = clean.slice(s.consumedChars).trim();
@@ -776,6 +855,7 @@
     return session.donePromise;
   };
   window.__DAMAR_STOP_VOICE__ = stopCoreSpeech;
+  window.__DAMAR_TTS_SESSION_ACTIVE__ = () => Boolean(activeSession);
   // Voice conversation yields the notch to the orb; it ends only after recording, transcribing, turn, and TTS speech all finish.
   if (typeof window.triggerWakeWordResponse === 'function') {
     const base = window.triggerWakeWordResponse;
@@ -796,6 +876,19 @@
     };
   }
 
-  desktop.onPresence(msg => { if (msg?.kind === 'chat-delta') { window.dispatchEvent(new CustomEvent('damar-chat-delta', { detail: msg.text })); return; } if (msg?.kind === 'chat-phase') { window.dispatchEvent(new CustomEvent('damar-chat-phase', { detail: msg.phase })); return; } if (msg?.kind === 'chat-step') { window.dispatchEvent(new CustomEvent('damar-chat-step', { detail: { step: msg.step, key: msg.key || null } })); return; } if (msg?.config) applyConfig(msg.config); if (msg?.view) applyState(msg.view); });
+  desktop.onPresence(msg => {
+    if (msg?.kind === 'chat-delta') {
+      if (typeof msg.turnId === 'string' && msg.turnId) {
+        window.__DAMAR_ACTIVE_TURN_ID__ = msg.turnId;
+        if (turnVoiceSession && !turnVoiceSession.turnId) turnVoiceSession.turnId = msg.turnId;
+      }
+      window.dispatchEvent(new CustomEvent('damar-chat-delta', { detail: msg.text }));
+      return;
+    }
+    if (msg?.kind === 'chat-phase') { window.dispatchEvent(new CustomEvent('damar-chat-phase', { detail: msg.phase })); return; }
+    if (msg?.kind === 'chat-step') { window.dispatchEvent(new CustomEvent('damar-chat-step', { detail: { step: msg.step, key: msg.key || null } })); return; }
+    if (msg?.config) applyConfig(msg.config);
+    if (msg?.view) applyState(msg.view);
+  });
   desktop.getPresence().then(msg => { applyConfig(msg?.config); applyState(msg?.view); }).catch(() => {});
 })();

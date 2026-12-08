@@ -1315,9 +1315,18 @@
     try {
       const res = await desktop()?.runtimeRequest?.({ path: '/api/ui/conversations/messages', method: 'POST', body: { text, channel: 'notch' } });
       const ans = res?.data?.data?.answer || res?.error?.message || T('notConnected');
-      chatMessages[chatMessages.length - 1].content = ans;
+      const turnId = res?.data?.data?.turnId || null;
+      const msgEntry = chatMessages[chatMessages.length - 1];
+      msgEntry.content = ans;
       if (typeof window.speakWithOrbReactivity === 'function' && !res?.data?.data?.turnFailed) {
-        try { window.speakWithOrbReactivity(ans); } catch {}
+        try {
+          Promise.resolve(window.speakWithOrbReactivity(ans, false, { turnId, surface: 'notch' })).then(ttsSnap => {
+            if (ttsSnap?.speechHeld) {
+              msgEntry.content = ans + `\n[Ucapan ditahan: sintesis ${ttsSnap.synthesisSource || 'Supertonic'} gagal (${ttsSnap.error || 'SUPERTONIC_UNAVAILABLE'}). Rincian di Control -> Diagnostik.]`;
+              renderChatLog();
+            }
+          }).catch(() => {});
+        } catch {}
       }
     } catch {
       chatMessages[chatMessages.length - 1].content = T('notConnected');

@@ -262,12 +262,88 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
   };
 }
 
-// One trace line per TTS synthesis: preset requested vs preset produced, engine, WAV facts.
-function logTts({ requested, out, text, totalMs, error }, log = voiceLog) {
-  if (error) { log('TTS', { ok: false, requested, error: String(error).slice(0, 160) }); return; }
-  let sampleRate = null; try { sampleRate = parseWav(out.audio).sampleRate; } catch {}
-  log('TTS', { ok: true, engine: /^supertonic-/i.test(out.voice || '') ? 'supertonic-3' : 'piper', requested, voice: out.voice, chars: String(text || '').length,
-    wavBytes: out.audio?.length ?? null, wavSha256: out.audio ? sha256(out.audio).slice(0, 16) : null, sampleRate, synthMs: out.ms ?? null, fxMs: out.fxMs || 0, totalMs });
+// BRIEF-VOICE3: Damar's spoken reply voice is strictly Supertonic M1..M5 (matching settings, default M2).
+const DAMAR_M_PRESET_RE = /^(?:supertonic-)?(M[1-5])$/i;
+
+function normalizeDamarM(raw) {
+  if (typeof raw !== 'string') return null;
+  const m = DAMAR_M_PRESET_RE.exec(raw.trim());
+  return m ? ('supertonic-' + m[1].toUpperCase()) : null;
 }
 
-module.exports = { createVoiceStt, parseWav, logTts, voiceLog, MAX_WAV_BYTES, MIN_DURATION_MS, MAX_DURATION_MS };
+function resolveDamarSupertonicVoice(requestedVoice, configuredPreset, fallbackPreset = 'supertonic-M2') {
+  return normalizeDamarM(requestedVoice)
+    || normalizeDamarM(configuredPreset)
+    || normalizeDamarM(fallbackPreset)
+    || 'supertonic-M2';
+}
+
+function supertonicPresetShort(voice) {
+  const m = DAMAR_M_PRESET_RE.exec(String(voice || '').trim());
+  return m ? m[1].toUpperCase() : 'M2';
+}
+
+function formatSupertonicIdentity(voice) {
+  return 'Supertonic ' + supertonicPresetShort(resolveDamarSupertonicVoice(voice));
+}
+
+// One trace line per TTS synthesis: preset requested vs preset produced, engine, identity ("Supertonic M1..M5"), turnId, WAV facts, and held-speech status on failure.
+function logTts({ turnId = null, chunkIndex = null, surface = null, requested, out, text, totalMs, speechHeld = false, recoveryAttempted = false, recovered = false, traceOrigin = null, error }, log = voiceLog) {
+  const cleanTurnId = typeof turnId === 'string' && turnId.trim() ? turnId.trim().slice(0, 80) : null;
+  const cleanChunk = Number.isInteger(chunkIndex) && chunkIndex >= 0 ? chunkIndex : null;
+  const cleanSurface = typeof surface === 'string' && surface.trim() ? surface.trim().slice(0, 32) : null;
+  const effectiveVoice = resolveDamarSupertonicVoice(out?.voice || requested, requested);
+  const preset = supertonicPresetShort(effectiveVoice);
+  const synthesisSource = formatSupertonicIdentity(effectiveVoice);
+  const meta = {
+    ...(cleanTurnId ? { turnId: cleanTurnId } : {}),
+    ...(cleanChunk !== null ? { chunkIndex: cleanChunk } : {}),
+    ...(cleanSurface ? { surface: cleanSurface } : {}),
+    ...(traceOrigin ? { traceOrigin } : {}),
+  };
+  if (error) {
+    log('TTS', {
+      ok: false,
+      ...meta,
+      engine: 'supertonic-3',
+      synthesisSource,
+      preset,
+      requested,
+      speechHeld: Boolean(speechHeld),
+      ...(recoveryAttempted ? { recoveryAttempted: true } : {}),
+      error: String(error).slice(0, 200),
+    });
+    return;
+  }
+  let sampleRate = null; try { sampleRate = parseWav(out.audio).sampleRate; } catch {}
+  log('TTS', {
+    ok: true,
+    ...meta,
+    engine: /^supertonic-/i.test(out.voice || '') ? 'supertonic-3' : 'piper',
+    synthesisSource,
+    preset,
+    requested,
+    voice: out.voice,
+    ...(recovered ? { recovered: true } : {}),
+    chars: String(text || '').length,
+    wavBytes: out.audio?.length ?? null,
+    wavSha256: out.audio ? sha256(out.audio).slice(0, 16) : null,
+    sampleRate,
+    synthMs: out.ms ?? null,
+    fxMs: out.fxMs || 0,
+    totalMs,
+  });
+}
+
+module.exports = {
+  createVoiceStt,
+  parseWav,
+  logTts,
+  voiceLog,
+  resolveDamarSupertonicVoice,
+  supertonicPresetShort,
+  formatSupertonicIdentity,
+  MAX_WAV_BYTES,
+  MIN_DURATION_MS,
+  MAX_DURATION_MS,
+};

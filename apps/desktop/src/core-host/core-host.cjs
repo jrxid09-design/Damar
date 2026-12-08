@@ -289,7 +289,7 @@ async function child(directory, resume, recovered = false) {
   });
   // Materialize the (empty, valid) durable job state so inherited crash recovery always has a source to copy.
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
-  let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null;
+  let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null, activeVoiceEngines = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
   const prodDataRoot = path.resolve(process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
   const isProdDataRoot = !DATA_ROOT || path.resolve(DATA_ROOT).toLowerCase() === prodDataRoot;
@@ -738,15 +738,29 @@ async function child(directory, resume, recovered = false) {
     const mediaSession = require('./media-session.cjs').createMediaSession({});
     // First-run onboarding interview (branch A): bounded completions through the router; template branch needs nothing here.
     const onboardingChat = require('./onboarding-chat.cjs').createOnboardingChat({ registry, router: providerRouter });
-    const voiceEngines = require(path.join(copyRoot, 'src/voice/local/engines.js'));
+    const repoVoiceEnginesPath = path.resolve(CANDIDATE, '..', '..', 'src', 'voice', 'local', 'engines.js');
+    const voiceEngines = fs.existsSync(repoVoiceEnginesPath)
+      ? require(repoVoiceEnginesPath)
+      : require(path.join(copyRoot, 'src/voice/local/engines.js'));
+    activeVoiceEngines = voiceEngines;
     const { computeEnvelope } = require(path.join(copyRoot, 'src/voice/providers/speechEnvelope.js'));
-    // OE-19: local whisper.cpp STT for Presence mic input; OE-14: per-request TTS/STT trace lines in core.log.
+    // OE-19: local whisper.cpp STT for Presence mic input; OE-14 & BRIEF-VOICE3: per-turn Supertonic M1..M5 TTS trace in core.log & voice-tts.jsonl.
     const voiceTrace = require('./voice-stt.cjs');
     const localVoiceStt = voiceTrace.createVoiceStt({ engines: voiceEngines });
+    const voiceTtsJournalPath = path.join(directory, 'voice-tts.jsonl');
+    const recordVoiceTtsJournal = entry => {
+      try { fs.appendFileSync(voiceTtsJournalPath, JSON.stringify({ t: Date.now(), at: new Date().toISOString(), ...entry }) + '\n', 'utf8'); } catch {}
+    };
     const localVoiceTts = {
       async synthesize(text, opts = {}) {
         const cfg = coreSettings.voice().voice || {};
-        const voice = typeof opts?.voice === 'string' && /^supertonic-[MF][1-5]$/i.test(opts.voice) ? opts.voice : (cfg.preset || 'supertonic-M2');
+        const voice = voiceTrace.resolveDamarSupertonicVoice(opts?.voice, cfg.preset);
+        const synthesisSource = voiceTrace.formatSupertonicIdentity(voice);
+        const preset = voiceTrace.supertonicPresetShort(voice);
+        const turnId = typeof opts?.turnId === 'string' && opts.turnId.trim() ? opts.turnId.trim().slice(0, 80) : null;
+        const chunkIndex = Number.isInteger(opts?.chunkIndex) && opts.chunkIndex >= 0 ? opts.chunkIndex : null;
+        const surface = typeof opts?.surface === 'string' && opts.surface.trim() ? opts.surface.trim().slice(0, 32) : null;
+        const wantRecover = opts?.recover === true;
         const pitch = typeof opts?.pitchSemitones === 'number' && Number.isFinite(opts.pitchSemitones) ? opts.pitchSemitones : (Number(cfg.pitchSemitones) || 0);
         const style = opts?.style === 'jarvis' || opts?.style === 'normal' ? opts.style : (cfg.style === 'jarvis' ? 'jarvis' : 'normal');
         const steps = Number.isInteger(opts?.steps) && opts.steps >= 3 && opts.steps <= 8 ? opts.steps : 5;
@@ -764,16 +778,54 @@ async function child(directory, resume, recovered = false) {
             eq_high_db: cfg.jarvisEqHighDb ?? 2,
           },
         };
+        if (process.env.DAMAR_VOICE_FORCE_SUPERTONIC_UNAVAILABLE === '1') {
+          const forcedMsg = 'SUPERTONIC_FORCED_UNAVAILABLE: Supertonic sengaja dinonaktifkan dalam uji terkendali';
+          voiceTrace.logTts({ turnId, chunkIndex, surface, requested: voice, speechHeld: true, recoveryAttempted: true, error: forcedMsg });
+          recordVoiceTtsJournal({ ok: false, turnId, chunkIndex, surface, engine: 'supertonic-3', synthesisSource, preset, voice, speechHeld: true, recoveryAttempted: true, error: forcedMsg });
+          const err = new Error(forcedMsg);
+          err.code = 'SUPERTONIC_FORCED_UNAVAILABLE';
+          throw err;
+        }
         const tTts = Date.now();
         let out;
-        try { out = await voiceEngines.synthesize(text, { voice, steps, fx }); }
-        catch (error) { voiceTrace.logTts({ requested: voice, error: error?.message || 'VOICE_SYNTHESIS_FAILED' }); throw error; }
-        voiceTrace.logTts({ requested: voice, out, text, totalMs: Date.now() - tTts });
+        let recovered = false;
+        if (wantRecover && typeof voiceEngines.recoverSupertonicServer === 'function') {
+          try { await voiceEngines.recoverSupertonicServer(); recovered = true; } catch {}
+        }
+        try {
+          out = await voiceEngines.synthesize(text, { voice, steps, fx });
+        } catch (firstErr) {
+          // BRIEF-VOICE3 Bagian 2: coba pulihkan jalur Supertonic sekali sebelum menyatakan kegagalan sintesis.
+          try {
+            if (typeof voiceEngines.recoverSupertonicServer === 'function') {
+              await voiceEngines.recoverSupertonicServer();
+            } else if (typeof voiceEngines.ensureSupertonicServer === 'function') {
+              await voiceEngines.ensureSupertonicServer();
+            }
+            out = await voiceEngines.synthesize(text, { voice, steps, fx });
+            recovered = true;
+          } catch (recoverErr) {
+            const errMsg = recoverErr?.message || firstErr?.message || 'VOICE_SYNTHESIS_FAILED';
+            voiceTrace.logTts({ turnId, chunkIndex, surface, requested: voice, speechHeld: true, recoveryAttempted: true, error: errMsg });
+            recordVoiceTtsJournal({ ok: false, turnId, chunkIndex, surface, engine: 'supertonic-3', synthesisSource, preset, voice, speechHeld: true, recoveryAttempted: true, error: errMsg });
+            throw recoverErr || firstErr;
+          }
+        }
+        const totalMs = Date.now() - tTts;
+        voiceTrace.logTts({ turnId, chunkIndex, surface, requested: voice, out, text, totalMs, recovered });
+        recordVoiceTtsJournal({ ok: true, turnId, chunkIndex, surface, engine: 'supertonic-3', synthesisSource, preset, voice: out.voice, recovered, chars: String(text || '').length, synthMs: out.ms, fxMs: out.fxMs || 0, totalMs });
         let env = null;
         try { env = computeEnvelope(out.audio, { frameMs: 40 }); } catch {}
         return {
           wavBase64: out.audio.toString('base64'),
+          engine: 'supertonic-3',
           voice: out.voice,
+          preset,
+          synthesisSource,
+          turnId,
+          chunkIndex,
+          recovered,
+          loggedTurnTrace: true,
           pitchSemitones: pitch,
           style,
           synthMs: out.ms,
@@ -783,7 +835,7 @@ async function child(directory, resume, recovered = false) {
         };
       },
     };
-    // WS3: Voice router supporting local (Supertonic/whisper.cpp), provider (OpenAI-compatible), and auto (provider -> local fallback).
+    // WS3: Voice router retained for provider/auto STT; BRIEF-VOICE3 locks Damar's spoken TTS output strictly to local Supertonic M1..M5.
     const voiceRouter = require('./voice-provider.cjs').createVoiceRouter({
       localTts: localVoiceTts,
       localStt: localVoiceStt,
@@ -791,7 +843,7 @@ async function child(directory, resume, recovered = false) {
       getSettings: () => coreSettings.voice().voice || {},
       computeEnvelope,
     });
-    const voiceTts = voiceRouter.tts;
+    const voiceTts = localVoiceTts;
     const voiceStt = voiceRouter.stt;
     const mcpManager = require('./mcp-manager.cjs').createMcpManager({ getSessions: () => r9.sessions, turns, workRoot: process.env.DAMAR_USER_USERPROFILE || require('node:os').homedir(), activityJournal });
     const coreMcp = require('./core-mcp.cjs').createCoreMcpServer({
@@ -947,6 +999,7 @@ async function child(directory, resume, recovered = false) {
   const releaseGrants = () => { try { const r = sandboxLifecycle?.release(); if (r) fs.writeFileSync(path.join(directory, 'sandbox-release.json'), JSON.stringify({ t: new Date().toISOString(), ...r })); } catch {} sandboxLifecycle = null; };
   const stopVoice = () => {
     try { localVoiceStt?.close?.(); } catch {}
+    try { activeVoiceEngines?.stopSupertonicServers?.(); } catch {}
     try { require(path.join(directory, 'canonical/src/voice/local/engines.js')).stopSupertonicServers?.(); } catch {}
   };
   process.on('exit', releaseGrants);

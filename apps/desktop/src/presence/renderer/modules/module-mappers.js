@@ -874,11 +874,17 @@
     const rawEvents = Array.isArray(truth?.voiceEvents) ? truth.voiceEvents : [];
     const events = rawEvents.slice(-30).map(e => ({
       kind: e.kind === 'stt' ? 'stt' : 'tts',
+      turnId: e.turnId ? String(e.turnId) : null,
       engine: String(e.engine || 'unknown'),
       preset: e.preset ? String(e.preset) : null,
+      synthesisSource: e.synthesisSource ? String(e.synthesisSource) : null,
       mode: e.mode ? String(e.mode) : mode,
+      speechHeld: e.speechHeld === true,
+      recovered: e.recovered === true,
+      recoveryAttempted: e.recoveryAttempted === true,
       fallbackUsed: e.fallbackUsed === true,
       fallbackReason: e.fallbackReason ? String(e.fallbackReason) : null,
+      errorReason: e.errorReason ? String(e.errorReason) : (e.fallbackReason ? String(e.fallbackReason) : null),
       peakAmp: typeof e.peakAmp === 'number' ? e.peakAmp : null,
       durationMs: typeof e.durationMs === 'number' ? e.durationMs : null,
       waveform: Array.isArray(e.waveform) ? e.waveform.slice(0, 96).map(Number).filter(Number.isFinite) : [],
@@ -887,7 +893,9 @@
 
     const latestEvent = events.length ? events[events.length - 1] : null;
     const fallbackEvents = events.filter(e => e.fallbackUsed);
+    const heldEvents = events.filter(e => e.speechHeld);
     const activeFallback = latestEvent?.fallbackUsed === true;
+    const activeSpeechHeld = latestEvent?.speechHeld === true;
     const activeWaveform = latestEvent?.waveform?.length ? latestEvent.waveform : [];
 
     const expectedIdentity = mode === 'provider' && providerVoice
@@ -902,7 +910,9 @@
       micOptIn,
       expectedIdentity,
       activeFallback,
+      activeSpeechHeld,
       fallbackCount: fallbackEvents.length,
+      heldCount: heldEvents.length,
       latestEvent,
       activeWaveform,
       events: [...events].reverse(),
@@ -915,6 +925,7 @@
     const v = mapVoice(truth, now);
     if (!v.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
     const primary = v.config.mode === 'provider' ? (v.config.providerVoice || 'provider') : v.config.preset.replace('supertonic-', '');
+    if (v.activeSpeechHeld) return { primary, trend: v.latestEvent?.errorReason || 'Supertonic gagal', status: 'Ucapan ditahan', tone: 'alert' };
     if (v.activeFallback) return { primary, trend: 'Fallback aktif (CASA)', status: 'Suara berubah', tone: 'alert' };
     const totalEv = v.ttsCount + v.sttCount;
     const trend = totalEv > 0 ? `${v.ttsCount} TTS · ${v.sttCount} STT` : `Mode ${v.config.mode}`;

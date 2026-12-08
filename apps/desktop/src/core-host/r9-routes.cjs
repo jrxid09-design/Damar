@@ -330,6 +330,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
         const logSources = [
           ['agent-turns.jsonl', path.join(directory, 'agent-turns.jsonl')],
           ['agent-turn-history.jsonl', path.join(directory, 'agent-turn-history.jsonl')],
+          ['voice-tts.jsonl', path.join(directory, 'voice-tts.jsonl')],
           ['discussions.jsonl', discussionsFile || path.join(directory, 'discussions.jsonl')],
           ['usage-receipts.jsonl', path.join(directory, 'usage-receipts.jsonl')],
           ['cli-sessions.jsonl', path.join(directory, 'cli-sessions.jsonl')],
@@ -554,7 +555,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
           const out = await voiceTts.synthesize(textToSpeak, input);
           return json(200, { success: true, data: out });
         } catch (e) {
-          return json(502, { success: false, error: e.message || 'VOICE_SYNTHESIS_FAILED' });
+          return json(502, { success: false, error: e.code || e.message || 'VOICE_SYNTHESIS_FAILED', speechHeld: true });
         }
       }
       // Voice STT readiness status for Presence idle wake-word diagnostics (Owner or requester).

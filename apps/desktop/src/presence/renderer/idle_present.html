@@ -2062,6 +2062,51 @@
       }
     });
 
+    function formatTtsHeldDiagnosticReason(rawError) {
+      const code = String(rawError || 'SUPERTONIC_SYNTHESIS_FAILED').trim();
+      if (/model Supertonic 3 tidak ada|SUPERTONIC_MODEL/i.test(code)) return 'Model suara lokal Supertonic 3 tidak ditemukan atau belum tersedia (' + code + ').';
+      if (/python venv supertonic tidak ditemukan/i.test(code)) return 'Runtime Python Supertonic tidak ditemukan (' + code + ').';
+      if (/SUPERTONIC_FORCED_UNAVAILABLE/i.test(code)) return 'Layanan Supertonic sedang dinonaktifkan (' + code + ').';
+      if (/CORE_TTS_UNREACHABLE|fetch failed|ECONNREFUSED/i.test(code)) return 'Layanan sintesis Supertonic tidak terjangkau (' + code + ').';
+      if (/BRIDGE_SYNTHESIZE_MISSING|NOT_ALLOWED/i.test(code)) return 'Jembatan sintesis suara Supertonic belum terhubung (' + code + ').';
+      return code;
+    }
+
+    // BRIEF-VOICE3 Bagian 2: Bila Supertonic tetap gagal sesudah upaya pemulihan, ucapan ditahan (0 suara Windows)
+    // dan sebabnya tampil jujur sesuai aturan diagnostik (#aiStreamSteps & indikator dashboard di Idle Presence penuh,
+    // sementara mode STANDBY_ORB tetap 100% bebas teks sesuai VOICE2).
+    window.addEventListener('damar-tts-held', (e) => {
+      const d = e.detail || {};
+      const srcLabel = d.synthesisSource || 'Supertonic';
+      const causeLine = formatTtsHeldDiagnosticReason(d.error);
+      window.__DAMAR_LAST_TTS_HELD__ = {
+        turnId: d.turnId || null,
+        synthesisSource: srcLabel,
+        error: String(d.error || 'SUPERTONIC_SYNTHESIS_FAILED'),
+        causeLine,
+        recoveryAttempted: d.recoveryAttempted === true,
+        at: d.at || Date.now(),
+      };
+      const stepsEl = document.getElementById('aiStreamSteps');
+      if (stepsEl) {
+        const line1 = document.createElement('div');
+        line1.className = 'ai-step-line fail';
+        line1.textContent = 'Ucapan ditahan: sintesis suara ' + srcLabel + ' gagal dipulihkan (suara Windows tidak dipakai).';
+        const line2 = document.createElement('div');
+        line2.className = 'ai-step-line fail';
+        line2.textContent = 'Sebab: ' + causeLine + ' Rincian lengkap ada di Control, menu Diagnostik.';
+        stepsEl.replaceChildren(line1, line2);
+      }
+      const capsule = document.getElementById('aiDialogueCapsule');
+      if (capsule) capsule.classList.add('visible');
+      const dashEl = document.getElementById('dashboardVoiceIndicator');
+      const dashTxt = document.getElementById('dashboardVoiceIndicatorText');
+      if (dashEl) dashEl.dataset.state = 'unavailable';
+      if (dashTxt) dashTxt.textContent = 'Ucapan ditahan (' + srcLabel + ' gagal)';
+      const idleTxt = document.getElementById('idleVoiceIndicatorText');
+      if (idleTxt) idleTxt.textContent = '';
+    });
+
     function enterStandbyMiniOrb() {
       if (isShuttingDown) return;
       if (startupState !== 'DASHBOARD') {
@@ -2319,68 +2364,30 @@
       damarIsSpeaking = false;
     }
 
-    function speakWithOrbReactivity(textToSpeak, verbatim) {
+    function speakWithOrbReactivity(textToSpeak, verbatim, opts) {
+      // BRIEF-VOICE3: Base stub before presence-adapter.js attaches.
+      // Windows Web Speech API (speechSynthesis / SAPI) is strictly forbidden from speaking in place of Damar.
       stopSpeech();
-      const session = speechSession;
-      damarIsSpeaking = true;
-      setDamarState('EXECUTING', 'Menjawab');
-
-      if (!('speechSynthesis' in window)) {
-        setTimeout(() => {
-          if (session !== speechSession) return;
-          damarIsSpeaking = false;
-          targetSiriSpectrumAmp = 0.0;
-          if (damarState === 'EXECUTING') setDamarState('IDLE');
-          resetIdleTimer();
-        }, 3500);
-        return;
-      }
-      const cleanSpeech = verbatim ? String(textToSpeak) : String(textToSpeak).replace(/\[.*?\]/g, '').replace(/[•≠]/g, ' ');
-      // Utterance tunggal panjang selalu mati di tengah pada Chromium:
-      // potong per kalimat (maks ~180 karakter) dan antrekan berurutan.
-      const chunks = [];
-      const parts = cleanSpeech.match(/[^.!?\n]+[.!?\n]*/g) || [cleanSpeech];
-      let buf = '';
-      for (const p of parts) {
-        if ((buf + p).length > 180 && buf) { chunks.push(buf.trim()); buf = ''; }
-        buf += p;
-      }
-      if (buf.trim()) chunks.push(buf.trim());
-      if (!chunks.length) { damarIsSpeaking = false; return; }
-      let idx = 0;
-      const finish = () => {
-        if (session !== speechSession) return;
-        if (speechWatchdog) { clearInterval(speechWatchdog); speechWatchdog = null; }
-        damarIsSpeaking = false;
-        targetSiriSpectrumAmp = 0.0;
-        if (damarState === 'EXECUTING') setDamarState('IDLE');
-        resetIdleTimer();
+      const clean = String(textToSpeak || '').trim();
+      damarIsSpeaking = false;
+      targetSiriSpectrumAmp = 0.0;
+      targetVoiceAmp = 0.0;
+      if (damarState === 'EXECUTING') setDamarState('IDLE');
+      resetIdleTimer();
+      const held = {
+        ok: false,
+        turnId: opts?.turnId || null,
+        engine: 'supertonic-3',
+        voice: null,
+        synthesisSource: 'Supertonic',
+        speechHeld: Boolean(clean),
+        fallbackUsed: false,
+        recoveryAttempted: false,
+        error: clean ? 'SUPERTONIC_ADAPTER_NOT_READY' : null,
+        at: Date.now(),
       };
-      const next = () => {
-        if (session !== speechSession) return;
-        if (idx >= chunks.length) { finish(); return; }
-        const u = new SpeechSynthesisUtterance(chunks[idx++]);
-        u.lang = 'id-ID';
-        u.rate = 1.02;
-        u.pitch = 0.95;
-        u.onboundary = () => {
-          pulseWave = 0.9;
-          voiceAmp = 1.0;
-          sBands[0] = Math.min(1.0, sBands[0] + 0.35);
-          sBands[1] = Math.min(1.0, sBands[1] + 0.42);
-          sBands[2] = Math.min(1.0, sBands[2] + 0.38);
-          targetSiriSpectrumAmp = 0.85;
-        };
-        u.onend = next;
-        u.onerror = next;
-        window.speechSynthesis.speak(u);
-      };
-      // Watchdog macet Chromium: paksa resume berkala selama sesi bicara hidup.
-      speechWatchdog = setInterval(() => {
-        if (session !== speechSession) { clearInterval(speechWatchdog); speechWatchdog = null; return; }
-        if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) window.speechSynthesis.resume();
-      }, 8000);
-      next();
+      if (typeof window !== 'undefined') window.__DAMAR_VOICE_LAST__ = held;
+      return Promise.resolve(held);
     }
 
     function ensureAudioCtx() {
@@ -3460,10 +3467,13 @@
       capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
-      // Turn suara mengucapkan teks tampilan kapsul; di mode orb teks jawaban TIDAK ditampilkan (cukup suara), sedangkan di Idle Presence penuh (#aiStreamText) & Control tetap ada.
+      // Turn suara mengucapkan teks tampilan kapsul memakai Supertonic M1..M5 (BRIEF-VOICE3: ditelusuri dengan turnId).
+      // Di mode orb teks jawaban TIDAK ditampilkan (cukup suara), sedangkan di Idle Presence penuh (#aiStreamText) & Control tetap ada.
       const displayAns = capsuleDisplayText(answer);
+      const turnId = typeof runtime?.turnId === 'string' && runtime.turnId ? runtime.turnId : (window.__DAMAR_ACTIVE_TURN_ID__ || null);
+      const surface = uiSurfaceMode === 'STANDBY_ORB' ? 'standby-orb' : 'dashboard';
       if (viaVoice) {
-        Promise.resolve(speakWithOrbReactivity(displayAns, true)).finally(() => {
+        Promise.resolve(speakWithOrbReactivity(displayAns, true, { turnId, surface })).finally(() => {
           wakeMuteUntilMs = performance.now() + 550;
           scheduleWakeWordRearm(600);
         });

@@ -117,7 +117,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   // Presence conversation state: its own attached CLI session (client 'damar-presence') + the turns brokered
   // through it. Core owns the turns; this cache only lets the page re-read what it already sent and received.
   const CHAT_CLIENT = 'damar-presence';
-  const chatState = { sessionId: null, attachedAt: 0, history: [] };
+  const chatState = { sessionId: null, attachedAt: 0, activeTurnId: null, lastTurnId: null, history: [] };
   async function get(route) {
     if (!readAllowed(route)) throw Error('PRESENCE_ROUTE_DENIED');
     const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
@@ -618,11 +618,23 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (typeof payload.pitchSemitones === 'number' && Number.isFinite(payload.pitchSemitones)) body.pitchSemitones = payload.pitchSemitones;
       if (payload.style === 'jarvis' || payload.style === 'normal') body.style = payload.style;
       if (Number.isInteger(payload.steps) && payload.steps >= 3 && payload.steps <= 8) body.steps = payload.steps;
-      const response = await transport(endpoint + '/api/r9/voice/synthesize', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
-        headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
-        body: JSON.stringify(body),
-      });
+      if (typeof payload.turnId === 'string' && payload.turnId.trim()) body.turnId = payload.turnId.trim().slice(0, 80);
+      if (Number.isInteger(payload.chunkIndex) && payload.chunkIndex >= 0) body.chunkIndex = payload.chunkIndex;
+      if (payload.recover === true) body.recover = true;
+      if (typeof payload.surface === 'string' && payload.surface.trim()) body.surface = payload.surface.trim().slice(0, 32);
+      let response;
+      try {
+        response = await transport(endpoint + '/api/r9/voice/synthesize', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+          headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_TTS_UNREACHABLE', rebindNeeded: true };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, status: response.status, error: 'CORE_AUTH_STALE', rebindNeeded: true };
+      }
       const raw = await response.text();
       if (Buffer.byteLength(raw) > 16 * 1024 * 1024) return { ok: false, status: 502, error: 'VOICE_RESPONSE_TOO_LARGE' };
       let parsed = null;
@@ -863,6 +875,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!started.ok || typeof started.body?.data?.turnId !== 'string') return { ok: false, status: started.status, error: started.body?.error || 'TURN_START_FAILED' };
       const turnId = started.body.data.turnId;
       chatState.activeTurnId = turnId;
+      chatState.lastTurnId = turnId;
       // Snippet tracker (Owner 2026-11-28): compact lines built ONLY from the
       // turn's real Core events, forwarded live via onStep so the response box
       // shows what Damar is doing; on failure the last step feeds the failure
@@ -931,7 +944,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         : 'Maaf, permintaan itu gagal dijalankan (' + code + '). Percakapan tetap tersambung, silakan lanjut.';
       chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: notice });
       if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
-      return { ok: false, status: status || 502, error: code, notice, failLines: Array.isArray(failLines) ? failLines : [] };
+      return { ok: false, status: status || 502, error: code, notice, turnId: chatState.activeTurnId || chatState.lastTurnId || null, failLines: Array.isArray(failLines) ? failLines : [] };
+    },
+    lastTurnId() {
+      return chatState.activeTurnId || chatState.lastTurnId || null;
     },
     async _streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep) {
       const response = await transport(endpoint + '/api/r9/turns/' + turnId + '/events?from=0', { method: 'GET', redirect: 'error',

@@ -17,10 +17,19 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile, spawn } = require("node:child_process");
+const { execFile, execFileSync, spawn } = require("node:child_process");
 const { promisify } = require("node:util");
 
 const pexec = promisify(execFile);
+
+/** Matikan proses beserta seluruh anak pohonnya (penting di Windows karena stub python venv menurunkan grandchild python.exe). */
+function killProcTree(proc) {
+    if (!proc) return;
+    if (process.platform === "win32" && Number.isInteger(proc.pid) && proc.pid > 0) {
+        try { execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 }); } catch { /* abaikan */ }
+    }
+    try { proc.kill(); } catch { /* abaikan */ }
+}
 
 /** Akar instalasi voice lokal (per mesin). */
 function voiceLocalRoot() {
@@ -282,12 +291,14 @@ async function synthesize(text, {
     }
 }
 
-/** Error koneksi (service mati/direset) vs error aplikasi (HTTP !ok). */
+/** Error koneksi / timeout / hang 5xx (service mati/macet) vs error validasi request (HTTP 4xx). */
 function isConnError(error) {
     if (!error) return false;
     if (error instanceof TypeError) return true;
+    if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+    if (error.recoverable === true) return true;
     const code = error.code || error.cause?.code;
-    return code === "ECONNREFUSED" || code === "ECONNRESET" || code === "EPIPE";
+    return code === "ECONNREFUSED" || code === "ECONNRESET" || code === "EPIPE" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_SOCKET";
 }
 
 /**
@@ -360,12 +371,13 @@ class ResidentService {
     /** Pulihkan service: mati -> start; hidup tapi tak sehat -> restart. */
     async _recover() {
         if (this._stopped) throw new Error("service dihentikan");
-        if (!this.proc) { await this.start(); return; }
+        if (!this.proc && !this._external) { await this.start(); return; }
         if (!(await this.health())) {
             const p = this.proc;
             this.proc = null;
+            this._external = false;
             this.ok = false;
-            try { p.kill(); } catch { /* abaikan */ }
+            killProcTree(p);
             await this.start();
         }
     }
@@ -471,7 +483,7 @@ class WarmWhisperServer extends ResidentService {
 
     stop() {
         this._stopSupervision();
-        if (this.proc) { try { this.proc.kill(); } catch { /* abaikan */ } this.proc = null; }
+        if (this.proc) { const p = this.proc; this.proc = null; killProcTree(p); }
         this.ok = false;
         return this;
     }
@@ -503,8 +515,10 @@ class WarmSupertonicServer extends ResidentService {
     }
 
     async start({ warmup = true } = {}) {
-        if (this.proc) return this;
         if (this._starting) return this._starting;
+        if ((this.proc || this._external) && this.ok) return this;
+        if (this.proc && !this.ok) { const stale = this.proc; this.proc = null; killProcTree(stale); }
+        this._external = false;
         this._beginStart();
         this._starting = (async () => {
             const py = supertonicPython(this.root);
@@ -513,36 +527,62 @@ class WarmSupertonicServer extends ResidentService {
             if (!fs.existsSync(script)) throw new Error("supertonic_service.py tidak ditemukan di src/voice/local");
             const modelDir = supertonicModelDir(this.root);
             if (!fs.existsSync(path.join(modelDir, "onnx", "vector_estimator.onnx"))) throw new Error("model Supertonic 3 tidak ada di data/voice/supertonic3 \u2014 jalankan scripts/voice-setup.ps1 dulu");
-            const t0 = Date.now();
-            this.proc = spawn(py, [script, modelDir, String(this.port)], { windowsHide: true, stdio: "ignore" });
-            this._watchProc(this.proc);
-            const deadline = Date.now() + 120000;
-            for (;;) {
+            if (this.port > 0) {
                 try {
-                    const res = await fetch(`http://127.0.0.1:${this.port}/health`, { signal: AbortSignal.timeout(1500) });
-                    if (res.ok) break;
-                } catch { /* belum siap */ }
-                if (Date.now() > deadline) throw new Error("supertonic service tidak siap dalam 120 dtk");
-                await new Promise(r => setTimeout(r, 250));
+                    const existing = await fetch(`http://127.0.0.1:${this.port}/health`, { signal: AbortSignal.timeout(900) });
+                    if (existing.ok) {
+                        const meta = await existing.json().catch(() => null);
+                        if (meta && meta.ok === true && meta.model === "supertonic-3") {
+                            this._external = true;
+                            this.loadMs = 0;
+                            this.ok = true;
+                            this._markReady();
+                            return this;
+                        }
+                    }
+                } catch { /* belum ada service aktif di port ini */ }
             }
-            this.loadMs = Date.now() - t0;
-            this.ok = true;
-            this._markReady();
-            if (warmup) {
-                try { await this.synthesize("Damar.", { voice: "supertonic-M2" }); } catch { /* abaikan */ }
+            const t0 = Date.now();
+            const spawned = spawn(py, [script, modelDir, String(this.port)], { windowsHide: true, stdio: "ignore" });
+            this.proc = spawned;
+            this._watchProc(spawned);
+            try {
+                const deadline = Date.now() + 120000;
+                for (;;) {
+                    try {
+                        const res = await fetch(`http://127.0.0.1:${this.port}/health`, { signal: AbortSignal.timeout(1500) });
+                        if (res.ok) break;
+                    } catch { /* belum siap */ }
+                    if (this.proc !== spawned) throw new Error("supertonic service berhenti saat inisialisasi model");
+                    if (Date.now() > deadline) throw new Error("supertonic service tidak siap dalam 120 dtk");
+                    await new Promise(r => setTimeout(r, 250));
+                }
+                this.loadMs = Date.now() - t0;
+                this.ok = true;
+                this._markReady();
+                if (warmup) {
+                    try { await this.synthesize("Damar.", { voice: "supertonic-M2" }); } catch { /* abaikan */ }
+                }
+                return this;
+            } catch (err) {
+                if (this.proc === spawned) this.proc = null;
+                this.ok = false;
+                killProcTree(spawned);
+                throw err;
             }
-            return this;
         })();
         try { return await this._starting; }
         finally { this._starting = null; }
     }
 
-    /** Cek kesehatan murah: proses hidup DAN /health menjawab ok. */
+    /** Cek kesehatan murah: proses/endpoint hidup DAN /health menjawab ok. */
     async health() {
-        if (!this.proc) return false;
+        if (!this.proc && !this._external) return false;
         try {
             const res = await fetch(`http://127.0.0.1:${this.port}/health`, { signal: AbortSignal.timeout(1500) });
-            return res.ok;
+            if (!res.ok) return false;
+            const meta = await res.json().catch(() => null);
+            return Boolean(meta && meta.ok === true);
         } catch { return false; }
     }
 
@@ -560,7 +600,10 @@ class WarmSupertonicServer extends ResidentService {
         });
         if (!res.ok) {
             const detail = await res.text().catch(() => "");
-            throw new Error(`supertonic menolak (${res.status}): ${detail.slice(0, 200)}`);
+            const err = new Error(`supertonic menolak (${res.status}): ${detail.slice(0, 200)}`);
+            err.status = res.status;
+            if (res.status >= 500) err.recoverable = true;
+            throw err;
         }
         const audio = Buffer.from(await res.arrayBuffer());
         const fxMs = Number(res.headers.get("x-damar-fx-ms"));
@@ -568,13 +611,13 @@ class WarmSupertonicServer extends ResidentService {
     }
 
     async synthesize(text, { voice = "supertonic-M2", steps = 5, timeoutMs = 120000, fx } = {}) {
-        if (!this.ok && !this.proc) throw new Error("supertonic service belum jalan");
+        if (!this.ok && !this.proc && !this._external) throw new Error("supertonic service belum jalan");
         try {
             return await this._synthesizeOnce(text, { voice, steps, timeoutMs, fx });
         } catch (error) {
-            // Service mati di tengah percakapan: pulihkan (restart oleh
+            // Service mati/macet di tengah percakapan: pulihkan (restart oleh
             // supervisor) lalu coba SEKALI lagi — giliran tidak gugur.
-            // Error HTTP (service hidup) tidak di-retry: itu soal request.
+            // Error validasi HTTP 4xx (service hidup) tidak di-retry: itu soal request.
             if (!isConnError(error) || this._stopped) throw error;
             await this._recover();
             return this._synthesizeOnce(text, { voice, steps, timeoutMs, fx });
@@ -583,7 +626,8 @@ class WarmSupertonicServer extends ResidentService {
 
     stop() {
         this._stopSupervision();
-        if (this.proc) { try { this.proc.kill(); } catch { /* abaikan */ } this.proc = null; }
+        if (this.proc) { const p = this.proc; this.proc = null; killProcTree(p); }
+        this._external = false;
         this.ok = false;
         return this;
     }
@@ -601,6 +645,34 @@ async function ensureSupertonicServer(root = voiceLocalRoot()) {
     if (server && server.ok) return server;
     if (!server) { server = new WarmSupertonicServer({ root }); supertonicServers.set(key, server); }
     await server.start();
+    return server;
+}
+
+/**
+ * Pulihkan service Supertonic secara eksplisit saat sintesis gagal:
+ * memverifikasi berkas model & /health, menghentikan proses yatim/macet bila tidak sehat,
+ * lalu menyalakan ulang WarmSupertonicServer.
+ */
+async function recoverSupertonicServer(root = voiceLocalRoot()) {
+    const key = path.resolve(root);
+    const modelDir = supertonicModelDir(root);
+    if (!fs.existsSync(path.join(modelDir, "onnx", "vector_estimator.onnx"))) {
+        const cur = supertonicServers.get(key);
+        if (cur) { cur.stop(); supertonicServers.delete(key); }
+        throw new Error("model Supertonic 3 tidak ada di data/voice/supertonic3 \u2014 jalankan scripts/voice-setup.ps1 dulu");
+    }
+    let server = supertonicServers.get(key);
+    if (!server) {
+        server = new WarmSupertonicServer({ root });
+        supertonicServers.set(key, server);
+        await server.start();
+        return server;
+    }
+    if (server._stopped) {
+        await server.start();
+        return server;
+    }
+    await server._recover();
     return server;
 }
 
@@ -647,7 +719,7 @@ module.exports = {
     resolvePiperVoice, listPiperVoices,
     probe, transcribeWav, synthesize,
     WarmWhisperServer, WarmSupertonicServer, silenceWav, currentVoiceFx,
-    isSupertonicVoice, supertonicPreset, listSupertonicVoices, supertonicModelDir, ensureSupertonicServer, stopSupertonicServers, supertonicStatus,
+    isSupertonicVoice, supertonicPreset, listSupertonicVoices, supertonicModelDir, ensureSupertonicServer, recoverSupertonicServer, stopSupertonicServers, supertonicStatus,
     SUPERTONIC_VOICES, SUPERTONIC_MODEL, SUPERTONIC_PORT_DEFAULT,
     WHISPER_MODEL_FILES
 };
