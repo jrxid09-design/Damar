@@ -1116,6 +1116,7 @@
         );
         if (isInteractive) resetIdleTimer();
       } else {
+        if (window.__DAMAR_ISLAND__) return;
         isInteractive = el && Boolean(el.closest('#siriOrbDock'));
       }
 
@@ -1479,8 +1480,21 @@
     }
 
     function enterStandbyMiniOrb() {
-      if (startupState !== 'DASHBOARD' || isShuttingDown) return;
-      if (uiSurfaceMode === 'STANDBY_ORB') return;
+      if (isShuttingDown) return;
+      if (startupState !== 'DASHBOARD') {
+        if (startupController) { try { startupController.abort(); } catch {} }
+        startupState = 'DASHBOARD';
+        document.body.dataset.startupState = 'DASHBOARD';
+        document.body.classList.remove('startup-pending', 'startup-material');
+        const cockpit = document.getElementById('workspaceCockpit');
+        if (cockpit) cockpit.inert = false;
+        clickThroughReady = true;
+      }
+      if (uiSurfaceMode === 'STANDBY_ORB') {
+        document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
+        window.__DAMAR_ISLAND__?.syncWindowState?.();
+        return;
+      }
       playAcoustic('chime');
       document.getElementById('settingsPopover').classList.remove('open');
       if (currentWorkspace) returnToOrb();
@@ -1493,12 +1507,25 @@
       document.body.classList.remove('computer-use-active');
       // Lipat ke-12 kartu secara berurutan (staggered) lalu luncurkan Orb ke dock bawah!
       document.body.classList.add('orb-shell-collapsed', 'orb-launching-to-dock', 'siri-dock-active');
+      window.__DAMAR_ISLAND__?.syncWindowState?.();
       initWakeWordRecognition();
     }
 
     function wakeFromMiniOrb() {
-      if (startupState !== 'DASHBOARD' || isShuttingDown) return;
-      if (uiSurfaceMode === 'DASHBOARD') return;
+      if (isShuttingDown) return;
+      if (startupState !== 'DASHBOARD') {
+        if (startupController) { try { startupController.abort(); } catch {} }
+        startupState = 'DASHBOARD';
+        document.body.dataset.startupState = 'DASHBOARD';
+        document.body.classList.remove('startup-pending', 'startup-material');
+        const cockpit = document.getElementById('workspaceCockpit');
+        if (cockpit) cockpit.inert = false;
+        clickThroughReady = true;
+      }
+      if (uiSurfaceMode === 'DASHBOARD' && !document.body.classList.contains('siri-dock-active') && !document.body.classList.contains('orb-shell-collapsed')) {
+        window.__DAMAR_ISLAND__?.syncWindowState?.();
+        return;
+      }
       stopWakeWordRecognition();
       playOrbIntroSound();
       uiSurfaceMode = 'DASHBOARD';
@@ -1513,9 +1540,11 @@
       setTimeout(() => {
         targetOrbScale = 1.0;
         document.body.classList.remove('orb-shell-collapsed');
+        window.__DAMAR_ISLAND__?.syncWindowState?.();
       }, 220);
 
       setTimeout(() => { if (damarState === 'IDLE') targetEnergy = 1.0; }, 900);
+      window.__DAMAR_ISLAND__?.syncWindowState?.();
       resetIdleTimer();
     }
 
@@ -1943,12 +1972,12 @@
           showToast('Damar window restored.');
         });
         window.damarDesktop.on('toggle-standby-orb', () => {
-          if (startupState !== 'DASHBOARD' || isShuttingDown) return;
+          if (isShuttingDown) return;
           if (uiSurfaceMode === 'DASHBOARD') enterStandbyMiniOrb();
           else wakeFromMiniOrb();
         });
         window.damarDesktop.on('enter-standby', () => {
-          if (startupState !== 'DASHBOARD' || isShuttingDown) return;
+          if (isShuttingDown) return;
           if (uiSurfaceMode === 'DASHBOARD') enterStandbyMiniOrb();
         });
     }
@@ -2905,6 +2934,7 @@
       document.getElementById('backOrbBtn')?.classList.remove('visible');
       document.getElementById('modeBadge').textContent = 'Super AI Agent';
       pulseWave = 0.9; syncGreetingVisibility();
+      window.__DAMAR_ISLAND__?.syncWindowState?.();
     }
 
     // SIMULASI engine (Owner 2026-11-28, hardened): a card is REAL or it is

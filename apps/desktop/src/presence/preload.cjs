@@ -2,10 +2,20 @@
 // Sandboxed preload (prototype preload.js shape). Only fixed channels; no Node, no Core URL, no credential.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const EVENTS = new Set(['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'enter-standby']);
+const EVENTS = new Set(['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'enter-standby', 'request-window-state-sync']);
+const ALLOWED_SURFACE_MODES = new Set(['full', 'collapsed-orb', 'standby-orb', 'notch']);
 contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   setIgnoreMouse: ignore => ipcRenderer.send('set-ignore-mouse', Boolean(ignore)),
   setStandbyMode: standby => ipcRenderer.send('set-standby-mode', Boolean(standby)),
+  setWindowState: state => {
+    const mode = typeof state === 'string' ? state : String(state?.mode || '');
+    if (!ALLOWED_SURFACE_MODES.has(mode)) return;
+    ipcRenderer.send('sync-window-state', {
+      mode,
+      notchState: typeof state?.notchState === 'string' ? state.notchState.slice(0, 24) : undefined,
+      focusHeld: Boolean(state?.focusHeld),
+    });
+  },
   setFocusable: focusable => ipcRenderer.send('set-focusable', Boolean(focusable)),
   windowControl: action => ipcRenderer.send('window-control', String(action)),
   navigateSurface: surface => ipcRenderer.invoke('damar-navigate-surface', String(surface)),

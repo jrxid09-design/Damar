@@ -8,6 +8,50 @@ function alwaysOnTopForStandby(standby) {
   return Boolean(standby);
 }
 
+// Window geometry & z-order state machine synchronization (BRIEF-NOTCH5 Bagian C):
+//   - 'full': full workArea, alwaysOnTop: false (full Presence MUST NEVER be always-on-top)
+//   - 'collapsed-orb': shrunk center-orb window (never full-screen 2560x1392), alwaysOnTop: false
+//   - 'standby-orb': shrunk bottom-center Siri standby orb + toast footprint, alwaysOnTop: true
+//   - 'notch': shrunk top-center Notch + shadow + wake-strip footprint, alwaysOnTop: true
+const SURFACE_MODES = Object.freeze(['full', 'collapsed-orb', 'standby-orb', 'notch']);
+function computeWindowGeometryForSurface({ mode, workArea }) {
+  const m = SURFACE_MODES.includes(mode) ? mode : 'full';
+  const wa = workArea && Number.isFinite(workArea.width) && Number.isFinite(workArea.height)
+    ? { x: Math.round(workArea.x || 0), y: Math.round(workArea.y || 0), width: Math.max(320, Math.round(workArea.width)), height: Math.max(240, Math.round(workArea.height)) }
+    : { x: 0, y: 0, width: 1280, height: 800 };
+  if (m === 'notch') {
+    const width = Math.min(wa.width, 700);
+    const height = Math.min(wa.height, 340);
+    const x = Math.round(wa.x + (wa.width - width) / 2);
+    const y = wa.y;
+    return { mode: m, bounds: { x, y, width, height }, alwaysOnTop: true, standby: true, focusable: false };
+  }
+  if (m === 'standby-orb') {
+    const width = Math.min(wa.width, 480);
+    const height = Math.min(wa.height, 180);
+    const x = Math.round(wa.x + (wa.width - width) / 2);
+    const y = Math.round(wa.y + wa.height - height);
+    return { mode: m, bounds: { x, y, width, height }, alwaysOnTop: true, standby: true, focusable: false };
+  }
+  if (m === 'collapsed-orb') {
+    const width = Math.min(wa.width, 640);
+    const height = Math.min(wa.height, 420);
+    const x = Math.round(wa.x + (wa.width - width) / 2);
+    const y = Math.round(wa.y + (wa.height - height) / 2);
+    return { mode: m, bounds: { x, y, width, height }, alwaysOnTop: false, standby: false, focusable: true };
+  }
+  return { mode: 'full', bounds: { x: wa.x, y: wa.y, width: wa.width, height: wa.height }, alwaysOnTop: false, standby: false, focusable: true };
+}
+
+// Click-through safety (BRIEF-NOTCH5 Bagian A): when the renderer asks for click-through (Notch hidden /
+// standby empty space), the main process MUST NOT silently un-ignore the window on normal pointer hover or
+// on a click initiated inside the top-center zone (e.g. clicking another window's maximize button underneath).
+// Only an external drag gesture that began outside the top zone and enters it with the mouse button held down
+// may un-ignore / arm drop reception.
+function shouldUnignoreForFileDrag({ rendererIgnore, inTopZone, mouseButtonDown, dragStartedOutsideTopZone }) {
+  return Boolean(rendererIgnore && inTopZone && mouseButtonDown && dragStartedOutsideTopZone);
+}
+
 function windowOptions({ bounds, icon, show = true }) {
   return {
     ...bounds, show, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
@@ -28,9 +72,9 @@ function windowOptions({ bounds, icon, show = true }) {
 // Renderer -> main IPC channels (everything else is ignored). Preload exposes exactly these.
 const CHANNELS = Object.freeze({
   invoke: ['damar-runtime-request', 'damar-navigate-surface', 'launch-damar-cli', 'damar-presence-get', 'damar-ensure-core', 'permission-decision', 'damar-onboarding-save', 'damar-onboarding-connect', 'damar-onboarding-chat', 'damar-voice-synthesize', 'damar-voice-transcribe', 'damar-council-action', 'damar-pick-folder'],
-  send: ['set-ignore-mouse', 'set-standby-mode', 'window-control'],
+  send: ['set-ignore-mouse', 'set-standby-mode', 'sync-window-state', 'window-control'],
   // main -> renderer
-  events: ['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'damar-presence'],
+  events: ['play-outro-before-close', 'window-restored', 'toggle-standby-orb', 'enter-standby', 'request-window-state-sync', 'damar-presence'],
 });
 
 // The Owner page's read models (prototype main.js:39-43 allowlist), now answered from the cached Core projection.
@@ -57,4 +101,4 @@ function micAllowed({ voiceEnabled, permission, mediaTypes, ownWindow }) {
   return voiceEnabled === true && ownWindow === true && permission === 'media' && Array.isArray(mediaTypes) && mediaTypes.length > 0 && mediaTypes.every(t => t === 'audio');
 }
 
-module.exports = { windowOptions, alwaysOnTopForStandby, CHANNELS, UI_READS, uiResponse, micAllowed };
+module.exports = { windowOptions, alwaysOnTopForStandby, computeWindowGeometryForSurface, shouldUnignoreForFileDrag, SURFACE_MODES, CHANNELS, UI_READS, uiResponse, micAllowed };

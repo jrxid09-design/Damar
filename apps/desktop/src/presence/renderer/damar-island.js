@@ -598,9 +598,31 @@
       delete document.body.dataset.islandNotchViolation;
     }
   }
+  function computeSurfaceWindowMode() {
+    const body = document.body;
+    const standby = body.classList.contains('siri-dock-active');
+    if (standby) {
+      if (NOTCH_STATES.has(fsm.state) || (fsm.state === 'hidden' && orbPhaseDone && !voiceActive)) return 'notch';
+      return 'standby-orb';
+    }
+    if (NOTCH_STATES.has(fsm.state)) return 'notch';
+    const onboardingEl = document.getElementById('damarOnboarding');
+    const onboardingOpen = Boolean(onboardingEl && !onboardingEl.hidden);
+    if (body.classList.contains('orb-shell-collapsed') && !onboardingOpen) return 'collapsed-orb';
+    return 'full';
+  }
+  function syncWindowState() {
+    const mode = computeSurfaceWindowMode();
+    desktop()?.setWindowState?.({
+      mode,
+      notchState: fsm.state,
+      focusHeld: Boolean(promptFocusHeld),
+    });
+  }
   function setClickThrough(ignore) { desktop()?.setIgnoreMouse?.(Boolean(ignore)); }
   function setStandbyMode(standby) {
     desktop()?.setStandbyMode?.(Boolean(standby));
+    syncWindowState();
     setClickThrough(Boolean(standby));
     assertNoCoexistence(fsm.state);
   }
@@ -937,7 +959,13 @@
     assertNoCoexistence(to);
     if (to !== 'expanded') { clearTimeout(viewTimer); viewTimer = 0; greetingViewUntil = 0; stopCountdown(); }
     if (to === 'morph') orbArrivalPending = true;
-    if (to === 'hidden') { orbArrivalPending = false; orbIntro = false; activeTab = 'overview'; dropActive = false; island.dataset.dropPhase = 'upload'; }
+    if (to === 'hidden') {
+      orbArrivalPending = false; orbIntro = false; hoverExpanded = false; notchRightClickAt = 0; wakeHoldUntil = 0;
+      activeTab = 'overview'; dropActive = false; island.dataset.dropPhase = 'upload';
+      pointerInside = false;
+      if (document.body.classList.contains('siri-dock-active')) setClickThrough(true);
+    }
+    if (to === 'compact') hoverExpanded = false;
     if (to === 'compact' && from === 'expanded' && !chatStreaming) { activeTab = 'overview'; dropActive = false; }
     if (to === 'compact' && orbArrivalPending) {
       orbArrivalPending = false; orbIntro = true;
@@ -960,6 +988,7 @@
       renderOverview();
     }
     syncIslandView();
+    syncWindowState();
     if (to === 'hidden' || to === 'compact') updateHitTest();
     window.dispatchEvent(new CustomEvent('damar-island-state', { detail: { from, to } }));
   }
@@ -967,30 +996,54 @@
   function updateHitTest(event) {
     const standbyMode = document.body.classList.contains('siri-dock-active');
     if (!standbyMode) return;
+    const notchActive = NOTCH_STATES.has(fsm.state);
     const x = event?.clientX, y = event?.clientY;
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      const islandRect = island.getBoundingClientRect();
+      const islandRect = notchActive ? island.getBoundingClientRect() : null;
       const orb = document.getElementById('siriOrbDock');
-      const orbRect = orb?.getBoundingClientRect();
-      const within = r => r && x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
-      pointerInside = within(islandRect);
-      const notchActive = NOTCH_STATES.has(fsm.state);
-      const standbyInteractive = !notchActive && within(orbRect);
+      const orbRect = (!notchActive && orbVisible()) ? orb?.getBoundingClientRect() : null;
+      const within = r => r && r.width > 0 && r.height > 0 && x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 10 && y <= r.bottom + 10;
+      const wasPointerInside = pointerInside;
+      pointerInside = Boolean(notchActive && within(islandRect));
+      const standbyInteractive = !notchActive && Boolean(within(orbRect));
       setClickThrough(!(pointerInside || standbyInteractive));
       if (standbyInteractive && fsm.state === 'orb') fsm.orbActivity();
-      if (island.dataset.state === 'hidden' && y <= 6 && Math.abs(x - innerWidth / 2) <= 120) {
+      if (island.dataset.state === 'hidden' && y <= 6 && Math.abs(x - window.innerWidth / 2) <= 120) {
         wakeHoldUntil = Date.now() + 260;
         fsm.reveal();
         return;
       }
-      if (wakeHoldUntil && fsm.state === 'compact' && y > 6 && within(islandRect) && Date.now() >= wakeHoldUntil) {
+      if (fsm.state === 'compact' && pointerInside) {
+        if (!wakeHoldUntil || (y > 6 && Date.now() >= wakeHoldUntil)) {
+          wakeHoldUntil = 0;
+          hoverExpanded = true;
+          fsm.pointerEntered();
+        }
+      } else if (fsm.state === 'expanded' && wasPointerInside && !pointerInside) {
         wakeHoldUntil = 0;
-        fsm.pointerEntered();
+        notchRightClickAt = 0;
+        if (!(activeTab === 'prompt' && document.activeElement === island.querySelector('.di-chat-input'))) {
+          fsm.pointerLeft();
+        }
       }
+    } else if (!notchActive) {
+      pointerInside = false;
+      if (fsm.state === 'hidden') setClickThrough(true);
     }
   }
 
-  let transitionSeq = 0, wakeHoldUntil = 0;
+  let transitionSeq = 0, wakeHoldUntil = 0, hoverExpanded = false, notchRightClickAt = 0;
+  function isNotchIdleForAutoHide() {
+    if (fsm.state !== 'expanded' || !hoverExpanded) return false;
+    if (fsm.pinned || permission || sig.pending > 0) return false;
+    if (dropActive || chatStreaming || notchRecording) return false;
+    if (turnRunningState.running || sig.sessionsWorking > 0 || sig.workersWorking > 0) return false;
+    if (Date.now() < greetingViewUntil) return false;
+    const now = Date.now();
+    if (now < sig.workUntil || now < sig.alertUntil) return false;
+    try { if (typeof damarIsSpeaking !== 'undefined' && damarIsSpeaking) return false; } catch {}
+    return true;
+  }
   fsm.onTransition = (from, to) => { transitionSeq++; render(from, to); };
   const fsmTransitionBase = fsm.transition.bind(fsm);
   fsm.transition = (next) => {
@@ -1007,12 +1060,31 @@
   island.addEventListener('mouseenter', e => {
     if (Date.now() < wakeHoldUntil && (e?.clientY ?? 0) <= 6) return;
     wakeHoldUntil = 0;
+    if (fsm.state === 'compact' || fsm.state === 'hidden') hoverExpanded = true;
     fsm.pointerEntered();
   });
   island.addEventListener('mouseleave', () => {
     wakeHoldUntil = 0;
+    notchRightClickAt = 0;
     if (activeTab === 'prompt' && document.activeElement === island.querySelector('.di-chat-input')) return;
     fsm.pointerLeft();
+  });
+  // BRIEF-NOTCH5 Bagian B (fitur owner 2026-12-06 21:58): double right-click on
+  // a hover-expanded idle Notch triggers auto-hide; single right-click preserves
+  // existing behavior without hiding the Notch.
+  island.addEventListener('contextmenu', event => {
+    if (!isNotchIdleForAutoHide()) { notchRightClickAt = 0; return; }
+    const tgt = event.target;
+    if (tgt && tgt.tagName === 'INPUT') { notchRightClickAt = 0; return; }
+    const now = Date.now();
+    if (notchRightClickAt > 0 && now - notchRightClickAt <= 420) {
+      notchRightClickAt = 0;
+      event.preventDefault();
+      event.stopPropagation?.();
+      fsm.hide();
+      return;
+    }
+    notchRightClickAt = now;
   });
   document.addEventListener('click', event => {
     if (event.target.closest('#siriOrbDock')) return;
@@ -1282,9 +1354,22 @@
     if (event.altKey && event.key.toLowerCase() === 'd') fsm.toggle();
   });
   desktop()?.on?.('toggle-standby-orb', activate);
+  desktop()?.on?.('request-window-state-sync', () => {
+    syncWindowState();
+    syncDropArm();
+    if (document.body.classList.contains('siri-dock-active') && !NOTCH_STATES.has(fsm.state) && fsm.state !== 'orb') setClickThrough(true);
+    else updateHitTest();
+  });
   desktop()?.on?.('window-restored', () => {
     if (fsm.state === 'hidden' && document.body.classList.contains('siri-dock-active')) fsm.reveal();
+    syncWindowState();
     setClickThrough(false); updateHitTest();
+  });
+  window.addEventListener('damar-core-reconnected', () => {
+    syncWindowState();
+    syncDropArm();
+    if (document.body.classList.contains('siri-dock-active') && fsm.state === 'hidden') setClickThrough(true);
+    else updateHitTest();
   });
   window.addEventListener('blur', () => { if (fsm.state === 'expanded' && !pointerInside) fsm.pointerLeft(); });
   window.addEventListener('beforeunload', () => { fsm.cancelTimers(); setClickThrough(false); });
@@ -1293,13 +1378,14 @@
   const standbyObserver = new MutationObserver(() => {
     const standby = document.body.classList.contains('siri-dock-active');
     const standbyChanged = standby !== lastStandby; lastStandby = standby;
-    setStandbyMode(standby);
+    if (standbyChanged) setStandbyMode(standby);
     if (standby && fsm.state === 'hidden' && !orbPhaseDone) fsm.enterOrb();
     // Owner: waking from the orb goes to the EXPANDED intro, never to
     // hiding or straight to the idle bar (orb -> morph -> expanded).
     else if (!standby && standbyChanged && fsm.state === 'orb') fsm.wakeFromOrb();
-    else if (!standby && (fsm.state === 'compact' || fsm.state === 'expanded')) fsm.hide();
+    else if (!standby && (fsm.state === 'compact' || fsm.state === 'expanded' || fsm.state === 'morph')) fsm.hide();
     if (!standby && fsm.state === 'hidden') { orbPhaseDone = false; delete document.body.dataset.islandNotch; }
+    syncWindowState();
     assertNoCoexistence(fsm.state);
     syncDropArm();
   });
@@ -1739,7 +1825,7 @@
 
   window.__DAMAR_ISLAND__ = Object.freeze({
     fsm, configure, voiceStart, voiceEnd, isVoiceActive: () => voiceActive, reveal: () => fsm.reveal(), hide: () => fsm.hide(), getState: () => fsm.state,
-    enterOrb: () => fsm.enterOrb(), wakeFromOrb: () => fsm.wakeFromOrb(), dismiss: () => fsm.dismiss(),
+    enterOrb: () => fsm.enterOrb(), wakeFromOrb: () => fsm.wakeFromOrb(), dismiss: () => fsm.dismiss(), syncWindowState,
     slot: window.DamarNotchSlot,
   });
 })();

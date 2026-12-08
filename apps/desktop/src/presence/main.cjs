@@ -96,7 +96,8 @@ function fitToDisplay() {
   // Work area, not full bounds (Owner 2026-11-27): bottom-anchored Presence elements (the standby orb)
   // must sit fully above the Windows taskbar, never cropped by it.
   const { x, y, width, height } = targetDisplay().workArea;
-  savedBounds = { x, y, width, height }; win.setBounds(savedBounds);
+  savedBounds = { x, y, width, height };
+  syncWindowSurfaceState({ mode: currentSurfaceMode, notchState: currentNotchState, focusHeld: currentFocusHeld });
 }
 
 // Core binding with bounded retry (AUD-008): Presence may start before Core, and Core crash recovery moves to a
@@ -195,6 +196,7 @@ function bindCore(force = false) {
   core = next; sessionDirectory = directory; rebind.unreachableSince = null;
   watcher = watchCore(core, {
     onState: s => {
+      const wasReachable = Boolean(coreState?.reachable);
       // Unreachable for 10 s: look for a newer Core session (bounded backoff) and ask supervisor to ensure Core is up.
       if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
       else if (rebind.unreachableSince === null) { rebind.unreachableSince = Date.now(); scheduleRebind(); }
@@ -202,6 +204,10 @@ function bindCore(force = false) {
       coreState = s; projection = project(s, config);
       if (activityBaseline === null && s.reachable) activityBaseline = (s.activity || []).reduce((m, a) => Math.max(m, a.seq + 1), 0);
       push();
+      if (s.reachable && !wasReachable) {
+        requestRendererWindowStateSync();
+        hideDropWin();
+      }
       // Approval history (owner read, cached): the Authority surface's record.
       if (core && Date.now() - histCache.at > 10000) { histCache.at = Date.now(); core.approvalHistory().then(rows => { if (Array.isArray(rows)) { histCache.rows = rows; push(); } }).catch(() => {}); }
       // Notch worker rows (Coucou agent parity): Pandawa runs come from the
@@ -601,6 +607,11 @@ async function openControl() {
 }
 
 let isStandbySurface = false;
+let currentSurfaceMode = 'full', currentNotchState = 'hidden', currentFocusHeld = false;
+function requestRendererWindowStateSync() {
+  if (!win || win.isDestroyed()) return;
+  try { win.webContents.send('request-window-state-sync'); } catch {}
+}
 function isFoundry3dPageOpen() {
   if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return false;
   try {
@@ -644,16 +655,52 @@ const foundryCapturer = createFoundryScreenCapturer({
 function applyWindowZOrder(standby) {
   isStandbySurface = Boolean(standby);
   if (!win || win.isDestroyed()) return;
-  if (isStandbySurface) win.setAlwaysOnTop(true, 'screen-saver');
+  if (isStandbySurface && !cliFocusYielded) win.setAlwaysOnTop(true, 'screen-saver');
   else win.setAlwaysOnTop(false);
+}
+
+function syncWindowSurfaceState(payload = {}) {
+  const mode = policy.SURFACE_MODES.includes(payload?.mode) ? payload.mode : currentSurfaceMode;
+  currentSurfaceMode = mode;
+  if (typeof payload?.notchState === 'string') currentNotchState = payload.notchState;
+  if (typeof payload?.focusHeld === 'boolean') currentFocusHeld = payload.focusHeld;
+  if (!win || win.isDestroyed()) return;
+  const workArea = targetDisplay().workArea;
+  savedBounds = { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height };
+  const geom = policy.computeWindowGeometryForSurface({ mode, workArea });
+  applyWindowZOrder(geom.alwaysOnTop);
+  const wantFocusable = geom.focusable || currentFocusHeld;
+  try { win.setFocusable(Boolean(wantFocusable)); } catch {}
+  if (!win.isMinimized()) {
+    try {
+      if (win.isMaximized() && mode !== 'full') win.unmaximize();
+      const cur = win.getBounds();
+      if (cur.x !== geom.bounds.x || cur.y !== geom.bounds.y || cur.width !== geom.bounds.width || cur.height !== geom.bounds.height) {
+        win.setBounds(geom.bounds);
+      }
+    } catch {}
+  }
+  if (!geom.standby) {
+    rendererIgnore = false;
+    watchOverride = false;
+    applyIgnore(false);
+  }
+  armDropWin(Boolean(geom.standby));
 }
 
 function bringWindowToFront() {
   if (!win || win.isDestroyed() || SELFTEST) return;
-  win.setIgnoreMouseEvents(false); win.setFocusable(true);
+  rendererIgnore = false; watchOverride = false;
+  win.setIgnoreMouseEvents(false);
   if (win.isMinimized()) win.restore();
-  if (savedBounds && !win.isMaximized()) win.setBounds(savedBounds);
-  win.show(); win.focus(); win.moveTop(); applyWindowZOrder(isStandbySurface);
+  syncWindowSurfaceState({ mode: currentSurfaceMode, notchState: currentNotchState, focusHeld: currentFocusHeld });
+  win.show();
+  if (!isStandbySurface || currentFocusHeld) {
+    try { win.setFocusable(true); win.focus(); } catch {}
+  }
+  win.moveTop();
+  applyWindowZOrder(isStandbySurface);
+  requestRendererWindowStateSync();
 }
 
 function createWindow() {
@@ -666,9 +713,9 @@ function createWindow() {
   wc.on('will-navigate', e => e.preventDefault());
   wc.on('will-attach-webview', e => e.preventDefault());
   win.loadURL(files.ENTRY);
-  wc.on('did-finish-load', () => { bringWindowToFront(); push(); if (SELFTEST) selfTest(); });
+  wc.on('did-finish-load', () => { bringWindowToFront(); push(); requestRendererWindowStateSync(); hideDropWin(); if (SELFTEST) selfTest(); });
   screen.on('display-metrics-changed', fitToDisplay);
-  win.on('restore', () => { bringWindowToFront(); wc.send('window-restored'); });
+  win.on('restore', () => { bringWindowToFront(); wc.send('window-restored'); requestRendererWindowStateSync(); });
   win.on('focus', () => { if (cliFocusYielded) { cliFocusYielded = false; applyWindowZOrder(isStandbySurface); } });
   win.on('close', e => { if (!isClosingConfirmed && !SELFTEST) { e.preventDefault(); win.setIgnoreMouseEvents(false); wc.send('play-outro-before-close'); } });
 }
@@ -751,6 +798,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => micAllowed(wc, permission, details?.mediaType ? [details.mediaType] : ['audio']));
   try { const image = nativeImage.createFromPath(BRAND_ICON_PATH); if (!image.isEmpty()) brandIcon = image; } catch {}
   bindCore();
+  startMouseButtonSensor();
   createWindow();
   if (brandIcon && !SELFTEST) {
     try {
@@ -771,28 +819,117 @@ app.whenReady().then(() => {
   });
 });
 
-// File drags cannot reach a mouse-ignored window. A watcher follows the
-// global cursor for the window's whole lifetime and un-ignores inside the
-// notch / orb zones, so a file drag toward the notch lands on the page and
-// the island can open into drop mode (owner). It only acts while the
-// renderer itself asked for click-through, and hands control back when
-// the cursor leaves the zones.
+// File drags cannot reach a mouse-ignored window. A lightweight background
+// button sensor checks whether the primary mouse button is held down during an
+// external drag gesture that started outside the top-center zone; normal pointer
+// hover or clicks initiated inside the top-center zone NEVER un-ignore the window
+// when the Notch is hidden (BRIEF-NOTCH5 Bagian A & C).
 let rendererIgnore = false, watchOverride = false;
+let mouseBtnDown = false, dragStartedOutsideTopZone = false, mouseSensorProc = null;
+function startMouseButtonSensor() {
+  if (process.platform !== 'win32' || SELFTEST || mouseSensorProc) return;
+  const pyExe = path.join(__dirname, '..', '..', 'runtime', 'python', 'python.exe');
+  if (!fs.existsSync(pyExe)) return;
+  const pyCode = [
+    'import ctypes, os, sys, time',
+    'u = ctypes.windll.user32',
+    'k = ctypes.windll.kernel32',
+    'ppid = int(sys.argv[1])',
+    'SYNCHRONIZE = 0x00100000',
+    'last = None',
+    'ticks = 0',
+    'while True:',
+    '    ticks += 1',
+    '    if ticks % 30 == 0:',
+    '        h = k.OpenProcess(SYNCHRONIZE, False, ppid)',
+    '        if not h:',
+    '            sys.exit(0)',
+    '        wait = k.WaitForSingleObject(h, 0)',
+    '        k.CloseHandle(h)',
+    '        if wait == 0:',
+    '            sys.exit(0)',
+    '    vk = 2 if u.GetSystemMetrics(23) else 1',
+    '    down = 1 if (u.GetAsyncKeyState(vk) & 0x8000) else 0',
+    '    if down != last:',
+    '        last = down',
+    '        sys.stdout.write(str(down) + "\\n")',
+    '        sys.stdout.flush()',
+    '    time.sleep(0.03)',
+  ].join('\n');
+  try {
+    const child = spawn(pyExe, ['-u', '-c', pyCode, String(process.pid)], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    mouseSensorProc = child;
+    let buf = '';
+    child.stdout.on('data', chunk => {
+      buf += String(chunk);
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        const nextDown = line === '1';
+        if (nextDown === mouseBtnDown) continue;
+        mouseBtnDown = nextDown;
+        if (mouseBtnDown) {
+          let insideNow = false;
+          try { insideNow = inDropZone(screen.getCursorScreenPoint()); } catch {}
+          dragStartedOutsideTopZone = !insideNow;
+        } else {
+          dragStartedOutsideTopZone = false;
+          syncDropTargetVisibility();
+        }
+      }
+    });
+    child.on('exit', () => { if (mouseSensorProc === child) mouseSensorProc = null; mouseBtnDown = false; dragStartedOutsideTopZone = false; });
+    child.unref?.();
+  } catch {}
+}
+function stopMouseButtonSensor() {
+  const p = mouseSensorProc;
+  mouseSensorProc = null;
+  mouseBtnDown = false;
+  dragStartedOutsideTopZone = false;
+  if (p) { try { p.kill(); } catch {} }
+}
 function applyIgnore(ignore) {
   try { if (ignore) win.setIgnoreMouseEvents(true, { forward: true }); else win.setIgnoreMouseEvents(false); } catch {}
 }
 function inDropZone(p) {
   if (!win || win.isDestroyed()) return false;
-  const b = win.getBounds();
-  const cx = b.x + b.width / 2;
-  // Matches the dedicated drop window's footprint over the orb.
-  return p.x >= cx - 140 && p.x <= cx + 140 && p.y >= b.y && p.y <= b.y + 130;
+  const d = targetDisplay().workArea;
+  const cx = d.x + d.width / 2;
+  // Top-center Notch drop reception zone on the active display.
+  return p.x >= cx - 140 && p.x <= cx + 140 && p.y >= d.y && p.y <= d.y + 130;
 }
+let lastForwardedCursorKey = '';
 setInterval(() => {
   if (!win || win.isDestroyed() || win.isMinimized()) return;
-  const inside = inDropZone(screen.getCursorScreenPoint());
-  if (inside && rendererIgnore && !watchOverride) { watchOverride = true; applyIgnore(false); }
-  else if (!inside && watchOverride) { watchOverride = false; if (rendererIgnore) applyIgnore(true); }
+  const pt = screen.getCursorScreenPoint();
+  const inside = inDropZone(pt);
+  const wantDragUnignore = policy.shouldUnignoreForFileDrag({
+    rendererIgnore,
+    inTopZone: inside,
+    mouseButtonDown: mouseBtnDown,
+    dragStartedOutsideTopZone,
+  });
+  if (wantDragUnignore && !watchOverride) { watchOverride = true; applyIgnore(false); }
+  else if (!wantDragUnignore && watchOverride && (!inside || !mouseBtnDown)) { watchOverride = false; if (rendererIgnore) applyIgnore(true); }
+  syncDropTargetVisibility(inside);
+  if (rendererIgnore && isStandbySurface) {
+    try {
+      const b = win.getBounds();
+      if (pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height) {
+        const key = `${pt.x},${pt.y}`;
+        if (key !== lastForwardedCursorKey) {
+          lastForwardedCursorKey = key;
+          win.webContents.send('damar-drop-move', { x: pt.x, y: pt.y });
+        }
+      } else {
+        lastForwardedCursorKey = '';
+      }
+    } catch {}
+  } else {
+    lastForwardedCursorKey = '';
+  }
 }, 60);
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!fromMain(event) || win.isMinimized()) return;
@@ -804,52 +941,78 @@ ipcMain.on('set-ignore-mouse', (event, ignore) => {
   // leaves the zone: re-ignoring mid-drag removes the OLE drop target
   // under an active drag and wedges the session (proven 2026-12-03).
 });
-// Dedicated drag-and-drop target window (owner, 2026-12-03). Toggling the
-// main window's mouse-ignore state while an OLE drag is in flight wedges
-// the drag session and the renderer with it, so file drags in standby are
-// received by this small window instead: it is NEVER mouse-ignored, sits
-// over the orb strip, and forwards hover, clicks and dropped file paths.
-// The island arms it only while the notch is hidden or in orb state; in
-// every interactive state the main window takes drops natively.
-let dropWin = null, dropArmed = false, dropPressTimer = 0;
+// Dedicated drag-and-drop target window (owner, 2026-12-03; synced in BRIEF-NOTCH5 Bagian A & C).
+// Must NEVER be visible outside an active drag: on startup, after Core restart, and after a drag ends
+// it stays strictly hidden so it never draws a 280x130 dark/occluding box at top-center or blocks clicks
+// on windows underneath a hidden Notch.
+let dropWin = null, dropArmed = false, dropDragHovering = false, dropPressTimer = 0;
 function ensureDropWin() {
   if (dropWin && !dropWin.isDestroyed()) return dropWin;
   if (!win || win.isDestroyed()) return null;
-  const b = win.getBounds();
+  const d = targetDisplay().workArea;
   dropWin = new BrowserWindow({
     width: 280, height: 130,
-    x: Math.round(b.x + b.width / 2 - 140), y: b.y,
-    frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    x: Math.round(d.x + d.width / 2 - 140), y: d.y,
+    frame: false, transparent: true, backgroundColor: '#00000000', alwaysOnTop: true, skipTaskbar: true,
     focusable: false, resizable: false, movable: false, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'drop-target-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   dropWin.setAlwaysOnTop(true, 'screen-saver');
   dropWin.loadFile(path.join(__dirname, 'renderer', 'drop-target.html'));
-  dropWin.on('closed', () => { dropWin = null; });
+  dropWin.on('closed', () => { dropWin = null; dropDragHovering = false; });
   return dropWin;
+}
+function hideDropWin() {
+  clearTimeout(dropPressTimer);
+  dropPressTimer = 0;
+  dropDragHovering = false;
+  if (dropWin && !dropWin.isDestroyed() && dropWin.isVisible()) {
+    try { dropWin.hide(); } catch {}
+  }
+}
+function syncDropTargetVisibility(insideOverride) {
+  if (!dropArmed || appQuitting || isClosingConfirmed || !win || win.isDestroyed() || win.isMinimized()) {
+    hideDropWin();
+    return;
+  }
+  let inside = typeof insideOverride === 'boolean' ? insideOverride : false;
+  if (typeof insideOverride !== 'boolean') {
+    try { inside = inDropZone(screen.getCursorScreenPoint()); } catch { inside = false; }
+  }
+  const activeExternalDrag = Boolean(
+    dropDragHovering ||
+    (mouseBtnDown && dragStartedOutsideTopZone && inside)
+  );
+  if (!activeExternalDrag) {
+    hideDropWin();
+    return;
+  }
+  const w = ensureDropWin();
+  if (!w) return;
+  const d = targetDisplay().workArea;
+  const wantX = Math.round(d.x + d.width / 2 - 140), wantY = d.y;
+  try {
+    const b = w.getBounds();
+    if (b.x !== wantX || b.y !== wantY) w.setPosition(wantX, wantY);
+  } catch {}
+  if (!w.isVisible()) { try { w.showInactive(); } catch {} }
 }
 function armDropWin(armed) {
   dropArmed = Boolean(armed);
-  const w = ensureDropWin();
-  if (!w) return;
-  if (armed) { if (!w.isVisible()) w.showInactive(); }
-  else if (w.isVisible()) w.hide();
+  if (!dropArmed) { hideDropWin(); return; }
+  syncDropTargetVisibility();
 }
 ipcMain.on('set-drop-arm', (event, armed) => { if (!fromMain(event)) return; armDropWin(Boolean(armed)); });
 ipcMain.on('dropwin-hover', (event, on) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
-  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-hover', Boolean(on));
+  dropDragHovering = Boolean(on);
+  if (win && !win.isDestroyed()) win.webContents.send('damar-drop-hover', dropDragHovering);
+  if (!dropDragHovering) syncDropTargetVisibility();
 });
 ipcMain.on('dropwin-press', (event, pos) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
-  // Step aside for the duration of the click and hand the position to the
-  // Presence, which replays the click at the element under the point: a
-  // native click cannot complete here because this press was eaten by
-  // the drop window, and the replay is the only click the page receives.
-  if (dropWin.isVisible()) dropWin.hide();
+  hideDropWin();
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-click', pos || {});
-  clearTimeout(dropPressTimer);
-  dropPressTimer = setTimeout(() => { if (dropArmed && dropWin && !dropWin.isDestroyed() && !dropWin.isVisible()) dropWin.showInactive(); }, 450);
 });
 ipcMain.on('dropwin-move', (event, pos) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
@@ -857,33 +1020,43 @@ ipcMain.on('dropwin-move', (event, pos) => {
 });
 ipcMain.on('dropwin-files', async (event, entries) => {
   if (!dropWin || event.sender !== dropWin.webContents) return;
+  dropDragHovering = false;
+  hideDropWin();
   const res = await processDropEntries(entries);
   if (win && !win.isDestroyed()) win.webContents.send('damar-drop-result', res);
   armDropWin(false);
+});
+ipcMain.on('sync-window-state', (event, payload) => {
+  if (!fromMain(event)) return;
+  syncWindowSurfaceState(payload || {});
 });
 ipcMain.on('set-standby-mode', (event, standby) => {
   if (!fromMain(event)) return;
   // Non-activating standby overlay: must not steal focus from the Owner's desktop (prototype main.js:209-215).
   // Always-on-top applies ONLY to Orb/Notch standby mode (WS6); full/expanded/home Presence is a normal window.
   applyWindowZOrder(standby);
-  try { win.setFocusable(!standby); } catch {}
-  if (!standby) win.setIgnoreMouseEvents(false);
-  armDropWin(Boolean(standby));
+  if (!standby) {
+    syncWindowSurfaceState({ mode: currentSurfaceMode === 'collapsed-orb' ? 'collapsed-orb' : 'full', focusHeld: false });
+  } else {
+    try { win.setFocusable(false); } catch {}
+    armDropWin(true);
+  }
 });
 ipcMain.on('set-focusable', (event, focusable) => {
   if (!fromMain(event) || !win || win.isDestroyed()) return;
   // The notch prompt borrows focusability while it is open so the Owner can
   // type; standby normally keeps the window non-focusable (no focus steal).
-  try { win.setFocusable(Boolean(focusable)); if (focusable) win.focus(); } catch {}
+  currentFocusHeld = Boolean(focusable);
+  try { win.setFocusable(currentFocusHeld); if (currentFocusHeld) win.focus(); } catch {}
 });ipcMain.on('window-control', (event, action) => {
   if (!fromMain(event)) return;
-  if (action === 'minimize') { win.setIgnoreMouseEvents(false); savedBounds = win.getBounds(); win.webContents.send('enter-standby'); } // Minimize Presence = lipat ke orb standby (perilaku Owner 2026-11-30), BUKAN minimize OS: jendela harus tetap di layar supaya alur orb -> notch -> hover-reveal hidup.
-  else if (action === 'maximize') { win.setIgnoreMouseEvents(false); if (savedBounds) win.setBounds(savedBounds); }
+  if (action === 'minimize') { win.setIgnoreMouseEvents(false); win.webContents.send('enter-standby'); } // Minimize Presence = lipat ke orb standby (perilaku Owner 2026-11-30), BUKAN minimize OS: jendela harus tetap di layar supaya alur orb -> notch -> hover-reveal hidup.
+  else if (action === 'maximize') { win.setIgnoreMouseEvents(false); syncWindowSurfaceState({ mode: 'full' }); }
   else if (action === 'close') { win.setIgnoreMouseEvents(false); win.webContents.send('play-outro-before-close'); }
   else if (action === 'force-close') { isClosingConfirmed = true; app.quit(); }
 });
 app.on('web-contents-created', (_e, contents) => contents.on('will-navigate', e => e.preventDefault()));
 app.on('before-quit', () => { appQuitting = true; });
 app.on('will-quit', () => { appQuitting = true; globalShortcut.unregisterAll(); });
-app.on('will-quit', () => { godsEye.stop(); });
-app.on('window-all-closed', () => { godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); });
+app.on('window-all-closed', () => { stopMouseButtonSensor(); hideDropWin(); godsEye.stop(); if (process.platform !== 'darwin') app.quit(); });
