@@ -1,0 +1,22 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "feedMode": "snapshot-seed",
+    "stale": true,
+    "generated": 1796627425624,
+    "observedAtIso": "2026-12-07T07:10:25Z",
+    "title": "USGS Earthquakes Snapshot Seed (Indonesia BBox)",
+    "status": 200,
+    "bbox": [
+      -11.5,
+      94.5,
+      6.5,
+      141.5
+    ],
+    "count": 2
+  },
+  "features": [
+    {"type": "Feature", "id": "us6000ug8f", "properties": {"mag": 4.6, "place": "71 km S of Gorontalo, Indonesia", "time": 1796627425624}, "geometry": {"type": "Point", "coordinates": [123.1042, -0.1038, 127.828]}},
+    {"type": "Feature", "id": "us6000ug4r", "properties": {"mag": 5.2, "place": "57 km NW of Baa, Indonesia", "time": 1796578437347}, "geometry": {"type": "Point", "coordinates": [122.7149, -10.3308, 55.58]}}
+  ]
+}

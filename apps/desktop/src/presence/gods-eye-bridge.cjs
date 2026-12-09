@@ -13,6 +13,7 @@
 // repository is never modified.
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -249,6 +250,7 @@ const DAMAR_MAIN_PATCHES = [
   // Owner 2026-12-03: the product is Mata Dewa View; the wordmark in the
   // app header is a hard-coded upstream string, renamed at serve time.
   ['GOD\'S EYE ', 'MATA DEWA '],
+  ['"https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson"', '"/damar-data/earthquakes.geojson"'],
 ];
 const DAMAR_LOADER_RE = /Object\.freeze\(\{ar:\(\)=>(\w+)\(\(\)=>import\("\.\/ar-[^"]+"\)\,\[\]\),de:/;
 const DAMAR_CAMERA_PATCHES = [
@@ -293,6 +295,93 @@ function loadDamsIdn() {
   try { damsIdnCache = fs.readFileSync(path.join(__dirname, 'gev-dams-idn.geojsonl')); }
   catch { damsIdnCache = null; }
   return damsIdnCache;
+}
+
+let datacentersIdnCache;
+function loadDatacentersIdn() {
+  if (datacentersIdnCache !== undefined) return datacentersIdnCache;
+  try { datacentersIdnCache = fs.readFileSync(path.join(__dirname, 'gev-datacenters-idn.geojsonl')); }
+  catch { datacentersIdnCache = null; }
+  return datacentersIdnCache;
+}
+
+function loadIdCamerasPack() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'gev-id-cameras.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeIdCameraSource(item) {
+  const name = String(item.name || item.id || '').trim();
+  const upperCode = name.toUpperCase();
+  const code = upperCode.length > 28 ? `${upperCode.slice(0, 27)}…` : upperCode;
+  const rawFeed = String(item.feedType || '').toLowerCase();
+  const feedType = rawFeed === 'hls' || rawFeed === 'mjpeg' || rawFeed === 'mp4' || rawFeed === 'image'
+    ? rawFeed
+    : (item.url && /\.m3u8(\?|$)/i.test(String(item.url)) ? 'hls' : 'image');
+  return {
+    id: String(item.id),
+    pack: 'file',
+    name,
+    city: String(item.city || ''),
+    cityId: String(item.cityId || ''),
+    provider: String(item.provider || ''),
+    lat: Number(item.lat),
+    lon: Number(item.lon),
+    frameRefreshMs: Number.isFinite(Number(item.frameRefreshMs)) ? Number(item.frameRefreshMs) : null,
+    headingDeg: Number.isFinite(Number(item.headingDeg)) ? Number(item.headingDeg) : null,
+    headingConfidence: String(item.headingConfidence || ''),
+    pitchDeg: Number.isFinite(Number(item.pitchDeg)) ? Number(item.pitchDeg) : null,
+    fovDeg: Number.isFinite(Number(item.fovDeg)) ? Number(item.fovDeg) : null,
+    rangeM: Number.isFinite(Number(item.rangeM)) ? Number(item.rangeM) : null,
+    mountHeightM: Number.isFinite(Number(item.mountHeightM)) ? Number(item.mountHeightM) : null,
+    groundElevationM: Number.isFinite(Number(item.groundElevationM)) ? Number(item.groundElevationM) : null,
+    feedType,
+    hasSnapshot: Boolean(item.snapshotUrl),
+    sourceKind: String(item.sourceKind || (item.url ? 'configured' : 'fallback')),
+    sourceUrl: String(item.sourceUrl || ''),
+    browserMediaUrl: '',
+    accuracyM: Number.isFinite(Number(item.accuracyM)) ? Number(item.accuracyM) : null,
+    positionSource: String(item.positionSource || ''),
+    poseSource: item.poseSource,
+    model: String(item.model || ''),
+    manufacturer: String(item.manufacturer || ''),
+    license: String(item.license || ''),
+    credit: String(item.credit || ''),
+    code: String(item.code || code),
+    groundHeights: item.groundHeights || null,
+  };
+}
+
+function enrichCctvSourcesPayload(payload, packItems = null) {
+  if (!payload || !Array.isArray(payload.sources)) return payload;
+  const fullPack = Array.isArray(packItems) ? packItems : loadIdCamerasPack();
+  if (!fullPack.length) return payload;
+  const seenIds = new Set();
+  const mergedSources = [];
+  for (const s of payload.sources) {
+    if (!s || !s.id || seenIds.has(s.id)) continue;
+    seenIds.add(s.id);
+    mergedSources.push(s);
+  }
+  for (const raw of fullPack) {
+    if (!raw || !raw.id || seenIds.has(raw.id)) continue;
+    if (!Number.isFinite(Number(raw.lat)) || !Number.isFinite(Number(raw.lon))) continue;
+    seenIds.add(raw.id);
+    mergedSources.push(normalizeIdCameraSource(raw));
+  }
+  const trimmedPacks = Array.isArray(payload.trimmedPacks)
+    ? payload.trimmedPacks.filter(p => p && p.pack !== 'file')
+    : [];
+  return {
+    ...payload,
+    trimmedPacks,
+    sources: mergedSources,
+  };
 }
 
 let idCatalogCache;
@@ -391,7 +480,7 @@ setInterval(align,2000);
 // dan kartu rincian metadata bersama (#damar-detail-card).
 const DAMAR_UNIFY_SCRIPT = `<script id="damar-unify">(function(){
 var STORE_KEY='damar:layers:v1';
-var LAYER_ORDER=['damar-flood','damar-rail','damar-bus','damar-lightning','damar-watch'];
+var LAYER_ORDER=['damar-feed-status','damar-flood','damar-rail','damar-bus','damar-lightning','damar-watch'];
 var PREFIXES=['damar-flood-','damar-rail-','damar-bus-','damar-lightning-','damar-train-','damar-watch-'];
 var resolvers={};
 var rows={};
@@ -3269,6 +3358,177 @@ function boot(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
+// Panel Status Feed Polling Jujur (Segar / Basi / Mati) untuk 4 feed snapshot
+// yang diperbarui secara berkala ke endpoint publik resmi (Penerbangan, Kapal
+// AIS, Kebakaran Aktif FIRMS, dan Gempa Bumi USGS + BMKG).
+const DAMAR_FEED_STATUS_SCRIPT = `<script id="damar-feed-status">(function(){
+var LAYER_ID='damar-feed-status';
+var POLL_MS=15000;
+var state={open:true,data:null,err:false,loading:false,rowEl:null,timer:null};
+var TONE_META={
+  fresh:{label:'SEGAR',color:'#22c55e'},
+  stale:{label:'BASI',color:'#f59e0b'},
+  dead:{label:'MATI',color:'#ef4444'}
+};
+function esc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function fmtInt(v){
+  var n=Number(v);
+  if(!Number.isFinite(n))return '-';
+  return String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.');
+}
+function fmtWib(ms){
+  var n=Number(ms);
+  if(!Number.isFinite(n)||n<=0)return 'belum ada';
+  var wib=new Date(n+7*3600000);
+  var dd=String(wib.getUTCDate()).padStart(2,'0');
+  var mo=String(wib.getUTCMonth()+1).padStart(2,'0');
+  var hh=String(wib.getUTCHours()).padStart(2,'0');
+  var mm=String(wib.getUTCMinutes()).padStart(2,'0');
+  var ss=String(wib.getUTCSeconds()).padStart(2,'0');
+  return dd+'/'+mo+' '+hh+':'+mm+':'+ss+' WIB';
+}
+function injectStyle(){
+  if(document.getElementById('damar-feed-status-style'))return;
+  var st=document.createElement('style');
+  st.id='damar-feed-status-style';
+  st.textContent=''
+    +'.dfs-summary{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 4px 6px;font-size:10px;color:rgba(253,243,208,.74);border-bottom:1px solid rgba(242,193,78,.12)}'
+    +'.dfs-list{display:flex;flex-direction:column;gap:4px;padding:5px 2px 2px}'
+    +'.dfs-card{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border-radius:6px;background:rgba(255,255,255,.028);border:1px solid rgba(242,193,78,.14)}'
+    +'.dfs-top{display:flex;align-items:center;justify-content:space-between;gap:6px}'
+    +'.dfs-title{font-size:11px;font-weight:600;color:#fdf3d0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    +'.dfs-badges{display:flex;align-items:center;gap:5px;flex:none}'
+    +'.dfs-count{font-family:"JetBrains Mono",monospace;font-size:10.5px;color:#f2c14e}'
+    +'.dfs-badge{font-family:"JetBrains Mono",monospace;font-size:9px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid currentColor;line-height:1.4}'
+    +'.dfs-meta{font-size:9.5px;color:rgba(253,243,208,.66);line-height:1.35}'
+    +'[data-layer-id="damar-feed-status"] .data-name{white-space:nowrap}';
+  (document.head||document.documentElement).appendChild(st);
+}
+function ensureRow(){
+  injectStyle();
+  if(!state.rowEl){
+    var el=document.createElement('div');
+    el.className='data-toggle-row damar-layer-row';
+    el.setAttribute('data-layer-id',LAYER_ID);
+    el.setAttribute('data-layer-name','Status Feed');
+    el.setAttribute('data-open','true');
+    el.innerHTML=''
+      +'<div class="data-toggle-top">'
+      +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="true">'
+      +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></span>'
+      +'<span class="data-name">Status Feed</span>'
+      +'<span class="damar-exp-chev" aria-hidden="true">\u25BC</span>'
+      +'</div>'
+      +'<div class="data-toggle-right">'
+      +'<span class="data-count">4</span>'
+      +'<button type="button" class="data-toggle-btn active" data-feed-state="nominal" aria-pressed="true" title="Segarkan status feed polling">PANTAU</button>'
+      +'</div>'
+      +'</div>'
+      +'<div class="data-toggle-meta damar-row-trigger">Kesegaran jujur feed polling: Segar, Basi, atau Mati</div>'
+      +'<div class="damar-layer-expand">'
+      +'<div class="dfs-summary"><span class="dfs-stamp">Memeriksa feed...</span><button type="button" class="df-refresh">Segarkan</button></div>'
+      +'<div class="dfs-list"></div>'
+      +'</div>';
+    var triggers=el.querySelectorAll('.damar-row-trigger');
+    function toggleOpen(){
+      state.open=!state.open;
+      el.setAttribute('data-open',state.open?'true':'false');
+      var lt=el.querySelector('.data-toggle-left');
+      if(lt)lt.setAttribute('aria-expanded',state.open?'true':'false');
+    }
+    for(var i=0;i<triggers.length;i++){
+      triggers[i].addEventListener('click',toggleOpen);
+      triggers[i].addEventListener('keydown',function(ev){
+        if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}
+      });
+    }
+    el.querySelector('.data-toggle-btn').addEventListener('click',function(ev){
+      ev.stopPropagation();
+      loadStatus();
+    });
+    el.querySelector('.df-refresh').addEventListener('click',function(ev){
+      ev.stopPropagation();
+      loadStatus();
+    });
+    state.rowEl=el;
+  }
+  if(window.__damarUnify)window.__damarUnify.mountRow(LAYER_ID,state.rowEl);
+  return state.rowEl;
+}
+function renderPanel(){
+  var el=ensureRow();
+  if(!el)return;
+  var stamp=el.querySelector('.dfs-stamp');
+  var list=el.querySelector('.dfs-list');
+  var tog=el.querySelector('.data-toggle-btn');
+  if(!state.data&&state.loading){
+    stamp.textContent='Memeriksa feed...';
+    list.innerHTML='<div class="df-empty">Memuat status feed...</div>';
+    return;
+  }
+  if(!state.data){
+    stamp.textContent=state.err?'Status tidak terjangkau':'Siap memeriksa';
+    list.innerHTML='<div class="df-empty">'+(state.err?'Gagal membaca status feed bridge.':'Klik Segarkan untuk membaca status.')+'</div>';
+    return;
+  }
+  var feeds=Array.isArray(state.data.feeds)?state.data.feeds:[];
+  var freshCnt=0,staleCnt=0,deadCnt=0;
+  var html='';
+  for(var i=0;i<feeds.length;i++){
+    var f=feeds[i]||{};
+    var stKey=String(f.state||'dead').toLowerCase();
+    var meta=TONE_META[stKey]||TONE_META.dead;
+    if(stKey==='fresh')freshCnt++;
+    else if(stKey==='stale')staleCnt++;
+    else deadCnt++;
+    var modeTxt=f.mode==='live'?'Polling langsung':(f.mode==='seed'?'Titik awal (seed usang)':'Tidak tersedia');
+    html+='<div class="dfs-card" data-feed-id="'+esc(f.id||'')+'" data-feed-honest="'+esc(stKey)+'">'
+      +'<div class="dfs-top">'
+      +'<span class="dfs-title">'+esc(f.label||f.id||'Feed')+'</span>'
+      +'<span class="dfs-badges"><span class="dfs-count">'+esc(fmtInt(f.count))+'</span><span class="dfs-badge" style="color:'+meta.color+'">'+esc(meta.label)+'</span></span>'
+      +'</div>'
+      +'<div class="dfs-meta">'+esc(f.endpointLabel||'')+' \u00B7 interval '+esc(f.cadenceLabel||'-')+'</div>'
+      +'<div class="dfs-meta">'+esc(modeTxt)+' \u00B7 obs: '+esc(fmtWib(f.observedAtMs))+(f.detail?' \u00B7 '+esc(f.detail):'')+'</div>'
+      +'</div>';
+  }
+  list.innerHTML=html;
+  stamp.textContent=freshCnt+' segar \u00B7 '+staleCnt+' basi \u00B7 '+deadCnt+' mati';
+  if(tog){
+    tog.className='data-toggle-btn active';
+    if(deadCnt>0){tog.classList.add('feed-unavailable');tog.textContent=freshCnt+'/'+feeds.length+' SEGAR';}
+    else if(staleCnt>0){tog.classList.add('feed-stale');tog.textContent=freshCnt+' SEGAR \u00B7 '+staleCnt+' BASI';}
+    else{tog.classList.add('feed-live');tog.textContent='SEMUA SEGAR';}
+  }
+}
+function loadStatus(){
+  if(state.loading)return;
+  state.loading=true;
+  renderPanel();
+  fetch('/damar-data/feed-status.json',{cache:'no-store'})
+    .then(function(r){if(!r.ok)throw new Error('HTTP_'+r.status);return r.json();})
+    .then(function(json){
+      state.data=json;
+      state.err=false;
+      state.loading=false;
+      renderPanel();
+    })
+    .catch(function(){
+      state.err=true;
+      state.loading=false;
+      renderPanel();
+    });
+}
+function boot(){
+  ensureRow();
+  renderPanel();
+  loadStatus();
+  if(!state.timer)state.timer=setInterval(loadStatus,POLL_MS);
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
 const DAMAR_ICON_SCRIPT = `<script id="damar-icons">(function(){
 var S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 function ic(p){return '<svg viewBox="0 0 24 24" '+S+'>'+p+'</svg>';}
@@ -5128,6 +5388,1294 @@ function createBandungPackRefresher(deps = {}) {
   return { refreshNow, start };
 }
 
+// ---------------------------------------------------------------------------
+// Polling Berkala & Penanda Status Jujur untuk 4 Dataset Snapshot
+// Seed hasil prep hanya titik awal (disajikan jujur sebagai basi/stale);
+// polling berkala ke endpoint publik resmi yang memperbaruinya.
+// ---------------------------------------------------------------------------
+const IDN_BBOX = Object.freeze({ south: -11.5, north: 6.5, west: 94.5, east: 141.5 });
+const OPENSKY_IDN_BBOX_URL = 'https://opensky-network.org/api/states/all?lamin=-11.5&lomin=94.5&lamax=6.5&lomax=141.5&extended=1';
+const ADSBLOL_MIL_URL = 'https://api.adsb.lol/v2/mil';
+const FIRMS_OPEN_24H_SOURCES = Object.freeze([
+  {
+    source: 'VIIRS_NOAA20_NRT',
+    instrument: 'VIIRS',
+    url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_SouthEast_Asia_24h.csv',
+  },
+  {
+    source: 'VIIRS_NOAA21_NRT',
+    instrument: 'VIIRS',
+    url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-21-viirs-c2/csv/J2_VIIRS_C2_SouthEast_Asia_24h.csv',
+  },
+  {
+    source: 'MODIS_NRT',
+    instrument: 'MODIS',
+    url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/modis-c6.1/csv/MODIS_C6_1_SouthEast_Asia_24h.csv',
+  },
+]);
+const USGS_ALL_DAY_URL = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
+const BMKG_TERKINI_URL = 'https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json';
+const BMKG_DIRASAKAN_URL = 'https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json';
+
+function fetchHttpsIpv4Text(url, timeoutMs = 20000, headers = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
+    try {
+      const req = https.get(
+        url,
+        {
+          family: 4,
+          autoSelectFamily: false,
+          agent: false,
+          timeout: timeoutMs,
+          headers: {
+            'User-Agent': TRAFIK_USER_AGENT,
+            Accept: 'application/json, text/csv, text/plain, */*',
+            ...headers,
+          },
+        },
+        res => {
+          const status = res.statusCode || 0;
+          const chunks = [];
+          let total = 0;
+          res.on('data', c => {
+            total += c.length;
+            if (total <= 32 * 1024 * 1024) chunks.push(c);
+          });
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            done(resolve, {
+              ok: status >= 200 && status < 300,
+              status,
+              headers: res.headers || {},
+              text,
+            });
+          });
+          res.on('error', err => done(reject, err));
+        },
+      );
+      req.on('timeout', () => {
+        try { req.destroy(); } catch {}
+        done(reject, new Error('TIMEOUT'));
+      });
+      req.on('error', err => done(reject, err));
+    } catch (err) {
+      done(reject, err);
+    }
+  });
+}
+
+async function fetchResilientText(fetchImpl, url, timeoutMs = 15000) {
+  if (fetchImpl && fetchImpl !== globalThis.fetch) {
+    const res = await fetchImpl(url);
+    const status = res ? (res.status || 0) : 0;
+    const ok = Boolean(res && res.ok);
+    const text = res && typeof res.text === 'function' ? await res.text() : '';
+    const hdrs = {};
+    if (res && res.headers) {
+      if (typeof res.headers.forEach === 'function') {
+        res.headers.forEach((v, k) => { hdrs[String(k).toLowerCase()] = v; });
+      } else if (typeof res.headers === 'object') {
+        for (const [k, v] of Object.entries(res.headers)) hdrs[String(k).toLowerCase()] = v;
+      }
+    }
+    return { ok, status, headers: hdrs, text };
+  }
+  try {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': TRAFIK_USER_AGENT, Accept: 'application/json, text/csv, text/plain, */*' },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      const hdrs = {};
+      if (res && res.headers && typeof res.headers.forEach === 'function') {
+        res.headers.forEach((v, k) => { hdrs[String(k).toLowerCase()] = v; });
+      }
+      const text = await res.text();
+      return { ok: Boolean(res && res.ok), status: res ? res.status : 0, headers: hdrs, text };
+    } finally {
+      if (to) clearTimeout(to);
+    }
+  } catch {
+    return fetchHttpsIpv4Text(url, timeoutMs);
+  }
+}
+
+function readJsonFileSafe(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function adaptiveOpenSkyTtlMs(remainingHeader) {
+  const rem = Number(remainingHeader);
+  if (!Number.isFinite(rem)) return 15000;
+  if (rem > 2400) return 15000;
+  if (rem > 1200) return 30000;
+  if (rem > 400) return 90000;
+  return 300000;
+}
+
+function createFlightsFeedPoller(opts = {}) {
+  const seedFile = opts.seedFile || path.join(__dirname, 'gev-flights-idn-seed.json');
+  const openSkyUrl = opts.openSkyUrl || OPENSKY_IDN_BBOX_URL;
+  const milUrl = opts.milUrl || ADSBLOL_MIL_URL;
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const pollIntervalMs = Number(opts.pollIntervalMs) > 0 ? Number(opts.pollIntervalMs) : 30000;
+
+  let seedObj = null;
+  let seedLoaded = false;
+  function getSeed() {
+    if (!seedLoaded) {
+      seedLoaded = true;
+      seedObj = readJsonFileSafe(seedFile);
+    }
+    return seedObj;
+  }
+
+  let liveBuf = null;
+  let liveCount = 0;
+  let liveObservedAtMs = null;
+  let liveFetchedAtMs = 0;
+  let liveTtlMs = 15000;
+  let cooldownUntilMs = 0;
+  let lastError = null;
+  let inflight = null;
+
+  let milLiveBuf = null;
+  let milLiveCount = 0;
+  let milFetchedAtMs = 0;
+  let milCooldownUntilMs = 0;
+  let milInflight = null;
+  let timer = null;
+
+  async function pollFlightsOnce() {
+    const now = nowFn();
+    if (now < cooldownUntilMs) return false;
+    if (inflight) return inflight;
+    inflight = (async () => {
+      try {
+        const up = await fetchResilientText(fetchImpl, openSkyUrl, 12000);
+        if (up.status === 429 || up.status >= 500) {
+          const retrySec = Number(up.headers['x-rate-limit-retry-after-seconds']);
+          const cdMs = up.status === 429
+            ? Math.min(30 * 60000, Math.max(30000, Number.isFinite(retrySec) && retrySec > 0 ? retrySec * 1000 : 120000))
+            : 15000;
+          cooldownUntilMs = nowFn() + cdMs;
+          lastError = `HTTP_${up.status}`;
+          return false;
+        }
+        if (!up.ok) {
+          lastError = `HTTP_${up.status}`;
+          return false;
+        }
+        const parsed = JSON.parse(up.text);
+        if (!parsed || !Array.isArray(parsed.states)) {
+          lastError = 'MALFORMED_OPENSKY';
+          return false;
+        }
+        liveTtlMs = adaptiveOpenSkyTtlMs(up.headers['x-rate-limit-remaining']);
+        const obsSec = Number(parsed.time);
+        liveObservedAtMs = Number.isFinite(obsSec) && obsSec > 0 ? obsSec * 1000 : nowFn();
+        liveFetchedAtMs = nowFn();
+        liveCount = parsed.states.length;
+        liveBuf = Buffer.from(JSON.stringify(parsed), 'utf8');
+        cooldownUntilMs = 0;
+        lastError = null;
+        return true;
+      } catch (err) {
+        lastError = String(err?.message || 'FETCH_ERROR').slice(0, 80);
+        return false;
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+
+  async function pollMilitaryOnce() {
+    const now = nowFn();
+    if (now < milCooldownUntilMs) return false;
+    if (milInflight) return milInflight;
+    milInflight = (async () => {
+      try {
+        const up = await fetchResilientText(fetchImpl, milUrl, 12000);
+        if (up.status === 429 || up.status >= 500) {
+          milCooldownUntilMs = nowFn() + (up.status === 429 ? 30000 : 15000);
+          return false;
+        }
+        if (!up.ok) return false;
+        const parsed = JSON.parse(up.text);
+        if (!parsed || !Array.isArray(parsed.ac)) return false;
+        milLiveCount = parsed.ac.length;
+        milFetchedAtMs = nowFn();
+        milLiveBuf = Buffer.from(up.text, 'utf8');
+        milCooldownUntilMs = 0;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        milInflight = null;
+      }
+    })();
+    return milInflight;
+  }
+
+  async function getFlights() {
+    const now = nowFn();
+    if (liveBuf && (now - liveFetchedAtMs) < liveTtlMs) {
+      return {
+        status: 200,
+        body: liveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'OpenSky Network',
+          'x-flight-source': 'OpenSky Network',
+          'x-opensky-cache': 'HIT',
+          'x-feed-cache': 'HIT',
+        },
+      };
+    }
+    const ok = await pollFlightsOnce();
+    const after = nowFn();
+    if (ok && liveBuf) {
+      return {
+        status: 200,
+        body: liveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'OpenSky Network',
+          'x-flight-source': 'OpenSky Network',
+          'x-opensky-cache': 'MISS',
+          'x-feed-cache': 'MISS',
+        },
+      };
+    }
+    if (liveBuf) {
+      const staleSec = Math.max(1, Math.round((after - liveFetchedAtMs) / 1000));
+      return {
+        status: 200,
+        body: liveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'OpenSky Network',
+          'x-flight-source': 'OpenSky Network',
+          'x-opensky-cache': 'STALE',
+          'x-opensky-stale': '1',
+          'x-opensky-stale-seconds': String(staleSec),
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+    const seed = getSeed();
+    if (seed && Array.isArray(seed.states)) {
+      const seedPayload = {
+        time: seed.time,
+        states: seed.states,
+        ...(seed.typeByIcao ? { typeByIcao: seed.typeByIcao } : {}),
+        ...(seed.estimatedByIcao ? { estimatedByIcao: seed.estimatedByIcao } : {}),
+      };
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify(seedPayload), 'utf8'),
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'OpenSky Network',
+          'x-flight-source': 'OpenSky Network',
+          'x-opensky-cache': 'STALE',
+          'x-opensky-stale': '1',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+    return {
+      status: 503,
+      body: Buffer.from(JSON.stringify({ error: 'Flights feed unavailable' }), 'utf8'),
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    };
+  }
+
+  async function getMilitary() {
+    const now = nowFn();
+    if (milLiveBuf && (now - milFetchedAtMs) < 15000) {
+      return {
+        status: 200,
+        body: milLiveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'adsb.lol',
+          'x-feed-cache': 'HIT',
+          'x-feed-age-ms': String(Math.max(0, now - milFetchedAtMs)),
+        },
+      };
+    }
+    const ok = await pollMilitaryOnce();
+    const after = nowFn();
+    if (ok && milLiveBuf) {
+      return {
+        status: 200,
+        body: milLiveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'adsb.lol',
+          'x-feed-cache': 'MISS',
+        },
+      };
+    }
+    if (milLiveBuf) {
+      return {
+        status: 200,
+        body: milLiveBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'adsb.lol',
+          'x-feed-cache': 'STALE',
+          'x-feed-age-ms': String(Math.max(120001, after - milFetchedAtMs)),
+        },
+      };
+    }
+    const seed = getSeed();
+    const milSeed = seed && seed.militaryReadsbSeed;
+    if (milSeed && Array.isArray(milSeed.ac)) {
+      const seedEpochMs = Number(milSeed.now) > 0 ? Number(milSeed.now) * 1000 : (Number(seed.time) * 1000 || (after - 3600000));
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify(milSeed), 'utf8'),
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'adsb.lol',
+          'x-feed-cache': 'STALE',
+          'x-feed-age-ms': String(Math.max(120001, after - seedEpochMs)),
+        },
+      };
+    }
+    return {
+      status: 503,
+      body: Buffer.from(JSON.stringify({ error: 'Military feed unavailable' }), 'utf8'),
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    };
+  }
+
+  function getStatus() {
+    const now = nowFn();
+    const seed = getSeed();
+    if (liveBuf) {
+      const ageMs = Math.max(0, now - (liveObservedAtMs || liveFetchedAtMs));
+      const isFresh = (now - liveFetchedAtMs) <= Math.max(liveTtlMs * 2, 120000) && ageMs <= 120000;
+      return {
+        id: 'flights',
+        label: 'Penerbangan Langsung',
+        state: isFresh ? 'fresh' : 'stale',
+        mode: 'live',
+        count: liveCount,
+        militaryCount: milLiveBuf ? milLiveCount : (seed?.militaryReadsbSeed?.ac?.length || 0),
+        observedAtMs: liveObservedAtMs,
+        fetchedAtMs: liveFetchedAtMs,
+        ttlMs: liveTtlMs,
+        cadenceLabel: `${Math.round(liveTtlMs / 1000)} dtk (klien 30 dtk)`,
+        endpointLabel: 'OpenSky BBox IDN + adsb.lol',
+        detail: lastError ? `cache (${lastError})` : null,
+      };
+    }
+    if (seed && Array.isArray(seed.states)) {
+      return {
+        id: 'flights',
+        label: 'Penerbangan Langsung',
+        state: 'stale',
+        mode: 'seed',
+        count: seed.states.length,
+        militaryCount: seed?.militaryReadsbSeed?.ac?.length || 0,
+        observedAtMs: Number(seed.time) > 0 ? Number(seed.time) * 1000 : null,
+        fetchedAtMs: null,
+        ttlMs: liveTtlMs,
+        cadenceLabel: '15–30 dtk',
+        endpointLabel: 'OpenSky BBox IDN + adsb.lol',
+        detail: lastError || 'menunggu hasil polling live',
+      };
+    }
+    return {
+      id: 'flights',
+      label: 'Penerbangan Langsung',
+      state: 'dead',
+      mode: 'unavailable',
+      count: 0,
+      militaryCount: 0,
+      observedAtMs: null,
+      fetchedAtMs: null,
+      ttlMs: liveTtlMs,
+      cadenceLabel: '15–30 dtk',
+      endpointLabel: 'OpenSky BBox IDN + adsb.lol',
+      detail: lastError || 'tidak tersedia',
+    };
+  }
+
+  function start() {
+    if (timer) return;
+    pollFlightsOnce().catch(() => {});
+    pollMilitaryOnce().catch(() => {});
+    timer = setInterval(() => {
+      pollFlightsOnce().catch(() => {});
+      pollMilitaryOnce().catch(() => {});
+    }, pollIntervalMs);
+    if (timer.unref) timer.unref();
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return { getFlights, getMilitary, getStatus, start, stop };
+}
+
+function createVesselsFeedPoller(opts = {}) {
+  const seedFile = opts.seedFile || path.join(__dirname, 'gev-vessels-idn-seed.json');
+  const loadKeyFn = typeof opts.loadKey === 'function' ? opts.loadKey : () => loadVaultKey('matadewa-aisstream');
+  const fetchUpstreamFn = typeof opts.fetchUpstream === 'function' ? opts.fetchUpstream : null;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const pollIntervalMs = Number(opts.pollIntervalMs) > 0 ? Number(opts.pollIntervalMs) : 20000;
+
+  let seedObj = null;
+  let seedLoaded = false;
+  function getSeed() {
+    if (!seedLoaded) {
+      seedLoaded = true;
+      seedObj = readJsonFileSafe(seedFile);
+    }
+    return seedObj;
+  }
+
+  let lastState = {
+    state: 'stale',
+    mode: 'seed',
+    count: 0,
+    observedAtMs: null,
+    fetchedAtMs: null,
+    detail: 'menunggu koneksi AISStream',
+  };
+  let timer = null;
+
+  async function queryUpstream(targetPort, queryStr = '') {
+    if (fetchUpstreamFn) return fetchUpstreamFn(queryStr);
+    if (!targetPort) return null;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 8000) : null;
+    try {
+      const res = await fetch(`http://127.0.0.1:${targetPort}/api/vessels${queryStr}`, {
+        headers: { Accept: 'application/json' },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      const body = await res.text();
+      return { status: res.status, body };
+    } catch {
+      return null;
+    } finally {
+      if (to) clearTimeout(to);
+    }
+  }
+
+  async function getVessels({ targetPort = null, queryStr = '' } = {}) {
+    const now = nowFn();
+    const hasKey = Boolean(loadKeyFn() || process.env.AISSTREAM_API_KEY);
+    const up = await queryUpstream(targetPort, queryStr);
+    if (up && up.status === 200 && up.body) {
+      try {
+        const parsed = JSON.parse(up.body);
+        if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
+          const isLive = parsed.status === 'live' && !parsed.refreshing;
+          const obsMs = typeof parsed.newestPositionAt === 'number'
+            ? parsed.newestPositionAt
+            : (parsed.newestPositionAt ? Date.parse(parsed.newestPositionAt) : now);
+          lastState = {
+            state: isLive ? 'fresh' : 'stale',
+            mode: 'live',
+            count: parsed.rows.length,
+            observedAtMs: Number.isFinite(obsMs) ? obsMs : now,
+            fetchedAtMs: now,
+            detail: isLive ? null : (parsed.status || 'menyambung ulang'),
+          };
+          return {
+            status: 200,
+            body: Buffer.from(up.body, 'utf8'),
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'cache-control': 'no-store',
+              'x-feed-source': 'AISStream',
+              'x-feed-cache': isLive ? 'HIT' : 'STALE',
+            },
+          };
+        }
+      } catch {}
+    }
+
+    const seed = getSeed();
+    if (seed && Array.isArray(seed.rows)) {
+      const newestMs = Number(seed.newestPositionAt) || 1796652376000;
+      const silentForMs = Math.max(120000, now - newestMs);
+      const honestPayload = {
+        rows: seed.rows,
+        source: 'AISStream',
+        status: 'stale',
+        stale: true,
+        refreshing: true,
+        error: hasKey ? null : 'Kunci AISStream belum dipasang — menampilkan posisi awal (usang)',
+        newestPositionAt: newestMs,
+        lastMessageAt: null,
+        silentForMs,
+        reconnectAttempt: 0,
+        nextAttemptAt: null,
+        staleAfterMs: 120000,
+      };
+      lastState = {
+        state: 'stale',
+        mode: 'seed',
+        count: seed.rows.length,
+        observedAtMs: newestMs,
+        fetchedAtMs: now,
+        detail: hasKey ? 'menunggu pesan WebSocket AISStream' : 'tanpa kunci AISStream (seed usang)',
+      };
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify(honestPayload), 'utf8'),
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'AISStream',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+
+    lastState = {
+      state: 'dead',
+      mode: 'unavailable',
+      count: 0,
+      observedAtMs: null,
+      fetchedAtMs: now,
+      detail: hasKey ? 'upstream AISStream mati' : 'kunci AISStream belum terpasang',
+    };
+    return {
+      status: 503,
+      body: Buffer.from(JSON.stringify({ rows: [], status: hasKey ? 'down' : 'missing-key', error: 'AIS unavailable' }), 'utf8'),
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    };
+  }
+
+  function getStatus() {
+    const seed = getSeed();
+    if (!lastState.fetchedAtMs && seed && Array.isArray(seed.rows)) {
+      const hasKey = Boolean(loadKeyFn() || process.env.AISSTREAM_API_KEY);
+      return {
+        id: 'ais-live-vessels',
+        label: 'Kapal AIS Langsung',
+        state: 'stale',
+        mode: 'seed',
+        count: seed.rows.length,
+        observedAtMs: Number(seed.newestPositionAt) || null,
+        fetchedAtMs: null,
+        cadenceLabel: 'WS kontinu / klien 20 dtk',
+        endpointLabel: 'wss://stream.aisstream.io',
+        detail: hasKey ? 'menunggu stream live' : 'tanpa kunci AISStream (seed usang)',
+      };
+    }
+    return {
+      id: 'ais-live-vessels',
+      label: 'Kapal AIS Langsung',
+      state: lastState.state,
+      mode: lastState.mode,
+      count: lastState.count,
+      observedAtMs: lastState.observedAtMs,
+      fetchedAtMs: lastState.fetchedAtMs,
+      cadenceLabel: 'WS kontinu / klien 20 dtk',
+      endpointLabel: 'wss://stream.aisstream.io',
+      detail: lastState.detail,
+    };
+  }
+
+  function start(getTargetPort) {
+    if (timer) return;
+    const tick = () => {
+      const port = typeof getTargetPort === 'function' ? getTargetPort() : null;
+      getVessels({ targetPort: port }).catch(() => {});
+    };
+    tick();
+    timer = setInterval(tick, pollIntervalMs);
+    if (timer.unref) timer.unref();
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return { getVessels, getStatus, start, stop };
+}
+
+function parseFirmsCsvBridge(text, defaultInstrument = '') {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trimStart();
+  if (!trimmed || trimmed[0] === '<') return null;
+  const lines = trimmed.split(/\r?\n/);
+  const header = lines[0].trim().toLowerCase().split(',').map(s => s.trim());
+  const reqCols = ['latitude', 'longitude', 'acq_date', 'acq_time', 'confidence', 'frp'];
+  if (!reqCols.every(c => header.includes(c))) return null;
+  const col = new Map(header.map((n, i) => [n, i]));
+  const iLat = col.get('latitude');
+  const iLon = col.get('longitude');
+  const iFrp = col.get('frp');
+  const iConf = col.get('confidence');
+  const iBright = col.has('bright_ti4') ? col.get('bright_ti4') : col.get('brightness');
+  const iBright2 = col.has('bright_ti5') ? col.get('bright_ti5') : col.get('bright_t31');
+  const iDn = col.get('daynight');
+  const iDate = col.get('acq_date');
+  const iTime = col.get('acq_time');
+  const iSat = col.get('satellite');
+  const iInst = col.get('instrument');
+
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const parts = line.split(',');
+    if (parts.length < header.length) continue;
+    const rawLat = parts[iLat]?.trim();
+    const rawLon = parts[iLon]?.trim();
+    if (!rawLat || !rawLon) continue;
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const numOrZero = idx => {
+      if (idx === undefined || parts[idx] === undefined) return 0;
+      const v = Number(parts[idx]);
+      return Number.isFinite(v) ? v : 0;
+    };
+    const strOrEmpty = idx => (idx === undefined || parts[idx] === undefined ? '' : parts[idx].trim());
+    out.push({
+      lat,
+      lon,
+      frp: numOrZero(iFrp),
+      confidence: strOrEmpty(iConf),
+      brightness: numOrZero(iBright),
+      brightnessTi5: numOrZero(iBright2),
+      daynight: strOrEmpty(iDn),
+      acqDate: strOrEmpty(iDate),
+      acqTime: strOrEmpty(iTime),
+      satellite: strOrEmpty(iSat),
+      instrument: strOrEmpty(iInst) || defaultInstrument,
+    });
+  }
+  return out;
+}
+
+function firmsAcqEpochMs(acqDate, acqTime) {
+  if (typeof acqDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(acqDate)) return NaN;
+  const t = String(acqTime ?? '').trim();
+  if (!/^\d{1,4}$/.test(t)) return NaN;
+  const hhmm = t.padStart(4, '0');
+  const yr = Number(acqDate.slice(0, 4));
+  const mo = Number(acqDate.slice(5, 7));
+  const dy = Number(acqDate.slice(8, 10));
+  const hh = Number(hhmm.slice(0, 2));
+  const mm = Number(hhmm.slice(2, 4));
+  if (mo < 1 || mo > 12 || dy < 1 || dy > 31 || hh > 23 || mm > 59) return NaN;
+  return Date.UTC(yr, mo - 1, dy, hh, mm);
+}
+
+const FIRMS_AREA_IDN_BBOX = '94.5,-11.5,141.5,6.5';
+const FIRMS_AREA_KEYED_SOURCES = [
+  { source: 'VIIRS_NOAA20_NRT', instrument: 'VIIRS' },
+  { source: 'VIIRS_NOAA21_NRT', instrument: 'VIIRS' },
+  { source: 'MODIS_NRT', instrument: 'MODIS' },
+];
+
+function createFirmsFeedPoller(opts = {}) {
+  const seedFile = opts.seedFile || path.join(__dirname, 'gev-fires-idn-seed.json');
+  const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : 30 * 60 * 1000;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const getApiKey = typeof opts.getApiKey === 'function' ? opts.getApiKey : () => null;
+  const fetchTextFn = typeof opts.fetchText === 'function'
+    ? opts.fetchText
+    : url => fetchResilientText(opts.fetchImpl || globalThis.fetch, url, 25000);
+
+  let seedObj = null;
+  let seedLoaded = false;
+  function getSeed() {
+    if (!seedLoaded) {
+      seedLoaded = true;
+      seedObj = readJsonFileSafe(seedFile);
+    }
+    return seedObj;
+  }
+
+  let mem = null;
+  let inflight = null;
+  let lastError = null;
+  let timer = null;
+
+  async function pullCsvSet(defs, viaAreaKey) {
+    const startedAt = nowFn();
+    const sources = [];
+    const fires = [];
+    let newestAcqMs = 0;
+    for (const def of defs) {
+      try {
+        const up = await fetchTextFn(def.url);
+        if (!up || !up.ok) throw new Error(`HTTP_${up ? up.status : 0}`);
+        const parsed = parseFirmsCsvBridge(up.text, def.instrument);
+        if (!parsed) throw new Error('NON_CSV');
+        for (const rec of parsed) {
+          fires.push(rec);
+          const ms = firmsAcqEpochMs(rec.acqDate, rec.acqTime);
+          if (Number.isFinite(ms) && ms > newestAcqMs) newestAcqMs = ms;
+        }
+        sources.push({ source: def.source, count: parsed.length, ok: true });
+      } catch (err) {
+        sources.push({ source: def.source, count: 0, ok: false });
+        lastError = String(err?.message || 'FIRMS_CSV_ERR').slice(0, 80);
+      }
+    }
+    if (!sources.some(s => s.ok)) return false;
+    const doneAt = nowFn();
+    const observedAtMs = newestAcqMs > 0 ? newestAcqMs : startedAt;
+    const rawBuf = Buffer.from(JSON.stringify({
+      fetchedAt: doneAt,
+      at: observedAtMs,
+      stale: false,
+      ttlMs,
+      sources,
+      count: fires.length,
+      fires,
+    }), 'utf8');
+    mem = {
+      fetchedAt: doneAt,
+      observedAtMs,
+      sources,
+      fires,
+      rawBuf,
+      viaAreaKey: Boolean(viaAreaKey),
+    };
+    lastError = null;
+    return true;
+  }
+
+  async function refreshFirms() {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      const apiKey = String(getApiKey() || '').trim();
+      if (apiKey) {
+        const areaDefs = FIRMS_AREA_KEYED_SOURCES.map(d => ({
+          source: d.source,
+          instrument: d.instrument,
+          url: `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${encodeURIComponent(apiKey)}/${d.source}/${FIRMS_AREA_IDN_BBOX}/2`,
+        }));
+        const okKeyed = await pullCsvSet(areaDefs, true);
+        if (okKeyed) return true;
+      }
+      return pullCsvSet(FIRMS_OPEN_24H_SOURCES, false);
+    })().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }
+
+  async function getFirms({ forceRefresh = false } = {}) {
+    const now = nowFn();
+    if (!forceRefresh && mem && mem.rawBuf && (now - mem.fetchedAt) < ttlMs) {
+      return {
+        status: 200,
+        body: mem.rawBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'NASA FIRMS',
+          'x-feed-cache': 'HIT',
+        },
+      };
+    }
+
+    const ok = await refreshFirms();
+    if (ok && mem && mem.rawBuf) {
+      return {
+        status: 200,
+        body: mem.rawBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'NASA FIRMS',
+          'x-feed-cache': 'MISS',
+        },
+      };
+    }
+
+    if (mem) {
+      const body = Buffer.from(JSON.stringify({
+        fetchedAt: mem.fetchedAt,
+        at: mem.observedAtMs,
+        stale: true,
+        ttlMs,
+        sources: mem.sources,
+        count: mem.fires.length,
+        fires: mem.fires,
+      }), 'utf8');
+      return {
+        status: 200,
+        body,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'NASA FIRMS',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+
+    // Offline cold start -> honest stale seed with original observation `at`
+    const seed = getSeed();
+    if (seed && Array.isArray(seed.fires)) {
+      const seedBody = Buffer.from(JSON.stringify({
+        fetchedAt: seed.fetchedAt || 1796651214000,
+        at: seed.at || 1796651214000,
+        stale: true,
+        ttlMs,
+        sources: seed.sources || [],
+        count: seed.fires.length,
+        fires: seed.fires,
+      }), 'utf8');
+      return {
+        status: 200,
+        body: seedBody,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'NASA FIRMS',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+
+    return {
+      status: 502,
+      body: Buffer.from(JSON.stringify({ error: 'firms fetch failed and no cache available' }), 'utf8'),
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    };
+  }
+
+  function getStatus() {
+    const now = nowFn();
+    const seed = getSeed();
+    if (mem) {
+      const isStale = (now - mem.fetchedAt) > ttlMs * 1.5;
+      return {
+        id: 'local-firms',
+        label: 'Kebakaran Aktif FIRMS',
+        state: isStale ? 'stale' : 'fresh',
+        mode: 'live',
+        count: mem.fires.length,
+        observedAtMs: mem.observedAtMs,
+        fetchedAtMs: mem.fetchedAt,
+        cadenceLabel: '30 mnt (klien 10 mnt)',
+        endpointLabel: mem.viaAreaKey ? 'NASA FIRMS Area BBox IDN' : 'NASA FIRMS ESDIS 24j SEA',
+        detail: lastError ? `cache (${lastError})` : null,
+      };
+    }
+    if (seed && Array.isArray(seed.fires)) {
+      return {
+        id: 'local-firms',
+        label: 'Kebakaran Aktif FIRMS',
+        state: 'stale',
+        mode: 'seed',
+        count: seed.fires.length,
+        observedAtMs: Number(seed.at) || Number(seed.fetchedAt) || null,
+        fetchedAtMs: null,
+        cadenceLabel: '30 mnt (klien 10 mnt)',
+        endpointLabel: 'NASA FIRMS Area BBox IDN + ESDIS 24j',
+        detail: lastError || 'menunggu hasil polling live',
+      };
+    }
+    return {
+      id: 'local-firms',
+      label: 'Kebakaran Aktif FIRMS',
+      state: 'dead',
+      mode: 'unavailable',
+      count: 0,
+      observedAtMs: null,
+      fetchedAtMs: null,
+      cadenceLabel: '30 mnt (klien 10 mnt)',
+      endpointLabel: 'NASA FIRMS Area BBox IDN + ESDIS 24j',
+      detail: lastError || 'tidak tersedia',
+    };
+  }
+
+  function start() {
+    if (timer) return;
+    const tick = () => {
+      getFirms().catch(() => {});
+    };
+    tick();
+    timer = setInterval(tick, ttlMs);
+    if (timer.unref) timer.unref();
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return { getFirms, getStatus, start, stop };
+}
+
+function parseBmkgGeoFeatures(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  let json;
+  try { json = JSON.parse(text); } catch { return []; }
+  const raw = json?.Infogempa?.gempa;
+  const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  const out = [];
+  for (const g of list) {
+    const coordStr = String(g?.Coordinates || '').trim();
+    const m = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.exec(coordStr);
+    if (!m) continue;
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    const mag = Number(String(g?.Magnitude ?? '').replace(',', '.'));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(mag) || mag < 2.5) continue;
+    const depthMatch = /(\d+(?:\.\d+)?)/.exec(String(g?.Kedalaman || ''));
+    const depthKm = depthMatch ? Number(depthMatch[1]) : 10;
+    const timeMs = g?.DateTime ? Date.parse(g.DateTime) : NaN;
+    if (!Number.isFinite(timeMs)) continue;
+    const placeRaw = String(g?.Wilayah || 'Wilayah Indonesia').trim();
+    const id = `bmkg-${timeMs}-${Math.round(lat * 100)}-${Math.round(lon * 100)}`;
+    out.push({
+      type: 'Feature',
+      id,
+      properties: {
+        mag,
+        place: placeRaw,
+        time: timeMs,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [lon, lat, Number.isFinite(depthKm) ? depthKm : 10],
+      },
+    });
+  }
+  return out;
+}
+
+function createQuakesFeedPoller(opts = {}) {
+  const seedFile = opts.seedFile || path.join(__dirname, 'gev-quakes-idn-seed.geojson');
+  const usgsTtlMs = Number(opts.usgsTtlMs) > 0 ? Number(opts.usgsTtlMs) : 60 * 1000;
+  const bmkgTtlMs = Number(opts.bmkgTtlMs) > 0 ? Number(opts.bmkgTtlMs) : 120 * 1000;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const fetchTextFn = typeof opts.fetchText === 'function'
+    ? opts.fetchText
+    : url => fetchResilientText(opts.fetchImpl || globalThis.fetch, url, 15000);
+
+  let seedObj = null;
+  let seedLoaded = false;
+  function getSeed() {
+    if (!seedLoaded) {
+      seedLoaded = true;
+      seedObj = readJsonFileSafe(seedFile);
+    }
+    return seedObj;
+  }
+
+  let usgsFeatures = null;
+  let usgsFetchedAt = 0;
+  let bmkgFeatures = [];
+  let bmkgFetchedAt = 0;
+  let mergedBuf = null;
+  let mergedCount = 0;
+  let newestQuakeAtMs = null;
+  let lastError = null;
+  let inflight = null;
+  let timer = null;
+
+  function buildMergedCollection(staleFlag) {
+    const base = Array.isArray(usgsFeatures) ? usgsFeatures : [];
+    const seenIds = new Set();
+    const combined = [];
+    for (const f of base) {
+      const coords = f?.geometry?.coordinates;
+      const mag = f?.properties?.mag;
+      if (!Array.isArray(coords) || coords.length < 2 || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) continue;
+      if (mag == null || !Number.isFinite(Number(mag))) continue;
+      const id = f.id != null && f.id !== '' ? String(f.id) : `usgs-${f.properties?.time}-${coords[0]}-${coords[1]}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      combined.push(f);
+    }
+
+    // Cross-dedup BMKG against USGS: delta-t <= 60s AND distance <= 50km
+    for (const bf of bmkgFeatures) {
+      if (!bf || seenIds.has(bf.id)) continue;
+      const [bLon, bLat] = bf.geometry.coordinates;
+      const bTime = bf.properties.time;
+      let isDup = false;
+      for (const uf of combined) {
+        const [uLon, uLat] = uf.geometry.coordinates;
+        const uTime = Number(uf?.properties?.time);
+        if (Number.isFinite(uTime) && Math.abs(bTime - uTime) <= 60000) {
+          if (haversineKm(bLat, bLon, uLat, uLon) <= 50) {
+            isDup = true;
+            break;
+          }
+        }
+      }
+      if (!isDup) {
+        seenIds.add(bf.id);
+        combined.push(bf);
+      }
+    }
+
+    let newest = null;
+    for (const f of combined) {
+      const t = Number(f?.properties?.time);
+      if (Number.isFinite(t) && (newest === null || t > newest)) newest = t;
+    }
+    newestQuakeAtMs = newest;
+    mergedCount = combined.length;
+    const geo = {
+      type: 'FeatureCollection',
+      metadata: {
+        generated: usgsFetchedAt || bmkgFetchedAt || nowFn(),
+        stale: Boolean(staleFlag),
+        title: 'USGS + BMKG 24h Earthquakes',
+        status: 200,
+        count: combined.length,
+      },
+      features: combined,
+    };
+    mergedBuf = Buffer.from(JSON.stringify(geo), 'utf8');
+    return mergedBuf;
+  }
+
+  async function refresh({ force = false } = {}) {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      const now = nowFn();
+      let anyOk = false;
+      if (force || !usgsFeatures || (now - usgsFetchedAt) >= usgsTtlMs) {
+        try {
+          const up = await fetchTextFn(USGS_ALL_DAY_URL);
+          if (!up || !up.ok) throw new Error(`USGS_HTTP_${up ? up.status : 0}`);
+          const parsed = JSON.parse(up.text);
+          if (!parsed || !Array.isArray(parsed.features)) throw new Error('USGS_MALFORMED');
+          usgsFeatures = parsed.features;
+          usgsFetchedAt = nowFn();
+          anyOk = true;
+          lastError = null;
+        } catch (err) {
+          lastError = String(err?.message || 'USGS_ERR').slice(0, 80);
+        }
+      } else {
+        anyOk = true;
+      }
+
+      if (force || !bmkgFetchedAt || (now - bmkgFetchedAt) >= bmkgTtlMs) {
+        try {
+          const [r1, r2] = await Promise.allSettled([
+            fetchTextFn(BMKG_TERKINI_URL),
+            fetchTextFn(BMKG_DIRASAKAN_URL),
+          ]);
+          const nextBmkg = [];
+          const seenBmkg = new Set();
+          for (const r of [r1, r2]) {
+            if (r.status === 'fulfilled' && r.value && r.value.ok) {
+              for (const f of parseBmkgGeoFeatures(r.value.text)) {
+                const key = `${f.properties.time}:${f.geometry.coordinates[0].toFixed(2)}:${f.geometry.coordinates[1].toFixed(2)}`;
+                if (!seenBmkg.has(key)) {
+                  seenBmkg.add(key);
+                  nextBmkg.push(f);
+                }
+              }
+            }
+          }
+          if (nextBmkg.length > 0 || (r1.status === 'fulfilled' && r1.value?.ok)) {
+            bmkgFeatures = nextBmkg;
+            bmkgFetchedAt = nowFn();
+            anyOk = true;
+          }
+        } catch {
+          // BMKG enrichment is best-effort alongside USGS
+        }
+      }
+
+      if (usgsFeatures || bmkgFeatures.length > 0) {
+        const isStale = !anyOk;
+        buildMergedCollection(isStale);
+        return anyOk;
+      }
+      return false;
+    })().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }
+
+  async function getQuakes({ forceRefresh = false } = {}) {
+    const now = nowFn();
+    if (!forceRefresh && mergedBuf && usgsFetchedAt && (now - usgsFetchedAt) < usgsTtlMs) {
+      return {
+        status: 200,
+        body: mergedBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'USGS',
+          'x-feed-cache': 'HIT',
+        },
+      };
+    }
+
+    const ok = await refresh({ force: forceRefresh });
+    if (ok && mergedBuf) {
+      return {
+        status: 200,
+        body: mergedBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'USGS',
+          'x-feed-cache': 'MISS',
+        },
+      };
+    }
+
+    if (mergedBuf) {
+      buildMergedCollection(true);
+      return {
+        status: 200,
+        body: mergedBuf,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'USGS',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+
+    const seed = getSeed();
+    if (seed && Array.isArray(seed.features)) {
+      const seedGeo = {
+        type: 'FeatureCollection',
+        metadata: {
+          ...(seed.metadata || {}),
+          stale: true,
+          feedMode: 'snapshot-seed',
+        },
+        features: seed.features,
+      };
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify(seedGeo), 'utf8'),
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-feed-source': 'USGS',
+          'x-feed-cache': 'STALE',
+        },
+      };
+    }
+
+    return {
+      status: 503,
+      body: Buffer.from(JSON.stringify({ error: 'Earthquake feed unavailable' }), 'utf8'),
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    };
+  }
+
+  function getStatus() {
+    const now = nowFn();
+    const seed = getSeed();
+    if (mergedBuf) {
+      const latestFetch = Math.max(usgsFetchedAt, bmkgFetchedAt);
+      const isFresh = latestFetch > 0 && (now - latestFetch) <= usgsTtlMs * 2.5;
+      return {
+        id: 'earthquakes',
+        label: 'Gempa Bumi (24 jam)',
+        state: isFresh ? 'fresh' : 'stale',
+        mode: 'live',
+        count: mergedCount,
+        observedAtMs: newestQuakeAtMs || latestFetch,
+        fetchedAtMs: latestFetch,
+        cadenceLabel: 'USGS 60 dtk / BMKG 120 dtk',
+        endpointLabel: 'USGS GeoJSON 24j + BMKG TEWS',
+        detail: lastError ? `sebagian cache (${lastError})` : null,
+      };
+    }
+    if (seed && Array.isArray(seed.features)) {
+      const t0 = Number(seed.features[0]?.properties?.time) || Number(seed.metadata?.generated) || null;
+      return {
+        id: 'earthquakes',
+        label: 'Gempa Bumi (24 jam)',
+        state: 'stale',
+        mode: 'seed',
+        count: seed.features.length,
+        observedAtMs: t0,
+        fetchedAtMs: null,
+        cadenceLabel: 'USGS 60 dtk / BMKG 120 dtk',
+        endpointLabel: 'USGS GeoJSON 24j + BMKG TEWS',
+        detail: lastError || 'menunggu hasil polling live',
+      };
+    }
+    return {
+      id: 'earthquakes',
+      label: 'Gempa Bumi (24 jam)',
+      state: 'dead',
+      mode: 'unavailable',
+      count: 0,
+      observedAtMs: null,
+      fetchedAtMs: null,
+      cadenceLabel: 'USGS 60 dtk / BMKG 120 dtk',
+      endpointLabel: 'USGS GeoJSON 24j + BMKG TEWS',
+      detail: lastError || 'tidak tersedia',
+    };
+  }
+
+  function start() {
+    if (timer) return;
+    refresh().catch(() => {});
+    timer = setInterval(() => { refresh().catch(() => {}); }, usgsTtlMs);
+    if (timer.unref) timer.unref();
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return { getQuakes, getStatus, start, stop };
+}
+
 function createGodsEyeBridge(opts = {}) {
   let child = null;
   let childUrl = null;
@@ -5139,6 +6687,31 @@ function createGodsEyeBridge(opts = {}) {
   const bandungPack = createBandungPackRefresher({ packFile: path.join(__dirname, 'gev-id-cameras.json'), log: (...a) => console.log(...a) });
   const lightningData = createLightningDataFetcher();
   const threatIntelData = createThreatIntelFetcher();
+  let cachedFirmsVaultKey;
+  function loadFirmsVaultKey() {
+    if (cachedFirmsVaultKey !== undefined) return cachedFirmsVaultKey;
+    try {
+      const ksDir = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'DAMAR', 'provider-keys');
+      let python = process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null;
+      if (!python) {
+        for (const dir of String(process.env.PATH || '').split(';')) {
+          if (!dir || /WindowsApps/i.test(dir)) continue;
+          const exe = path.join(dir, 'python.exe');
+          if (fs.existsSync(exe)) { python = exe; break; }
+        }
+      }
+      const ks = require('../core-host/key-store.cjs').createKeyStore({ dir: ksDir, python });
+      cachedFirmsVaultKey = ks.load('matadewa-fires') || null;
+    } catch {
+      cachedFirmsVaultKey = null;
+    }
+    return cachedFirmsVaultKey;
+  }
+
+  const flightsFeed = createFlightsFeedPoller();
+  const vesselsFeed = createVesselsFeedPoller();
+  const firmsFeed = createFirmsFeedPoller({ getApiKey: loadFirmsVaultKey });
+  const quakesFeed = createQuakesFeedPoller();
 
   function ensureProxy(targetPort) {
     if (targetPort != null) proxyTargetPort = targetPort;
@@ -5210,6 +6783,45 @@ function createGodsEyeBridge(opts = {}) {
           .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
         return;
       }
+      // Katalog CCTV: pastikan seluruh 2.522 kamera pack lokal tersaji utuh
+      // tanpa pemotongan oleh batas 8.000 upstream, sambil menjaga semua
+      // kamera live pack global upstream tetap utuh.
+      if (req.method === 'GET' && reqPath === '/api/cctv/sources' && proxyTargetPort) {
+        const upReq = http.get({
+          host: '127.0.0.1',
+          port: proxyTargetPort,
+          path: req.url,
+          headers: { host: `127.0.0.1:${proxyTargetPort}`, 'accept-encoding': 'identity' },
+        }, upRes => {
+          const chunks = [];
+          upRes.on('data', c => chunks.push(c));
+          upRes.on('end', () => {
+            try {
+              if ((upRes.statusCode || 502) !== 200) {
+                const raw = Buffer.concat(chunks);
+                res.writeHead(upRes.statusCode || 502, { 'content-type': 'application/json; charset=utf-8', 'content-length': raw.length });
+                res.end(raw);
+                return;
+              }
+              const rawJson = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              const enriched = enrichCctvSourcesPayload(rawJson);
+              const body = Buffer.from(JSON.stringify(enriched), 'utf8');
+              res.writeHead(200, {
+                'content-type': 'application/json; charset=utf-8',
+                'content-length': body.length,
+                'cache-control': 'no-store',
+                'x-damar-cctv': 'idn-untrimmed',
+              });
+              res.end(body);
+            } catch {
+              try { res.writeHead(502); res.end(); } catch {}
+            }
+          });
+          upRes.on('error', () => { try { res.writeHead(502); res.end(); } catch {} });
+        });
+        upReq.on('error', () => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
       // Bendungan Indonesia: app meminta ekstrak dams bawaan upstream
       // (706 fitur, nol Indonesia). Bridge menyajikan berkas yang sama
       // ditambah fitur bendungan Indonesia dari OpenStreetMap
@@ -5229,6 +6841,91 @@ function createGodsEyeBridge(opts = {}) {
             .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
           return;
         }
+      }
+      // Pusat Data Indonesia & regional: gabungkan berkas bawaan upstream
+      // dengan gev-datacenters-idn.geojsonl bersih tanpa mengubah upstream.
+      if (req.method === 'GET' && /^\/assets\/datacenters-[^/]+\.geojsonl$/.test(reqPath)) {
+        const additions = loadDatacentersIdn();
+        if (additions && proxyTargetPort) {
+          fetch('http://127.0.0.1:' + proxyTargetPort + reqPath)
+            .then(async up => {
+              if (!up.ok) throw new Error('DATACENTERS_UPSTREAM_' + up.status);
+              const base = Buffer.from(await up.arrayBuffer());
+              const sep = base.length && base[base.length - 1] !== 10 ? Buffer.from('\n') : Buffer.alloc(0);
+              const body = Buffer.concat([base, sep, additions]);
+              res.writeHead(200, { 'content-type': up.headers.get('content-type') || 'application/json; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-cache', 'x-damar-datacenters': 'idn-enriched' });
+              res.end(body);
+            })
+            .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+          return;
+        }
+      }
+      // 4 Feed Snapshot Polling Berkala dengan Penanda Status Jujur
+      if (req.method === 'GET' && reqPath === '/api/flights') {
+        flightsFeed.getFlights()
+          .then(result => {
+            res.writeHead(result.status, { ...result.headers, 'content-length': result.body.length });
+            res.end(result.body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/api/military') {
+        flightsFeed.getMilitary()
+          .then(result => {
+            res.writeHead(result.status, { ...result.headers, 'content-length': result.body.length });
+            res.end(result.body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/api/vessels') {
+        const qIdx = String(req.url || '').indexOf('?');
+        const queryStr = qIdx >= 0 ? String(req.url).slice(qIdx) : '';
+        vesselsFeed.getVessels({ targetPort: proxyTargetPort, queryStr })
+          .then(result => {
+            res.writeHead(result.status, { ...result.headers, 'content-length': result.body.length });
+            res.end(result.body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/api/firms') {
+        firmsFeed.getFirms()
+          .then(result => {
+            res.writeHead(result.status, { ...result.headers, 'content-length': result.body.length });
+            res.end(result.body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/earthquakes.geojson') {
+        quakesFeed.getQuakes()
+          .then(result => {
+            res.writeHead(result.status, { ...result.headers, 'content-length': result.body.length });
+            res.end(result.body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/damar-data/feed-status.json') {
+        const statusPayload = {
+          at: new Date().toISOString(),
+          feeds: [
+            flightsFeed.getStatus(),
+            vesselsFeed.getStatus(),
+            firmsFeed.getStatus(),
+            quakesFeed.getStatus(),
+          ],
+        };
+        const buf = Buffer.from(JSON.stringify(statusPayload), 'utf8');
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': buf.length,
+          'cache-control': 'no-store',
+        });
+        res.end(buf);
+        return;
       }
       if (req.method === 'GET' && reqPath === '/damar-data/river-live.json') {
         riverData.get()
@@ -5370,7 +7067,7 @@ function createGodsEyeBridge(opts = {}) {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FEED_STATUS_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
@@ -5408,6 +7105,10 @@ function createGodsEyeBridge(opts = {}) {
     proxy.on('error', () => { proxy = null; proxyTargetPort = null; });
     proxy.listen(PROXY_PORT, '127.0.0.1');
     bandungPack.start();
+    flightsFeed.start();
+    vesselsFeed.start(() => proxyTargetPort);
+    firmsFeed.start();
+    quakesFeed.start();
   }
 
   async function detectRunning() {
@@ -5480,6 +7181,13 @@ function createGodsEyeBridge(opts = {}) {
         if (tomtomKey) childEnv.TOMTOM_API_KEY = tomtomKey;
         const openaqKey = ks.load('matadewa-openaq');
         if (openaqKey) childEnv.OPENAQ_API_KEY = openaqKey;
+        const aisKey = ks.load('matadewa-aisstream');
+        if (aisKey) {
+          childEnv.AISSTREAM_API_KEY = aisKey;
+          if (!childEnv.AISSTREAM_BOUNDING_BOXES) {
+            childEnv.AISSTREAM_BOUNDING_BOXES = JSON.stringify([[[-11.5, 94.5], [6.5, 141.5]]]);
+          }
+        }
       } catch { /* vault unavailable: keyed layers stay off */ }
       child = spawn(process.execPath, args, {
         cwd: cur.repoDir,
@@ -5502,6 +7210,10 @@ function createGodsEyeBridge(opts = {}) {
 
   function stop() {
     try { lightningData.stop(); } catch {}
+    try { flightsFeed.stop(); } catch {}
+    try { vesselsFeed.stop(); } catch {}
+    try { firmsFeed.stop(); } catch {}
+    try { quakesFeed.stop(); } catch {}
     if (child) {
       try { child.kill(); } catch {}
       child = null; childUrl = null;
@@ -5524,6 +7236,15 @@ module.exports = {
   createRailDataFetcher,
   createBusDataFetcher,
   loadDamsIdn,
+  loadDatacentersIdn,
+  enrichCctvSourcesPayload,
+  applyDamarPatches,
+  createFlightsFeedPoller,
+  createVesselsFeedPoller,
+  createFirmsFeedPoller,
+  createQuakesFeedPoller,
+  parseFirmsCsvBridge,
+  parseBmkgGeoFeatures,
   createBandungPackRefresher,
   mapBandungRow,
   createLightningDataFetcher,
