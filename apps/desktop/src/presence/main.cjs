@@ -5,7 +5,7 @@
 // here in main with the owner credential: a decision on a pending permission from the notch (IPC 'permission-decision')
 // and the first-run onboarding writes (IPC 'damar-onboarding-*'); the renderer never sees a credential.
 // Usage: electron src/presence [--session "<Core session dir>"] [--profile "<CLI profile dir>"]
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session, dialog, desktopCapturer } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -13,10 +13,11 @@ const { coreEndpoint } = require('../cli/core-endpoint.cjs');
 const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
-const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, DEFAULTS } = require('./core-presence.cjs');
+const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, writeProjectsUiState, DEFAULTS } = require('./core-presence.cjs');
 const { probeCorePort, isFixturesBlockedOnProdRoot } = require('../core-host/core-watchdog.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
+const { createFoundryScreenCapturer } = require('./foundry-screen-capture.cjs');
 const { project, statusLine, pendingPermission, activityRows, projectWorkers, projectWorkerNotifications } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
@@ -289,6 +290,29 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     try { const x = await core.extras(); return { ok: true, status: 200, data: { success: true, data: x } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Data portal tidak terbaca.' } }; }
   }
+  if (method === 'GET' && route === '/api/ui/presence/projects-live') {
+    if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    try { const pl = await core.projectsLive(); return { ok: true, status: 200, data: { success: true, data: pl } }; }
+    catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Data Projects tidak terbaca dari Core.' } }; }
+  }
+  if (method === 'GET' && route.startsWith('/api/ui/presence/foundry-captures')) {
+    try {
+      let sources = null;
+      const qIdx = route.indexOf('?sources=');
+      if (qIdx >= 0) {
+        sources = decodeURIComponent(route.slice(qIdx + 9)).split(',').map(s => s.trim()).filter(Boolean);
+      }
+      const cap = await foundryCapturer.capture({ sources });
+      if (cap.available === false && cap.blockedReason) {
+        logBridgeFailure({ route: '/api/ui/presence/foundry-captures', method: 'GET', status: 503, code: 'DESKTOP_CAPTURER_UNAVAILABLE', message: cap.blockedReason });
+      }
+      return { ok: true, status: 200, data: { success: true, data: cap } };
+    } catch (e) {
+      const msg = String(e?.message || 'CAPTURE_FAILED');
+      logBridgeFailure({ route: '/api/ui/presence/foundry-captures', method: 'GET', status: 500, code: 'CAPTURE_FAILED', message: msg });
+      return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: msg } };
+    }
+  }
   if (method === 'GET' && route === '/api/ui/presence/host') {
     try { const m = await hostMetrics(); return { ok: true, status: 200, data: { success: true, data: m } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Metrik host tidak terbaca.' } }; }
@@ -344,7 +368,7 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
         logBridgeFailure({ route, method, status: errStatus, code: errCode, message: errKind });
         return { ok: false, error: { kind: errKind, status: errStatus, code: errCode, message: errCode } };
       }
-      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, sessionId: 'dsc_presence' } } };
+      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, sessionId: 'dsc_presence', turnStatus: r.turnStatus || 'COMPLETED', ...(r.turnStatus === 'COMPLETED_NO_ARTIFACT' ? { turnNoArtifact: true, artifacts: r.artifacts || null } : {}) } } };
     } catch (e) {
       const msg = String(e?.code || e?.message || 'CORE_UNREACHABLE');
       logBridgeFailure({ route, method, status: 503, code: 'CORE_UNREACHABLE', message: msg });
@@ -437,12 +461,36 @@ ipcMain.handle('damar-pick-folder', async (event, opts) => {
 });
 ipcMain.handle('damar-council-action', async (event, request) => {
   if (!fromMain(event)) return { ok: false, error: 'NOT_ALLOWED', message: 'Aksi tidak diizinkan.' };
+  const action = String(request?.action || '');
+  const payload = request?.payload && typeof request.payload === 'object' ? request.payload : {};
+  if (action === 'projects-set-exec-mode') {
+    try {
+      const mode = String(payload.mode || '').toLowerCase();
+      const res = core?.setProjectsExecMode ? core.setProjectsExecMode(mode) : writeProjectsUiState({ execMode: mode });
+      return { ok: true, data: res, execMode: res.execMode, message: `Mode Eksekusi disimpan: ${res.execMode.toUpperCase()}` };
+    } catch (e) {
+      return { ok: false, error: e?.message || 'EXEC_MODE_INVALID', message: 'Mode eksekusi tidak valid.' };
+    }
+  }
+  if (action === 'projects-open-folder') {
+    const rawPath = typeof payload.path === 'string' ? payload.path.replace(/^file:\/\//i, '').trim() : '';
+    if (!rawPath || !path.isAbsolute(rawPath)) {
+      return { ok: false, error: 'FOLDER_PATH_INVALID', message: 'Lokasi folder bukan path absolut lokal.' };
+    }
+    try {
+      const st = fs.statSync(rawPath);
+      if (!st.isDirectory()) return { ok: false, error: 'NOT_A_DIRECTORY', message: 'Lokasi tersebut bukan folder.' };
+      const errMsg = await shell.openPath(rawPath);
+      if (errMsg) return { ok: false, error: 'OPEN_FOLDER_FAILED', message: `Gagal membuka folder: ${errMsg}` };
+      return { ok: true, data: { path: rawPath }, message: `Membuka folder: ${rawPath}` };
+    } catch {
+      return { ok: false, error: 'FOLDER_NOT_FOUND', message: 'Folder tidak ditemukan di perangkat ini.' };
+    }
+  }
   if (!core || !coreState?.reachable) {
     bindCore(true);
     if (!core) return { ok: false, error: 'CORE_UNREACHABLE', message: 'DAMAR Core belum terhubung.' };
   }
-  const action = String(request?.action || '');
-  const payload = request?.payload && typeof request.payload === 'object' ? request.payload : {};
   try {
     let res;
     if (action === 'council-command') {
@@ -553,6 +601,46 @@ async function openControl() {
 }
 
 let isStandbySurface = false;
+function isFoundry3dPageOpen() {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return false;
+  try {
+    const mf = win.webContents?.mainFrame;
+    if (!mf || !Array.isArray(mf.frames)) return false;
+    return mf.frames.some(f => {
+      try { return !f.isDestroyed?.() && String(f.url || '').includes('/modules/damar_project_3d.html'); }
+      catch { return false; }
+    });
+  } catch {
+    return false;
+  }
+}
+const foundryCapturer = createFoundryScreenCapturer({
+  desktopCapturer,
+  isFoundryOpen: isFoundry3dPageOpen,
+  getPresenceWindowInfo: () => {
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return null;
+    let sourceId = null, title = 'DAMAR Presence';
+    try { sourceId = win.getMediaSourceId(); } catch {}
+    try { title = win.getTitle() || 'DAMAR Presence'; } catch {}
+    return { sourceId, pid: process.pid, title };
+  },
+  capturePresenceWindow: async () => {
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return null;
+    try { return await win.webContents.capturePage(); } catch { return null; }
+  },
+  getExcludeSourceIds: () => {
+    const ids = [];
+    try { if (win && !win.isDestroyed()) ids.push(win.getMediaSourceId()); } catch {}
+    try { if (dropWin && !dropWin.isDestroyed()) ids.push(dropWin.getMediaSourceId()); } catch {}
+    return ids;
+  },
+  getTargetDisplayId: () => {
+    try { return String(targetDisplay().id); } catch { return null; }
+  },
+  getMcpSessions: () => {
+    try { return core?.foundryWorkerSessions ? core.foundryWorkerSessions() : []; } catch { return []; }
+  },
+});
 function applyWindowZOrder(standby) {
   isStandbySurface = Boolean(standby);
   if (!win || win.isDestroyed()) return;

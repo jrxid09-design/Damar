@@ -125,7 +125,7 @@ function createProviderBudget({ file, httpClient, turnContext, provider, ledger:
     const billed = p.billed || p;
     append({ event: 'RESERVED', reservationId: id, t: new Date().toISOString(), provider: billed.id, model: billed.model, reservedTokens });
     attempts += 1; inFlight += reservedTokens; open++;
-    const row = { ...extra, responseId: id, provider: billed.id, model: billed.model, turnId: turn?.id || null, lastUser: lastUser(body.messages), tools: Array.isArray(body.tools) ? body.tools.length : 0,
+    const row = { ...extra, responseId: id, provider: billed.id, model: billed.model, turnId: turn?.id || null, ...(turn?.subagent?.runId ? { subagentRunId: turn.subagent.runId } : {}), lastUser: lastUser(body.messages), tools: Array.isArray(body.tools) ? body.tools.length : 0,
       inputBound, outputLimit: reserveOutput, reservedTokens, totalLimit, status: 'IN_FLIGHT', usageReported: false, promptTokens: null, completionTokens: null };
     ledger.push(row);
     return { body, row };

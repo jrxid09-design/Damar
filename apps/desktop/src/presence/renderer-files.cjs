@@ -70,6 +70,21 @@ const FILES = Object.freeze({
   '/modules/automation.html': 'modules/automation.html',
   '/modules/finance.html': 'modules/finance.html',
   '/modules/code.html': 'modules/code.html',
+  '/modules/damar_project_Dashboard.html': 'modules/damar_project_Dashboard.html',
+  '/modules/damar_project_3d.html': 'modules/damar_project_3d.html',
+  '/modules/projects-tailwind.css': 'modules/projects-tailwind.css',
+  '/modules/projects-icons.js': 'modules/projects-icons.js',
+  '/modules/projects-postprocessing.js': 'modules/projects-postprocessing.js',
+  '/modules/projects-audio.js': 'modules/projects-audio.js',
+  '/modules/assets/foundry_models.js': 'modules/assets/foundry_models.js',
+  '/modules/assets/pbr_textures.js': 'modules/assets/pbr_textures.js',
+  '/modules/assets/floor.glb': 'modules/assets/floor.glb',
+  '/modules/assets/forge.glb': 'modules/assets/forge.glb',
+  '/modules/assets/gate.glb': 'modules/assets/gate.glb',
+  '/modules/assets/hero.glb': 'modules/assets/hero.glb',
+  '/modules/assets/mcp.glb': 'modules/assets/mcp.glb',
+  '/modules/assets/pillar.glb': 'modules/assets/pillar.glb',
+  '/modules/assets/throne.glb': 'modules/assets/throne.glb',
 });
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ttf': 'font/ttf', '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary' };
 // No network from the renderer: all Core data arrives over the allowlisted IPC bridge. The Owner page's own Google

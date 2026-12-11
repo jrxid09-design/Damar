@@ -9,8 +9,17 @@
 // File writes are performed by a separate single-file writer process (workspace-writer.cjs); the Core host's own
 // scratch-only output guard stays in force. Consequential calls on one workspace are serialized.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
+const { callSignal } = require('./harness-instrumentation.cjs');
 
-const MAX_READ = 64 * 1024, MAX_OUT = 64 * 1024, RUN_MS = 60000, MAX_LIST = 500, MAX_MATCHES = 100;
+const MAX_READ = 64 * 1024, MAX_OUT = 64 * 1024, MAX_LIST = 500, MAX_MATCHES = 100;
+// FIX-06 time limits (basis in PROGRESS TAHAP0): workspace_run commands were killed at 60 s in v1 (node --test x9 at
+// 60.0 s, exit null); 300 s covers the longest legitimate command observed (245 s) with headroom. pandawa_delegate was cut
+// by the executor's global 120 s tool limit while its own follow loop allowed 180 s; the longest legitimate v1 Pandawa
+// run took 74 s, and a delegated run now does real workspace work over several model rounds, so its follow window is
+// 600 s. Every limit stays finite; each tool declares it (timeoutMs) so the executor applies it instead of 120 s.
+const RUN_MS = 300000, DELEGATE_FOLLOW_MS = 600000, TOOL_GRACE_MS = 30000;
+// FIX-01: files up to this size are searched by workspace_grep (v1 skipped every file of 1 MiB or more silently).
+const GREP_MAX_FILE = 256 * 1024 * 1024, GREP_MAX_FILES = 20000;
 // Longest plugin-call argument text a permission card shows whole (every surface keeps at least this much).
 const CARD_ARGS_MAX = 1000;
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', '.pytest_cache']);
@@ -25,7 +34,7 @@ function isProtected(p, protectedRoots) {
 
 // Resolve a workspace-relative path; the real location (after symlinks) must stay inside the root.
 function confine(root, rel, { mustExist = true } = {}) {
-  if (typeof rel !== 'string' || !rel || rel.length > 400 || rel.includes('\0')) throw Error('PATH_INVALID');
+  if (typeof rel !== 'string' || !rel || rel.length > 2048 || rel.includes('\0')) throw Error('PATH_INVALID');
   const full = path.resolve(root, rel);
   const real = p => { try { return fs.realpathSync.native(p); } catch { return null; } };
   const rootReal = real(root);
@@ -60,18 +69,146 @@ function lineDiff(before, after) {
     hunks: hunks.slice(0, 20).map(h => ({ oldStart: h.oldStart, newStart: h.newStart, lines: h.lines.slice(0, 200).map(({ t, n, text }) => ({ t, n, text: text.slice(0, 400) })) })) };
 }
 
-// Allowlisted commands. Returns { exe, args } or throws COMMAND_NOT_ALLOWED.
+// Allowlisted commands (FIX-06). Returns { exe, args } or throws COMMAND_NOT_ALLOWED with the reason. Everything runs in
+// the no-network AppContainer + Job Object with write access to the workspace only, so inline code (-e / -c) is no
+// more powerful than a script file the agent may already write there:
+//   node --test [files|dirs in workspace] [--test-* flags]   node --check <file>   node <file.js|.cjs|.mjs> [args]
+//   node -e|--eval <code> [args]   node -p|--print <code> [args]   node --version
+//   python -m pytest|py_compile|unittest [args]   python <file.py> [args]   python -c <code> [args]   python --version
+const NODE_TEST_FLAG = /^--test-(?:reporter|name-pattern|skip-pattern|only|timeout|concurrency|force-exit|isolation)(?:=.{1,200})?$/;
 function allowCommand(root, command, args, exes) {
-  if (!Array.isArray(args) || args.length > 20 || args.some(a => typeof a !== 'string' || a.length > 200 || /[\0\r\n]/.test(a))) throw Error('COMMAND_NOT_ALLOWED');
-  const inRoot = f => { confine(root, f); return true; };
-  if (command === 'python' && exes.python) {
+  const deny = reason => { throw Error('COMMAND_NOT_ALLOWED: ' + reason); };
+  if (!Array.isArray(args) || args.length > 40 || args.some(a => typeof a !== 'string')) deny('args must be an array of at most 40 strings');
+  const inline = (command === 'node' && ['-e', '--eval', '-p', '--print'].includes(args[0])) || (command === 'python' && args[0] === '-c');
+  // Inline code may span lines (up to 16 KiB); every other argument stays one short line.
+  args.forEach((a, i) => { if (a.includes('\0') || (inline && i === 1 ? a.length > 16384 : (a.length > 400 || /[\r\n]/.test(a)))) deny('argument ' + i + ' is too long or contains control characters'); });
+  const inRoot = f => { try { confine(root, f); return true; } catch (e) { deny('"' + String(f).slice(0, 80) + '" is not a file inside the workspace (' + e.message + ')'); } };
+  if (command === 'python') {
+    if (!exes.python) throw Error('PYTHON_UNAVAILABLE: no sandbox Python interpreter is configured on this Core');
     if (args[0] === '-m' && ['pytest', 'py_compile', 'unittest'].includes(args[1])) return { exe: exes.python, args };
+    if (args[0] === '-c' && typeof args[1] === 'string' && args[1].trim()) return { exe: exes.python, args };
+    if (args.length === 1 && ['--version', '-V'].includes(args[0])) return { exe: exes.python, args };
     if (args[0] && /\.py$/i.test(args[0]) && inRoot(args[0])) return { exe: exes.python, args };
+    deny('python ' + (args.slice(0, 2).join(' ') || '(no arguments)') + ' is not an allowed form (allowed: -m pytest|py_compile|unittest, <file.py>, -c <code>, --version)');
   }
   if (command === 'node') {
-    if (args[0] === '--test' || (args[0] === '--check' && args[1] && inRoot(args[1])) || (args[0] && /\.(c|m)?js$/i.test(args[0]) && inRoot(args[0]))) return { exe: exes.node, args };
+    // Inside Windows AppContainer, default --test-isolation=process deadlocks on named-pipe IPC; --test-isolation=none runs in-process cleanly.
+    if (args[0] === '--test') {
+      for (const a of args.slice(1)) if (!NODE_TEST_FLAG.test(a)) inRoot(a);
+      const effArgs = args.some(a => a.startsWith('--test-isolation')) ? args : ['--test', '--test-isolation=none', ...args.slice(1)];
+      return { exe: exes.node, args: effArgs };
+    }
+    if (args[0] === '--check' && args[1] && args.length === 2 && inRoot(args[1])) return { exe: exes.node, args };
+    if (['-e', '--eval', '-p', '--print'].includes(args[0]) && typeof args[1] === 'string' && args[1].trim()) return { exe: exes.node, args };
+    if (args.length === 1 && ['--version', '-v'].includes(args[0])) return { exe: exes.node, args };
+    if (args[0] && /\.(c|m)?js$/i.test(args[0]) && inRoot(args[0])) return { exe: exes.node, args };
+    deny('node ' + (args.slice(0, 2).join(' ') || '(no arguments)') + ' is not an allowed form (allowed: --test, --check <file>, <file.js>, -e|-p <code>, --version)');
   }
-  throw Error('COMMAND_NOT_ALLOWED');
+  deny('"' + String(command).slice(0, 40) + '" is not an allowlisted command (allowed: node, python); use workspace_shell for other programs');
+}
+
+// ---- workspace_grep (FIX-01) ------------------------------------------------------------------------------------
+// Text decoding by byte-order mark (UTF-8 BOM, UTF-16LE/BE) and a BOM-less UTF-16LE heuristic; everything else UTF-8.
+function decodeText(buf) {
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return { text: buf.toString('utf8', 3), encoding: 'utf-8-bom' };
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return { text: buf.toString('utf16le', 2), encoding: 'utf-16le' };
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) { const b = Buffer.from(buf.subarray(2, buf.length - (buf.length % 2))); b.swap16(); return { text: b.toString('utf16le'), encoding: 'utf-16be' }; }
+  const n = Math.min(buf.length, 4096); let odd = 0, even = 0;
+  for (let i = 0; i < n; i++) if (buf[i] === 0) (i % 2 ? odd++ : even++);
+  if (n >= 8 && odd > n / 4 && even < n / 64) return { text: buf.toString('utf16le'), encoding: 'utf-16le-nobom' };
+  return { text: buf.toString('utf8'), encoding: 'utf-8', binary: even + odd > 0 };
+}
+// Pattern compilation: optional leading inline flags (?i)(?s)(?m) as ripgrep accepts them; Unicode mode first (correct
+// for emoji / astral characters), legacy mode when the pattern is only valid without it.
+const hasCrossLineToken = p => /\\n|\\r|\n|\r|\(\?[imsx]*s/.test(String(p ?? ''));
+function compileGrep(pattern, { ignoreCase = false, multiline = false } = {}) {
+  let src = String(pattern ?? ''); const flags = new Set();
+  if (!src) throw Error('PATTERN_REQUIRED');
+  if (src.length > 1000) throw Error('PATTERN_TOO_LONG');
+  const inl = /^\(\?([imsx]+)\)/.exec(src);
+  if (inl) { src = src.slice(inl[0].length); if (inl[1].includes('i')) flags.add('i'); if (inl[1].includes('s')) flags.add('s'); if (inl[1].includes('m')) flags.add('m'); }
+  if (ignoreCase) flags.add('i');
+  if (multiline || flags.has('s')) { flags.add('g'); flags.add('m'); }
+  const f = [...flags].join('');
+  try { return new RegExp(src, f + 'u'); } catch {}
+  try { return new RegExp(src, f); } catch (e) { throw Error('PATTERN_INVALID: ' + String(e.message).slice(0, 120)); }
+}
+const globToRe = g => new RegExp('^' + String(g).replace(/\\/g, '/').split('**').map(part => part.replace(/[.+^${}()|[\]]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')).join('.*') + '$', 'i');
+const snippet = (line, idx, len) => { if (line.length <= 200) return line.trim(); const s = Math.max(0, idx - 80); return (s > 0 ? '…' : '') + line.slice(s, s + 200) + (s + 200 < line.length ? '…' : ''); };
+// Search a file or a folder (recursively) inside the workspace. Every file that is not searched is reported in `skipped`
+// with its reason, so a zero-result answer is never silent about what it did not look at.
+function grepWorkspace({ root, base, pattern, ignoreCase = false, multiline = false, glob = null, maxMatches = MAX_MATCHES, protectedRoots = [] }) {
+  const crossLine = Boolean(multiline) || hasCrossLineToken(pattern);
+  const re = compileGrep(pattern, { ignoreCase, multiline: crossLine });
+  const reFast = crossLine ? null : new RegExp(re.source, re.flags + (re.flags.includes('g') ? '' : 'g') + (re.flags.includes('m') ? '' : 'm'));
+  const globRe = glob ? globToRe(glob) : null;
+  const rel = p => path.relative(root, p).replace(/\\/g, '/') || path.basename(p);
+  const rootReal = fs.realpathSync.native(root);
+  const insideRoot = x => lower(x) === lower(rootReal) || lower(x).startsWith(lower(rootReal) + path.sep);
+  const matches = [], skipped = [], visited = new Set();
+  let filesSearched = 0, truncated = false, skippedCount = 0;
+  const skip = (p, reason) => { skippedCount++; if (skipped.length < 25) skipped.push({ path: rel(p), reason }); };
+  const searchFile = (p, size) => {
+    if (globRe && !globRe.test(rel(p)) && !globRe.test(path.basename(p))) return;
+    if (filesSearched >= GREP_MAX_FILES) { truncated = true; return skip(p, 'file_limit'); }
+    if (size > GREP_MAX_FILE) return skip(p, 'too_large (' + size + ' bytes > ' + GREP_MAX_FILE + ')');
+    let buf;
+    try { buf = fs.readFileSync(p); } catch (e) { return skip(p, 'unreadable (' + (e.code || e.message) + ')'); }
+    filesSearched++;
+    const { text, encoding, binary } = decodeText(buf);
+    const extra = encoding !== 'utf-8' || binary ? { encoding, ...(binary ? { binary: true } : {}) } : {};
+    const body = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
+    if (crossLine) {
+      // Line ends are normalized first (CRLF / CR -> LF), so "alpha\nbeta" also matches a Windows CRLF file.
+      re.lastIndex = 0; let lineNo = 1, scanned = 0;
+      for (let m; (m = re.exec(body));) {
+        if (m[0] === '') { re.lastIndex++; continue; }
+        for (let i = body.indexOf('\n', scanned); i !== -1 && i < m.index; i = body.indexOf('\n', i + 1)) { lineNo++; scanned = i + 1; }
+        if (matches.length >= maxMatches) { truncated = true; return; }
+        const endLine = lineNo + (m[0].match(/\n/g) || []).length;
+        matches.push({ path: rel(p), line: lineNo, ...(endLine !== lineNo ? { endLine } : {}), text: m[0].slice(0, 200), ...extra });
+      }
+      return;
+    }
+    // Single-line mode without splitting into millions of strings: jump natively with reFast, then verify on the exact line.
+    reFast.lastIndex = 0; let lineNo = 1, scanned = 0;
+    for (let fm; (fm = reFast.exec(body));) {
+      const lineStart = fm.index === 0 ? 0 : body.lastIndexOf('\n', fm.index - 1) + 1;
+      let rawEnd = body.indexOf('\n', fm.index);
+      if (rawEnd === -1) rawEnd = body.length;
+      const line = body.slice(lineStart, rawEnd);
+      const m = re.exec(line);
+      if (m) {
+        for (let i = body.indexOf('\n', scanned); i !== -1 && i < lineStart; i = body.indexOf('\n', i + 1)) { lineNo++; scanned = i + 1; }
+        scanned = lineStart;
+        if (matches.length >= maxMatches) { truncated = true; return; }
+        matches.push({ path: rel(p), line: lineNo, text: snippet(line, m.index, m[0].length), ...extra });
+      }
+      if (rawEnd >= body.length) break;
+      reFast.lastIndex = rawEnd + 1;
+    }
+  };
+  const walk = dir => {
+    let real; try { real = fs.realpathSync.native(dir); } catch (e) { return skip(dir, 'unresolvable (' + (e.code || e.message) + ')'); }
+    if (visited.has(lower(real))) return; visited.add(lower(real));
+    let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return skip(dir, 'unlistable (' + (e.code || e.message) + ')'); }
+    for (const e of entries) {
+      if (truncated) return;
+      const p = path.join(dir, e.name);
+      if (SKIP.has(e.name)) { if (e.isDirectory()) skip(p, 'skipped_folder (' + e.name + ')'); continue; }
+      let st;
+      if (e.isSymbolicLink()) {
+        let target; try { target = fs.realpathSync.native(p); st = fs.statSync(p); } catch (err) { skip(p, 'broken_link (' + (err.code || err.message) + ')'); continue; }
+        if (!insideRoot(target)) { skip(p, 'link_outside_workspace'); continue; }
+        if (isProtected(target, protectedRoots)) { skip(p, 'protected'); continue; }
+      } else { try { st = fs.statSync(p); } catch (err) { skip(p, 'unstatable (' + (err.code || err.message) + ')'); continue; } }
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile()) searchFile(p, st.size);
+    }
+  };
+  const st = fs.statSync(base);
+  if (st.isDirectory()) walk(base); else if (st.isFile()) searchFile(base, st.size); else skip(base, 'not_a_file_or_folder');
+  return { matches, matchCount: matches.length, truncated, filesSearched, skippedCount, skipped };
 }
 
 const JOB_RUN = path.join(__dirname, 'job-run.py'), WRITER = path.join(__dirname, 'workspace-writer.cjs');
@@ -92,7 +229,7 @@ function runProcess(exe, args, cwd, env, signal, python = sandbox.python, { read
     // Node programs in the container: skip the main-module realpath walk over unreadable ancestors (see NODE_NO_REALPATH).
     const childEnv = { ...env, NODE_OPTIONS: [env?.NODE_OPTIONS, ...NODE_NO_REALPATH].filter(Boolean).join(' ') };
     const child = spawn(python, [...sandboxArgs(cwd, exe, readDirs), exe, ...args], { cwd, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const cap = (s, d) => (s.length < MAX_OUT ? s + d.toString('utf8') : s).slice(0, MAX_OUT);
+    const cap = (s, d) => (s.length >= MAX_OUT ? s : (s + d.toString('utf8')).slice(0, MAX_OUT));
     child.stdout.on('data', d => { stdout = cap(stdout, d); });
     child.stderr.on('data', d => { stderr = cap(stderr, d); });
     child.stdin.end(stdinData);
@@ -114,7 +251,7 @@ function runShell(line, cwd, signal, timeoutMs) {
     for (const k of ['USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP']) if (process.env['DAMAR_USER_' + k]) env[k] = process.env['DAMAR_USER_' + k];
     for (const k of Object.keys(env)) if (/^DAMAR_|TOKEN|SECRET|API_KEY/i.test(k)) delete env[k];
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', line], { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const cap = (s, d) => (s.length < MAX_OUT ? s + d.toString('utf8') : s).slice(0, MAX_OUT);
+    const cap = (s, d) => (s.length >= MAX_OUT ? s : (s + d.toString('utf8')).slice(0, MAX_OUT));
     child.stdout.on('data', d => { stdout = cap(stdout, d); });
     child.stderr.on('data', d => { stderr = cap(stderr, d); });
     const kill = () => { try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch {} };
@@ -141,7 +278,7 @@ function writeFile({ node, root, rel, content, before, protectedRoots, remove = 
   });
 }
 
-function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes, childEnv, pandawa = null, checkpoints = null, projectMemory = null, settings = null }) {
+function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes, childEnv, pandawa = null, checkpoints = null, projectMemory = null, settings = null, usage = null }) {
   // Consequential calls on the same workspace run one at a time (no write/run interleaving across sessions).
   const locks = new Map();
   const serial = (root, fn) => { const key = lower(root), prev = locks.get(key) || Promise.resolve(); const next = prev.then(fn, fn); locks.set(key, next.catch(() => {})); return next; };
@@ -152,7 +289,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
     if (isProtected(ctx.root, protectedRoots)) throw Error('PROTECTED_WORKSPACE');
     // Per-call signal (runtime executor time limit) joins the turn signal: a timed-out call kills its process,
     // closes its pending card and never executes after a late approval.
-    const call = execution?.signal;
+    const call = execution?.signal || callSignal();
     if (!call) return ctx;
     const signal = AbortSignal.any([ctx.signal, call]);
     return { ...ctx, signal, requestPermission: card => ctx.requestPermission(card, signal) };
@@ -263,13 +400,12 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         const buf = fs.readFileSync(file); const content = buf.subarray(0, MAX_READ).toString('utf8'); const lines = content.split(/\r?\n/).length;
         ctx.emit({ type: 'tool', badge: 'READ', target: `${args.path} (lines 1..${lines})` }); return out({ ok: true, path: args.path, lines, truncated: buf.length > MAX_READ, content }); } catch (e) { return fail(e); } } },
       { readOnly: true }),
-    tool({ name: 'workspace_grep', description: 'Search workspace text files for a regular expression.',
-      parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] },
-      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const base = target(ctx, args.path || '.').file; const re = new RegExp(String(args.pattern).slice(0, 200)); const matches = [];
-        const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (matches.length >= MAX_MATCHES || SKIP.has(e.name)) continue; const p = path.join(d, e.name);
-          if (e.isDirectory()) walk(p); else if (fs.statSync(p).size < 1 << 20) fs.readFileSync(p, 'utf8').split(/\r?\n/).forEach((l, i) => { if (matches.length < MAX_MATCHES && re.test(l)) matches.push({ path: path.relative(ctx.root, p).replace(/\\/g, '/'), line: i + 1, text: l.trim().slice(0, 200) }); }); } };
-        if (fs.statSync(base).isDirectory()) walk(base);
-        ctx.emit({ type: 'tool', badge: 'GREP', target: `${args.pattern} ${args.path || '.'} (${matches.length} matches)` }); return out({ ok: true, matches }); } catch (e) { return fail(e); } } },
+    tool({ name: 'workspace_grep', description: 'Search workspace text for a regular expression (JavaScript syntax; a leading (?i) is accepted). `path` may be a folder (searched recursively) or a single file. Handles UTF-8 (with or without BOM), UTF-16, CRLF, very long lines and large files. Options: ignoreCase, multiline (pattern may span lines, e.g. "alpha\\nbeta"), glob (e.g. "*.md"). Files not searched are listed in `skipped` with the reason.',
+      parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string', description: 'File or folder relative to the workspace root (default ".").' }, ignoreCase: { type: 'boolean' }, multiline: { type: 'boolean' }, glob: { type: 'string' } }, required: ['pattern'] },
+      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const base = target(ctx, args.path || '.').file;
+        const r = grepWorkspace({ root: ctx.root, base, pattern: args.pattern, ignoreCase: args.ignoreCase === true, multiline: args.multiline === true, glob: typeof args.glob === 'string' && args.glob ? args.glob.slice(0, 200) : null, protectedRoots });
+        ctx.emit({ type: 'tool', badge: 'GREP', target: `${String(args.pattern).slice(0, 120)} ${args.path || '.'} (${r.matchCount}${r.truncated ? '+' : ''} matches, ${r.filesSearched} files${r.skippedCount ? ', ' + r.skippedCount + ' skipped' : ''})` });
+        return out({ ok: true, ...r }); } catch (e) { return fail(e); } } },
       { readOnly: true }),
     tool({ name: 'workspace_write', description: 'Create or overwrite a text file in the workspace (asks the Owner).',
       parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
@@ -302,7 +438,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         if (ok) { checkpoints?.record({ session: ctx.cliSession, turnId: ctx.turnId, root, rel: path.relative(root, file), before, after }); ctx.emit({ type: 'diff', badge: 'EDIT', path: args.path, diff }); }
         return out({ ok, path: args.path, outcome: r.outcome, reason: r.reason, diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
-    tool({ name: 'workspace_run', description: 'Run an allowlisted command in the workspace: python -m pytest|py_compile|unittest, python <file.py>, node --test, node --check <file>, node <file.js>. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
+    tool({ name: 'workspace_run', description: 'Run an allowlisted command in the network-isolated workspace sandbox: node --test [files], node --check <file>, node <file.js> [args], node -e|-p <code>, python -m pytest|py_compile|unittest, python <file.py> [args], python -c <code>, node|python --version. Time limit ' + (RUN_MS / 1000) + ' s. Anything else (npm, npx, pip, git, cmd, pwsh) goes through workspace_shell. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
       parameters: { type: 'object', properties: { command: { type: 'string', enum: ['python', 'node'] }, args: { type: 'array', items: { type: 'string' } } }, required: ['command'] },
       execute: async (args, execution) => { try { const ctx = ctxOf(execution); const { exe, args: argv } = allowCommand(ctx.root, args.command, args.args || [], exes);
         const line = [args.command, ...argv].join(' ');
@@ -317,7 +453,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         if (!res) return out({ ok: false, error: 'NOT_EXECUTED_' + (r.reason || r.outcome) });
         ctx.emit({ type: 'run', target: line, exitCode: res.exitCode, durationMs: res.durationMs, output: (res.stdout + res.stderr).slice(-4000) });
         return out({ ...res, ok: res.ok && res.exitCode === 0, outcome: r.outcome }); } catch (e) { return fail(e); } } },
-      { canonicalAuthority: true, sideEffects: true, readOnly: false }),
+      { canonicalAuthority: true, sideEffects: true, readOnly: false, timeoutMs: () => RUN_MS + TOOL_GRACE_MS }),
     tool({ name: 'workspace_shell', description: 'Run any PowerShell command line in the workspace with the Owner\'s user rights and network (npm, git, pip, builds, scripts). Not sandboxed. Goes through the Authority Gate: a card for every command in Tanya mode, only for credential/deletion commands in Mandat mode, none in Nonaktif. Prefer workspace_run for tests.',
       parameters: { type: 'object', properties: { command: { type: 'string', maxLength: 4000 }, timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800 } }, required: ['command'] },
       execute: async (args, execution) => { try { const ctx = ctxOf(execution);
@@ -376,23 +512,35 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
           card: { tool: 'pandawa_delegate', run: jobs.map(j => `${j.worker}: ${j.task.slice(0, 60)}`).join(' | ').slice(0, 160),
             change: jobs.length > 1 ? `start ${jobs.length} Pandawa sub-agent runs in parallel in Core` : 'start a Pandawa sub-agent run in Core', scope: 'Active provider', risk: 'Runs model inference for the sub-agents' },
           parameters: { jobs: jobs.length, digest },
-          driver: async () => { for (const j of jobs) { const s = pandawa.start({ requestId: 'agent_' + crypto.randomUUID().replace(/-/g, ''), cliSession: ctx.cliSession, worker: j.worker, task: j.task }); if (s.status !== 202) throw Error(s.body?.error || 'NOT_ACCEPTED'); started.push({ ...j, run: s.body.data }); } return { runs: started.length }; },
+          driver: async () => { for (const j of jobs) { const s = pandawa.start({ requestId: 'agent_' + crypto.randomUUID().replace(/-/g, ''), cliSession: ctx.cliSession, worker: j.worker, task: j.task },
+            // The delegating turn's workspace travels with the run (Tahap 0 Bagian 8): the sub-agent's file tools act in this
+            // root, under this turn's Authority Gate answers, and stop when this turn stops.
+            { workspace: { root: ctx.root, parentTurnId: ctx.turnId, cliSession: ctx.cliSession, signal: ctx.signal, requestPermission: ctx.requestPermission, emit: ctx.emit } });
+            if (s.status !== 202) throw Error(s.body?.error || 'NOT_ACCEPTED'); started.push({ ...j, run: s.body.data }); } return { runs: started.length }; },
           verify: async () => ({ checks: [{ name: 'every run accepted by Core', passed: started.length === jobs.length }] }) });
         if (r.ok === false) return out(r);
         if (!started.length) return out({ ok: false, error: 'NOT_STARTED_' + (r.reason || r.outcome) });
         // Follow every run at once; each state change streams to the CLI's sub-agent block; abort cancels all.
         const done = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN']), last = new Map();
-        const until = Date.now() + 180000; let cancelled = false;
+        const until = Date.now() + DELEGATE_FOLLOW_MS; let cancelled = false;
         for (;;) {
           const views = started.map(j => (last.has(j.run.runId) ? pandawa.view(j.run.runId) : j.run));   // Core's accepted snapshot first
-          views.forEach((v, i) => { if (last.get(v.runId) !== v.state) { last.set(v.runId, v.state); ctx.emit({ type: 'agent', runId: v.runId, worker: started[i].worker, task: started[i].task.slice(0, 160), state: v.state, output: v.outputPreview ? String(v.outputPreview).slice(0, 2000) : null, error: v.error }); } });
+          views.forEach((v, i) => { const txt = v.output ?? v.outputPreview; if (last.get(v.runId) !== v.state) { last.set(v.runId, v.state); ctx.emit({ type: 'agent', runId: v.runId, worker: started[i].worker, task: started[i].task.slice(0, 160), state: v.state, output: txt ? String(txt).slice(0, 2000) : null, error: v.error }); } });
           if (views.every(v => done.has(v.state))) break;
           if (!cancelled && (ctx.signal.aborted || Date.now() > until)) { cancelled = true; for (const j of started) pandawa.cancel(j.run.runId); }
           await new Promise(res => setTimeout(res, 150));
         }
-        const results = started.map(j => { const v = pandawa.view(j.run.runId); return { runId: v.runId, worker: j.worker, state: v.state, output: v.outputPreview ? String(v.outputPreview).slice(0, 1000) : null, error: v.error }; });
+        const results = started.map(j => { const v = pandawa.view(j.run.runId); const txt = v.output ?? v.outputPreview; return { runId: v.runId, worker: j.worker, state: v.state, output: txt ? String(txt).slice(0, 8000) : null, error: v.error }; });
         return out(results.length === 1 ? { ok: results[0].state === 'COMPLETED', ...results[0] } : { ok: results.every(x => x.state === 'COMPLETED'), parallel: true, results }); } catch (e) { return fail(e); } } },
-      { canonicalAuthority: true, sideEffects: true, readOnly: false })] : []),
+      { canonicalAuthority: true, sideEffects: true, readOnly: false, timeoutMs: () => DELEGATE_FOLLOW_MS + TOOL_GRACE_MS })] : []),
+    // PRE-06: the running session's token count from Core's own receipts, readable by the agent. Scoped to the turn's
+    // own CLI session (never another session's receipts); the current turn's settled provider calls are included.
+    ...(usage ? [tool({ name: 'session_token_usage', description: 'Read the token usage of THIS session from DAMAR Core receipts (provider-reported counts): completed turns plus the calls of the current turn so far. Use it whenever the Owner asks how many tokens were used; never estimate.',
+      parameters: { type: 'object', properties: {} },
+      execute: async (args, execution) => { try { const ctx = ctxOf(execution); const u = usage({ cliSession: ctx.cliSession, turnId: ctx.turnId });
+        ctx.emit({ type: 'tool', badge: 'USAGE', target: `session tokens ${u?.session?.totalTokens ?? '?'} (+${u?.currentTurn?.totalTokens ?? 0} this turn)` });
+        return out({ ok: true, ...u }); } catch (e) { return fail(e); } } },
+      { readOnly: true })] : []),
   ];
   // F-P1: a consequential Core plugin tool (git_commit/push, archive_extract/create, browser_*) reaches the agent only
   // through this wrapper: one Authority Gate card per exact call (tool + arguments, explicit 'plugin' category, so it is
@@ -494,4 +642,4 @@ function gatePluginBridge({ aiRuntime, tools, coreSrc }) {
       preview: typeof t.cardPreview === 'function' ? args => t.cardPreview(args) : null });
   });
 }
-module.exports = { createWorkspaceTools, gatePluginBridge, isReadOnlyPluginTool, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox };
+module.exports = { createWorkspaceTools, gatePluginBridge, isReadOnlyPluginTool, confine, isProtected, lineDiff, allowCommand, runProcess, runShell, writeFile, configureSandbox, grepWorkspace, compileGrep, decodeText, RUN_MS, DELEGATE_FOLLOW_MS, TOOL_GRACE_MS, SUBAGENT_WORKSPACE_TOOLS: ['workspace_list', 'workspace_read', 'workspace_grep', 'workspace_write', 'workspace_edit'] };

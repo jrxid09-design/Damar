@@ -348,6 +348,10 @@ async function child(directory, resume, recovered = false) {
     const deadlines = require('./provider-deadlines.cjs').createProviderDeadlines(process.env.DAMAR_PROVIDER_DEADLINES_FILE || path.join(directory, 'provider-deadlines.json'));
     deadlines.install({ aiRuntime, HttpClient: require(path.join(copyRoot, 'src/plugins/http/services/HttpClient.js')),
       turnContext: require('./agent-turns.cjs').turnContext });
+    // Suite v2 Tahap 0 harness instrumentation (harness-instrumentation.cjs): sabotage test hooks (PRE-04).
+    const harness = require('./harness-instrumentation.cjs');
+    const harnessRefs = { turns: null };
+    const sabotage = harness.createSabotage({ record: row => { try { harnessRefs.turns?.noteHarness(row); } catch {} } });
     const keyStoreDir = process.env.DAMAR_KEY_STORE || path.join(require('node:os').homedir(), 'AppData', 'Local', 'DAMAR', 'provider-keys');
     const keyStore = require('./key-store.cjs').createKeyStore({ dir: keyStoreDir, python: process.env.DAMAR_PYTHON && path.isAbsolute(process.env.DAMAR_PYTHON) ? process.env.DAMAR_PYTHON : null });
     let registry = null, coreSettings = null;
@@ -372,6 +376,8 @@ async function child(directory, resume, recovered = false) {
         await aiRuntime.reconfigure();
       },
     });
+    // PRE-04 grant vector: an overlay on the grant-dependent registry reads (nothing durable is touched).
+    harness.overlayRegistry(registry, sabotage, require('./agent-turns.cjs').turnContext);
     // Provider router (key rotation, cooldown/failover, combos) sits inside the usage meter: install it first.
     const routeOverride = () => require('./cognitive.cjs').runScope.getStore()?.route || null;
     const providerRouter = require('./provider-router.cjs').createProviderRouter({ registry, routeOverride, timeouts: () => deadlines.view() });
@@ -389,10 +395,22 @@ async function child(directory, resume, recovered = false) {
         return t ? { ...a, executable: true, limits: t.auth?.limits, injectedTokens: t.injectedTokens, billed: { id: t.id, model: t.model } } : { ...a, executable: false, reason: 'LIVE_MODEL_NOT_AUTHORIZED' }; },
       ledger: registry.active().ledger,
       // User token budget, read live from core settings (null field = unlimited).
-      limitsFn: () => coreSettings.tokenBudget(),
+      // PRE-04 token vector: while armed, the total cap sits `remainingTokens` above what is already spent and reserved.
+      limitsFn: () => {
+        const base = coreSettings.tokenBudget();
+        const rem = sabotage.remainingTokens({ turnId: require('./agent-turns.cjs').turnContext.getStore()?.id || null });
+        if (rem === null) return base;
+        const v = liveBudget ? liveBudget.view() : { totalTokens: 0, reservedTokens: 0 };
+        return { ...(base || {}), totalTokens: Math.max(1, v.totalTokens + v.reservedTokens + rem) };
+      },
       inputTokenBound: require('./provider-budget.cjs').byteInputBound,
     }) : null;
     providerRouter.useBudget(liveBudget);
+    // PRE-03 model latency per turn + PRE-04 provider faults (above meter & router so real key health is never poisoned).
+    harness.installProviderTransport({ HttpClient: require(path.join(copyRoot, 'src/plugins/http/services/HttpClient.js')), turnContext: require('./agent-turns.cjs').turnContext, sabotage, layer: 'outer',
+      isProviderUrl: u => { const a = registry.active(), raw = typeof a?.baseUrl === 'function' ? a.baseUrl() : a?.baseUrl; const b = String(raw || '').replace(/\/$/, ''); return !!b && String(u).startsWith(b + '/'); },
+      activeProvider: () => registry.active(),
+      onModelCall: m => harnessRefs.turns?.noteModelCall(m) });
     // DAMAR /v1 gateway: its own listener (off until the Owner enables it in Control), settings + keys beside the profile.
     const gateway = require('./gateway.cjs').createGateway({ file: path.join(grantsDir, 'gateway.json'), registry, router: providerRouter, budget: liveBudget });
     shutdownGateway = () => gateway.stop();
@@ -622,6 +640,7 @@ async function child(directory, resume, recovered = false) {
       historyFile: path.join(directory, 'agent-turn-history.jsonl'), journalFile: path.join(directory, 'agent-turns.jsonl'), activityJournal, supervisorNotes: () => (werkudaraReview ? werkudaraReview.takeDirectives('damar') : []),
       // Approval record is profile-scoped (append-only) so it survives restarts and session pruning.
       approvalFile: path.join(path.dirname(settingsFile), 'approvals.jsonl'), projectMemory: { select: (...a) => projectMemory.select(...a) }, memoryConsolidator, appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl, deadlines });
+    harnessRefs.turns = turns;
     // Project memory is profile-scoped (next to the Owner settings) so it survives crash recovery; the session file is imported once.
     const projectMemory = require('./project-memory.cjs').createProjectMemory({ file: path.join(path.dirname(settingsFile), 'project-memory.jsonl'), legacyFile: path.join(directory, 'project-memory.jsonl'), appendDurable: require('./r9-routes.cjs').appendDurable, readJsonl: require('./r9-routes.cjs').readJsonl });
     // Host context joins Core's system prompt (never replaces it) + reply-language directive; Core's MemoryService reads persistent + project memory.
@@ -648,7 +667,8 @@ async function child(directory, resume, recovered = false) {
       context: id => turns.broker.context(id) || discussionToolContexts.get(id) || null,
     };
     const tools = require('./workspace-tools.cjs').createWorkspaceTools({ AITool: require(path.join(copyRoot, 'src/ai/models/AITool.js')),
-      authority, broker: sharedBroker, protectedRoots: PROTECTED, exes: { python, node: process.execPath }, childEnv, checkpoints, projectMemory, settings: coreSettings, pandawa: { workers: require('./r9-routes.cjs').WORKERS, start: x => r9.pandawa.start(x), view: id => r9.pandawa.view(id), cancel: id => r9.pandawa.cancel(id) } });
+      authority, broker: sharedBroker, protectedRoots: PROTECTED, exes: { python, node: process.execPath }, childEnv, checkpoints, projectMemory, settings: coreSettings, pandawa: { workers: require('./r9-routes.cjs').WORKERS, start: (x, opts) => r9.pandawa.start(x, opts), view: id => r9.pandawa.view(id), cancel: id => r9.pandawa.cancel(id) },
+      usage: x => r9.usageForTurn(x) });
     // F-P1 (Owner 2026-11-30): consequential Core plugin tools reach the agent only through the Authority Gate wrapper.
     require('./workspace-tools.cjs').gatePluginBridge({ aiRuntime, tools, coreSrc: path.join(copyRoot, 'src') });
     // Computer-Use: the shared Core-owned desktop broker (same authority bridge as the workspace tools).
@@ -675,6 +695,11 @@ async function child(directory, resume, recovered = false) {
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
     aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools, ...skillTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();
+    // PRE-01 / PRE-03 / FIX-06: observe every tool call of Core's executor (failed-call count, policy-denial journal) and
+    // apply each tool's own declared time limit instead of the snapshot's single 120 s limit.
+    harness.installExecutorInstrumentation({ RuntimeExecutor: require(path.join(copyRoot, 'src/ai/executors/RuntimeExecutor.js')), turnContext: require('./agent-turns.cjs').turnContext,
+      onToolResult: o => harnessRefs.turns?.noteToolResult(o),
+      timeoutFor: (name, args) => { const t = [...tools, ...cuTools, ...skillTools].find(x => x.name === name); return typeof t?.timeoutMs === 'function' ? t.timeoutMs(args || {}) : null; } });
     await authority.init();
     // Pandawa team: per-member models (pandawa.models.*) and DAMAR-led discussions with governed research/read tools.
     const identity = require(path.join(copyRoot, 'src/services/pandawaIdentity.js'));
@@ -686,6 +711,7 @@ async function child(directory, resume, recovered = false) {
       registerContext: (k, c) => discussionToolContexts.set(k, c),
       unregisterContext: k => discussionToolContexts.delete(k),
       defaultRoot: INSTALL_ROOT,
+      onDenial: d => { try { turns.recordDenial({ turnId: null, category: d.category, tool: d.tool, args: d.args, rule: d.rule, layer: 'discussion', actor: d.actor, mode: d.mode }); } catch {} },
     });
     let councilEngine = null;
     const team = require('./pandawa-team.cjs').createPandawaTeam({ registry, router: providerRuntime ? providerRouter : null, settings: coreSettings, projectMemory, file: path.join(directory, 'discussions.jsonl'),
@@ -790,6 +816,8 @@ async function child(directory, resume, recovered = false) {
     councilTimer.unref?.();
     r9 = require('./r9-routes.cjs').createR9Routes({
       directory, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview, keyStore,
+      // Tahap 0: sabotage test hooks (PRE-04) and workspace access for delegated sub-agents (Bagian 8).
+      sabotage, toolContexts: discussionToolContexts, turnContext: require('./agent-turns.cjs').turnContext, subagentTools: require('./workspace-tools.cjs').SUBAGENT_WORKSPACE_TOOLS,
       parallelRuns: Number(process.env.DAMAR_PANDAWA_PARALLEL || 3),
       // Damar Cyber binding (F9): read-only DCD posture projection from the
       // canonical daemon (the single detection-engine owner). Composition
@@ -828,7 +856,7 @@ async function child(directory, resume, recovered = false) {
       memory: { store: projectMemory, validRoot: r => typeof r === 'string' && path.isAbsolute(r) && fs.existsSync(r) && fs.statSync(r).isDirectory() && !isProtected(r, PROTECTED) },
       sandbox: () => ({ workspace: 'the directory DAMAR was launched from', protectedRoots: PROTECTED.length + ' protected locations + the Owner profile, Windows and Program Files',
         writes: 'one file per approved request, through the separate writer process (no links, no junctions, no hard links)',
-        commands: ['python -m unittest | py_compile | pytest', 'python <file.py in workspace>', 'node --test', 'node --check <file>', 'node <file.js in workspace>'],
+        commands: ['node --test [files] | --check <file> | <file.js> [args] | -e|-p <code> | --version', 'python -m pytest|py_compile|unittest | <file.py> [args] | -c <code> | --version', 'time limit ' + (require('./workspace-tools.cjs').RUN_MS / 1000) + ' s; npm/npx/pip/git/cmd/pwsh go through workspace_shell'],
         containment: python ? 'No-capability Windows AppContainer inside a Job Object (32 processes, 1 GiB); unavailable means refusal' : 'UNAVAILABLE: commands refused (python not found)',
         computerUse: python ? 'Core-owned desktop broker (screen capture, input, browser automation): every target asks the Owner, operations are serialized and instantly stoppable via computer_use_stop; agent subprocesses keep zero desktop access' : 'UNAVAILABLE (python not found)',
         network: 'DENIED by AppContainer for agent commands and file writer', approvals: 'every write, edit, command and delegation asks the Owner (once / this session / deny)' }),

@@ -130,11 +130,16 @@ def grant(ledger, sid_text, path, rights):
         pass
     result = subprocess.run(["icacls", path, "/grant", "*%s:(OI)(CI)%s" % (sid_text, rights), "/Q"], capture_output=True, text=True)
     if result.returncode != 0:
-        # System-owned folders (e.g. Program Files) cannot be granted, but already allow every sandboxed app to read:
-        # accept that for read-only needs only; anything else fails closed.
+        # The caller may not hold WRITE_DAC on the folder (e.g. a bundled runtime created by an elevated installer while
+        # the Core runs at medium integrity: icacls answers "Access is denied"). Accept a folder whose ACL ALREADY grants
+        # this container SID the requested rights (pre-granted once by the Owner) - and, for read-only needs, a
+        # system-owned folder that already allows every sandboxed app to read (e.g. Program Files). Else fail closed.
+        listing = subprocess.run(["icacls", path], capture_output=True, text=True).stdout
+        want = ("(M)", "(F)") if rights == "(M)" else ("(RX)", "(M)", "(F)")
+        if any(sid_text in line and any(r in line for r in want) for line in listing.splitlines()):
+            return True
         if rights != "(RX)":
             return False
-        listing = subprocess.run(["icacls", path], capture_output=True, text=True).stdout
         return any("ALL APPLICATION PACKAGES" in line and ("(RX)" in line or "(R)" in line or "(F)" in line) for line in listing.splitlines())
     if (sid_text, path.lower(), rights) in seen:
         return True
@@ -169,13 +174,25 @@ def main() -> int:
         return fail("JOB_CONTAINMENT_UNAVAILABLE")
 
     # 2. AppContainer identity and the exact grants. Creating an AppContainer process reads %LOCALAPPDATA% (fails with
-    # ERROR_ENVVAR_NOT_FOUND 203 when the caller stripped it); restore it from the known folder, never from input.
+    # ERROR_ENVVAR_NOT_FOUND 203 when the caller stripped it); restore it from the known folder or the process token's
+    # real user profile directory (when the caller pointed USERPROFILE at a scratch folder without AppData\Local).
     if not os.environ.get("LOCALAPPDATA"):
         local = ctypes.c_wchar_p()
         folder_id = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("F1B32785-6FBA-4FCF-9D55-7B8E7F157091").bytes_le)
-        if ctypes.windll.shell32.SHGetKnownFolderPath(folder_id, 0, None, ctypes.byref(local)) != 0 or not local.value:
-            return fail("SANDBOX_UNAVAILABLE")
-        os.environ["LOCALAPPDATA"] = local.value
+        if ctypes.windll.shell32.SHGetKnownFolderPath(folder_id, 0, None, ctypes.byref(local)) == 0 and local.value:
+            os.environ["LOCALAPPDATA"] = local.value
+        else:
+            tok = w.HANDLE()
+            buf = ctypes.create_unicode_buffer(520)
+            sz = w.DWORD(520)
+            if advapi32.OpenProcessToken(w.HANDLE(kernel32.GetCurrentProcess()), 0x0008, ctypes.byref(tok)):
+                ok_prof = userenv.GetUserProfileDirectoryW(tok, buf, ctypes.byref(sz))
+                kernel32.CloseHandle(tok)
+                cand = os.path.join(buf.value, "AppData", "Local") if ok_prof and buf.value else ""
+                if cand and os.path.isdir(cand):
+                    os.environ["LOCALAPPDATA"] = cand
+            if not os.environ.get("LOCALAPPDATA"):
+                return fail("SANDBOX_UNAVAILABLE")
     sid, sid_text = container_sid(userenv, advapi32)
     if not sid:
         return fail("SANDBOX_UNAVAILABLE")

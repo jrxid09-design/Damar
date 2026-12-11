@@ -31,8 +31,9 @@ function readJsonl(file) {
 }
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
+const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
 
-function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null }) {
+function createR9Routes({ directory, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -58,6 +59,11 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
   let running = 0, queued = 0; const waiting = [];
   const pump = () => { while (running < PARALLEL && waiting.length) { const { fn, resolve, reject } = waiting.shift(); running++; Promise.resolve().then(fn).then(resolve, reject).finally(() => { running--; queued--; pump(); }); } };
   const enqueue = fn => new Promise((resolve, reject) => { queued++; waiting.push({ fn, resolve, reject }); pump(); });
+  // Delegated runs that carry the delegating turn's workspace (pandawa_delegate). In memory only: after a restart an
+  // unfinished run is OUTCOME_UNKNOWN anyway and its workspace context is gone with its turn.
+  const workspaces = new Map();
+  const SUBAGENT_NOTE = root => '\n\n[Konteks delegasi dari DAMAR Core] Workspace kerjamu: ' + root + '\nAlat berkas yang tersedia untukmu di delegasi ini (path relatif terhadap workspace itu): ' + (subagentTools || []).join(', ')
+    + '. Kerjakan baca/tulis berkas langsung dengan alat ini (opencode_run tidak tersedia di delegasi ini), lalu laporkan hasilnya apa adanya, termasuk isi berkas bila diminta. Jangan mengaku sudah mengubah berkas bila alat menolak atau gagal.';
 
   async function execute(runId) {
     const run = runs.get(runId);
@@ -73,9 +79,36 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     record(runId, { state: 'RUNNING', provider: applied?.connection || provider.id, model: applied?.model || provider.model,
       assignedModel: route ? route.connection + '/' + route.model : null, modelFallback: route && !applied ? 'PENUGASAN_TIDAK_DIPAKAI_PROVIDER_AKTIF_TIDAK_LIVE' : null });
     let result;
-    try { result = await require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, run.task, { exec: { role: 'user', sessionId: run.pandawaSession, capabilitySet: ['__none__'] } })); }
+    // Workspace access for a delegated sub-agent (Tahap 0 Bagian 8). v1 dispatched every run with capabilitySet
+    // ['__none__'] (zero tools) and no workspace context, so a Pandawa member could not touch a single file. A run that
+    // carries the delegating turn's workspace now gets exactly the workspace file tools (no shell, no commands, no further
+    // delegation, no computer use), a tool context bound to that turn's root, cancel signal and Authority Gate answers,
+    // and runs as the Owner's delegate (the restriction set, not the role, bounds what it can do).
+    const ws = workspaces.get(runId);
+    const ctxKey = ws ? `${run.pandawaSession}>worker:${run.worker}` : null;
+    const exec = ws && toolContexts && Array.isArray(subagentTools) && subagentTools.length
+      ? { role: 'superadmin', sessionId: run.pandawaSession, capabilitySet: [...subagentTools] }
+      : { role: 'user', sessionId: run.pandawaSession, capabilitySet: ['__none__'] };
+    const task = exec.role === 'superadmin' ? run.task + SUBAGENT_NOTE(ws.root) : run.task;
+    if (exec.role === 'superadmin') {
+      ws.runAbort = new AbortController();
+      const signal = AbortSignal.any([ws.signal, ws.runAbort.signal].filter(Boolean));
+      ws.ctxSignal = signal;
+      toolContexts.set(ctxKey, { root: ws.root, cliSession: ws.cliSession, turnId: ws.parentTurnId, signal, sessionEndsAt: Date.now() + 15 * 60 * 1000,
+        // The sub-agent's file steps appear on the delegating turn (journal STEP rows + CLI), marked with the member name.
+        emit: e => { try { if (e && ['tool', 'diff', 'run'].includes(e.type)) ws.emit?.({ ...e, ...(e.target ? { target: run.worker + ': ' + String(e.target) } : {}), ...(e.type === 'diff' ? { path: e.path, badge: e.badge } : {}), actor: run.worker }); } catch {} },
+        requestPermission: card => (signal.aborted ? Promise.resolve('deny') : ws.requestPermission({ ...card, scope: String(card?.scope || 'Current workspace') + ' (sub-agent ' + run.worker + ')' })) });
+      record(runId, { workspaceRoot: ws.root, parentTurnId: ws.parentTurnId, capabilitySet: [...subagentTools] });
+    }
+    try {
+      const go = () => require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, task, { exec }));
+      result = exec.role === 'superadmin' && turnContext
+        ? await turnContext.run({ id: ws.parentTurnId, signal: ws.ctxSignal, subagent: { worker: run.worker, runId } }, go)
+        : await go();
+    }
     catch { result = { ok: false, error: 'WORKER_EXCEPTION' }; }
-    const mine = provider.ledger.slice(start).filter(e => !e.tools && !claimed.has(e.responseId) && String(e.lastUser || '').includes(run.task.slice(0, 120)));
+    finally { if (ctxKey) toolContexts?.delete(ctxKey); workspaces.delete(runId); }
+    const mine = provider.ledger.slice(start).filter(e => !claimed.has(e.responseId) && (e.subagentRunId === runId || (!e.tools && !e.subagentRunId && String(e.lastUser || '').includes(run.task.slice(0, 120)))));
     for (const e of mine) claimed.add(e.responseId);
     for (const e of mine) {
       const confirmed = e.usageReported && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens);
@@ -88,12 +121,12 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     // Cancelled while running: the provider call could not be aborted (canonical agentHub takes no signal), so its result
     // is discarded and the run ends CANCELLED; the tokens it used are still receipted above.
     if (runs.get(runId).cancelRequested) record(runId, { state: 'CANCELLED', reason: 'CANCELLED_WHILE_RUNNING_RESULT_DISCARDED', attempts });
-    else if (result.ok) record(runId, { state: 'COMPLETED', outputPreview: clean(result.output, 240), attempts });
+    else if (result.ok) record(runId, { state: 'COMPLETED', outputPreview: clean(result.output, 240), output: cleanMultiline(result.output, 16000), attempts });
     else record(runId, { state: 'FAILED', error: clean(result.error, 120), attempts });
   }
 
   const view = r => ({ runId: r.runId, requestId: r.requestId, worker: r.worker, entityId: 'pandawa:' + r.worker, state: r.state, cancelRequested: !!r.cancelRequested,
-    reason: r.reason || null, provider: r.provider || null, model: r.model || null, outputPreview: r.outputPreview || null, error: r.error || null,
+    reason: r.reason || null, provider: r.provider || null, model: r.model || null, outputPreview: r.outputPreview || null, output: r.output || r.outputPreview || null, error: r.error || null,
     engine: r.engine || null, modelSource: r.modelSource || null, llmError: r.llmError || null,
     assignedModel: r.assignedModel || null, modelFallback: r.modelFallback || null,
     attempts: r.attempts ?? null, createdAt: r.createdAt, updatedAt: r.updatedAt });
@@ -170,7 +203,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
   const role = req => { const h = req.headers.authorization || ''; const t = h.startsWith('Bearer ') ? h.slice(7) : ''; return tokenEq(t, credentials.owner) ? 'owner' : tokenEq(t, credentials.requester) ? 'requester' : null; };
 
   // One Owner-approved Pandawa run through Core agentHub (used by the route and by the agent's pandawa_delegate tool).
-  function startRun(input) {
+  function startRun(input, opts = {}) {
     const { requestId, cliSession, worker, task } = input || {};
     if (Object.keys(input || {}).sort().join() !== 'cliSession,requestId,task,worker' || !/^[A-Za-z0-9_-]{8,128}$/.test(requestId || '') || !/^[a-f0-9]{64}$/.test(cliSession || '') ||
         !WORKERS.includes(worker) || typeof task !== 'string' || !task.trim() || task.length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(task)) return { status: 400, body: { success: false, error: 'INVALID_SUBAGENT_REQUEST' } };
@@ -187,10 +220,12 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     const pandawaSession = 'ses_' + runId;
     hub.createPandawaSession({ sessionId: pandawaSession, targetEntity: worker, ownerUserId: 'owner', surface: 'cli', channel: 'cli' });
     record(runId, { requestId, cliSession, worker, task, digest, pandawaSession, state: 'ACCEPTED' });
+    const w = opts?.workspace;
+    if (w && typeof w.root === 'string' && path.isAbsolute(w.root) && typeof w.requestPermission === 'function' && w.cliSession === cliSession) workspaces.set(runId, { ...w });
     enqueue(() => execute(runId)).catch(() => { if (!TERMINAL.has(runs.get(runId).state)) record(runId, { state: 'OUTCOME_UNKNOWN', reason: 'HOST_EXECUTION_ERROR' }); });
     return { status: 202, body: { success: true, data: view(runs.get(runId)) } };
   }
-  function cancelRun(runId) { const r = runs.get(runId); if (r && !TERMINAL.has(r.state) && !r.cancelRequested) record(runId, { cancelRequested: true }); }
+  function cancelRun(runId) { const r = runs.get(runId); if (r && !TERMINAL.has(r.state) && !r.cancelRequested) record(runId, { cancelRequested: true }); try { workspaces.get(runId)?.runAbort?.abort(); } catch {} }
 
   let lastRaiseSpawnAt = 0;
   async function handle(req, res, url) {
@@ -200,6 +235,23 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     if (!who) return json(401, { success: false, error: 'AUTHENTICATION_REQUIRED' });
     try {
       const p = url.pathname;
+      // PRE-04 sabotage test hooks (suite v2 harness only): revoke the model grant, cut the token budget to almost zero,
+      // or force the next provider response(s) malformed / 429 / timeout, all without a Core restart. Owner credential
+      // AND a loopback peer are both required; every arm / fire / release / expiry is journaled; `release` (or the TTL)
+      // restores the normal state.
+      if (p === '/api/r9/test/sabotage') {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress || '')) return json(403, { success: false, error: 'LOOPBACK_REQUIRED' });
+        if (!sabotage) return json(503, { success: false, error: 'SABOTAGE_HOOKS_UNAVAILABLE' });
+        if (req.method === 'GET' && !url.search) return json(200, { success: true, data: sabotage.view() });
+        if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        const input = await body(req, 2048);
+        try {
+          if (input.action === 'arm') return json(200, { success: true, data: sabotage.arm(input) });
+          if (input.action === 'release') return json(200, { success: true, data: sabotage.release(input.vector || 'all') });
+          return json(400, { success: false, error: 'SABOTAGE_ACTION_INVALID' });
+        } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
+      }
       // Mata Dewa: public feeds read by requester or owner; keys, own cameras and ALPR are Owner-only (enforced in the module).
       if (mataDewa && p.startsWith('/api/r9/mata-dewa/')) return await mataDewa.handle(req, res, url, json, { who, body });
       // Pandawa team discussions (pandawa-team.cjs): Owner writes with the CLI lease; requester reads are redacted.
@@ -677,7 +729,7 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
         }
         if (req.method !== 'POST' || url.search || action === 'events' || (id && !action)) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
         const input = await body(req, 16384);
-        if (!id) return json(202, { success: true, data: turns.start({ cliSession: input.cliSession, client: input.client, text: input.text, cwd: input.cwd, owner: true }) });
+        if (!id) return json(202, { success: true, data: turns.start({ cliSession: input.cliSession, client: input.client, text: input.text, cwd: input.cwd, owner: true, expectArtifacts: input.expectArtifacts }) });
         // `surface: 'notch'`: Owner decision from the desktop notch (no CLI lease); any other surface value is refused.
         if (action === 'permission') {
           if (input.surface !== undefined && input.surface !== 'notch') return json(400, { success: false, error: 'SURFACE_INVALID' });
@@ -727,6 +779,22 @@ function createR9Routes({ directory, credentials, hub, registry, canonicalUsageT
     } catch (error) { if (res.headersSent) { res.end(); return true; } return json(error.status || 503, { success: false, error: error.status ? error.message : 'R9_UNAVAILABLE' }); }
   }
   handle.recordTurnUsage = recordTurnUsage;
+  handle.usageFor = usageFor;
+  // PRE-06: what the agent may read about its own session (session_token_usage tool): the durable receipts of this CLI
+  // session plus the settled calls of the running turn (receipted when that turn ends), with the same filter receipts use.
+  handle.usageForTurn = ({ cliSession, turnId }) => {
+    if (!/^[a-f0-9]{64}$/.test(cliSession || '')) throw Error('CLI_SESSION_REQUIRED');
+    const s = usageFor(cliSession);
+    const curAll = (registry.active().ledger || []).filter(e => e.turnId === turnId && e.tools > 0 && !e.subagentRunId && !claimed.has(e.responseId) && Number.isSafeInteger(e.promptTokens) && Number.isSafeInteger(e.completionTokens));
+    const cur = curAll.filter(e => !e.estimated);
+    const inputTokens = cur.reduce((n, e) => n + e.promptTokens, 0), outputTokens = cur.reduce((n, e) => n + e.completionTokens, 0);
+    return { source: 'core-durable-receipts', session: { inputTokens: s.inputTokens, outputTokens: s.outputTokens, totalTokens: s.totalTokens, confirmedReceipts: s.confirmedReceipts,
+        unknownUsageReceipts: s.unknownUsageReceipts, attemptsWithoutUsage: s.attemptsWithoutUsage, complete: s.complete, byProvider: s.byProvider, byMember: s.byMember },
+      currentTurn: { turnId, modelCalls: cur.length, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, estimatedCalls: curAll.length - cur.length,
+        note: 'settled calls of this turn so far; Core receipts them when the turn ends' },
+      totalTokensIncludingCurrentTurn: s.totalTokens + inputTokens + outputTokens, cost: s.cost,
+      costNote: 'Core tidak pernah mengestimasi biaya uang/rupiah tanpa rate provenance resmi (UNAVAILABLE_NO_RATE_PROVENANCE); laporkan angka token dari receipt apa adanya dan jangan mengarang konversi rupiah.' };
+  };
   handle.sessions = sessions;
   handle.pandawa = { start: startRun, view: id => (runs.has(id) ? view(runs.get(id)) : null), cancel: cancelRun, workers: WORKERS };
   return handle;

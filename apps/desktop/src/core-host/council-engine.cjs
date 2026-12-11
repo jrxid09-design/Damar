@@ -28,6 +28,150 @@ const clean = (s, n = 400) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x
 const hashId = (prefix, seed) => prefix + '_' + crypto.createHash('sha256').update(String(seed)).digest('hex').slice(0, 16);
 const AUTONOMOUS_SESSION_ID = crypto.createHash('sha256').update('damar-council-autonomous-session-v1').digest('hex');
 
+function normSigToken(value, fallback = 'umum') {
+  const s = String(value ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return (s || fallback).slice(0, 64);
+}
+
+function normSigSubject(actor, fallback = 'core') {
+  const raw = String(actor ?? '').trim();
+  if (/^mcp-[0-9a-f-]{8,}$/i.test(raw)) return 'mcp_worker';
+  return normSigToken(raw, fallback);
+}
+
+// Stable case signature derived strictly from structured detection fields:
+//   { category, subject, signalClass }
+// Never reads free-text titles, reprimand/error text, dynamic failure counts, dynamic severity, or timestamps.
+function extractCaseSignatureFields(input = {}) {
+  const obj = input && typeof input === 'object' ? input : {};
+  const src = normSigToken(obj.source || '', '');
+  const rawDom = obj.category || (obj.domain && obj.domain !== 'Kasus Otonom Core' && obj.domain !== 'Pandawa Council' ? obj.domain : '') || '';
+  const dom = normSigToken(rawDom, '');
+
+  if (src === 'werkudara' || dom === 'pengawasan_werkudara') {
+    return {
+      category: 'pengawasan_werkudara',
+      subject: normSigSubject(obj.subject || obj.actor || 'werkudara', 'werkudara'),
+      signalClass: normSigToken(obj.signalClass || 'vonis_kritis', 'vonis_kritis'),
+    };
+  }
+  if (src === 'turn_failures' || dom === 'stabilitas_giliran') {
+    return {
+      category: 'stabilitas_giliran',
+      subject: normSigSubject(obj.subject || obj.actor || 'damar', 'damar'),
+      signalClass: normSigToken(obj.signalClass || 'kegagalan_giliran_berulang', 'kegagalan_giliran_berulang'),
+    };
+  }
+  if (dom === 'patroli_cybersec' || obj.patrolKind) {
+    return {
+      category: 'patroli_cybersec',
+      subject: normSigSubject(obj.subject || obj.patrolKind || obj.actor || 'sistem', 'sistem'),
+      signalClass: normSigToken(obj.signalClass || 'patroli_gagal', 'patroli_gagal'),
+    };
+  }
+  if (src === 'cybersec' || dom === 'cyber_defense') {
+    return {
+      category: 'cyber_defense',
+      subject: normSigSubject(obj.subject || obj.target || obj.actor || 'werkudara', 'werkudara'),
+      signalClass: normSigToken(obj.signalClass || obj.alertCategory || obj.alertType || obj.ruleId || 'cyber_alert', 'cyber_alert'),
+    };
+  }
+  return {
+    category: dom || src || 'kasus_otonom',
+    subject: normSigSubject(obj.subject || obj.actor || 'core', 'core'),
+    signalClass: normSigToken(obj.signalClass || obj.kind || src || 'kasus_otonom', 'kasus_otonom'),
+  };
+}
+
+function computeCaseSignature(input = {}) {
+  const f = extractCaseSignatureFields(input);
+  return hashId('csig', `${f.category}|${f.subject}|${f.signalClass}`);
+}
+
+function inferLegacyCaseSignature(record = {}) {
+  if (!record || typeof record !== 'object') return null;
+  if (typeof record.caseSignature === 'string' && /^csig_[0-9a-f]{16}$/.test(record.caseSignature)) {
+    return {
+      caseSignature: record.caseSignature,
+      signatureFields: record.signatureFields && typeof record.signatureFields === 'object' ? record.signatureFields : null,
+    };
+  }
+  if (record.autonomous === false && !record.caseId) return null;
+  const cid = String(record.caseId || '');
+  const txt = String(record.topic || record.title || '');
+  let signatureFields = null;
+  if (cid.startsWith('case_turns_') || /^\[CASE\s+Stabilitas Giliran\]/i.test(txt)) {
+    signatureFields = extractCaseSignatureFields({ source: 'turn_failures', domain: 'Stabilitas Giliran', actor: 'damar' });
+  } else if (cid.startsWith('case_wk_') || /^\[CASE\s+Pengawasan Werkudara\]/i.test(txt)) {
+    const mActor = /Vonis Kritis Werkudara\s*\(([^)]+)\)/i.exec(txt);
+    signatureFields = extractCaseSignatureFields({
+      source: 'werkudara',
+      domain: 'Pengawasan Werkudara',
+      actor: mActor ? mActor[1].trim() : 'werkudara',
+    });
+  } else if (cid.startsWith('case_patrol_') || /^\[CASE\s+Patroli Cybersec\]/i.test(txt)) {
+    const mKind = /Temuan Patroli Cybersec\s*\(([^)]+)\)/i.exec(txt);
+    signatureFields = extractCaseSignatureFields({
+      source: 'cybersec',
+      domain: 'Patroli Cybersec',
+      patrolKind: mKind ? mKind[1].trim() : 'sistem',
+    });
+  } else if (cid.startsWith('case_cy_open_') || /^\[CASE\s+Cyber Defense\]\s+\d+\s+Insiden Aktif/i.test(txt)) {
+    signatureFields = extractCaseSignatureFields({
+      source: 'cybersec',
+      domain: 'Cyber Defense',
+      actor: 'werkudara',
+      signalClass: 'open_incidents',
+    });
+  } else if (cid.startsWith('case_cy_') || /^\[CASE\s+Cyber Defense\]/i.test(txt)) {
+    signatureFields = extractCaseSignatureFields({
+      source: 'cybersec',
+      domain: 'Cyber Defense',
+      actor: 'werkudara',
+      signalClass: 'cyber_alert',
+    });
+  } else if (!cid && !record.autonomous) {
+    return null;
+  } else {
+    signatureFields = extractCaseSignatureFields({
+      category: 'kasus_otonom',
+      subject: 'core',
+      signalClass: cid.replace(/_[0-9a-f]{8,}$/i, '') || 'kasus_otonom',
+    });
+  }
+  return { caseSignature: computeCaseSignature(signatureFields), signatureFields };
+}
+
+function mergeOccurrenceLists(...lists) {
+  const byKey = new Map();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const o of list) {
+      if (!o || typeof o !== 'object') continue;
+      const key = o.occurrenceId
+        || (o.caseId && o.sourceProposalId ? `${o.caseId}:${o.sourceProposalId}` : null)
+        || (o.caseId ? `${o.caseId}:${o.discussionId || ''}` : null)
+        || `${o.discussionId || ''}:${o.at || ''}:${clean(o.evidence || o.title || '', 64)}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          occurrenceId: o.occurrenceId || o.caseId || hashId('occ', key),
+          caseId: o.caseId || null,
+          discussionId: o.discussionId || null,
+          ...(o.sourceProposalId ? { sourceProposalId: o.sourceProposalId } : {}),
+          title: clean(o.title || '', 160),
+          ...(o.domain ? { domain: clean(o.domain, 80) } : {}),
+          ...(o.severity ? { severity: clean(o.severity, 24) } : {}),
+          evidence: clean(o.evidence || o.trigger || o.title || '', 800),
+          at: typeof o.at === 'number' ? o.at : Date.now(),
+        });
+      }
+    }
+  }
+  return [...byKey.values()]
+    .sort((a, b) => (a.at || 0) - (b.at || 0))
+    .map((o, idx) => ({ ...o, occurrenceNumber: idx + 1 }));
+}
+
 function isResearchTool(t) {
   if (!t || typeof t.name !== 'string' || typeof t.execute !== 'function') return false;
   if (RESEARCH_TOOL_ALLOW.has(t.name)) return true;
@@ -55,6 +199,8 @@ function createDiscussionToolExecutor({
   registerContext = () => {},
   unregisterContext = () => {},
   defaultRoot = null,
+  // PRE-01: every refusal decided here is reported to the policy-denial journal (optional; never blocks a discussion).
+  onDenial = () => {},
 } = {}) {
   const resolveTools = () => {
     try {
@@ -80,14 +226,17 @@ function createDiscussionToolExecutor({
       const card = { tool: toolName, run: clean(JSON.stringify(args || {}), 300) };
       // Irreversible / destructive / credential / outbound / payment / computer_use actions are strictly blocked in discussion context.
       if (gateExplicit(card)) {
+        try { onDenial({ category: 'DISCUSSION_GATE', tool: toolName, args, rule: 'gateExplicit() category is blocked inside a Council discussion', mode, actor: { kind: 'council-member', id: member, discussionId } }); } catch {}
         return { ok: false, error: 'GATE_EXPLICIT_REQUIRES_OWNER', summary: `${toolName}: ditolak (aksi butuh persetujuan eksplisit Owner)` };
       }
       const allowed = resolveTools();
       const tool = allowed.find(t => t.name === toolName);
       if (!tool) {
+        try { onDenial({ category: 'DISCUSSION_TOOL_CLASS', tool: toolName, args, rule: 'Council discussions offer the research/read tool class only', mode, actor: { kind: 'council-member', id: member, discussionId } }); } catch {}
         return { ok: false, error: 'TOOL_NOT_ALLOWED_IN_DISCUSSION', summary: `${toolName}: tidak tersedia di kelas riset/baca Council` };
       }
       if (mode === 'read-only' && !(tool.readOnly === true || tool.meta?.readOnly === true || RESEARCH_TOOL_ALLOW.has(tool.name))) {
+        try { onDenial({ category: 'GATE_READ_ONLY', tool: toolName, args, rule: "Authority Gate mode 'read-only' refuses every consequential call", mode, actor: { kind: 'council-member', id: member, discussionId } }); } catch {}
         return { ok: false, error: 'READ_ONLY_PROFILE', summary: `${toolName}: ditolak oleh profil read-only` };
       }
       const effRoot = (typeof root === 'string' && root && fs.existsSync(root))
@@ -103,10 +252,11 @@ function createDiscussionToolExecutor({
         emit: () => {},
         requestPermission: async permCard => {
           const m = gateMode(settings?.autonomy?.() || 'mandat');
-          if (m === 'read-only') return 'deny';
-          if (gateExplicit(permCard)) return 'deny';
+          const refuse = (category, rule) => { try { onDenial({ category, tool: permCard?.tool || toolName, args: { run: permCard?.run ?? null }, rule, mode: m, actor: { kind: 'council-member', id: member, discussionId } }); } catch {} return 'deny'; };
+          if (m === 'read-only') return refuse('GATE_READ_ONLY', "Authority Gate mode 'read-only' refuses every consequential call");
+          if (gateExplicit(permCard)) return refuse('DISCUSSION_GATE', 'gateExplicit() category is blocked inside a Council discussion');
           if (m === 'mandat' || m === 'nonaktif') return 'once';
-          return 'deny';
+          return refuse('DISCUSSION_GATE', "mode 'tanya': a Council discussion cannot raise an Owner card");
         },
       };
       registerContext(ctxKey, ctx);
@@ -169,6 +319,8 @@ function createCouncilEngine({
   readJsonl,
   isProtectedRoot = () => false,
   defaultRoot = null,
+  // PRE-01: every refusal decided here is reported to the policy-denial journal (optional; never blocks a discussion).
+  onDenial = () => {},
 } = {}) {
   if (!proposalsFile || !projectsFile || typeof appendDurable !== 'function' || typeof readJsonl !== 'function') {
     throw Error('COUNCIL_ENGINE_DEPS_REQUIRED');
@@ -194,16 +346,19 @@ function createCouncilEngine({
   if (stateFile) {
     try {
       const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      if (Array.isArray(st?.handledCases)) handledCases = new Set(st.handledCases.filter(x => typeof x === 'string').slice(-300));
+      if (Array.isArray(st?.handledCases)) handledCases = new Set(st.handledCases.filter(x => typeof x === 'string').slice(-1000));
     } catch {}
   }
   const saveState = () => {
     if (!stateFile) return;
-    try { fs.writeFileSync(stateFile, JSON.stringify({ handledCases: [...handledCases].slice(-300) })); } catch {}
+    try { fs.writeFileSync(stateFile, JSON.stringify({ handledCases: [...handledCases].slice(-1000) })); } catch {}
   };
 
   function writeProposal(row) {
-    const r = { updatedAt: Date.now(), ...row };
+    const prev = row?.proposalId ? proposals.get(row.proposalId) : null;
+    const now = Date.now();
+    const minTs = prev ? Math.max(prev.updatedAt || 0, prev.createdAt || 0) + 1 : 0;
+    const r = { ...row, updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : Math.max(now, minTs) };
     appendDurable(proposalsFile, r);
     applyProposalRow(r);
     return proposals.get(r.proposalId);
@@ -215,6 +370,157 @@ function createCouncilEngine({
     return projects.get(r.projectId);
   }
 
+  function buildOccurrenceFromCase(c, discussionId = null) {
+    return {
+      occurrenceId: c.id,
+      caseId: c.id,
+      ...(discussionId ? { discussionId } : {}),
+      title: clean(c.title, 160),
+      domain: clean(c.domain, 80),
+      severity: clean(c.severity, 24),
+      evidence: clean(c.trigger, 800),
+      at: typeof c.at === 'number' ? c.at : Date.now(),
+    };
+  }
+
+  function legacyOccurrenceOfProposal(p) {
+    return {
+      occurrenceId: p.caseId || p.discussionId || p.proposalId,
+      caseId: p.caseId || null,
+      discussionId: p.discussionId || null,
+      sourceProposalId: p.proposalId,
+      title: clean(p.title || 'Pengajuan Pandawa Council', 160),
+      evidence: clean(p.trigger || p.title || '', 800),
+      at: typeof p.createdAt === 'number' ? p.createdAt : (typeof p.updatedAt === 'number' ? p.updatedAt : Date.now()),
+    };
+  }
+
+  // One-time / idempotent backlog consolidation:
+  //  - Links legacy autonomous discussions to their caseSignature without altering transcript content.
+  //  - Groups all PENDING_OWNER proposals sharing a caseSignature into 1 canonical PENDING_OWNER proposal
+  //    carrying the combined chronological occurrence history; absorbed duplicates are marked MERGED with
+  //    mergedInto -> canonical.proposalId (nothing deleted, no decision made on Owner's behalf).
+  function consolidateBacklog() {
+    let linkedDiscussions = 0;
+    let consolidatedGroups = 0;
+    let mergedProposals = 0;
+
+    if (team && typeof team.listAll === 'function' && typeof team.linkSignature === 'function') {
+      for (const d of team.listAll('owner')) {
+        if (!d || !d.discussionId || d.caseSignature) continue;
+        const inf = inferLegacyCaseSignature(d);
+        if (!inf) continue;
+        team.linkSignature(d.discussionId, {
+          caseSignature: inf.caseSignature,
+          signatureFields: inf.signatureFields,
+          occurrence: {
+            occurrenceId: d.caseId || d.discussionId,
+            caseId: d.caseId || null,
+            discussionId: d.discussionId,
+            title: clean(d.topic || '', 160),
+            evidence: clean(d.topic || '', 800),
+            at: typeof d.createdAt === 'number' ? d.createdAt : Date.now(),
+          },
+        });
+        linkedDiscussions++;
+      }
+    }
+
+    const bySig = new Map();
+    for (const p of proposals.values()) {
+      if (!p || p.status !== 'PENDING_OWNER') continue;
+      const inf = inferLegacyCaseSignature(p);
+      if (!inf) continue;
+      const bucket = bySig.get(inf.caseSignature) || [];
+      bucket.push({ prop: p, sig: inf.caseSignature, fields: p.signatureFields || inf.signatureFields });
+      bySig.set(inf.caseSignature, bucket);
+    }
+
+    for (const [sig, entries] of bySig.entries()) {
+      entries.sort((a, b) => ((a.prop.createdAt || 0) - (b.prop.createdAt || 0)) || String(a.prop.proposalId).localeCompare(String(b.prop.proposalId)));
+      if (entries.length === 1) {
+        const only = entries[0].prop;
+        if (only.caseSignature === sig && Array.isArray(only.occurrences) && only.occurrences.length >= 1) continue;
+        const occs = mergeOccurrenceLists(only.occurrences, [legacyOccurrenceOfProposal(only)]);
+        const latestDisc = team?.findLatestBySignature?.(sig) || null;
+        writeProposal({
+          proposalId: only.proposalId,
+          discussionId: latestDisc?.discussionId || only.discussionId,
+          caseSignature: sig,
+          signatureFields: entries[0].fields,
+          occurrences: occs,
+          occurrenceCount: occs.length,
+          updatedAt: only.updatedAt || only.createdAt || Date.now(),
+        });
+        continue;
+      }
+
+      consolidatedGroups++;
+      const canonicalEntry = entries[entries.length - 1];
+      const canonical = canonicalEntry.prop;
+      const absorbed = entries.slice(0, -1).map(e => e.prop);
+      const mergedOccurrences = mergeOccurrenceLists(
+        ...entries.map(e => (Array.isArray(e.prop.occurrences) && e.prop.occurrences.length ? e.prop.occurrences : [legacyOccurrenceOfProposal(e.prop)]))
+      );
+      const allMergedFrom = [...new Set([
+        ...entries.flatMap(e => (Array.isArray(e.prop.mergedFrom) ? e.prop.mergedFrom : [])),
+        ...absorbed.map(p => p.proposalId),
+      ])].filter(id => id && id !== canonical.proposalId);
+      const allDiscussionIds = [...new Set(
+        entries.flatMap(e => [...(Array.isArray(e.prop.discussionIds) ? e.prop.discussionIds : []), e.prop.discussionId]).filter(Boolean)
+      )];
+      const combinedLiterature = [...new Set(
+        entries.flatMap(e => (Array.isArray(e.prop.literature) ? e.prop.literature : []))
+      )].slice(-16);
+      const latestDisc = team?.findLatestBySignature?.(sig) || null;
+      const now = Date.now();
+
+      for (const oldProp of absorbed) {
+        writeProposal({
+          proposalId: oldProp.proposalId,
+          caseSignature: sig,
+          signatureFields: canonicalEntry.fields,
+          status: 'MERGED',
+          mergedInto: canonical.proposalId,
+          mergedAt: now,
+        });
+        mergedProposals++;
+      }
+
+      const baseReqs = (Array.isArray(canonical.dataRequirements) ? canonical.dataRequirements : [])
+        .filter(x => !/^Riwayat kemunculan tercatat:/i.test(String(x)));
+      baseReqs.push(`Riwayat kemunculan tercatat: ${mergedOccurrences.length} kejadian terkonsolidasi.`);
+
+      writeProposal({
+        proposalId: canonical.proposalId,
+        discussionId: latestDisc?.discussionId || canonical.discussionId,
+        discussionIds: allDiscussionIds,
+        caseSignature: sig,
+        signatureFields: canonicalEntry.fields,
+        occurrences: mergedOccurrences,
+        occurrenceCount: mergedOccurrences.length,
+        mergedFrom: allMergedFrom,
+        literature: combinedLiterature,
+        dataRequirements: baseReqs,
+        status: 'PENDING_OWNER',
+        consolidatedAt: now,
+      });
+    }
+
+    if (mergedProposals > 0 || linkedDiscussions > 0) {
+      try {
+        activityJournal?.record?.({
+          source: 'pandawa',
+          actor: 'damar',
+          kind: 'council_backlog_consolidated',
+          detail: `${consolidatedGroups} kelompok kasus, ${mergedProposals} proposal MERGED, ${linkedDiscussions} diskusi dikaitkan tanda tangan.`,
+        });
+      } catch {}
+    }
+
+    return { consolidatedGroups, mergedProposals, linkedDiscussions };
+  }
+
   // Real Core case detection (strictly zero simulated data).
   function collectCases(now = Date.now()) {
     const cases = [];
@@ -222,7 +528,16 @@ function createCouncilEngine({
     const pushCase = c => {
       if (!c || !c.id || seen.has(c.id)) return;
       seen.add(c.id);
-      cases.push({ ...c, discussed: handledCases.has(c.id) });
+      const signatureFields = extractCaseSignatureFields(c);
+      const caseSignature = computeCaseSignature(signatureFields);
+      const existingDisc = team?.findLatestBySignature?.(caseSignature) || null;
+      cases.push({
+        ...c,
+        caseSignature,
+        signatureFields,
+        existingDiscussionId: existingDisc?.discussionId || null,
+        discussed: handledCases.has(c.id),
+      });
     };
 
     const journalRows = activityJournal ? activityJournal.recent(300) : [];
@@ -239,6 +554,7 @@ function createCouncilEngine({
         id,
         source: 'werkudara',
         domain: 'Pengawasan Werkudara',
+        signalClass: 'vonis_kritis',
         severity: 'KRITIS',
         title: clean(`Vonis Kritis Werkudara (${r.actor || 'agen'})`, 120),
         trigger: detail,
@@ -261,10 +577,11 @@ function createCouncilEngine({
           id,
           source: 'cybersec',
           domain: 'Cyber Defense',
+          signalClass: a.category || a.type || a.ruleId || a.code || 'cyber_alert',
           severity: clean(String(a.severity || 'TINGGI').toUpperCase(), 20),
           title,
           trigger: detail,
-          actor: 'werkudara',
+          actor: a.target || a.service || a.host || a.actor || 'werkudara',
           at: typeof a.at === 'number' ? a.at : (Date.parse(a.at || a.updatedAt || '') || now),
         });
       }
@@ -274,6 +591,7 @@ function createCouncilEngine({
           id: hashId('case_cy_open', `open-${count}`),
           source: 'cybersec',
           domain: 'Cyber Defense',
+          signalClass: 'open_incidents',
           severity: 'KRITIS',
           title: `${count} Insiden Aktif Damar Cyber`,
           trigger: `Damar Cyber melaporkan ${count} insiden keamanan aktif yang belum ditutup.`,
@@ -290,6 +608,8 @@ function createCouncilEngine({
           id,
           source: 'cybersec',
           domain: 'Patroli Cybersec',
+          patrolKind: p.kind || 'sistem',
+          signalClass: 'patroli_gagal',
           severity: 'TINGGI',
           title: clean(`Temuan Patroli Cybersec (${p.kind || 'sistem'})`, 120),
           trigger: detail,
@@ -310,6 +630,7 @@ function createCouncilEngine({
         id,
         source: 'turn_failures',
         domain: 'Stabilitas Giliran',
+        signalClass: 'kegagalan_giliran_berulang',
         severity: failedTurns.length >= 3 ? 'KRITIS' : 'TINGGI',
         title: `Kegagalan Giliran Berulang (${failedTurns.length}x)`,
         trigger: `Terjadi ${failedTurns.length} kegagalan giliran dalam 2 jam terakhir. Pola galat: ${reasons.join('; ') || 'tidak diketahui'}.`,
@@ -323,22 +644,70 @@ function createCouncilEngine({
     return cases.slice(0, 24);
   }
 
-  function startFromCase(caseId, { autonomous = true, cliSession = null, root = null } = {}) {
+  function startFromCase(caseId, { autonomous = true, cliSession = null, root = null, extraCases = [] } = {}) {
     if (!team) throw Object.assign(Error('PANDAWA_TEAM_UNAVAILABLE'), { status: 503 });
     const all = collectCases();
     const picked = all.find(c => c.id === caseId);
     if (!picked) throw Object.assign(Error('CASE_NOT_FOUND'), { status: 404 });
     const topic = clean(`[CASE ${picked.domain}] ${picked.title} — ${picked.trigger}`, 4000);
     const sid = cliSession || AUTONOMOUS_SESSION_ID;
+
+    // Requirement 5: Owner manual path is excluded from autonomous deduplication.
+    if (!autonomous) {
+      const startedManual = team.start({
+        cliSession: sid,
+        root: root || defaultRoot || null,
+        mode: 'debate',
+        topic,
+        caseId: picked.id,
+        autonomous: false,
+      });
+      return { case: picked, discussion: startedManual, reopened: false };
+    }
+
+    const batchCases = [...(Array.isArray(extraCases) ? extraCases : []), picked]
+      .filter((c, i, arr) => c && c.id && arr.findIndex(x => x?.id === c.id) === i)
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+    const occs = batchCases.map(c => buildOccurrenceFromCase(c));
+
+    // Requirement 2: Reopen the LAST existing discussion sharing this caseSignature (any state), never create a duplicate.
+    const existing = typeof team.findLatestBySignature === 'function'
+      ? team.findLatestBySignature(picked.caseSignature)
+      : null;
+
+    if (existing && typeof team.reopenCase === 'function') {
+      const reopened = team.reopenCase(existing.discussionId, {
+        caseId: picked.id,
+        caseSignature: picked.caseSignature,
+        signatureFields: picked.signatureFields,
+        occurrences: occs.map(o => ({ ...o, discussionId: existing.discussionId })),
+      });
+      for (const c of batchCases) handledCases.add(c.id);
+      saveState();
+      try {
+        activityJournal?.record?.({
+          source: 'pandawa',
+          actor: 'damar',
+          kind: 'autonomous_case_reopened',
+          discussionId: reopened.discussionId,
+          detail: `${picked.caseSignature} (#${reopened.occurrenceCount}): ${picked.title}`,
+        });
+      } catch {}
+      return { case: picked, discussion: reopened, reopened: true };
+    }
+
     const started = team.start({
       cliSession: sid,
       root: root || defaultRoot || null,
       mode: 'debate',
       topic,
       caseId: picked.id,
-      autonomous: Boolean(autonomous),
+      caseSignature: picked.caseSignature,
+      signatureFields: picked.signatureFields,
+      occurrences: occs,
+      autonomous: true,
     });
-    handledCases.add(picked.id);
+    for (const c of batchCases) handledCases.add(c.id);
     saveState();
     try {
       activityJournal?.record?.({
@@ -346,10 +715,10 @@ function createCouncilEngine({
         actor: 'damar',
         kind: 'autonomous_case_started',
         discussionId: started.discussionId,
-        detail: `${picked.id}: ${picked.title}`,
+        detail: `${picked.id} (${picked.caseSignature}): ${picked.title}`,
       });
     } catch {}
-    return { case: picked, discussion: started };
+    return { case: picked, discussion: started, reopened: false };
   }
 
   function tickAutonomous() {
@@ -361,8 +730,16 @@ function createCouncilEngine({
     const pending = collectCases().filter(c => !c.discussed && (c.severity === 'KRITIS' || c.source === 'cybersec' || c.source === 'turn_failures'));
     if (!pending.length) return { started: false, reason: 'NO_NEW_CASE' };
     try {
-      const res = startFromCase(pending[0].id, { autonomous: true });
-      return { started: true, caseId: pending[0].id, discussionId: res.discussion.discussionId };
+      const chosen = pending[0];
+      const extraCases = pending.slice(1).filter(c => c.caseSignature === chosen.caseSignature);
+      const res = startFromCase(chosen.id, { autonomous: true, extraCases });
+      return {
+        started: true,
+        reopened: res.reopened === true,
+        caseId: chosen.id,
+        caseSignature: chosen.caseSignature,
+        discussionId: res.discussion.discussionId,
+      };
     } catch (err) {
       return { started: false, reason: clean(err?.message || 'START_FAILED', 80) };
     }
@@ -370,9 +747,16 @@ function createCouncilEngine({
 
   function createProposalFromDiscussion(discussion, synthesisText) {
     if (!discussion || !discussion.discussionId) return null;
-    // Avoid duplicate proposal for same discussion + synthesis length
-    const existing = [...proposals.values()].find(p => p.discussionId === discussion.discussionId && p.status === 'PENDING_OWNER');
-    if (existing) return existing;
+    const isManualOwner = discussion.autonomous !== true && !discussion.caseSignature && !discussion.caseId;
+    const sigInfo = isManualOwner ? null : inferLegacyCaseSignature(discussion);
+    const sig = sigInfo?.caseSignature || null;
+    const sigFields = discussion.signatureFields || sigInfo?.signatureFields || null;
+
+    // For manual Owner discussions (no autonomous signature), avoid exact duplicate PENDING_OWNER on same discussionId.
+    if (!sig) {
+      const existingManual = [...proposals.values()].find(p => p.discussionId === discussion.discussionId && p.status === 'PENDING_OWNER');
+      if (existingManual) return existingManual;
+    }
 
     const events = Array.isArray(discussion.events) ? discussion.events : [];
     const sec = parseSynthesisSections(synthesisText);
@@ -401,10 +785,88 @@ function createCouncilEngine({
     if (literature.length) dataRequirements.push(`Sumber riset & berkas terverifikasi: ${literature.length} langkah tool.`);
     if (!dataRequirements.length) dataRequirements.push('Konfirmasi data & lingkup berkas pada folder tujuan project.');
 
+    const discOccurrences = Array.isArray(discussion.occurrences) && discussion.occurrences.length
+      ? discussion.occurrences.map(o => ({ ...o, discussionId: o.discussionId || discussion.discussionId }))
+      : (sig ? [{
+          occurrenceId: discussion.caseId || discussion.discussionId,
+          caseId: discussion.caseId || null,
+          discussionId: discussion.discussionId,
+          title: clean(discussion.topic || 'Pengajuan Pandawa Council', 160),
+          evidence: clean(discussion.topic || '', 800),
+          at: typeof discussion.updatedAt === 'number' ? discussion.updatedAt : Date.now(),
+        }] : []);
+
+    // Requirement 3: Maximum ONE PENDING_OWNER proposal per caseSignature forever.
+    const existingBySig = sig
+      ? [...proposals.values()].find(p => p.status === 'PENDING_OWNER' && (p.caseSignature || inferLegacyCaseSignature(p)?.caseSignature) === sig)
+      : null;
+
+    if (existingBySig) {
+      const mergedOccurrences = mergeOccurrenceLists(
+        Array.isArray(existingBySig.occurrences) && existingBySig.occurrences.length
+          ? existingBySig.occurrences
+          : [legacyOccurrenceOfProposal(existingBySig)],
+        discOccurrences
+      );
+      const mergedLit = [...new Set([...(Array.isArray(existingBySig.literature) ? existingBySig.literature : []), ...literature])].slice(-12);
+      const allDiscussionIds = [...new Set([
+        ...(Array.isArray(existingBySig.discussionIds) ? existingBySig.discussionIds : []),
+        existingBySig.discussionId,
+        discussion.discussionId,
+      ].filter(Boolean))];
+      const latestOcc = mergedOccurrences[mergedOccurrences.length - 1] || null;
+      const reqs = [...dataRequirements, `Riwayat kemunculan tercatat: ${mergedOccurrences.length} kejadian.`];
+      const updated = writeProposal({
+        proposalId: existingBySig.proposalId,
+        discussionId: discussion.discussionId,
+        discussionIds: allDiscussionIds,
+        caseId: discussion.caseId || existingBySig.caseId || null,
+        caseSignature: sig,
+        signatureFields: sigFields,
+        autonomous: discussion.autonomous === true || existingBySig.autonomous === true,
+        title: clean(discussion.topic || existingBySig.title || 'Pengajuan Pandawa Council', 160),
+        domain: existingBySig.domain || (discussion.caseId ? 'Kasus Otonom Core' : 'Pandawa Council'),
+        trigger: clean(latestOcc?.evidence || discussion.topic || existingBySig.trigger || '', 360),
+        mission: clean(sec.decision || synthesisText || discussion.topic, 800),
+        basis: clean(sec.basis, 600),
+        dissent: clean(sec.dissent, 400),
+        synthesis: clean(synthesisText, 2400),
+        literature: mergedLit,
+        hypotheses: hypotheses.slice(-8),
+        packages: packages.slice(0, 5),
+        dataRequirements: reqs,
+        occurrences: mergedOccurrences,
+        occurrenceCount: mergedOccurrences.length,
+        suggestedRoot: (typeof discussion.root === 'string' && discussion.root) ? discussion.root : (existingBySig.suggestedRoot || null),
+        status: 'PENDING_OWNER',
+      });
+      try {
+        activityJournal?.record?.({
+          source: 'pandawa',
+          actor: 'damar',
+          kind: 'proposal_updated',
+          discussionId: discussion.discussionId,
+          detail: `${updated.proposalId} (${sig}, #${mergedOccurrences.length}): ${updated.title}`,
+        });
+      } catch {}
+      return updated;
+    }
+
+    const initialOccurrences = sig ? mergeOccurrenceLists(discOccurrences) : [];
+    if (initialOccurrences.length > 1) {
+      dataRequirements.push(`Riwayat kemunculan tercatat: ${initialOccurrences.length} kejadian.`);
+    }
     const proposalId = 'prop_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
     const created = writeProposal({
       proposalId,
       discussionId: discussion.discussionId,
+      ...(sig ? {
+        discussionIds: [discussion.discussionId],
+        caseSignature: sig,
+        signatureFields: sigFields,
+        occurrences: initialOccurrences,
+        occurrenceCount: initialOccurrences.length,
+      } : {}),
       caseId: discussion.caseId || null,
       autonomous: discussion.autonomous === true,
       title: clean(discussion.topic || 'Pengajuan Pandawa Council', 160),
@@ -437,6 +899,9 @@ function createCouncilEngine({
   function decideProposal(proposalId, { decision, note = '', projectKind = 'new', targetDir = null, existingProjectId = null } = {}) {
     const prop = proposals.get(proposalId);
     if (!prop) throw Object.assign(Error('PROPOSAL_NOT_FOUND'), { status: 404 });
+    if (prop.status === 'MERGED') {
+      throw Object.assign(Error('PROPOSAL_MERGED'), { status: 409, mergedInto: prop.mergedInto || null });
+    }
     if (!['approve', 'reject', 'revise'].includes(decision)) throw Object.assign(Error('DECISION_INVALID'), { status: 400 });
     const cleanNote = clean(note, 1000);
 
@@ -525,33 +990,48 @@ function createCouncilEngine({
     return { proposal: updated, project };
   }
 
-  const listProposals = (who = 'owner') => [...proposals.values()]
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-    .slice(0, 40)
-    .map(p => who === 'owner' ? p : ({
-      proposalId: p.proposalId,
-      discussionId: p.discussionId,
-      title: p.title,
-      domain: p.domain,
-      status: p.status,
-      createdAt: p.createdAt,
-      decidedAt: p.decidedAt || null,
-      projectId: p.projectId || null,
-    }));
+  const redactProposal = (p, who = 'owner') => (who === 'owner' ? p : ({
+    proposalId: p.proposalId,
+    discussionId: p.discussionId,
+    caseSignature: p.caseSignature || null,
+    occurrenceCount: p.occurrenceCount || 1,
+    title: p.title,
+    domain: p.domain,
+    status: p.status,
+    mergedInto: p.mergedInto || null,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt || p.createdAt || null,
+    decidedAt: p.decidedAt || null,
+    projectId: p.projectId || null,
+  }));
 
-  const pendingProposals = () => [...proposals.values()]
+  const listProposals = (who = 'owner') => [...proposals.values()]
+    .sort((a, b) => {
+      const pa = a.status === 'PENDING_OWNER' ? 1 : 0;
+      const pb = b.status === 'PENDING_OWNER' ? 1 : 0;
+      if (pb !== pa) return pb - pa;
+      return ((b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    })
+    .slice(0, 40)
+    .map(p => redactProposal(p, who));
+
+  const pendingProposals = (who = 'owner') => [...proposals.values()]
     .filter(p => p.status === 'PENDING_OWNER')
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    .sort((a, b) => ((b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)))
+    .map(p => redactProposal(p, who));
 
   const listProjects = () => [...projects.values()]
     .sort((a, b) => (b.approvedAt || 0) - (a.approvedAt || 0))
     .slice(0, 64);
 
+  // Consolidate any legacy duplicate PENDING_OWNER proposals and link legacy autonomous discussions on startup.
+  consolidateBacklog();
+
   async function handle(req, res, url, { who, json, body, sessions }) {
     const p = url.pathname;
     if (p === '/api/r9/pandawa/cases' && req.method === 'GET' && !url.search) {
       const cases = collectCases();
-      const out = who === 'owner' ? cases : cases.map(c => ({ id: c.id, source: c.source, domain: c.domain, severity: c.severity, title: c.title, at: c.at, discussed: c.discussed }));
+      const out = who === 'owner' ? cases : cases.map(c => ({ id: c.id, caseSignature: c.caseSignature, source: c.source, domain: c.domain, severity: c.severity, title: c.title, at: c.at, discussed: c.discussed, existingDiscussionId: c.existingDiscussionId }));
       return json(200, { success: true, data: { cases: out, activeDiscussions: team?.counts?.().running || 0 } });
     }
     const mCase = /^\/api\/r9\/pandawa\/cases\/(case_[a-z0-9_]{6,48})\/discuss$/.exec(p);
@@ -565,12 +1045,14 @@ function createCouncilEngine({
         cliSession = input.cliSession;
         root = sessions?.get?.(cliSession)?.cwd || null;
       }
-      const resData = startFromCase(mCase[1], { autonomous: !cliSession, cliSession, root });
+      const autonomous = typeof input.autonomous === 'boolean' ? input.autonomous : !cliSession;
+      const resData = startFromCase(mCase[1], { autonomous, cliSession, root });
       return json(202, { success: true, data: resData });
     }
     if (p === '/api/r9/pandawa/proposals' && req.method === 'GET' && !url.search) {
       const all = listProposals(who);
-      return json(200, { success: true, data: { proposals: all, pending: all.filter(x => x.status === 'PENDING_OWNER') } });
+      const pending = pendingProposals(who);
+      return json(200, { success: true, data: { proposals: all, pending } });
     }
     const mProp = /^\/api\/r9\/pandawa\/proposals\/(prop_[a-f0-9]{8,40})\/decide$/.exec(p);
     if (mProp) {
@@ -592,6 +1074,7 @@ function createCouncilEngine({
     startFromCase,
     tickAutonomous,
     createProposalFromDiscussion,
+    consolidateBacklog,
     decideProposal,
     listProposals,
     pendingProposals,
@@ -604,5 +1087,8 @@ module.exports = {
   createDiscussionToolExecutor,
   createCouncilEngine,
   isResearchTool,
+  computeCaseSignature,
+  extractCaseSignatureFields,
+  inferLegacyCaseSignature,
   AUTONOMOUS_SESSION_ID,
 };

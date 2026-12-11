@@ -1061,6 +1061,8 @@
         if (host.ok) presenceTruth.host = host.data?.data || null;
         const ex = await this.request('/api/ui/presence/extras');
         if (ex.ok) presenceTruth.extras = ex.data?.data || null;
+        const prjLive = await this.request('/api/ui/presence/projects-live');
+        if (prjLive.ok) presenceTruth.projectsLive = prjLive.data?.data || null;
         if (presenceTruth.host?.host) { const hg = window.__hostHist || (window.__hostHist = []); hg.push({ cpu: presenceTruth.host.host.cpuLoadPct ?? null, ram: presenceTruth.host.host.ramUsedPct ?? null }); if (hg.length > 24) hg.shift(); }
         const hbOk = window.__coreHeartbeat || (window.__coreHeartbeat = []); hbOk.push({ t: Date.now(), ok: true, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: presenceTruth.host?.host?.cpuLoadPct ?? null, ram: presenceTruth.host?.host?.ramUsedPct ?? null }); if (hbOk.length > 48) hbOk.shift();
         presenceTruth.approvals = approvals.data?.data || []; presenceTruth.missions = missions.data?.data || []; presenceTruth.notifications = notifications.data?.data || [];
@@ -2868,12 +2870,22 @@
       showToast('DAMAR Control tidak tersedia.');
     }
 
+    function teardownDeveloperModuleFrame() {
+      const fr = document.getElementById('damarModuleFrame');
+      if (!fr) return;
+      try { fr.contentWindow?.__damarTeardownModule?.(); } catch {}
+      try { fr.contentWindow?.postMessage({ type: 'damar-module-teardown', module: fr.dataset.moduleKey || '' }, window.location.origin); } catch {}
+      if (fr.dataset.moduleKey === 'developer') {
+        try { fr.src = 'about:blank'; fr.remove(); } catch {}
+      }
+    }
     function openWorkspace(key, cardEl) {
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
       if (key === 'presence' && currentWorkspace === 'presence') { returnToOrb(); return; }
       playAcoustic('chime');
       document.getElementById('settingsPopover').classList.remove('open');
       if (currentWorkspace === key) { returnToOrb(); return; }
+      if (currentWorkspace === 'developer' && key !== 'developer') teardownDeveloperModuleFrame();
       currentWorkspace = key;
       canonicalAdapter.refresh();
       document.querySelectorAll('.interactive-card').forEach(c => c.classList.remove('active-card'));
@@ -2886,7 +2898,7 @@
       renderWorkspaceContent(key);
     }
     function returnToOrb() {
-      playAcoustic('click'); currentWorkspace = null;
+      teardownDeveloperModuleFrame(); playAcoustic('click'); currentWorkspace = null;
       document.querySelectorAll('.interactive-card').forEach(c => c.classList.remove('active-card'));
       document.getElementById('moduleStage').classList.remove('active');
       document.getElementById('orbSection').classList.remove('hidden');
@@ -3048,6 +3060,7 @@
         hostHist: window.__hostHist || [],
         coreHeartbeat: window.__coreHeartbeat || [],
         extras: presenceTruth.extras,
+        projectsLive: presenceTruth.projectsLive || null,
         permission: window.__permNow || null,
         approvalHistory: window.__approvalHistory || [],
         activityEvents: window.__activityLog || [],
@@ -3104,6 +3117,34 @@
           try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'authority-decide', ok, permissionId }, window.location.origin); } catch {}
           return;
         }
+        if (ev.data.type === 'damar-module-action' && ev.data.action === 'foundry-captures-get') {
+          const fr = document.getElementById('damarModuleFrame');
+          const stageActive = document.getElementById('moduleStage')?.classList.contains('active');
+          let framePath = '';
+          try { framePath = String(fr?.contentWindow?.location?.pathname || ''); } catch {}
+          if (!stageActive || currentWorkspace !== 'developer' || !fr || ev.source !== fr.contentWindow || !framePath.endsWith('/damar_project_3d.html')) {
+            try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'foundry-captures-get', ok: false, error: 'FOUNDRY_NOT_OPEN', data: null }, window.location.origin); } catch {}
+            return;
+          }
+          let ok = false, data = null, error = null;
+          try {
+            const reqSources = Array.isArray(ev.data.payload?.sources)
+              ? ev.data.payload.sources.filter(s => typeof s === 'string' && /^[a-z0-9_-]{1,24}$/i.test(s))
+              : [];
+            const q = reqSources.length ? ('?sources=' + encodeURIComponent(reqSources.join(','))) : '';
+            const r = await window.damarDesktop?.runtimeRequest?.({ path: '/api/ui/presence/foundry-captures' + q, method: 'GET' });
+            if (r && r.ok && r.data?.success === true) {
+              ok = true;
+              data = r.data.data || null;
+            } else {
+              error = r?.error?.message || 'CAPTURE_UNAVAILABLE';
+            }
+          } catch (err) {
+            error = err?.message || 'CAPTURE_BRIDGE_FAILED';
+          }
+          try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'foundry-captures-get', ok, error, data }, window.location.origin); } catch {}
+          return;
+        }
         if (ev.data.type === 'damar-module-action' && ev.data.action === 'council-pick-folder') {
           let res = { ok: false, canceled: true, path: null, error: 'BRIDGE_UNAVAILABLE' };
           try {
@@ -3112,7 +3153,7 @@
           try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'council-pick-folder', ...res }, window.location.origin); } catch {}
           return;
         }
-        if (ev.data.type === 'damar-module-action' && ['council-command', 'council-case-start', 'council-brief-decision', 'council-project-decision'].includes(ev.data.action)) {
+        if (ev.data.type === 'damar-module-action' && ['council-command', 'council-case-start', 'council-brief-decision', 'council-project-decision', 'projects-set-exec-mode', 'projects-open-folder'].includes(ev.data.action)) {
           const action = ev.data.action;
           const payload = ev.data.payload || {};
           let res;
@@ -3122,13 +3163,24 @@
             try { res = await window.damarDesktop.councilAction({ action, payload }); }
             catch (err) { res = { ok: false, error: 'COUNCIL_ERROR', message: err?.message || 'Gagal menghubungi DAMAR Core.' }; }
           }
-          const msg = res?.message || (res?.ok ? 'Aksi Pandawa Council diproses Core.' : `Gagal: ${res?.error || 'Core tidak merespons.'}`);
-          try { if (typeof showToast === 'function') showToast(msg); } catch {}
+          const msg = res?.message || (res?.ok ? 'Aksi diproses Core.' : `Gagal: ${res?.error || 'Core tidak merespons.'}`);
+          if (action !== 'projects-set-exec-mode' && action !== 'projects-open-folder') {
+            try { if (typeof showToast === 'function') showToast(msg); } catch {}
+          }
           try { ev.source?.postMessage({ type: 'damar-module-action-result', action, ok: Boolean(res?.ok), error: res?.error || null, message: msg, data: res?.discussion || res?.data || null }, window.location.origin); } catch {}
-          if (res?.ok) setTimeout(() => { try { canonicalAdapter.refresh(); } catch {} }, 400);
+          if (res?.ok && action !== 'projects-open-folder') setTimeout(() => { try { canonicalAdapter.refresh(); } catch {} }, 350);
           return;
         }
       });
+      const modStageEl = document.getElementById('moduleStage');
+      if (modStageEl && typeof MutationObserver === 'function') {
+        const stageObs = new MutationObserver(() => {
+          if (!modStageEl.classList.contains('active')) {
+            teardownDeveloperModuleFrame();
+          }
+        });
+        stageObs.observe(modStageEl, { attributes: true, attributeFilter: ['class'] });
+      }
     }
     function pushModuleData(key) {
       const fr = document.getElementById('damarModuleFrame');
@@ -3145,6 +3197,7 @@
         pushModuleData(key);
         return;
       }
+      if (existing) teardownDeveloperModuleFrame();
       stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;"><div style="flex:1;min-height:0;display:flex;"><iframe id="damarModuleFrame" data-module-key="${key}" src="${srcPath}" title="${title}" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#070709;"></iframe></div></div></div>`;
       const nf = stage.querySelector('#damarModuleFrame');
       if (nf) {
@@ -3166,7 +3219,7 @@
         missions: M.cardSummaryMissions,
         otomasi: M.cardSummaryAutomation,
         money: M.cardSummaryFinance,
-        developer: M.cardSummaryCode,
+        developer: M.cardSummaryProjects || M.cardSummaryCode,
         matadewa: M.cardSummaryMataDewa,
       };
       for (const [cardKey, fn] of Object.entries(mapFn)) {
@@ -3203,7 +3256,7 @@
         missions: ['/modules/missions.html', 'Pandawa Council'],
         otomasi: ['/modules/automation.html', 'Automation'],
         money: ['/modules/finance.html', 'Finance'],
-        developer: ['/modules/code.html', 'Code'],
+        developer: ['/modules/damar_project_Dashboard.html', 'Projects'],
       };
       if (REBUILT_MODULES[key]) {
         mountModuleFrame(stage, key, REBUILT_MODULES[key][0], REBUILT_MODULES[key][1]);

@@ -156,6 +156,9 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
           task: { type: 'string', description: 'Isi tugas untuk Damar, lengkap dan jelas.' },
           cwd: { type: 'string', description: 'Folder kerja opsional; bawaan ruang kerja manager.' },
           context: { type: 'string', description: 'Konteks tambahan opsional untuk tugas.' },
+          fresh: { type: 'boolean', description: 'true = sesi CLI baru khusus tugas ini (isolasi riwayat); bawaan false.' },
+          session: { type: 'string', description: 'Id sesi manager yang sudah ada untuk MELANJUTKAN percakapan yang sama (dari jawaban assign_task sebelumnya).' },
+          expectArtifacts: { type: 'array', items: { type: 'string' }, description: 'Daftar berkas artefak yang wajib ada/berubah di workspace sesudah turn selesai (post-condition PRE-02 -> COMPLETED_NO_ARTIFACT bila absen).' },
         },
         required: ['task'],
       },
@@ -216,7 +219,7 @@ function createCoreMcpServer({ dataRoot, scratch, port = 29623, installRoot, cop
               err.status = 503;
               throw err;
             }
-            return manager.assignTask({ task: args?.task, cwd: args?.cwd ?? null, context: args?.context ?? null, requestedBy: sid });
+            return manager.assignTask({ task: args?.task, cwd: args?.cwd ?? null, context: args?.context ?? null, requestedBy: sid, fresh: args?.fresh === true, session: typeof args?.session === 'string' ? args.session : null, ...(args?.expectArtifacts !== undefined ? { expectArtifacts: args.expectArtifacts } : {}) });
           }
           if (id === 'damar.task_result') {
             if (!manager) {

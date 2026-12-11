@@ -22,8 +22,8 @@ const KEYS = Object.freeze(Object.keys(DEFAULTS).map(k => 'presence.' + k));
 // turn's real tool events, and plain-language provider failure kinds for the
 // failure record. Lines are built only from Core turn events; nothing here
 // invents activity.
-const TOOL_LABELS = Object.freeze({ workspace_shell: 'Shell', workspace_run: 'Perintah', workspace_write: 'Tulis berkas', workspace_edit: 'Ubah berkas', workspace_read: 'Baca berkas', workspace_list: 'Lihat isi folder', workspace_grep: 'Cari teks', plan_update: 'Rencana', project_memory_add: 'Simpan catatan', trusted_plugin_execute: 'Plugin' });
-const BADGE_LABELS = Object.freeze({ READ: 'Baca', GLOB: 'Lihat', GREP: 'Cari', RUN: 'Jalankan', VERIFY: 'Periksa', SHELL: 'Shell', PLUGIN: 'Plugin' });
+const TOOL_LABELS = Object.freeze({ workspace_shell: 'Shell', workspace_run: 'Perintah', workspace_write: 'Tulis berkas', workspace_edit: 'Ubah berkas', workspace_read: 'Baca berkas', workspace_list: 'Lihat isi folder', workspace_grep: 'Cari teks', plan_update: 'Rencana', project_memory_add: 'Simpan catatan', trusted_plugin_execute: 'Plugin', session_token_usage: 'Cek receipt token', pandawa_delegate: 'Delegasi Pandawa' });
+const BADGE_LABELS = Object.freeze({ READ: 'Baca', GLOB: 'Lihat', GREP: 'Cari', RUN: 'Jalankan', VERIFY: 'Periksa', SHELL: 'Shell', PLUGIN: 'Plugin', USAGE: 'Pemakaian' });
 const SNIPPET_ERROR_ID = Object.freeze({ QUOTA: 'kuota provider habis', AUTH: 'kunci provider ditolak', RATE_LIMIT: 'provider membatasi laju', TIMEOUT: 'provider tidak menjawab tepat waktu', UNAVAILABLE: 'provider tidak terjangkau' });
 function clipLine(s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
@@ -58,6 +58,32 @@ function settingsFrom(data) {
 function dataRoot(env = process.env) {
   if (env.DAMAR_DATA_ROOT && path.isAbsolute(env.DAMAR_DATA_ROOT)) return path.resolve(env.DAMAR_DATA_ROOT);
   return path.join(env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR');
+}
+
+const EXEC_MODES = new Set(['build', 'rnd', 'maint']);
+function projectsUiStateFile(env = process.env) {
+  return path.join(dataRoot(env), 'profile', 'projects-ui-state.json');
+}
+function readProjectsUiState(env = process.env) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(projectsUiStateFile(env), 'utf8'));
+    const mode = typeof raw?.execMode === 'string' ? raw.execMode.toLowerCase() : 'build';
+    return { execMode: EXEC_MODES.has(mode) ? mode : 'build', updatedAt: raw?.updatedAt || null };
+  } catch {
+    return { execMode: 'build', updatedAt: null };
+  }
+}
+function writeProjectsUiState(patch = {}, env = process.env) {
+  const prev = readProjectsUiState(env);
+  const mode = typeof patch?.execMode === 'string' ? patch.execMode.toLowerCase() : prev.execMode;
+  if (!EXEC_MODES.has(mode)) throw Error('EXEC_MODE_INVALID');
+  const next = { execMode: mode, updatedAt: new Date().toISOString() };
+  const file = projectsUiStateFile(env);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+  try { fs.renameSync(tmp, file); } catch { try { fs.copyFileSync(tmp, file); } finally { try { fs.unlinkSync(tmp); } catch {} } }
+  return next;
 }
 // Lookup order: explicit --session; the launcher's <data root>\state\last-core.json (the most recent Core the
 // launcher started); the CLI profile's remembered core_session (src/cli/main.cjs:78-80; profile default
@@ -133,6 +159,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
   let extrasCache = { at: 0, value: null };
+  let projectsLiveCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
   let slowPollInFlight = false;
   let councilCache = { at: 0, cases: null, proposals: null, projects: null, discussions: null };
@@ -269,6 +296,140 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     async mcpWorkersView() {
       const r = await ownerGet('/api/r9/mcp/workers');
       return r.ok && r.body?.success === true ? r.body.data : null;
+    },
+    // Live data bundle for the Owner's Projects Dashboard & 3D Foundry module pages:
+    // council-projects, council-proposals, active/recent Council discussions, Werkudara unified activity journal,
+    // MCP worker sessions & delegations (never tokens), and persisted execution mode preference.
+    async projectsLive() {
+      if (projectsLiveCache.value && Date.now() - projectsLiveCache.at < 2500) {
+        return { ...projectsLiveCache.value, execMode: readProjectsUiState().execMode };
+      }
+      const [pjR, prR, dsR, wkR, mwR, mhR] = await Promise.all([
+        ownerGet('/api/r9/pandawa/projects').catch(() => null),
+        ownerGet('/api/r9/pandawa/proposals').catch(() => null),
+        ownerGet('/api/r9/pandawa/discussions').catch(() => null),
+        ownerGet('/api/r9/werkudara/activity?limit=80').catch(() => null),
+        ownerGet('/api/r9/mcp/workers').catch(() => null),
+        ownerGet('/api/r9/mcp/harnesses').catch(() => null),
+      ]);
+      const dOf = r => (r && r.ok && r.body?.success === true ? r.body.data : null);
+      const pjData = dOf(pjR);
+      const prData = dOf(prR);
+      const dsData = dOf(dsR);
+      const wkData = dOf(wkR);
+      const mwData = dOf(mwR);
+      const mhData = dOf(mhR);
+
+      const discList = Array.isArray(dsData?.discussions) ? dsData.discussions : [];
+      const detailedDiscussions = [];
+      const pickDiscs = discList.slice(-3).reverse();
+      for (const item of pickDiscs) {
+        if (!item?.discussionId) continue;
+        try {
+          const g = await ownerGet('/api/r9/pandawa/discussions/' + encodeURIComponent(item.discussionId));
+          if (g.ok && g.body?.success === true && g.body.data) detailedDiscussions.push(g.body.data);
+          else detailedDiscussions.push(item);
+        } catch {
+          detailedDiscussions.push(item);
+        }
+      }
+
+      const mcpWorkers = mwData && typeof mwData === 'object' ? {
+        available: mwData.available === true,
+        source: typeof mwData.source === 'string' ? mwData.source : null,
+        endpoint: typeof mwData.endpoint === 'string' ? mwData.endpoint : null,
+        reason: typeof mwData.reason === 'string' ? mwData.reason : null,
+        counts: mwData.counts && typeof mwData.counts === 'object' ? mwData.counts : null,
+        sessions: (Array.isArray(mwData.sessions) ? mwData.sessions : []).slice(0, 24).map(s => ({
+          sessionId: String(s.sessionId || '').slice(0, 80),
+          harness: String(s.harness || 'generic').slice(0, 40),
+          clientName: String(s.clientName || 'Worker MCP').slice(0, 80),
+          state: String(s.state || 'connected').slice(0, 24),
+          detail: typeof s.detail === 'string' ? s.detail.slice(0, 240) : null,
+          pendingDelegations: Number.isSafeInteger(s.pendingDelegations) ? s.pendingDelegations : 0,
+          unreadNotifications: Number.isSafeInteger(s.unreadNotifications) ? s.unreadNotifications : 0,
+          connectedAt: Number.isSafeInteger(s.connectedAt) ? s.connectedAt : null,
+          lastSeenAt: Number.isSafeInteger(s.lastSeenAt) ? s.lastSeenAt : null,
+        })),
+        delegations: (Array.isArray(mwData.delegations) ? mwData.delegations : []).slice(-32).map(d => ({
+          id: String(d.id || '').slice(0, 80),
+          sessionId: typeof d.sessionId === 'string' ? d.sessionId.slice(0, 80) : null,
+          workerId: typeof d.workerId === 'string' ? d.workerId.slice(0, 80) : null,
+          clientName: typeof d.clientName === 'string' ? d.clientName.slice(0, 80) : null,
+          harness: typeof d.harness === 'string' ? d.harness.slice(0, 40) : null,
+          task: typeof d.task === 'string' ? d.task.slice(0, 600) : '',
+          priority: typeof d.priority === 'string' ? d.priority.slice(0, 20) : 'normal',
+          requestedBy: typeof d.requestedBy === 'string' ? d.requestedBy.slice(0, 32) : null,
+          state: typeof d.state === 'string' ? d.state.slice(0, 24) : 'queued',
+          createdAt: Number.isSafeInteger(d.createdAt) ? d.createdAt : null,
+          updatedAt: Number.isSafeInteger(d.updatedAt) ? d.updatedAt : null,
+          deliveredAt: Number.isSafeInteger(d.deliveredAt) ? d.deliveredAt : null,
+          result: d.result != null ? String(typeof d.result === 'string' ? d.result : JSON.stringify(d.result)).slice(0, 600) : null,
+          error: typeof d.error === 'string' ? d.error.slice(0, 240) : null,
+        })),
+        notifications: (Array.isArray(mwData.notifications) ? mwData.notifications : []).slice(-24).map(n => ({
+          id: String(n.id || '').slice(0, 80),
+          sessionId: typeof n.sessionId === 'string' ? n.sessionId.slice(0, 80) : null,
+          harness: typeof n.harness === 'string' ? n.harness.slice(0, 40) : null,
+          clientName: typeof n.clientName === 'string' ? n.clientName.slice(0, 80) : null,
+          kind: typeof n.kind === 'string' ? n.kind.slice(0, 24) : 'info',
+          title: typeof n.title === 'string' ? n.title.slice(0, 120) : null,
+          message: typeof n.message === 'string' ? n.message.slice(0, 400) : null,
+          at: Number.isSafeInteger(n.at) ? n.at : null,
+        })),
+      } : null;
+
+      const harnesses = (Array.isArray(mhData?.entries) ? mhData.entries : []).slice(0, 16).map(h => ({
+        id: String(h.id || '').slice(0, 40),
+        name: String(h.name || h.id || '').slice(0, 60),
+        vendor: typeof h.vendor === 'string' ? h.vendor.slice(0, 60) : null,
+      }));
+
+      const werkudaraActivity = (Array.isArray(wkData) ? wkData : []).slice(-80).map(r => ({
+        t: Number.isFinite(r?.t) ? r.t : null,
+        source: typeof r?.source === 'string' ? r.source.slice(0, 32) : 'core',
+        actor: typeof r?.actor === 'string' ? r.actor.slice(0, 64) : null,
+        kind: typeof r?.kind === 'string' ? r.kind.slice(0, 40) : 'event',
+        turnId: typeof r?.turnId === 'string' ? r.turnId.slice(0, 64) : null,
+        discussionId: typeof r?.discussionId === 'string' ? r.discussionId.slice(0, 64) : null,
+        sessionId: typeof r?.sessionId === 'string' ? r.sessionId.slice(0, 80) : null,
+        tool: typeof r?.tool === 'string' ? r.tool.slice(0, 64) : null,
+        status: typeof r?.status === 'string' ? r.status.slice(0, 32) : null,
+        verdict: typeof r?.verdict === 'string' ? r.verdict.slice(0, 64) : null,
+        member: typeof r?.member === 'string' ? r.member.slice(0, 32) : null,
+        round: Number.isSafeInteger(r?.round) ? r.round : null,
+        detail: typeof r?.detail === 'string' ? r.detail.slice(0, 500) : null,
+        summary: typeof r?.summary === 'string' ? r.summary.slice(0, 300) : null,
+        error: typeof r?.error === 'string' ? r.error.slice(0, 240) : null,
+      }));
+
+      const uiState = readProjectsUiState();
+      const value = {
+        fetchedAt: Date.now(),
+        execMode: uiState.execMode,
+        execModeUpdatedAt: uiState.updatedAt,
+        projects: Array.isArray(pjData?.projects) ? pjData.projects : [],
+        proposals: Array.isArray(prData?.proposals) ? prData.proposals : [],
+        pendingProposals: Array.isArray(prData?.pending) ? prData.pending : [],
+        discussions: detailedDiscussions,
+        werkudaraActivity,
+        mcpWorkers,
+        harnesses,
+      };
+      projectsLiveCache = { at: Date.now(), value };
+      return value;
+    },
+    setProjectsExecMode(mode) {
+      const saved = writeProjectsUiState({ execMode: mode });
+      if (projectsLiveCache.value) {
+        projectsLiveCache.value = { ...projectsLiveCache.value, execMode: saved.execMode, execModeUpdatedAt: saved.updatedAt };
+      }
+      return { ok: true, execMode: saved.execMode, updatedAt: saved.updatedAt };
+    },
+    foundryWorkerSessions() {
+      return Array.isArray(projectsLiveCache.value?.mcpWorkers?.sessions)
+        ? projectsLiveCache.value.mcpWorkers.sessions
+        : [];
     },
     // Notch file drop intake (Owner 2026-11-28, Coucou drop parity): the
     // main process reads the dropped files over its fixed IPC (validated,
@@ -723,10 +884,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           const st = await ownerGet('/api/r9/turns/' + turnId);
           const fin = st.body?.data?.final;
           if (fin) {
-            if (fin.status === 'COMPLETED' && typeof fin.text === 'string') {
+            if ((fin.status === 'COMPLETED' || fin.status === 'COMPLETED_NO_ARTIFACT') && typeof fin.text === 'string') {
               chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: fin.text });
               if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
-              return { ok: true, answer: fin.text, turnId };
+              return { ok: true, answer: fin.text, turnId, turnStatus: fin.status, artifacts: fin.artifacts || null };
             }
             return failWith(fin.error || ('TURN_' + (fin.status || 'FAILED')), 502, fin.errorKind);
           }
@@ -794,10 +955,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           }
           if (ev.type === 'final') {
             try { reader.cancel(); } catch {}
-            if (ev.status === 'COMPLETED' && typeof ev.text === 'string') {
+            if ((ev.status === 'COMPLETED' || ev.status === 'COMPLETED_NO_ARTIFACT') && typeof ev.text === 'string') {
               chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: ev.text });
               if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
-              return { ok: true, answer: ev.text, turnId };
+              return { ok: true, answer: ev.text, turnId, turnStatus: ev.status, artifacts: ev.artifacts || null };
             }
             return { ok: false, status: 502, error: ev.error || ('TURN_' + (ev.status || 'FAILED')), errorKind: ev.errorKind || null };
           }
@@ -834,6 +995,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         };
         return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal memulai diskusi (${code}).` };
       }
+      projectsLiveCache.at = 0;
       councilCache.at = 0;
       triggerCouncilPoll(true);
       return { ok: true, status: 202, discussion: r.body.data, message: 'Diskusi Pandawa Council dimulai di Core.' };
@@ -857,6 +1019,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         };
         return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal membuka diskusi case (${code}).` };
       }
+      projectsLiveCache.at = 0;
       councilCache.at = 0;
       triggerCouncilPoll(true);
       return { ok: true, status: 202, data: r.body.data, message: 'Diskusi case dimulai di Pandawa Council.' };
@@ -886,6 +1049,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         return { ok: false, status: r.status || 500, error: code, message: map[code] || `Gagal memproses keputusan (${code}).` };
       }
       extrasCache.at = 0;
+      projectsLiveCache.at = 0;
       councilCache.at = 0;
       triggerCouncilPoll(true);
       const label = decision === 'approve' ? 'Pengajuan disetujui dan masuk ke daftar Project.' : (decision === 'revise' ? 'Pengajuan dikembalikan untuk kajian ulang.' : 'Pengajuan ditolak.');
@@ -912,4 +1076,4 @@ function watchCore(core, { onState, onSettings, stateMs = 2000, settingsMs = 500
   return { ready, pollState, pollSettings, stop() { stopped = true; clearTimer(a); clearTimer(b); } };
 }
 
-module.exports = { createCorePresence, watchCore, settingsFrom, resolveSessionDirectory, dataRoot, DEFAULTS, KEYS, READS };
+module.exports = { createCorePresence, watchCore, settingsFrom, resolveSessionDirectory, dataRoot, readProjectsUiState, writeProjectsUiState, DEFAULTS, KEYS, READS };

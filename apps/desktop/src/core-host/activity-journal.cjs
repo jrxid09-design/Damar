@@ -17,6 +17,8 @@ const TEXT_FIELDS = ['detail', 'error'];
 const KEEP_FIELDS = [
   'turnId', 'discussionId', 'sessionId', 'tool', 'status', 'verdict',
   'detail', 'summary', 'member', 'round', 'error',
+  // Policy-denial rows (PRE-01) and harness test-hook rows (PRE-04).
+  'category', 'rule', 'mode', 'args', 'effect', 'vector',
 ];
 
 function createActivityJournal({ file, appendDurable, readJsonl } = {}) {

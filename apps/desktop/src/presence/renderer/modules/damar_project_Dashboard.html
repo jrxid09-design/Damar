@@ -1,0 +1,1994 @@
+<!DOCTYPE html>
+<html lang="id" class="dark" data-projects-surface="dashboard">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Damar · Spatial Command</title>
+  <link rel="stylesheet" href="./projects-tailwind.css" />
+  <script src="/vendor/three.min.js"></script>
+  <script src="./projects-icons.js"></script>
+  <script src="./assets/pbr_textures.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0a111d; color: #f8f4ec;
+      font-family: 'Plus Jakarta Sans', 'Segoe UI Variable Display', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+    }
+
+    /* Full-screen living cursor-responsive architectural grid */
+    #bg-grid-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 0; pointer-events: none;
+    }
+
+    /* Unified MechWest x Kraton Dual-Tone Vignette (Warm Amber Core + Cool Twilight Slate Edges!) */
+    .stage-vignette {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none;
+      background:
+        radial-gradient(46% 48% at 50% 47%, rgba(245, 168, 62, 0.11) 0%, transparent 68%),
+        radial-gradient(85% 85% at 15% 15%, rgba(74, 124, 186, 0.12) 0%, transparent 55%),
+        radial-gradient(95% 95% at 50% 50%, transparent 52%, rgba(5, 10, 18, 0.72) 100%);
+    }
+
+    /* Full-viewport centered 3D WebGL Relic Stage */
+    #relic-stage {
+      position: fixed; inset: 0; z-index: 2;
+      pointer-events: none;
+    }
+    #relic-webgl-canvas {
+      width: 100%; height: 100%; display: block;
+    }
+    /* Invisible circular interactive hit-target strictly over the center Relic Cube (zero text underneath!) */
+    #relic-hit-zone {
+      position: fixed; left: 50%; top: 47%;
+      width: 310px; height: 310px;
+      transform: translate(-50%, -50%);
+      border-radius: 9999px;
+      z-index: 14; cursor: pointer;
+      background: transparent; border: none; outline: none;
+    }
+    #relic-hit-zone::before {
+      content: ''; position: absolute; inset: -14px; border-radius: 9999px;
+      border: 1px dashed rgba(251, 191, 36, 0.0);
+      transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.4s ease, box-shadow 0.4s ease;
+    }
+    #relic-hit-zone:hover::before {
+      border-color: rgba(251, 191, 36, 0.35);
+      box-shadow: 0 0 60px rgba(245, 158, 11, 0.15) inset, 0 0 40px rgba(245, 158, 11, 0.15);
+      transform: scale(1.06) rotate(18deg);
+    }
+
+    /* Proportional Fit-Scale Spatial HUD Stage (scales design 1:1 to any module frame size, never stacking or covering center cube!) */
+    #spatial-hud {
+      position: fixed; top: 0; left: 0;
+      width: 1440px; height: 860px;
+      transform-origin: 0 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hud-interactive { pointer-events: auto; }
+
+    /* Proportional Fit-Scale Modals Stage */
+    #spatial-modals {
+      position: fixed; top: 0; left: 0;
+      width: 1440px; height: 860px;
+      transform-origin: 0 0;
+      z-index: 50;
+      pointer-events: none;
+    }
+    #spatial-modals > :not(.hidden) { pointer-events: auto; }
+
+    /* Architectural Floating Wing — Unified Twilight-Slate Glass + Burnished Brass Brackets (never overrides .fixed!) */
+    .wing-glass {
+      background: linear-gradient(155deg, rgba(16, 26, 42, 0.72) 0%, rgba(10, 17, 29, 0.56) 100%);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(116, 164, 218, 0.14);
+      box-shadow: 0 18px 48px rgba(3, 7, 14, 0.55);
+    }
+    .wing-glass:not(.fixed):not(.absolute) {
+      position: relative;
+    }
+    .bracket-tl::before {
+      content: ''; position: absolute; top: -1px; left: -1px; width: 18px; height: 18px;
+      border-top: 2px solid rgba(235, 172, 68, 0.85);
+      border-left: 2px solid rgba(235, 172, 68, 0.85);
+      pointer-events: none;
+    }
+    .bracket-br::after {
+      content: ''; position: absolute; bottom: -1px; right: -1px; width: 18px; height: 18px;
+      border-bottom: 2px solid rgba(116, 164, 218, 0.55);
+      border-right: 2px solid rgba(116, 164, 218, 0.55);
+      pointer-events: none;
+    }
+
+    /* Top floating rail */
+    .top-rail {
+      background: linear-gradient(180deg, rgba(13, 22, 36, 0.86) 0%, rgba(9, 16, 28, 0.64) 100%);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(235, 172, 68, 0.22);
+    }
+
+    /* Sleek chamfered spatial action pill */
+    .chamfer-pill {
+      background: rgba(16, 27, 44, 0.78);
+      border: 1px solid rgba(116, 164, 218, 0.28);
+      clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+    .chamfer-pill:hover {
+      background: rgba(235, 172, 68, 0.20);
+      border-color: rgba(253, 230, 138, 0.72);
+      color: #fffbeb;
+    }
+    .chamfer-gold {
+      background: linear-gradient(135deg, #d98c24 0%, #f7cb6b 100%);
+      color: #08101c;
+      clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+      box-shadow: 0 0 24px rgba(235, 172, 68, 0.35);
+      transition: filter 0.16s ease, transform 0.14s ease;
+    }
+    .chamfer-gold:hover { filter: brightness(1.08); }
+    .chamfer-gold:active { transform: scale(0.97); }
+
+    /* Mode segmented switch */
+    .mode-seg.active {
+      background: rgba(235, 172, 68, 0.22);
+      color: #fffbeb;
+      border-bottom: 1.5px solid #f5b942;
+    }
+
+    /* Project Timeline Stream Strip */
+    .mission-strip {
+      position: relative;
+      padding: 10px 12px 10px 14px;
+      border-left: 2px solid rgba(116, 164, 218, 0.32);
+      background: linear-gradient(90deg, rgba(116, 164, 218, 0.08) 0%, rgba(14, 23, 38, 0.42) 60%, transparent 100%);
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+    }
+    .mission-strip:hover {
+      border-left-color: #f5b942;
+      background: linear-gradient(90deg, rgba(235, 172, 68, 0.16) 0%, rgba(20, 32, 50, 0.62) 75%, transparent 100%);
+      transform: translateX(-3px);
+    }
+
+    /* Worker Neural Chip */
+    .worker-chip {
+      background: linear-gradient(135deg, rgba(18, 30, 48, 0.78) 0%, rgba(11, 19, 32, 0.58) 100%);
+      border-bottom: 1px solid rgba(116, 164, 218, 0.22);
+      border-left: 2px solid rgba(52, 211, 153, 0.70);
+      transition: border-color 0.18s ease, background 0.18s ease, transform 0.16s ease;
+    }
+    .worker-chip:hover {
+      background: rgba(235, 172, 68, 0.16);
+      border-bottom-color: rgba(235, 172, 68, 0.65);
+      transform: translateY(-1px);
+    }
+    .worker-chip.offline { border-left-color: rgba(146, 64, 14, 0.55); opacity: 0.62; }
+
+    /* Tab & Filter underline styles */
+    .stream-tab { position: relative; padding-bottom: 5px; color: rgba(254, 243, 199, 0.50); transition: color 0.18s ease; }
+    .stream-tab:hover { color: #fef3c7; }
+    .stream-tab.active { color: #fffbeb; }
+    .stream-tab.active::after {
+      content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px;
+      background: linear-gradient(90deg, #fbbf24, #fde68a);
+      box-shadow: 0 0 10px rgba(251, 191, 36, 0.75);
+    }
+
+    .axis-pill {
+      transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+      border-left: 2px solid transparent;
+    }
+    .axis-pill.active {
+      border-left-color: #fbbf24;
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.18), transparent);
+      color: #fffbeb;
+    }
+
+    /* Full-Screen Time-Portal Wormhole Tunnel Canvas */
+    #portal-warp-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 90; pointer-events: none; opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+    #portal-warp-canvas.active { opacity: 1; pointer-events: auto; }
+
+    /* Modal Backdrop & Glass Surface */
+    .modal-shell {
+      background: linear-gradient(155deg, rgba(17, 12, 7, 0.96) 0%, rgba(8, 6, 4, 0.98) 100%);
+      border-top: 1.5px solid rgba(251, 191, 36, 0.55);
+      border-bottom: 1px solid rgba(251, 191, 36, 0.20);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.88), 0 0 40px rgba(245, 158, 11, 0.10);
+    }
+
+    .dark-select { appearance: none; -webkit-appearance: none; background: transparent; color: #fef3c7; color-scheme: dark; }
+    .dark-select option { background: #100b06; color: #fef3c7; }
+
+    ::-webkit-scrollbar { width: 3px; height: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(251, 191, 36, 0.30); }
+  </style>
+</head>
+<body class="select-none">
+  <!-- 1. FULL-VIEWPORT CURSOR-REACTIVE ARCHITECTURAL GRID -->
+  <canvas id="bg-grid-canvas"></canvas>
+  <div class="stage-vignette"></div>
+
+  <!-- 2. FULL-VIEWPORT CENTERED 3D WEBGL RELIC STAGE (ZERO TEXT UNDER CUBE!) -->
+  <div id="relic-stage">
+    <canvas id="relic-webgl-canvas"></canvas>
+  </div>
+  <button id="relic-hit-zone" type="button" aria-label="Masuk ke 3D Foundry melalui Pandawa Council Gate"></button>
+
+  <!-- 3. FLOATING SPATIAL HUD AROUND THE OPEN CENTER STAGE (FIT-SCALED TO ANY MODULE FRAME) -->
+  <div id="spatial-hud">
+    <!-- TOP ULTRA-SLIM TELEMETRY & PIPELINE RAIL (NO TITLE!) -->
+    <header class="hud-interactive top-rail fixed top-0 left-0 right-0 h-12 px-5 flex items-center justify-between gap-4 z-20">
+      <!-- Left: Live Core Pulse + Clock + Execution Mode Switch -->
+      <div class="flex items-center gap-4">
+        <div class="flex items-center gap-2 text-[11px] font-mono tracking-[0.18em] text-ember-200">
+          <span id="live-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="core-status-word">CORE</span>
+          <span id="live-clock" class="text-ember-200/55">00:00:00</span>
+        </div>
+        <div class="flex items-center border-l border-ember-400/20 pl-3 gap-1 text-[10px] font-mono tracking-wider">
+          <button data-mode="build" type="button" class="mode-seg active px-2.5 py-1 text-ember-200/65 hover:text-ember-50 transition">BUILD</button>
+          <button data-mode="rnd" type="button" class="mode-seg px-2.5 py-1 text-ember-200/65 hover:text-ember-50 transition">R&amp;D</button>
+          <button data-mode="maint" type="button" class="mode-seg px-2.5 py-1 text-ember-200/65 hover:text-ember-50 transition">MAINT</button>
+        </div>
+      </div>
+
+      <!-- Center: Minimal Pipeline Flow Indicator -->
+      <nav class="flex items-center gap-3 2xl:gap-5 text-[10.5px] font-mono tracking-wider text-ember-200/45 whitespace-nowrap shrink-0">
+        <button id="pipe-input" type="button" class="hover:text-ember-100 transition whitespace-nowrap">01 Input +</button>
+        <span class="w-3 h-px bg-ember-400/20 shrink-0"></span>
+        <button id="pipe-council" type="button" class="hover:text-ember-100 transition flex items-center gap-1.5 whitespace-nowrap">
+          <span>02 Council</span>
+          <span id="council-count-badge" class="px-1.5 py-0.5 bg-ember-500/25 text-ember-200 text-[9.5px]">0</span>
+        </button>
+        <span class="w-3 h-px bg-ember-400/35 shrink-0"></span>
+        <button id="pipe-projects" type="button" class="text-ember-50 flex items-center gap-1.5 border-b border-ember-300 pb-0.5 whitespace-nowrap">
+          <span class="w-1.5 h-1.5 rounded-full bg-ember-300 shadow-[0_0_8px_#fde68a]"></span>
+          <span>03 Project</span>
+        </button>
+        <span class="w-3 h-px bg-ember-400/20 shrink-0"></span>
+        <button id="pipe-review" type="button" class="hover:text-ember-100 transition whitespace-nowrap">04 Review</button>
+        <span class="w-3 h-px bg-ember-400/20 shrink-0"></span>
+        <button id="pipe-done" type="button" class="hover:text-ember-100 transition whitespace-nowrap">05 Selesai</button>
+      </nav>
+
+      <!-- Right: Sleek Spatial Actions (NO 3D Foundry Button!) -->
+      <div class="flex items-center gap-2">
+        <button id="btn-council-trigger" type="button" class="chamfer-pill px-3 py-1 text-[11px] font-mono text-ember-200 flex items-center gap-1.5">
+          <i data-lucide="zap" class="w-3 h-3 text-ember-400"></i>
+          <span class="inline">Council</span>
+        </button>
+        <button id="btn-manual-input" type="button" class="chamfer-gold px-3.5 py-1 text-[11px] font-bold flex items-center gap-1">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>Project</span>
+        </button>
+        <button id="btn-import-json" type="button" title="Ekspor / Kirim JSON ke Council" class="p-1.5 text-ember-200/65 hover:text-ember-50 transition">
+          <i data-lucide="file-json" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-toggle-sim" type="button" title="Jeda / Lanjut Animasi Panggung" class="p-1.5 text-ember-300 hover:text-ember-50 transition">
+          <i data-lucide="activity" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-notif" type="button" title="Jurnal Aktivitas Werkudara" class="relative p-1.5 text-ember-200/65 hover:text-ember-50 transition">
+          <i data-lucide="bell" class="w-4 h-4"></i>
+          <span id="notif-dot" class="hidden w-1.5 h-1.5 rounded-full bg-ember-400 absolute top-1.5 right-1.5"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- TOP-LEFT SPATIAL WING: ULTRA-MODERN CYBER-HOROLOGY SYSTEM HEALTH TELEMETRY -->
+    <section id="wing-system-health" class="hud-interactive wing-glass bracket-tl bracket-br fixed top-16 left-5 w-[340px] px-4 py-3.5 z-15">
+      <div class="flex items-baseline justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="w-1.5 h-1.5 bg-ember-400 shadow-[0_0_8px_#fbbf24]"></span>
+          <span class="text-[10px] font-mono uppercase tracking-[0.24em] text-ember-200/75">Kesehatan Sistem</span>
+        </div>
+        <div class="flex items-baseline gap-1.5">
+          <span id="health-score-val" class="font-serif text-2xl leading-none text-ember-50 font-semibold">—</span>
+          <span id="health-sub-label" class="text-[9.5px] font-mono text-ember-300 tracking-wider">SINKRON</span>
+        </div>
+      </div>
+
+      <!-- Modern Interactive Radar Spectrum + Live Harmonic Spline Canvas -->
+      <div class="relative w-full h-[168px]">
+        <canvas id="health-chart-canvas" class="w-full h-full block"></canvas>
+      </div>
+
+      <!-- Interactive 4-Axis Telemetry Selector Strip -->
+      <div class="grid grid-cols-4 gap-1.5 mt-2 pt-2 border-t border-ember-400/15 font-mono">
+        <button data-axis="mcp" type="button" class="axis-pill active px-2 py-1 text-left">
+          <div class="text-[9px] text-ember-200/55">MCP</div>
+          <div id="val-mcp" class="text-xs text-ember-50 font-semibold">—</div>
+        </button>
+        <button data-axis="queue" type="button" class="axis-pill px-2 py-1 text-left text-ember-200/75 hover:text-ember-50">
+          <div class="text-[9px] text-ember-200/55">QUEUE</div>
+          <div id="val-queue" class="text-xs font-semibold">—</div>
+        </button>
+        <button data-axis="cpu" type="button" class="axis-pill px-2 py-1 text-left text-ember-200/75 hover:text-ember-50">
+          <div class="text-[9px] text-ember-200/55">CPU</div>
+          <div id="val-cpu" class="text-xs font-semibold">—</div>
+        </button>
+        <button data-axis="disk" type="button" class="axis-pill px-2 py-1 text-left text-ember-200/75 hover:text-ember-50">
+          <div class="text-[9px] text-ember-200/55">DISK</div>
+          <div id="val-disk" class="text-xs font-semibold">—</div>
+        </button>
+      </div>
+    </section>
+
+    <!-- BOTTOM-LEFT SPATIAL WING: MCP WORKER NEURAL CONSTELLATION -->
+    <section id="wing-worker-mesh" class="hud-interactive wing-glass bracket-tl fixed bottom-5 left-5 w-[340px] px-4 py-3 z-15">
+      <div class="flex items-center justify-between mb-2.5">
+        <div class="flex items-center gap-2">
+          <span id="mcp-wing-dot" class="w-1.5 h-1.5 rounded-full bg-ember-400 shadow-[0_0_8px_#fbbf24]"></span>
+          <span class="text-[10px] font-mono uppercase tracking-[0.22em] text-ember-200/75">MCP Worker Mesh</span>
+        </div>
+        <div class="flex items-center gap-2.5 text-[10px] font-mono">
+          <span id="mcp-active-label" class="text-ember-300">0/6 AKTIF</span>
+          <button id="btn-manage-mcp" type="button" class="text-ember-300 hover:text-ember-50 transition">KELOLA +</button>
+        </div>
+      </div>
+      <div id="mcp-worker-grid" class="grid grid-cols-2 gap-1.5"></div>
+    </section>
+
+    <!-- RIGHT FLOATING SPATIAL WING: OPEN PROJECT MISSION STREAM -->
+    <aside id="wing-project-stream" class="hud-interactive wing-glass bracket-tl bracket-br fixed top-16 bottom-5 right-5 w-[385px] flex flex-col px-4 py-3.5 z-15">
+      <!-- Stream Tabs + Compact Search -->
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-ember-400/15">
+        <div class="flex items-center gap-3.5 text-[11.5px] font-medium">
+          <button data-tab="active" type="button" class="stream-tab active">Aktif <span id="tab-cnt-active" class="font-mono text-[10px] text-ember-300 ml-0.5">0</span></button>
+          <button data-tab="queue" type="button" class="stream-tab">Queue <span id="tab-cnt-queue" class="font-mono text-[10px] text-ember-300/70 ml-0.5">0</span></button>
+          <button data-tab="log" type="button" class="stream-tab">Log</button>
+          <button data-tab="team" type="button" class="stream-tab">Tim</button>
+          <button data-tab="archive" type="button" class="stream-tab">Arsip <span id="tab-cnt-archive" class="font-mono text-[10px] text-ember-300/70 ml-0.5">0</span></button>
+        </div>
+      </div>
+
+      <!-- Inline Filter & Search Bar -->
+      <div class="flex items-center gap-2 py-2.5 border-b border-ember-400/10 text-[11px]">
+        <div class="relative shrink-0">
+          <select id="filter-status" class="dark-select pr-4 py-0.5 font-mono text-[10.5px] text-ember-200/80 focus:outline-none cursor-pointer">
+            <option value="all">Semua</option>
+            <option value="building">Pembangunan</option>
+            <option value="review">Review</option>
+            <option value="strategy">Strategi</option>
+          </select>
+          <i data-lucide="chevron-down" class="w-3 h-3 text-ember-300/70 absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        </div>
+        <span class="w-px h-3.5 bg-ember-400/20"></span>
+        <div class="flex-1 flex items-center gap-1.5 min-w-0">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-ember-300/50 shrink-0"></i>
+          <input id="search-input" type="text" placeholder="Cari project atau path..." class="w-full bg-transparent text-xs text-ember-50 placeholder-ember-200/35 focus:outline-none min-w-0" />
+        </div>
+      </div>
+
+      <!-- Scrollable Stream Content -->
+      <div id="stream-content" class="flex-1 overflow-y-auto py-2.5 space-y-2 pr-1"></div>
+
+      <!-- Bottom Subtle Activity Ticker inside Stream -->
+      <div class="pt-2.5 mt-1 border-t border-ember-400/15 flex items-center justify-between gap-2 text-[10px] font-mono text-ember-200/60">
+        <div class="flex items-center gap-1.5 truncate">
+          <span class="w-1.5 h-1.5 bg-ember-400 animate-pulse shrink-0"></span>
+          <span id="stream-live-ticker" class="truncate">Menghubungkan ke DAMAR Core...</span>
+        </div>
+        <button id="btn-export-quick" type="button" class="text-ember-300 hover:text-ember-50 shrink-0">EXPORT</button>
+      </div>
+    </aside>
+
+    <!-- BOTTOM-CENTER FLOATING METRIC HORIZON (OPEN, FRAMELESS EDITORIAL TYPOGRAPHY) -->
+    <footer id="kpi-horizon" class="hud-interactive fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-7 px-6 py-2 z-15" style="background: linear-gradient(90deg, transparent, rgba(12, 9, 6, 0.72) 15%, rgba(12, 9, 6, 0.72) 85%, transparent); border-top: 1px solid rgba(251, 191, 36, 0.15);">
+      <div class="text-center">
+        <div id="kpi-total" class="font-serif text-2xl leading-none text-ember-50 font-semibold">0</div>
+        <div class="text-[9px] font-mono tracking-[0.22em] text-ember-200/55 mt-1">TOTAL</div>
+      </div>
+      <span class="w-px h-6 bg-ember-400/15"></span>
+      <div class="text-center">
+        <div id="kpi-active" class="font-serif text-2xl leading-none text-ember-300 font-semibold">0</div>
+        <div class="text-[9px] font-mono tracking-[0.22em] text-ember-200/55 mt-1">AKTIF</div>
+      </div>
+      <span class="w-px h-6 bg-ember-400/15"></span>
+      <div class="text-center">
+        <div id="kpi-review" class="font-serif text-2xl leading-none text-ember-100 font-semibold">0</div>
+        <div class="text-[9px] font-mono tracking-[0.22em] text-ember-200/55 mt-1">REVIEW</div>
+      </div>
+      <span class="w-px h-6 bg-ember-400/15"></span>
+      <div class="text-center">
+        <div id="kpi-done" class="font-serif text-2xl leading-none text-emerald-300 font-semibold">0</div>
+        <div class="text-[9px] font-mono tracking-[0.22em] text-ember-200/55 mt-1">SELESAI</div>
+      </div>
+      <span class="w-px h-6 bg-ember-400/15"></span>
+      <div class="text-center">
+        <div id="kpi-strategy" class="font-serif text-2xl leading-none text-sky-300 font-semibold">0</div>
+        <div class="text-[9px] font-mono tracking-[0.22em] text-ember-200/55 mt-1">STRATEGI</div>
+      </div>
+    </footer>
+
+    <!-- Toast Notification (inside scaled stage) -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 bg-obsidian/95 border border-ember-400/50 text-xs font-mono text-ember-100 opacity-0 pointer-events-none transition-opacity duration-300"></div>
+  </div>
+
+  <!-- 4. TIME-PORTAL WORMHOLE TUNNEL TRANSITION CANVAS -> PANDAWA COUNCIL GATE! -->
+  <canvas id="portal-warp-canvas"></canvas>
+
+  <!-- 5. MODALS & DRAWERS (FIT-SCALED STAGE LAYER) -->
+  <div id="spatial-modals">
+  <div id="modal-manual" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="form-manual" class="modal-shell w-full max-w-md p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-ember-400/20 pb-3">
+        <h3 class="font-serif text-xl text-ember-50">Input Project Manual &rarr; Council</h3>
+        <button type="button" data-close="modal-manual" class="text-ember-200/60 hover:text-ember-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <p class="text-[11px] text-ember-200/70 leading-relaxed">Topik ini dikirim ke sesi diskusi resmi <strong>Pandawa Council</strong> di Core untuk dikaji dan disusun brief pengajuannya sebelum di-ACC menjadi project.</p>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80 mb-1">Nama / Topik Project</label>
+          <input id="in-title" required type="text" placeholder="Contoh: Modul Sinkronisasi Memori Lintas Sesi" class="w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-ember-50 focus:border-ember-300 focus:outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80 mb-1">Mode Eksekusi</label>
+            <select id="in-mode" class="dark-select w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-ember-50 focus:outline-none">
+              <option value="BUILD">BUILD</option>
+              <option value="RND">R&amp;D</option>
+              <option value="MAINT">MAINT</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80 mb-1">Preferensi Worker</label>
+            <select id="in-worker" class="dark-select w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-ember-50 focus:outline-none">
+              <option value="Claude Code">Claude Code</option>
+              <option value="Codex">Codex</option>
+              <option value="Antigravity">Antigravity</option>
+              <option value="OpenCode">OpenCode</option>
+              <option value="Hermes">Hermes</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80">Folder Usulan (Opsional)</label>
+            <button id="btn-pick-manual-folder" type="button" class="font-mono text-[10px] text-ember-300 hover:text-ember-50">PILIH FOLDER...</button>
+          </div>
+          <input id="in-folder" type="text" readonly placeholder="Klik PILIH FOLDER bila ingin menyertakan path..." class="w-full px-3 py-2 bg-void/90 border border-ember-400/25 font-mono text-ember-100 focus:border-ember-300 focus:outline-none cursor-pointer" />
+        </div>
+        <div>
+          <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80 mb-1">Deskripsi &amp; Ruang Lingkup</label>
+          <textarea id="in-desc" rows="3" required placeholder="Jelaskan tujuan, kendala, atau ruang lingkup untuk dibahas Pandawa Council..." class="w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-ember-100 focus:border-ember-300 focus:outline-none"></textarea>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" data-close="modal-manual" class="chamfer-pill px-4 py-1.5 text-xs text-ember-200">Batal</button>
+        <button type="submit" class="chamfer-gold px-5 py-1.5 text-xs font-bold">Lempar ke Pandawa Council</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="modal-import" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-shell w-full max-w-lg p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-ember-400/20 pb-3">
+        <h3 class="font-serif text-xl text-ember-50">Ekspor / Kirim Manifest JSON ke Council</h3>
+        <button type="button" data-close="modal-import" class="text-ember-200/60 hover:text-ember-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <textarea id="json-textarea" rows="7" placeholder='{"title":"Nama Topik Project","mode":"BUILD","desc":"Ruang lingkup untuk didiskusikan Pandawa Council"}' class="w-full p-3 bg-void/90 border border-ember-400/25 font-mono text-xs text-ember-100 focus:border-ember-300 focus:outline-none select-text"></textarea>
+      <div class="flex items-center justify-between">
+        <button id="btn-fill-sample-json" type="button" class="text-xs font-mono text-ember-300 hover:text-ember-100">Salin JSON</button>
+        <div class="flex gap-2">
+          <button type="button" data-close="modal-import" class="chamfer-pill px-4 py-1.5 text-xs text-ember-200">Tutup</button>
+          <button id="btn-apply-json" type="button" class="chamfer-gold px-5 py-1.5 text-xs font-bold">Kirim ke Council</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-mcp" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-shell w-full max-w-lg p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-ember-400/20 pb-3">
+        <h3 class="font-serif text-xl text-ember-50">Status Asli MCP Worker Mesh</h3>
+        <button type="button" data-close="modal-mcp" class="text-ember-200/60 hover:text-ember-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-2.5 bg-void/90 border-l-2 border-ember-400 font-mono text-[10.5px] text-ember-200/80 select-text">
+        Endpoint MCP Core: <span id="mcp-endpoint-label" class="text-ember-100">http://127.0.0.1:29623/mcp</span>
+      </div>
+      <div id="mcp-modal-list" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+      <div class="flex justify-end pt-2 border-t border-ember-400/15">
+        <button type="button" data-close="modal-mcp" class="chamfer-pill px-4 py-1.5 text-xs text-ember-200">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-folder" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-shell w-full max-w-md p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-ember-400/20 pb-3">
+        <h3 class="font-serif text-xl text-ember-50">Workspace Folder Bridge</h3>
+        <button type="button" data-close="modal-folder" class="text-ember-200/60 hover:text-ember-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-3 bg-void/90 border-l-2 border-ember-400 font-mono text-xs text-ember-100 break-all select-text" id="folder-modal-path">—</div>
+      <p class="text-xs text-ember-200/70 leading-relaxed">Lokasi folder target asli project terdaftar di <code>council-projects.jsonl</code>.</p>
+      <div class="flex justify-end gap-2">
+        <button id="btn-copy-folder" type="button" class="chamfer-pill px-4 py-1.5 text-xs text-ember-200">Salin Path</button>
+        <button id="btn-open-os-folder" type="button" class="chamfer-gold px-4 py-1.5 text-xs font-bold">Buka di Explorer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-proposal-acc" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-shell w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto select-text">
+      <div class="flex items-start justify-between gap-2 border-b border-ember-400/20 pb-3">
+        <div>
+          <div class="text-[10px] font-mono uppercase tracking-[0.22em] text-ember-300">PENGAJUAN PANDAWA COUNCIL · MENUNGGU ACC OWNER</div>
+          <h3 id="acc-prop-title" class="font-serif text-xl text-ember-50 mt-0.5">—</h3>
+        </div>
+        <button type="button" data-close="modal-proposal-acc" class="text-ember-200/60 hover:text-ember-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <p id="acc-prop-mission" class="text-xs text-ember-100/85 leading-relaxed"></p>
+      <div class="space-y-2 text-xs">
+        <div class="font-mono text-[10px] uppercase tracking-wider text-ember-300/80">Jenis &amp; Folder Tujuan Project</div>
+        <div class="flex gap-2">
+          <button id="acc-kind-new" type="button" class="chamfer-pill px-3 py-1.5 text-[11px] font-mono text-ember-50 border-ember-400">Project Baru</button>
+          <button id="acc-kind-improve" type="button" class="chamfer-pill px-3 py-1.5 text-[11px] font-mono text-ember-200/65">Perbaikan Project Ada</button>
+        </div>
+        <div id="acc-new-folder-box" class="flex items-center justify-between gap-2 p-2.5 bg-void/90 border border-ember-400/25">
+          <span id="acc-picked-folder" class="font-mono text-[11px] text-ember-200 truncate">Belum ada folder dipilih</span>
+          <button id="acc-btn-pick-folder" type="button" class="chamfer-pill px-3 py-1 text-[10.5px] font-mono text-ember-200 shrink-0">PILIH FOLDER...</button>
+        </div>
+        <div id="acc-improve-box" class="hidden space-y-1">
+          <select id="acc-existing-select" class="dark-select w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-xs text-ember-50"></select>
+        </div>
+        <div>
+          <label class="block font-mono text-[10px] uppercase tracking-wider text-ember-300/80 mb-1">Catatan Keputusan (Opsional)</label>
+          <input id="acc-owner-note" type="text" placeholder="Catatan persetujuan / revisi..." class="w-full px-3 py-2 bg-void/90 border border-ember-400/25 text-xs text-ember-100 focus:outline-none" />
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-2 border-t border-ember-400/20">
+        <button id="acc-btn-reject" type="button" class="px-3 py-1.5 text-xs font-mono text-red-400 border border-red-400/50">Tolak</button>
+        <div class="flex gap-2">
+          <button id="acc-btn-revise" type="button" class="chamfer-pill px-3.5 py-1.5 text-xs text-ember-200">Minta Revisi</button>
+          <button id="acc-btn-approve" type="button" class="chamfer-gold px-4 py-1.5 text-xs font-bold">ACC &rarr; Project</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-project-detail" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
+    <div class="modal-shell w-full max-w-md h-full p-6 flex flex-col justify-between overflow-y-auto select-text">
+      <div class="space-y-4">
+        <div class="flex items-start justify-between gap-2 border-b border-ember-400/20 pb-3">
+          <div>
+            <div id="det-mode" class="text-[10px] font-mono uppercase tracking-[0.22em] text-ember-300">COUNCIL</div>
+            <h3 id="det-title" class="font-serif text-2xl text-ember-50 mt-0.5">—</h3>
+          </div>
+          <button type="button" data-close="modal-project-detail" class="text-ember-200/60 hover:text-ember-50 p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <p id="det-desc" class="text-xs text-ember-100/80 leading-relaxed"></p>
+        <div class="p-3 bg-void/80 border-l-2 border-ember-400/70 font-mono text-[11px] text-ember-200 flex items-center justify-between gap-2">
+          <span id="det-folder" class="truncate">—</span>
+          <button id="det-open-folder" type="button" class="text-ember-300 hover:text-ember-50 shrink-0">BUKA</button>
+        </div>
+        <div id="det-prog-wrap" class="hidden space-y-1.5">
+          <div class="flex justify-between text-xs font-mono">
+            <span class="text-ember-200/70">Progres Tercatat</span>
+            <span id="det-prog-val" class="text-ember-300 font-semibold">0%</span>
+          </div>
+          <div class="w-full h-1.5 bg-ember-900/50 overflow-hidden">
+            <div id="det-prog-bar" class="h-full bg-gradient-to-r from-amber-600 via-amber-400 to-amber-100" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="space-y-2 pt-2">
+          <div class="text-[10px] font-mono uppercase tracking-widest text-ember-300/80">Paket Strategi &amp; Kontribusi Council</div>
+          <div id="det-workers" class="space-y-1.5"></div>
+        </div>
+      </div>
+      <div class="pt-4 border-t border-ember-400/20 flex items-center justify-between gap-2">
+        <button id="det-discuss-btn" type="button" class="chamfer-pill px-4 py-2 text-xs font-mono text-ember-200">Kaji di Council</button>
+        <button id="det-enter-3d" type="button" class="chamfer-gold px-5 py-2 text-xs font-bold">Pantau di 3D Foundry</button>
+      </div>
+    </div>
+  </div>
+  </div>
+
+  <script src="./module-shell.js"></script>
+  <script src="./module-mappers.js"></script>
+  <script>
+    'use strict';
+    const { esc: escapeHtml, formatAge, connect } = window.DamarModuleShell;
+    const { mapProjects } = window.DamarModuleMappers;
+
+    const LS_EXEC_MODE = 'damar:projects:execMode';
+    const LS_SEEN_PROJECTS = 'damar:foundry:seenProjectIds';
+
+    function readSavedExecMode() {
+      try {
+        const m = String(localStorage.getItem(LS_EXEC_MODE) || '').toLowerCase();
+        if (['build', 'rnd', 'maint'].includes(m)) return m;
+      } catch {}
+      return 'build';
+    }
+
+    // =========================================================================
+    // 1. REAL CORE STATE STORE (ZERO SIMULATED DATA)
+    // =========================================================================
+    const state = {
+      animRunning: true,
+      hasReceivedTruth: false,
+      connected: false,
+      lifecycle: 'MENUNGGU',
+      activeTab: 'active',
+      activeExecMode: readSavedExecMode(),
+      execModeDirtyUntil: 0,
+      statusFilter: 'all',
+      searchQuery: '',
+      focusedAxis: 'mcp',
+      coreHover: false,
+      warping: false,
+      selectedProjectId: null,
+      activeProposalId: null,
+      accProjectKind: 'new',
+      accPickedFolder: '',
+      manualPickedFolder: '',
+      pickerTarget: null,
+      mcpEndpoint: 'http://127.0.0.1:29623/mcp',
+      kpis: { total: 0, active: 0, review: 0, done: 0, strategy: 0, pendingProposals: 0, runningDiscussions: 0 },
+      health: { overallPct: null, label: 'SINKRON', mcpPct: null, queuePct: null, cpuPct: null, diskPct: null, rttMs: null },
+      telemetryHistory: { mcp: [], queue: [], cpu: [], disk: [] },
+      seededHostHist: false,
+      workers: [],
+      staleDelegations: [],
+      projects: [],
+      archive: [],
+      pendingProposals: [],
+      queue: [],
+      logs: [],
+      team: [],
+    };
+
+    // =========================================================================
+    // 1B. PROPORTIONAL FIT-SCALE SPATIAL STAGE (TEMUAN 1 & TEMUAN 3)
+    // =========================================================================
+    const DESIGN_STAGE_W = 1440;
+    const DESIGN_STAGE_H = 860;
+    const stageMetrics = { scale: 1, stageW: DESIGN_STAGE_W, stageH: DESIGN_STAGE_H };
+
+    function updateStageScale() {
+      const vw = Math.max(320, window.innerWidth || DESIGN_STAGE_W);
+      const vh = Math.max(240, window.innerHeight || DESIGN_STAGE_H);
+      const scale = Math.max(0.25, Math.min(1, vw / DESIGN_STAGE_W, vh / DESIGN_STAGE_H));
+      const stageW = Math.round(vw / scale);
+      const stageH = Math.round(vh / scale);
+      stageMetrics.scale = scale;
+      stageMetrics.stageW = stageW;
+      stageMetrics.stageH = stageH;
+
+      const hudEl = document.getElementById('spatial-hud');
+      if (hudEl) {
+        hudEl.style.width = stageW + 'px';
+        hudEl.style.height = stageH + 'px';
+        hudEl.style.transform = `scale(${scale})`;
+      }
+      const modEl = document.getElementById('spatial-modals');
+      if (modEl) {
+        modEl.style.width = stageW + 'px';
+        modEl.style.height = stageH + 'px';
+        modEl.style.transform = `scale(${scale})`;
+      }
+      const hitEl = document.getElementById('relic-hit-zone');
+      if (hitEl) {
+        const hitPx = Math.max(96, Math.round(320 * scale));
+        hitEl.style.width = hitPx + 'px';
+        hitEl.style.height = hitPx + 'px';
+      }
+    }
+    updateStageScale();
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('opacity-0');
+      clearTimeout(showToast._tm);
+      showToast._tm = setTimeout(() => t.classList.add('opacity-0'), 2600);
+    }
+
+    // =========================================================================
+    // 2. LIVING CURSOR-RESPONSIVE ARCHITECTURAL SQUARE GRID ("KOTAK-KOTAK")
+    // =========================================================================
+    const bgCanvas = document.getElementById('bg-grid-canvas');
+    const bgCtx = bgCanvas.getContext('2d');
+    const pointer = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.47, tx: window.innerWidth * 0.5, ty: window.innerHeight * 0.47, active: false };
+    const gridRipples = [];
+
+    function resizeBgGrid() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      bgCanvas.width = window.innerWidth * dpr;
+      bgCanvas.height = window.innerHeight * dpr;
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeBgGrid();
+
+    function drawLivingGrid(t) {
+      const W = window.innerWidth, H = window.innerHeight;
+      pointer.x += (pointer.tx - pointer.x) * 0.11;
+      pointer.y += (pointer.ty - pointer.y) * 0.11;
+
+      const bgGrad = bgCtx.createLinearGradient(0, 0, W, H);
+      bgGrad.addColorStop(0, '#0a1220');
+      bgGrad.addColorStop(0.55, '#0d1626');
+      bgGrad.addColorStop(1, '#09101a');
+      bgCtx.fillStyle = bgGrad;
+      bgCtx.fillRect(0, 0, W, H);
+
+      const cell = 48;
+      const cols = Math.ceil(W / cell) + 1;
+      const rows = Math.ceil(H / cell) + 1;
+
+      bgCtx.lineWidth = 1;
+      bgCtx.strokeStyle = 'rgba(120, 168, 224, 0.10)';
+      bgCtx.beginPath();
+      for (let c = 0; c <= cols; c++) { const x = c * cell + 0.5; bgCtx.moveTo(x, 0); bgCtx.lineTo(x, H); }
+      for (let r = 0; r <= rows; r++) { const y = r * cell + 0.5; bgCtx.moveTo(0, y); bgCtx.lineTo(W, y); }
+      bgCtx.stroke();
+
+      const rad = 270;
+      const grad = bgCtx.createRadialGradient(pointer.x, pointer.y, 4, pointer.x, pointer.y, rad);
+      grad.addColorStop(0, 'rgba(245, 178, 72, 0.18)');
+      grad.addColorStop(0.45, 'rgba(235, 152, 48, 0.075)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      bgCtx.fillStyle = grad;
+      bgCtx.fillRect(0, 0, W, H);
+
+      const minC = Math.max(0, Math.floor((pointer.x - rad) / cell));
+      const maxC = Math.min(cols, Math.ceil((pointer.x + rad) / cell));
+      const minR = Math.max(0, Math.floor((pointer.y - rad) / cell));
+      const maxR = Math.min(rows, Math.ceil((pointer.y + rad) / cell));
+
+      for (let c = minC; c <= maxC; c++) {
+        for (let r = minR; r <= maxR; r++) {
+          const cx = c * cell + cell * 0.5;
+          const cy = r * cell + cell * 0.5;
+          const d = Math.hypot(cx - pointer.x, cy - pointer.y);
+          if (d < rad) {
+            const k = Math.pow(1 - d / rad, 1.85);
+            bgCtx.fillStyle = `rgba(251, 191, 36, ${(k * 0.11).toFixed(3)})`;
+            bgCtx.fillRect(c * cell + 1, r * cell + 1, cell - 2, cell - 2);
+            bgCtx.strokeStyle = `rgba(253, 230, 138, ${(k * 0.42).toFixed(3)})`;
+            bgCtx.strokeRect(c * cell + 0.5, r * cell + 0.5, cell, cell);
+          }
+        }
+      }
+
+      bgCtx.lineWidth = 1;
+      for (let c = 0; c <= cols; c += 3) {
+        for (let r = 0; r <= rows; r += 3) {
+          const x = c * cell + 0.5, y = r * cell + 0.5;
+          const d = Math.hypot(x - pointer.x, y - pointer.y);
+          const boost = d < 280 ? (1 - d / 280) * 0.65 : 0;
+          const breath = 0.14 + 0.08 * Math.sin(t * 1.4 + c * 0.5 + r * 0.4);
+          bgCtx.strokeStyle = `rgba(253, 230, 138, ${(breath + boost).toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.moveTo(x - 4, y); bgCtx.lineTo(x + 4, y);
+          bgCtx.moveTo(x, y - 4); bgCtx.lineTo(x, y + 4);
+          bgCtx.stroke();
+        }
+      }
+
+      for (let i = gridRipples.length - 1; i >= 0; i--) {
+        const rp = gridRipples[i];
+        rp.r += 4.6; rp.alpha *= 0.945;
+        if (rp.alpha < 0.015) { gridRipples.splice(i, 1); continue; }
+        bgCtx.strokeStyle = `rgba(253, 230, 138, ${rp.alpha.toFixed(3)})`;
+        bgCtx.lineWidth = 1.4;
+        bgCtx.beginPath(); bgCtx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2); bgCtx.stroke();
+      }
+    }
+
+    window.addEventListener('pointermove', (e) => { pointer.tx = e.clientX; pointer.ty = e.clientY; pointer.active = true; });
+    window.addEventListener('pointerdown', (e) => { gridRipples.push({ x: e.clientX, y: e.clientY, r: 10, alpha: 0.45 }); });
+
+    // =========================================================================
+    // 3. FULL-STAGE CENTERED 3D WEBGL SCULPTURAL RELIC CUBE (HERO PORTAL CORE!)
+    // =========================================================================
+    let relicRenderer, relicScene, relicCam, relicMaster, relicOuterCage, relicGyroA, relicGyroB, relicGyroC, relicCore, relicSatGroup, relicPedestal, relicSparks;
+    let relicHover = 0;
+
+    function initRelicWebGL() {
+      const canvas = document.getElementById('relic-webgl-canvas');
+      relicRenderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
+      relicRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      relicRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      relicRenderer.toneMappingExposure = 1.24;
+
+      relicScene = new THREE.Scene();
+      relicCam = new THREE.PerspectiveCamera(33, window.innerWidth / window.innerHeight, 0.1, 100);
+      relicCam.position.set(0, 1.95, 11.4);
+      relicCam.lookAt(0, -0.25, 0);
+
+      const pmrem = new THREE.PMREMGenerator(relicRenderer);
+      const tLoader = new THREE.TextureLoader();
+      const sunsetSrc = window.FOUNDRY_PBR_TEX?.env_sunset;
+      if (sunsetSrc) {
+        pmrem.compileEquirectangularShader();
+        tLoader.load(sunsetSrc, (eq) => {
+          eq.mapping = THREE.EquirectangularReflectionMapping;
+          eq.encoding = THREE.sRGBEncoding;
+          relicScene.environment = pmrem.fromEquirectangular(eq).texture;
+          pmrem.dispose();
+        });
+      }
+      const metalNor = window.FOUNDRY_PBR_TEX?.metal_nor ? tLoader.load(window.FOUNDRY_PBR_TEX.metal_nor) : null;
+      const metalRough = window.FOUNDRY_PBR_TEX?.metal_rough ? tLoader.load(window.FOUNDRY_PBR_TEX.metal_rough) : null;
+      if (metalNor) { metalNor.wrapS = metalNor.wrapT = THREE.RepeatWrapping; metalNor.repeat.set(2, 2); }
+      if (metalRough) { metalRough.wrapS = metalRough.wrapT = THREE.RepeatWrapping; metalRough.repeat.set(2, 2); }
+
+      relicScene.add(new THREE.HemisphereLight(0x6d9cd4, 0x2b180a, 1.05));
+      const dL = new THREE.DirectionalLight(0xffd89e, 2.5); dL.position.set(6, 9, 8); relicScene.add(dL);
+      const rimL = new THREE.DirectionalLight(0x68a2e6, 1.85); rimL.position.set(-7, -2, -5); relicScene.add(rimL);
+      const pL = new THREE.PointLight(0xf5a638, 10, 16, 1.7); pL.position.set(0, 0.1, 0); relicScene.add(pL);
+
+      const faceC = document.createElement('canvas'); faceC.width = 512; faceC.height = 512;
+      const fc = faceC.getContext('2d');
+      fc.fillStyle = 'rgba(18, 11, 5, 0.44)'; fc.fillRect(0, 0, 512, 512);
+      fc.strokeStyle = 'rgba(245, 158, 11, 0.45)'; fc.lineWidth = 3; fc.strokeRect(18, 18, 476, 476);
+      fc.strokeStyle = 'rgba(254, 240, 138, 0.24)'; fc.lineWidth = 1.5; fc.strokeRect(42, 42, 428, 428);
+      fc.strokeStyle = 'rgba(251, 191, 36, 0.88)'; fc.lineWidth = 5;
+      [[18,18,1,1],[494,18,-1,1],[18,494,1,-1],[494,494,-1,-1]].forEach(([x,y,dx,dy]) => {
+        fc.beginPath(); fc.moveTo(x, y + dy*46); fc.lineTo(x, y); fc.lineTo(x + dx*46, y); fc.stroke();
+      });
+      fc.save(); fc.translate(256, 256);
+      fc.strokeStyle = 'rgba(251, 191, 36, 0.38)'; fc.lineWidth = 1.8;
+      [152, 108, 62].forEach(r => { fc.beginPath(); fc.arc(0, 0, r, 0, Math.PI * 2); fc.stroke(); });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        fc.beginPath(); fc.moveTo(Math.cos(a)*62, Math.sin(a)*62); fc.lineTo(Math.cos(a)*168, Math.sin(a)*168); fc.stroke();
+      }
+      fc.rotate(Math.PI / 4); fc.strokeStyle = 'rgba(254, 243, 199, 0.28)'; fc.strokeRect(-98, -98, 196, 196);
+      fc.restore();
+      const faceTex = new THREE.CanvasTexture(faceC);
+
+      const matGold = new THREE.MeshStandardMaterial({ color: 0xe2a238, normalMap: metalNor || undefined, normalScale: new THREE.Vector2(0.45, 0.45), roughnessMap: metalRough || undefined, metalness: 0.92, roughness: 0.26, envMapIntensity: 1.55 });
+      const matBronze = new THREE.MeshStandardMaterial({ color: 0x7c4a1d, normalMap: metalNor || undefined, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: metalRough || undefined, metalness: 0.88, roughness: 0.36, envMapIntensity: 1.4 });
+      const matObs = new THREE.MeshStandardMaterial({ color: 0x1a2230, normalMap: metalNor || undefined, normalScale: new THREE.Vector2(0.75, 0.75), roughnessMap: metalRough || undefined, metalness: 0.84, roughness: 0.38, envMapIntensity: 1.35 });
+      const matGlow = new THREE.MeshStandardMaterial({ color: 0xffefd0, emissive: 0xf59e24, emissiveIntensity: 1.35, roughness: 0.14, metalness: 0.40 });
+      const matCrystal = new THREE.MeshPhysicalMaterial({
+        map: faceTex, color: 0xdbeafe, emissive: 0x92400e, emissiveIntensity: 0.24,
+        transparent: true, opacity: 0.42, roughness: 0.08, metalness: 0.55, clearcoat: 1.0,
+        side: THREE.DoubleSide, depthWrite: false
+      });
+
+      relicMaster = new THREE.Group();
+      relicMaster.position.y = 0.24;
+      relicScene.add(relicMaster);
+
+      relicOuterCage = new THREE.Group();
+      const s = 1.06;
+      const edgeCoords = [
+        [[-s, 0, -s], [0, 0, 0]], [[s, 0, -s], [0, 0, 0]], [[-s, 0, s], [0, 0, 0]], [[s, 0, s], [0, 0, 0]],
+        [[0, -s, -s], [0, 0, Math.PI / 2]], [[0, s, -s], [0, 0, Math.PI / 2]], [[0, -s, s], [0, 0, Math.PI / 2]], [[0, s, s], [0, 0, Math.PI / 2]],
+        [[-s, -s, 0], [Math.PI / 2, 0, 0]], [[s, -s, 0], [Math.PI / 2, 0, 0]], [[-s, s, 0], [Math.PI / 2, 0, 0]], [[s, s, 0], [Math.PI / 2, 0, 0]]
+      ];
+      const strutGeo = new THREE.CylinderGeometry(0.032, 0.032, s * 2, 8);
+      const collarGeo = new THREE.CylinderGeometry(0.054, 0.054, 0.18, 8);
+      edgeCoords.forEach(([pos, rot]) => {
+        const m = new THREE.Mesh(strutGeo, matGold); m.position.set(...pos); m.rotation.set(...rot); relicOuterCage.add(m);
+        const c = new THREE.Mesh(collarGeo, matObs); c.position.set(...pos); c.rotation.set(...rot); relicOuterCage.add(c);
+      });
+      const cornerHousingGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+      const cornerGemGeo = new THREE.OctahedronGeometry(0.10, 0);
+      [-s, s].forEach((x) => [-s, s].forEach((y) => [-s, s].forEach((z) => {
+        const grp = new THREE.Group(); grp.position.set(x, y, z);
+        grp.add(new THREE.Mesh(cornerHousingGeo, matObs));
+        const gem = new THREE.Mesh(cornerGemGeo, matGlow);
+        gem.position.set(Math.sign(x) * 0.06, Math.sign(y) * 0.06, Math.sign(z) * 0.06);
+        grp.add(gem);
+        relicOuterCage.add(grp);
+      })));
+      relicOuterCage.add(new THREE.Mesh(new THREE.BoxGeometry(s * 1.94, s * 1.94, s * 1.94), matCrystal));
+      relicOuterCage.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(s * 1.54, s * 1.54, s * 1.54)), new THREE.LineBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.42 })));
+      relicMaster.add(relicOuterCage);
+
+      relicGyroA = new THREE.Group();
+      relicGyroA.add(new THREE.Mesh(new THREE.TorusGeometry(1.94, 0.028, 12, 72), matGold));
+      relicGyroA.add(new THREE.Mesh(new THREE.TorusGeometry(1.82, 0.012, 8, 72), matBronze));
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.04, k % 6 === 0 ? 0.14 : 0.08, 0.04), k % 6 === 0 ? matGlow : matBronze);
+        tick.position.set(Math.cos(a) * 1.98, Math.sin(a) * 1.98, 0); tick.rotation.z = a + Math.PI / 2;
+        relicGyroA.add(tick);
+      }
+      relicMaster.add(relicGyroA);
+      relicGyroB = new THREE.Mesh(new THREE.TorusGeometry(1.56, 0.018, 12, 64), matGold);
+      relicMaster.add(relicGyroB);
+      relicGyroC = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.022, 12, 48), matBronze);
+      relicMaster.add(relicGyroC);
+
+      relicCore = new THREE.Group();
+      relicCore.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), matGlow));
+      relicCore.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1), new THREE.MeshBasicMaterial({ color: 0xfde68a, wireframe: true, transparent: true, opacity: 0.32 })));
+      const haloC = document.createElement('canvas'); haloC.width = 128; haloC.height = 128;
+      const hCtx = haloC.getContext('2d'), hG = hCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      hG.addColorStop(0, 'rgba(255,248,220,0.82)'); hG.addColorStop(0.32, 'rgba(245,158,11,0.38)'); hG.addColorStop(0.7, 'rgba(180,83,9,0.10)'); hG.addColorStop(1, 'rgba(0,0,0,0)');
+      hCtx.fillStyle = hG; hCtx.fillRect(0, 0, 128, 128);
+      const coreHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloC), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      coreHalo.scale.set(2.9, 2.9, 1); relicCore.add(coreHalo);
+      relicMaster.add(relicCore);
+
+      relicSatGroup = new THREE.Group();
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2;
+        const sat = new THREE.Group();
+        sat.position.set(Math.cos(a) * 2.42, Math.sin(a * 2) * 0.36, Math.sin(a) * 2.42);
+        sat.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), matObs));
+        sat.add(new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.012, 8, 24), matGold));
+        relicSatGroup.add(sat);
+      }
+      relicMaster.add(relicSatGroup);
+
+      relicPedestal = new THREE.Group();
+      relicPedestal.position.y = -1.88;
+      const p1 = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.022, 10, 72), matGold); p1.rotation.x = Math.PI / 2; relicPedestal.add(p1);
+      const p2 = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.014, 10, 64), matBronze); p2.rotation.x = Math.PI / 2; relicPedestal.add(p2);
+      const p3 = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.015, 10, 48), matGlow); p3.rotation.x = Math.PI / 2; relicPedestal.add(p3);
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.01, 0.56), matBronze);
+        spoke.position.set(Math.cos(a) * 1.78, 0, Math.sin(a) * 1.78); spoke.rotation.y = -a + Math.PI / 2;
+        relicPedestal.add(spoke);
+      }
+      relicScene.add(relicPedestal);
+
+      const pc = 110, pa = new Float32Array(pc * 3);
+      for (let i = 0; i < pc; i++) {
+        const a = Math.random() * Math.PI * 2, r = 1.4 + Math.random() * 3.4;
+        pa[i * 3] = Math.cos(a) * r; pa[i * 3 + 1] = (Math.random() - 0.5) * 4.2; pa[i * 3 + 2] = Math.sin(a) * r;
+      }
+      const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pa, 3));
+      const spC = document.createElement('canvas'); spC.width = 32; spC.height = 32;
+      const spCtx = spC.getContext('2d'), spG = spCtx.createRadialGradient(16, 16, 1, 16, 16, 15);
+      spG.addColorStop(0, 'rgba(255,253,240,1)'); spG.addColorStop(0.45, 'rgba(251,191,36,0.7)'); spG.addColorStop(1, 'rgba(0,0,0,0)');
+      spCtx.fillStyle = spG; spCtx.fillRect(0, 0, 32, 32);
+      relicSparks = new THREE.Points(pGeo, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(spC), size: 0.14, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
+      relicScene.add(relicSparks);
+
+      resizeRelicWebGL();
+    }
+
+    function resizeRelicWebGL() {
+      if (!relicRenderer || !relicCam) return;
+      const W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight);
+      relicRenderer.setSize(W, H, false);
+      relicCam.aspect = W / H;
+      // Scale vertical FOV by (stageH / DESIGN_STAGE_H) so the 3D hologram cube maintains exact design proportion
+      // inside the center clear zone at every aspect ratio and never expands under the left or right panels!
+      const baseHalfTan = Math.tan((33 * Math.PI) / 360);
+      const ratioH = Math.max(1, stageMetrics.stageH / DESIGN_STAGE_H);
+      relicCam.fov = (2 * Math.atan(baseHalfTan * ratioH) * 180) / Math.PI;
+      relicCam.updateProjectionMatrix();
+    }
+
+    function renderRelicWebGL(t, dt) {
+      if (!relicRenderer || !relicMaster) return;
+      relicHover += ((state.coreHover ? 1 : 0) - relicHover) * 0.08;
+      const spd = (state.animRunning ? (state.activeExecMode === 'rnd' ? 1.55 : 1.0) : 0.15) * (1 + relicHover * 1.25);
+      const nx = (pointer.x / window.innerWidth - 0.5) * 2;
+      const ny = (pointer.y / window.innerHeight - 0.5) * 2;
+
+      relicMaster.position.y = 0.24 + Math.sin(t * 1.5) * 0.11;
+      relicMaster.rotation.y += dt * 0.20 * spd;
+      relicMaster.rotation.x += (ny * 0.22 - relicMaster.rotation.x) * 0.05;
+      relicMaster.rotation.z += (-nx * 0.14 - relicMaster.rotation.z) * 0.05;
+      relicMaster.scale.setScalar(1 + relicHover * 0.09);
+
+      relicOuterCage.rotation.y += dt * 0.26 * spd;
+      relicOuterCage.rotation.x = Math.sin(t * 0.65) * 0.20;
+      relicGyroA.rotation.z += dt * 0.52 * spd; relicGyroA.rotation.x = Math.PI / 2.6 + Math.sin(t * 0.75) * 0.18;
+      relicGyroB.rotation.y -= dt * 0.82 * spd; relicGyroB.rotation.x += dt * 0.40 * spd;
+      relicGyroC.rotation.x -= dt * 1.15 * spd; relicGyroC.rotation.z += dt * 0.85 * spd;
+      relicCore.rotation.y -= dt * 1.5 * spd; relicCore.rotation.x += dt * 0.85 * spd;
+      relicSatGroup.rotation.y -= dt * 0.42 * spd;
+      relicPedestal.rotation.y += dt * 0.30 * spd;
+      relicSparks.rotation.y += dt * 0.14 * spd;
+
+      relicRenderer.render(relicScene, relicCam);
+    }
+
+    // =========================================================================
+    // 4. REAL TELEMETRY CHART (ZERO FAKE NOISE — PLOTS GENUINE CORE + HOST SAMPLES)
+    // =========================================================================
+    const chartCanvas = document.getElementById('health-chart-canvas');
+    const chartCtx = chartCanvas.getContext('2d');
+    const chartHover = { active: false, x: 0, y: 0 };
+    chartCanvas.addEventListener('pointermove', (e) => {
+      const r = chartCanvas.getBoundingClientRect();
+      const sc = stageMetrics.scale || 1;
+      chartHover.active = true;
+      chartHover.x = (e.clientX - r.left) / sc;
+      chartHover.y = (e.clientY - r.top) / sc;
+    });
+    chartCanvas.addEventListener('pointerleave', () => { chartHover.active = false; });
+
+    const CH_META = {
+      mcp:   { label: 'MCP SERVER HEALTH',  color: '#fbbf24', glow: 'rgba(251, 191, 36, 0.34)',  fade: 'rgba(245, 158, 11, 0.0)',  sla: 95 },
+      queue: { label: 'COUNCIL QUEUE FREE', color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.32)',  fade: 'rgba(56, 189, 248, 0.0)',  sla: 90 },
+      cpu:   { label: 'CPU HEADROOM',       color: '#34d399', glow: 'rgba(52, 211, 153, 0.30)',  fade: 'rgba(16, 185, 129, 0.0)',  sla: 75 },
+      disk:  { label: 'STORAGE HEADROOM',   color: '#c084fc', glow: 'rgba(192, 132, 252, 0.30)', fade: 'rgba(168, 85, 247, 0.0)',  sla: 80 }
+    };
+
+    function resizeChartCanvas() {
+      const W = Math.max(200, chartCanvas.clientWidth || 308);
+      const H = Math.max(120, chartCanvas.clientHeight || 168);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      chartCanvas.width = Math.round(W * dpr);
+      chartCanvas.height = Math.round(H * dpr);
+      chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawModernHealthChart(t) {
+      const W = chartCanvas.clientWidth || 308;
+      const H = chartCanvas.clientHeight || 168;
+      if (W < 40 || H < 40) return;
+      const ctx = chartCtx;
+      ctx.clearRect(0, 0, W, H);
+
+      const meta = CH_META[state.focusedAxis] || CH_META.mcp;
+      const padL = 30, padR = 8, padT = 22, padB = 18;
+      const pW = W - padL - padR, pH = H - padT - padB;
+      const series = state.telemetryHistory[state.focusedAxis] || [];
+      const minData = series.length ? Math.min(...series) : 50;
+      const minV = minData >= 72 ? 65 : 0;
+      const maxV = 102;
+      const valToY = (v) => padT + pH * (1 - Math.max(0, Math.min(1, (v - minV) / (maxV - minV))));
+
+      ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+      ctx.fillStyle = meta.color;
+      ctx.fillText(`● ${meta.label}`, 2, 10);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(148, 184, 224, 0.72)';
+      const rttTxt = state.health.rttMs != null ? ` · ${state.health.rttMs}ms` : '';
+      ctx.fillText(`CORE ${state.lifecycle}${rttTxt}`, W - 2, 10);
+      ctx.textAlign = 'left';
+
+      const ticks = minV === 0 ? [100, 75, 50, 0] : [100, 90, 80, 70];
+      ctx.font = '500 8.5px "JetBrains Mono", Consolas, monospace';
+      ticks.forEach((tick) => {
+        const y = Math.round(valToY(tick)) + 0.5;
+        ctx.save();
+        ctx.beginPath();
+        if (tick === meta.sla) {
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.30)';
+        } else {
+          ctx.strokeStyle = 'rgba(120, 168, 224, 0.12)';
+        }
+        ctx.lineWidth = 1;
+        ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = 'rgba(148, 184, 224, 0.45)';
+        ctx.fillText(String(tick), 2, y + 3);
+      });
+
+      if (!state.connected || series.length === 0) {
+        ctx.font = '500 10px "JetBrains Mono", Consolas, monospace';
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.52)';
+        ctx.textAlign = 'center';
+        ctx.fillText(state.connected ? 'Menunggu sampel metrik asli...' : 'DAMAR Core belum terhubung', padL + pW * 0.5, padT + pH * 0.52);
+        ctx.textAlign = 'left';
+        return;
+      }
+
+      const plotArr = series.length === 1 ? [series[0], series[0]] : series;
+      const bars = Math.min(28, plotArr.length);
+      const barStep = pW / Math.max(1, bars), barW = Math.max(2.5, Math.min(8, barStep * 0.44));
+      for (let i = 0; i < bars; i++) {
+        const sampleVal = plotArr[plotArr.length - bars + i];
+        const ratio = Math.max(0.06, Math.min(1, sampleVal / 100));
+        const bh = pH * 0.34 * ratio;
+        const bx = padL + i * barStep + (barStep - barW) * 0.5;
+        const by = padT + pH - bh;
+        ctx.fillStyle = i === bars - 1 ? 'rgba(251, 191, 36, 0.42)' : 'rgba(116, 164, 218, 0.16)';
+        ctx.fillRect(bx, by, barW, bh);
+      }
+
+      const pts = plotArr.map((val, i) => {
+        const u = i / (plotArr.length - 1);
+        return { x: padL + u * pW, y: valToY(val), val };
+      });
+
+      const traceSmooth = (arr) => {
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i++) {
+          if (i === 0) ctx.moveTo(arr[0].x, arr[0].y);
+          else {
+            const p0 = arr[i - 1], p1 = arr[i];
+            const cpx = (p0.x + p1.x) * 0.5;
+            ctx.bezierCurveTo(cpx, p0.y, cpx, p1.y, p1.x, p1.y);
+          }
+        }
+      };
+
+      traceSmooth(pts);
+      ctx.lineTo(pts[pts.length - 1].x, padT + pH);
+      ctx.lineTo(pts[0].x, padT + pH);
+      ctx.closePath();
+      const areaG = ctx.createLinearGradient(0, padT, 0, padT + pH);
+      areaG.addColorStop(0, meta.glow);
+      areaG.addColorStop(0.72, 'rgba(245, 158, 11, 0.04)');
+      areaG.addColorStop(1, meta.fade);
+      ctx.fillStyle = areaG;
+      ctx.fill();
+
+      ctx.save();
+      ctx.shadowColor = meta.color;
+      ctx.shadowBlur = 10;
+      traceSmooth(pts);
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.restore();
+
+      let activePt = pts[pts.length - 1];
+      if (chartHover.active && chartHover.x >= padL && chartHover.x <= W - padR) {
+        const idx = Math.max(0, Math.min(pts.length - 1, Math.round(((chartHover.x - padL) / pW) * (pts.length - 1))));
+        activePt = pts[idx];
+        ctx.save();
+        ctx.setLineDash([2, 3]);
+        ctx.strokeStyle = 'rgba(255, 251, 235, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(activePt.x, padT); ctx.lineTo(activePt.x, padT + pH); ctx.stroke();
+        ctx.restore();
+        const label = `${Math.round(activePt.val)}%`;
+        const bx = Math.min(W - 44, Math.max(padL + 2, activePt.x - 18));
+        const by = Math.max(padT + 2, activePt.y - 22);
+        ctx.fillStyle = 'rgba(12, 20, 34, 0.92)';
+        ctx.fillRect(bx, by, 38, 15);
+        ctx.strokeStyle = meta.color; ctx.lineWidth = 1; ctx.strokeRect(bx, by, 38, 15);
+        ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+        ctx.fillStyle = '#fffbeb';
+        ctx.fillText(label, bx + 6, by + 10.5);
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(activePt.x, activePt.y, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = meta.color; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(activePt.x, activePt.y, 6.2 + Math.sin(t * 4.5) * 1.2, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.font = '500 8px "JetBrains Mono", Consolas, monospace';
+      ctx.fillStyle = 'rgba(148, 184, 224, 0.42)';
+      ctx.fillText(`${series.length} sampel`, padL, H - 3);
+      ctx.textAlign = 'right';
+      ctx.fillText('LIVE', W - padR, H - 3);
+      ctx.textAlign = 'left';
+    }
+
+    // =========================================================================
+    // 5. CALM CINEMATIC GOLDEN-TWILIGHT PORTAL DISSOLVE -> 3D PANDAWA GATE!
+    // =========================================================================
+    const warpCanvas = document.getElementById('portal-warp-canvas');
+    const warpCtx = warpCanvas.getContext('2d');
+    let warpFallbackTimer = null;
+
+    function commitPortalNavigation() {
+      clearTimeout(warpFallbackTimer);
+      warpFallbackTimer = null;
+      if (commitPortalNavigation._done) return;
+      commitPortalNavigation._done = true;
+      setTimeout(() => {
+        commitPortalNavigation._done = false;
+        state.warping = false;
+        warpCanvas?.classList.remove('active');
+      }, 1500);
+      window.location.href = './damar_project_3d.html#entry=portal';
+    }
+
+    window.addEventListener('pageshow', () => {
+      clearTimeout(warpFallbackTimer);
+      commitPortalNavigation._done = false;
+      state.warping = false;
+      warpCanvas?.classList.remove('active');
+    });
+
+    function launchTimePortalTransition() {
+      if (state.warping) return;
+      state.warping = true;
+      commitPortalNavigation._done = false;
+      // Hard navigation guarantee independent of requestAnimationFrame / canvas rendering (Temuan 4)!
+      clearTimeout(warpFallbackTimer);
+      warpFallbackTimer = setTimeout(commitPortalNavigation, 540);
+
+      try {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight);
+        warpCanvas.width = W * dpr; warpCanvas.height = H * dpr;
+        warpCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        warpCanvas.classList.add('active');
+
+        const startT = performance.now(), duration = 460;
+        const motes = Array.from({ length: 26 }, () => ({
+          x: W * (0.28 + Math.random() * 0.44),
+          y: H * (0.30 + Math.random() * 0.44),
+          vy: -(18 + Math.random() * 28),
+          r: 1.2 + Math.random() * 2.2,
+          ph: Math.random() * Math.PI * 2
+        }));
+
+        function stepWarp(now) {
+          try {
+            const p = Math.max(0, Math.min(1, (now - startT) / duration));
+            const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+            const cx = W * 0.5, cy = H * 0.48, maxR = Math.hypot(W, H) * 0.55;
+
+            warpCtx.clearRect(0, 0, W, H);
+            const veilAlpha = Math.min(0.98, Math.pow(ease, 1.15) * 1.02);
+            const bgGrad = warpCtx.createRadialGradient(cx, cy, 12, cx, cy, maxR * 1.15);
+            bgGrad.addColorStop(0, `rgba(217, 155, 46, ${0.34 * veilAlpha})`);
+            bgGrad.addColorStop(0.55, `rgba(16, 13, 11, ${0.96 * veilAlpha})`);
+            bgGrad.addColorStop(1, `rgba(9, 12, 20, ${veilAlpha})`);
+            warpCtx.fillStyle = bgGrad;
+            warpCtx.fillRect(0, 0, W, H);
+
+            for (let i = 0; i < 3; i++) {
+              const rp = Math.max(0, Math.min(1, (p - i * 0.14) / 0.72));
+              if (rp <= 0) continue;
+              const rEase = 1 - Math.pow(1 - rp, 3);
+              const rad = 52 + rEase * maxR * (0.58 + i * 0.12);
+              const alpha = Math.sin(rp * Math.PI) * (0.48 - i * 0.08) * (1 - p * 0.35);
+              warpCtx.save();
+              warpCtx.strokeStyle = i === 0 ? `rgba(253, 230, 138, ${alpha})` : `rgba(217, 155, 46, ${alpha})`;
+              warpCtx.lineWidth = i === 0 ? 1.8 : 1.15;
+              warpCtx.beginPath();
+              warpCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+              warpCtx.stroke();
+              warpCtx.restore();
+            }
+
+            motes.forEach(m => {
+              const my = m.y + m.vy * p;
+              const mx = m.x + Math.sin(p * 3.0 + m.ph) * 8;
+              const ma = Math.sin(p * Math.PI) * 0.55;
+              warpCtx.fillStyle = `rgba(253, 224, 138, ${ma})`;
+              warpCtx.beginPath();
+              warpCtx.arc(mx, my, m.r, 0, Math.PI * 2);
+              warpCtx.fill();
+            });
+
+            if (p < 1) requestAnimationFrame(stepWarp);
+            else commitPortalNavigation();
+          } catch {
+            commitPortalNavigation();
+          }
+        }
+        requestAnimationFrame(stepWarp);
+      } catch {
+        commitPortalNavigation();
+      }
+    }
+
+    function playPortalReturnArrival() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = window.innerWidth, H = window.innerHeight;
+      warpCanvas.width = W * dpr; warpCanvas.height = H * dpr;
+      warpCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      warpCanvas.classList.add('active');
+
+      const startT = performance.now(), duration = 900;
+      function stepArrive(now) {
+        const p = Math.max(0, Math.min(1, (now - startT) / duration));
+        const ease = 1 - Math.pow(1 - p, 3);
+        const veilAlpha = Math.max(0, 1 - ease);
+        const cx = W * 0.5, cy = H * 0.48, maxR = Math.hypot(W, H) * 0.55;
+
+        warpCtx.clearRect(0, 0, W, H);
+        const bgGrad = warpCtx.createRadialGradient(cx, cy, 12, cx, cy, maxR * 1.15);
+        bgGrad.addColorStop(0, `rgba(217, 155, 46, ${0.34 * veilAlpha})`);
+        bgGrad.addColorStop(0.55, `rgba(16, 13, 11, ${0.96 * veilAlpha})`);
+        bgGrad.addColorStop(1, `rgba(9, 12, 20, ${veilAlpha})`);
+        warpCtx.fillStyle = bgGrad;
+        warpCtx.fillRect(0, 0, W, H);
+
+        for (let i = 0; i < 2; i++) {
+          const rad = Math.max(24, (1 - ease) * maxR * (0.42 + i * 0.16) + 88);
+          const alpha = Math.sin(p * Math.PI) * (0.42 - i * 0.12);
+          warpCtx.strokeStyle = i === 0 ? `rgba(253, 230, 138, ${alpha})` : `rgba(217, 155, 46, ${alpha})`;
+          warpCtx.lineWidth = i === 0 ? 1.6 : 1.0;
+          warpCtx.beginPath();
+          warpCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+          warpCtx.stroke();
+        }
+
+        if (p < 1) requestAnimationFrame(stepArrive);
+        else {
+          warpCtx.clearRect(0, 0, W, H);
+          warpCanvas.classList.remove('active');
+        }
+      }
+      requestAnimationFrame(stepArrive);
+      try { window.history.replaceState({}, '', window.location.pathname); } catch {}
+    }
+    if (window.location.hash.includes('from=3d')) {
+      playPortalReturnArrival();
+    }
+
+    // =========================================================================
+    // 6. UI RENDERERS (REAL WORKERS, PROJECT STREAM, KPI HORIZON, MODALS)
+    // =========================================================================
+    function renderWorkers() {
+      const grid = document.getElementById('mcp-worker-grid');
+      const activeCnt = state.workers.filter(w => w.connected).length;
+      const lbl = document.getElementById('mcp-active-label');
+      lbl.textContent = state.hasReceivedTruth ? `${activeCnt}/${state.workers.length} AKTIF` : '—';
+      lbl.className = activeCnt > 0 ? 'text-emerald-400' : 'text-ember-300';
+      document.getElementById('mcp-wing-dot').className = activeCnt > 0
+        ? 'w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]'
+        : 'w-1.5 h-1.5 rounded-full bg-ember-400 shadow-[0_0_8px_#fbbf24]';
+
+      if (!state.workers.length) {
+        grid.innerHTML = `<div class="col-span-2 py-4 text-center text-[11px] font-mono text-ember-200/45">${state.connected ? 'Memuat status Worker Mesh...' : 'Menunggu koneksi Core...'}</div>`;
+        return;
+      }
+
+      grid.innerHTML = state.workers.map(w => {
+        const badgeCol = w.active ? 'text-amber-300' : (w.connected ? 'text-emerald-400' : 'text-ember-500/70');
+        const dotCls = w.active
+          ? 'bg-amber-300 shadow-[0_0_8px_#fde68a]'
+          : (w.connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-ember-700');
+        const hasRealLat = w.connected && typeof w.latencyMs === 'number' && Number.isFinite(w.latencyMs);
+        const rightText = !w.connected
+          ? 'OFF'
+          : (w.active ? 'AKTIF' : (hasRealLat ? `${w.latencyMs}ms` : w.statusBadge));
+        const chipTitle = `${w.name} · ${w.statusBadge}${hasRealLat ? ' · ' + w.latencyMs + 'ms' : ''}`;
+        return `
+          <button data-worker-id="${escapeHtml(w.id)}" type="button" title="${escapeHtml(chipTitle)}" class="worker-chip ${w.connected ? '' : 'offline'} px-2.5 py-2 text-left flex items-center justify-between gap-1">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-1.5 h-1.5 rounded-full ${dotCls} shrink-0"></span>
+              <i data-lucide="${escapeHtml(w.icon)}" class="w-3.5 h-3.5 text-ember-300 shrink-0"></i>
+              <span class="text-[11px] font-medium text-ember-50 truncate">${escapeHtml(w.name)}</span>
+            </div>
+            <span class="font-mono text-[9.5px] ${badgeCol} shrink-0">${escapeHtml(rightText)}</span>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('[data-worker-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          renderMcpModal();
+          document.getElementById('modal-mcp').classList.remove('hidden');
+        });
+      });
+    }
+
+    function renderStream() {
+      const box = document.getElementById('stream-content');
+      document.getElementById('tab-cnt-active').textContent = String(state.projects.length);
+      document.getElementById('tab-cnt-queue').textContent = String(state.queue.length);
+      document.getElementById('tab-cnt-archive').textContent = String(state.archive.length);
+
+      if (!state.hasReceivedTruth) {
+        box.innerHTML = `<div class="py-10 text-center text-xs font-mono text-ember-200/45">Menghubungkan ke DAMAR Core...</div>`;
+        return;
+      }
+      if (!state.connected) {
+        box.innerHTML = `<div class="py-10 text-center text-xs font-mono text-red-400">DAMAR Core belum terhubung. Data project asli akan tampil saat Core siap.</div>`;
+        return;
+      }
+
+      const q = state.searchQuery.trim().toLowerCase();
+      if (state.activeTab === 'active') {
+        const list = state.projects.filter(p => {
+          if (state.statusFilter !== 'all' && p.status !== state.statusFilter) return false;
+          if (q && !(p.title + ' ' + p.folderPath + ' ' + p.modeBadge + ' ' + p.domain).toLowerCase().includes(q)) return false;
+          return true;
+        });
+        box.innerHTML = list.length ? list.map(p => {
+          const badgeCol = p.status === 'review' ? 'text-violet-300' : (p.status === 'strategy' ? 'text-sky-300' : 'text-ember-300');
+          const ageText = p.updatedAt ? formatAge(p.updatedAt) : 'terdaftar';
+          const progHtml = typeof p.progress === 'number'
+            ? `<div class="flex items-center gap-2.5 mt-2">
+                 <div class="flex-1 h-[3px] bg-ember-900/50 overflow-hidden">
+                   <div class="h-full bg-gradient-to-r from-amber-600 via-amber-400 to-amber-100" style="width:${p.progress}%"></div>
+                 </div>
+                 <span class="font-mono text-[10.5px] text-ember-100 font-semibold w-8 text-right">${p.progress}%</span>
+               </div>`
+            : `<div class="flex items-center justify-between gap-2 mt-2 text-[10px] font-mono text-ember-200/45">
+                 <span>Sumber: ${escapeHtml(p.sourceLabel)}</span>
+                 <span class="text-ember-300">${p.strategy.length ? p.strategy.length + ' paket strategi' : 'TERDAFTAR'}</span>
+               </div>`;
+          return `
+            <div data-proj-id="${escapeHtml(p.id)}" class="mission-strip cursor-pointer">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-[13px] font-semibold text-ember-50 truncate">${escapeHtml(p.title)}</span>
+                  <span class="px-1.5 py-0.5 bg-ember-500/15 text-ember-300 font-mono text-[9px]">${escapeHtml(p.modeBadge)}</span>
+                </div>
+                <span class="font-mono text-[10px] ${badgeCol} shrink-0">● ${escapeHtml(p.statusText)}</span>
+              </div>
+              <div class="flex items-center justify-between gap-2 mt-1 text-[10.5px] font-mono text-ember-200/55">
+                <button data-folder-open="${escapeHtml(p.folderPath)}" type="button" class="hover:text-ember-200 truncate flex items-center gap-1">
+                  <i data-lucide="folder" class="w-3 h-3 text-ember-400/80 shrink-0"></i>
+                  <span class="truncate">${escapeHtml(p.folderPath || '-')}</span>
+                </button>
+                <span class="shrink-0 text-ember-200/45">${escapeHtml(ageText)}</span>
+              </div>
+              ${progHtml}
+            </div>
+          `;
+        }).join('') : `<div class="py-10 px-3 text-center text-xs font-mono text-ember-200/45 leading-relaxed">${
+          state.projects.length === 0
+            ? (state.pendingProposals.length > 0
+                ? `Belum ada project di council-projects. Ada ${state.pendingProposals.length} pengajuan menunggu ACC di tab Queue.`
+                : 'Belum ada project terdaftar di council-projects. Klik + Project untuk melempar topik ke Pandawa Council.')
+            : 'Tidak ada project yang cocok dengan filter pencarian.'
+        }</div>`;
+
+        box.querySelectorAll('[data-folder-open]').forEach(b => {
+          b.addEventListener('click', (e) => { e.stopPropagation(); openFolderModal(b.dataset.folderOpen); });
+        });
+        box.querySelectorAll('[data-proj-id]').forEach(card => {
+          card.addEventListener('click', () => openProjectDetail(card.dataset.projId));
+        });
+      } else if (state.activeTab === 'queue') {
+        const qList = state.queue.filter(item => !q || (item.title + ' ' + item.domain + ' ' + item.subtitle).toLowerCase().includes(q));
+        box.innerHTML = qList.length ? qList.map(item => `
+          <div class="mission-strip">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[13px] font-semibold text-ember-50 truncate">${escapeHtml(item.title)}</span>
+              <span class="font-mono text-[9.5px] ${item.kind === 'proposal' ? 'text-amber-300' : 'text-sky-300'} shrink-0">${escapeHtml(item.badge)}</span>
+            </div>
+            <div class="text-[10.5px] font-mono text-ember-200/55 mt-1">${escapeHtml(item.domain)}${item.at ? ' · ' + escapeHtml(formatAge(item.at)) : ''}</div>
+            <p class="text-[11px] text-ember-100/75 mt-1 leading-snug">${escapeHtml(item.subtitle)}</p>
+            ${item.kind === 'proposal' ? `
+              <div class="flex items-center justify-between mt-2 pt-1.5 border-t border-ember-400/10">
+                <span class="text-[10px] font-mono text-ember-300/75">Siap diputuskan Owner</span>
+                <button data-review-prop="${escapeHtml(item.id)}" type="button" class="text-[10px] font-mono text-ember-200 hover:text-ember-50 font-semibold">TINJAU &amp; ACC &rarr;</button>
+              </div>
+            ` : ''}
+          </div>
+        `).join('') : `<div class="py-10 px-3 text-center text-xs font-mono text-ember-200/45 leading-relaxed">Tidak ada pengajuan menunggu di council-proposals atau diskusi Council yang sedang berjalan.</div>`;
+
+        box.querySelectorAll('[data-review-prop]').forEach(btn => {
+          btn.addEventListener('click', () => openProposalAccModal(btn.dataset.reviewProp));
+        });
+      } else if (state.activeTab === 'log') {
+        const logs = state.logs.filter(l => !q || (l.actor + ' ' + l.msg + ' ' + l.source).toLowerCase().includes(q));
+        box.innerHTML = logs.length ? logs.slice(0, 40).map(l => `
+          <div class="pl-3 py-1.5 border-l border-ember-400/35">
+            <div class="flex items-center justify-between text-[10px] font-mono">
+              <span class="text-ember-300">${escapeHtml(l.actor)} <span class="text-ember-200/40">· ${escapeHtml(l.source)}</span></span>
+              <span class="text-ember-200/40">${escapeHtml(l.time)}</span>
+            </div>
+            <p class="text-xs text-ember-100/85 mt-0.5 leading-snug break-all">${escapeHtml(l.msg)}</p>
+          </div>
+        `).join('') : `<div class="py-10 text-center text-xs font-mono text-ember-200/45">Belum ada baris aktivitas di jurnal Werkudara.</div>`;
+      } else if (state.activeTab === 'team') {
+        const teamRows = state.team.filter(t => !q || (t.name + ' ' + t.role + ' ' + t.stateLabel).toLowerCase().includes(q));
+        box.innerHTML = teamRows.length ? teamRows.map(t => `
+          <div class="mission-strip">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-ember-50">${escapeHtml(t.name)}</span>
+              <span class="text-[10px] font-mono ${t.active ? 'text-amber-300' : 'text-emerald-400'}">● ${escapeHtml(t.stateLabel)}</span>
+            </div>
+            <div class="text-[10.5px] font-mono text-ember-200/55 mt-0.5">${escapeHtml(t.role)}</div>
+          </div>
+        `).join('') : `<div class="py-10 text-center text-xs font-mono text-ember-200/45">${state.team.length ? 'Tidak ada anggota tim yang cocok dengan pencarian.' : 'Data status anggota Pandawa belum tersedia.'}</div>`;
+      } else {
+        const arch = state.archive.filter(a => !q || (a.title + ' ' + a.folderPath).toLowerCase().includes(q));
+        box.innerHTML = arch.length ? arch.map(a => `
+          <div class="mission-strip">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-ember-100">${escapeHtml(a.title)}</span>
+              <span class="text-[10px] font-mono text-emerald-400">SELESAI</span>
+            </div>
+            <div class="text-[10px] font-mono text-ember-200/50 mt-1">${escapeHtml(a.folderPath || '-')}${a.updatedAt ? ' · ' + escapeHtml(formatAge(a.updatedAt)) : ''}</div>
+          </div>
+        `).join('') : `<div class="py-10 text-center text-xs font-mono text-ember-200/45">Belum ada project selesai di arsip.</div>`;
+      }
+    }
+
+    function renderKpis() {
+      const k = state.kpis;
+      document.getElementById('kpi-total').textContent = state.connected ? String(k.total) : '—';
+      document.getElementById('kpi-active').textContent = state.connected ? String(k.active) : '—';
+      document.getElementById('kpi-review').textContent = state.connected ? String(k.review) : '—';
+      document.getElementById('kpi-done').textContent = state.connected ? String(k.done) : '—';
+      document.getElementById('kpi-strategy').textContent = state.connected ? String(k.strategy) : '—';
+      document.getElementById('council-count-badge').textContent = String(k.pendingProposals);
+
+      const h = state.health;
+      document.getElementById('health-score-val').textContent = h.overallPct != null ? h.overallPct + '%' : '—';
+      const subEl = document.getElementById('health-sub-label');
+      subEl.textContent = h.label || 'SINKRON';
+      subEl.className = 'text-[9.5px] font-mono tracking-wider ' + (
+        !state.connected ? 'text-red-400' : (h.overallPct != null && h.overallPct >= 85 ? 'text-emerald-400' : 'text-amber-300')
+      );
+
+      document.getElementById('val-mcp').textContent = h.mcpPct != null ? h.mcpPct + '%' : '—';
+      document.getElementById('val-queue').textContent = h.queuePct != null ? h.queuePct + '%' : '—';
+      document.getElementById('val-cpu').textContent = h.cpuPct != null ? h.cpuPct + '%' : '—';
+      document.getElementById('val-disk').textContent = h.diskPct != null ? h.diskPct + '%' : '—';
+
+      const liveDot = document.getElementById('live-dot');
+      if (!state.connected) {
+        liveDot.className = 'w-2 h-2 rounded-full bg-red-500 shadow-[0_0_10px_#ef4444]';
+        document.getElementById('core-status-word').textContent = 'OFFLINE';
+      } else {
+        liveDot.className = state.animRunning
+          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]'
+          : 'w-2 h-2 rounded-full bg-amber-500';
+        document.getElementById('core-status-word').textContent = 'CORE';
+      }
+
+      const notifDot = document.getElementById('notif-dot');
+      notifDot.classList.toggle('hidden', k.pendingProposals === 0);
+
+      const ticker = document.getElementById('stream-live-ticker');
+      if (!state.connected) {
+        ticker.textContent = 'DAMAR Core belum terjangkau';
+      } else if (k.pendingProposals > 0) {
+        ticker.textContent = `${k.active} project aktif · ${k.pendingProposals} pengajuan menunggu ACC Owner`;
+      } else if (k.runningDiscussions > 0) {
+        ticker.textContent = `Pandawa Council sedang berdiskusi (${k.runningDiscussions} sesi aktif)`;
+      } else if (k.active > 0) {
+        ticker.textContent = `Damar memantau ${k.active} project terdaftar (${state.activeExecMode.toUpperCase()})`;
+      } else {
+        ticker.textContent = `0 project aktif · Mode ${state.activeExecMode.toUpperCase()} tersimpan`;
+      }
+    }
+
+    function renderMcpModal() {
+      document.getElementById('mcp-endpoint-label').textContent = state.mcpEndpoint;
+      const el = document.getElementById('mcp-modal-list');
+      if (!state.workers.length) {
+        el.innerHTML = `<div class="p-4 text-center text-xs font-mono text-ember-200/50">Belum ada data Worker Mesh dari Core.</div>`;
+        return;
+      }
+      const workersHtml = state.workers.map(w => {
+        const latTxt = w.connected && typeof w.latencyMs === 'number' ? ` · ${w.latencyMs}ms` : '';
+        return `
+          <div class="flex items-center justify-between p-2.5 bg-void/80 border-l-2 ${w.connected ? 'border-emerald-400' : 'border-ember-800'}">
+            <div class="min-w-0 pr-2">
+              <div class="text-xs font-semibold text-ember-50">${escapeHtml(w.name)}</div>
+              <div class="text-[10px] font-mono text-ember-200/55 truncate">${escapeHtml(w.taskTitle || w.role)}${escapeHtml(latTxt)}</div>
+            </div>
+            <span class="px-2.5 py-1 text-[10px] font-mono border shrink-0 ${w.active ? 'border-ember-400 text-amber-300' : (w.connected ? 'border-emerald-400/50 text-emerald-300' : 'border-ember-400/30 text-ember-200/50')}">${escapeHtml(w.statusBadge)}${escapeHtml(latTxt)}</span>
+          </div>
+        `;
+      }).join('');
+      const staleHtml = state.staleDelegations.length
+        ? `<div class="pt-2 mt-2 border-t border-ember-400/15 space-y-1.5">
+             <div class="text-[9.5px] font-mono uppercase tracking-wider text-ember-200/50">Riwayat Delegasi Lama (Sesi Berakhir · Tidak Dihitung Aktif)</div>
+             ${state.staleDelegations.slice(-4).map(d => `
+               <div class="p-2 bg-void/70 border-l border-ember-800 text-[10px] font-mono text-ember-200/55">
+                 <div class="flex items-center justify-between gap-2">
+                   <span class="text-ember-300/75 truncate">${escapeHtml(d.clientName || d.harness || d.sessionId || 'sesi-lama')}</span>
+                   <span class="text-ember-200/45 shrink-0">${d.ts ? escapeHtml(formatAge(d.ts)) : 'riwayat lama'}</span>
+                 </div>
+                 <div class="truncate mt-0.5">${escapeHtml(String(d.task || '').slice(0, 110))}</div>
+               </div>
+             `).join('')}
+           </div>`
+        : '';
+      el.innerHTML = workersHtml + staleHtml;
+    }
+
+    function openFolderModal(pathStr) {
+      document.getElementById('folder-modal-path').textContent = pathStr || '—';
+      document.getElementById('modal-folder').classList.remove('hidden');
+    }
+
+    function openProjectDetail(id) {
+      const p = state.projects.find(x => x.id === id);
+      if (!p) return;
+      state.selectedProjectId = id;
+      document.getElementById('det-mode').textContent = `${p.modeBadge} · ${p.statusText}`;
+      document.getElementById('det-title').textContent = p.title;
+      document.getElementById('det-desc').textContent = p.desc;
+      document.getElementById('det-folder').textContent = p.folderPath || '—';
+
+      const progWrap = document.getElementById('det-prog-wrap');
+      if (typeof p.progress === 'number') {
+        progWrap.classList.remove('hidden');
+        document.getElementById('det-prog-val').textContent = p.progress + '%';
+        document.getElementById('det-prog-bar').style.width = p.progress + '%';
+      } else {
+        progWrap.classList.add('hidden');
+      }
+
+      const wBox = document.getElementById('det-workers');
+      const stratRows = (p.strategy || []).map(s =>
+        `<div class="p-2 bg-void/75 border-l border-ember-400/45 text-[11px]">
+           <div class="font-mono text-[10px] text-ember-300 uppercase">${escapeHtml(s.label)}</div>
+           <div class="text-ember-100/80 mt-0.5">${escapeHtml(s.detail.slice(0, 180))}</div>
+         </div>`
+      ).join('');
+      const reqRows = (p.dataRequirements || []).map(r =>
+        `<div class="text-[10.5px] font-mono text-ember-200/65">• ${escapeHtml(r)}</div>`
+      ).join('');
+      wBox.innerHTML = (stratRows || reqRows)
+        ? (stratRows + reqRows)
+        : `<div class="text-xs font-mono text-ember-200/50">Project terdaftar dari ${escapeHtml(p.sourceLabel)}.</div>`;
+      document.getElementById('modal-project-detail').classList.remove('hidden');
+    }
+
+    function syncAccModalKindUi() {
+      const isNew = state.accProjectKind !== 'improvement';
+      document.getElementById('acc-kind-new').className = `chamfer-pill px-3 py-1.5 text-[11px] font-mono ${isNew ? 'text-ember-50 border-ember-400' : 'text-ember-200/65'}`;
+      document.getElementById('acc-kind-improve').className = `chamfer-pill px-3 py-1.5 text-[11px] font-mono ${!isNew ? 'text-ember-50 border-ember-400' : 'text-ember-200/65'}`;
+      document.getElementById('acc-new-folder-box').classList.toggle('hidden', !isNew);
+      document.getElementById('acc-improve-box').classList.toggle('hidden', isNew);
+      document.getElementById('acc-picked-folder').textContent = state.accPickedFolder || 'Belum ada folder dipilih';
+    }
+
+    function openProposalAccModal(proposalId) {
+      const prop = state.pendingProposals.find(x => x.proposalId === proposalId);
+      if (!prop) return;
+      state.activeProposalId = prop.proposalId;
+      state.accProjectKind = 'new';
+      state.accPickedFolder = '';
+      document.getElementById('acc-prop-title').textContent = prop.title;
+      document.getElementById('acc-prop-mission').textContent = prop.mission || 'Pengajuan dari diskusi Pandawa Council siap diputuskan Owner.';
+      document.getElementById('acc-owner-note').value = '';
+      const sel = document.getElementById('acc-existing-select');
+      sel.innerHTML = state.projects.length
+        ? state.projects.map(p => `<option value="${escapeHtml(p.id)}" data-dir="${escapeHtml(p.folderPath)}">${escapeHtml(p.title)} (${escapeHtml(p.folderPath)})</option>`).join('')
+        : `<option value="">Belum ada project lama terdaftar</option>`;
+      syncAccModalKindUi();
+      document.getElementById('modal-proposal-acc').classList.remove('hidden');
+    }
+
+    function renderAll() {
+      renderWorkers();
+      renderStream();
+      renderKpis();
+      document.querySelectorAll('.stream-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === state.activeTab));
+      document.querySelectorAll('.mode-seg').forEach(b => b.classList.toggle('active', b.dataset.mode === state.activeExecMode));
+      document.querySelectorAll('.axis-pill').forEach(b => b.classList.toggle('active', b.dataset.axis === state.focusedAxis));
+      if (window.lucide?.createIcons) window.lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 7. LIVE BRIDGE TO PRESENCE & DAMAR CORE
+    // =========================================================================
+    function applyTruth(truth) {
+      const mapped = mapProjects(truth, Date.now());
+      state.hasReceivedTruth = true;
+      state.connected = mapped.connected;
+      state.lifecycle = mapped.lifecycle;
+      state.mcpEndpoint = mapped.mcpEndpoint;
+
+      if (Date.now() > state.execModeDirtyUntil && mapped.execMode) {
+        state.activeExecMode = mapped.execMode;
+        try { localStorage.setItem(LS_EXEC_MODE, mapped.execMode); } catch {}
+      }
+
+      state.projects = mapped.activeProjects;
+      state.archive = mapped.archiveProjects;
+      state.pendingProposals = mapped.pendingProposals;
+      state.queue = mapped.queue;
+      state.logs = mapped.werkudaraLogsNewest;
+      state.team = mapped.teamList;
+      state.workers = mapped.dashboardWorkers;
+      state.staleDelegations = Array.isArray(mapped.staleDelegations) ? mapped.staleDelegations : [];
+      state.kpis = mapped.kpis;
+      state.health = mapped.health;
+
+      // Seed baselineseenProjectIds ONLY for older pre-existing projects so newly approved Council projects trigger teleport in 3D Foundry
+      if (mapped.connected) {
+        try {
+          if (localStorage.getItem(LS_SEEN_PROJECTS) === null) {
+            const nowMs = Date.now();
+            const olderIds = mapped.projects
+              .filter(p => p.approvedAt && (nowMs - p.approvedAt) > 10 * 60 * 1000)
+              .map(p => p.id);
+            localStorage.setItem(LS_SEEN_PROJECTS, JSON.stringify(olderIds));
+          }
+        } catch {}
+      }
+
+      if (!state.seededHostHist && Array.isArray(truth?.hostHist) && truth.hostHist.length) {
+        state.seededHostHist = true;
+        for (const h of truth.hostHist) {
+          if (typeof h?.cpu === 'number') state.telemetryHistory.cpu.push(Math.max(0, Math.min(100, 100 - Math.round(h.cpu))));
+        }
+      }
+
+      const pushSample = (key, val) => {
+        if (typeof val !== 'number' || !Number.isFinite(val)) return;
+        const arr = state.telemetryHistory[key];
+        arr.push(val);
+        if (arr.length > 40) arr.shift();
+      };
+      if (mapped.connected) {
+        pushSample('mcp', mapped.health.mcpPct);
+        pushSample('queue', mapped.health.queuePct);
+        pushSample('cpu', mapped.health.cpuPct);
+        pushSample('disk', mapped.health.diskPct);
+      }
+
+      renderAll();
+    }
+
+    const bridge = connect('developer', applyTruth);
+
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const d = ev.data;
+      if (!d || d.type !== 'damar-module-action-result') return;
+      if (d.action === 'council-pick-folder') {
+        if (d.ok && !d.canceled && d.path) {
+          if (state.pickerTarget === 'manual') {
+            state.manualPickedFolder = d.path;
+            document.getElementById('in-folder').value = d.path;
+          } else if (state.pickerTarget === 'acc') {
+            state.accPickedFolder = d.path;
+            syncAccModalKindUi();
+          }
+          showToast(`Folder dipilih: ${d.path}`);
+        } else if (d.error) {
+          showToast(`Pemilih folder gagal: ${d.error}`);
+        }
+        return;
+      }
+      if (['council-command', 'council-project-decision', 'projects-open-folder'].includes(d.action)) {
+        if (d.message) showToast(d.message);
+        if (d.ok) setTimeout(() => bridge.requestData(), 350);
+      }
+    });
+
+    // =========================================================================
+    // 8. EVENTS & INTERACTIONS
+    // =========================================================================
+    const hitZone = document.getElementById('relic-hit-zone');
+    hitZone.addEventListener('mouseenter', () => { state.coreHover = true; });
+    hitZone.addEventListener('mouseleave', () => { state.coreHover = false; });
+    hitZone.addEventListener('click', () => launchTimePortalTransition());
+
+    // 3D WebGL Raycaster backup on Relic Cube / Astrolabe Rings / Pedestal so clicking any visible part of the hologram enters Foundry!
+    const relicRaycaster = new THREE.Raycaster();
+    const relicNdc = new THREE.Vector2();
+    window.addEventListener('click', (e) => {
+      if (state.warping || !relicCam || !relicMaster) return;
+      const tgt = e.target;
+      if (tgt && tgt.closest && (tgt.closest('#relic-hit-zone') || tgt.closest('.hud-interactive') || tgt.closest('#spatial-modals > :not(.hidden)'))) return;
+      relicNdc.x = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+      relicNdc.y = -(e.clientY / Math.max(1, window.innerHeight)) * 2 + 1;
+      relicRaycaster.setFromCamera(relicNdc, relicCam);
+      const targets = [relicMaster, relicPedestal].filter(Boolean);
+      const hits = relicRaycaster.intersectObjects(targets, true);
+      if (hits.length > 0) launchTimePortalTransition();
+    });
+
+    document.querySelectorAll('.mode-seg').forEach(b => b.addEventListener('click', () => {
+      const mode = b.dataset.mode;
+      if (!['build', 'rnd', 'maint'].includes(mode)) return;
+      state.activeExecMode = mode;
+      state.execModeDirtyUntil = Date.now() + 4000;
+      try { localStorage.setItem(LS_EXEC_MODE, mode); } catch {}
+      bridge.postAction('projects-set-exec-mode', { mode });
+      showToast(`Mode Eksekusi disimpan: ${mode === 'rnd' ? 'R&D' : mode.toUpperCase()}`);
+      renderAll();
+    }));
+
+    document.querySelectorAll('.stream-tab').forEach(b => b.addEventListener('click', () => {
+      state.activeTab = b.dataset.tab; renderAll();
+    }));
+
+    document.querySelectorAll('.axis-pill').forEach(b => b.addEventListener('click', () => {
+      state.focusedAxis = b.dataset.axis; renderAll();
+    }));
+
+    document.getElementById('filter-status').addEventListener('change', (e) => {
+      state.statusFilter = e.target.value;
+      if (state.activeTab !== 'active') state.activeTab = 'active';
+      renderAll();
+    });
+    document.getElementById('search-input').addEventListener('input', (e) => { state.searchQuery = e.target.value; renderStream(); if (window.lucide) lucide.createIcons(); });
+
+    const openManualModal = () => {
+      document.getElementById('in-mode').value = state.activeExecMode.toUpperCase();
+      document.getElementById('modal-manual').classList.remove('hidden');
+    };
+    document.getElementById('btn-manual-input').addEventListener('click', openManualModal);
+    document.getElementById('pipe-input').addEventListener('click', openManualModal);
+    document.getElementById('btn-import-json').addEventListener('click', () => {
+      document.getElementById('json-textarea').value = JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        execMode: state.activeExecMode.toUpperCase(),
+        projects: state.projects,
+        pendingProposals: state.pendingProposals,
+      }, null, 2);
+      document.getElementById('modal-import').classList.remove('hidden');
+    });
+    document.getElementById('btn-manage-mcp').addEventListener('click', () => { renderMcpModal(); document.getElementById('modal-mcp').classList.remove('hidden'); });
+    document.getElementById('btn-council-trigger').addEventListener('click', () => { state.activeTab = 'queue'; renderAll(); showToast('Antrean Pandawa Council dibuka'); });
+    document.getElementById('pipe-council').addEventListener('click', () => { state.activeTab = 'queue'; renderAll(); });
+    document.getElementById('pipe-projects')?.addEventListener('click', () => {
+      state.activeTab = 'active';
+      state.statusFilter = 'all';
+      document.getElementById('filter-status').value = 'all';
+      renderAll();
+    });
+    document.getElementById('pipe-review').addEventListener('click', () => { state.activeTab = 'active'; state.statusFilter = 'review'; document.getElementById('filter-status').value = 'review'; renderAll(); });
+    document.getElementById('pipe-done').addEventListener('click', () => { state.activeTab = 'archive'; renderAll(); });
+    document.getElementById('btn-notif').addEventListener('click', () => { state.activeTab = 'log'; renderAll(); showToast('Jurnal Aktivitas Werkudara dibuka'); });
+    document.getElementById('btn-toggle-sim').addEventListener('click', () => {
+      state.animRunning = !state.animRunning;
+      renderKpis();
+      showToast(state.animRunning ? 'Animasi panggung dilanjutkan' : 'Animasi panggung dijeda');
+    });
+
+    document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.close).classList.add('hidden')));
+    ['modal-manual', 'modal-import', 'modal-mcp', 'modal-folder', 'modal-proposal-acc', 'modal-project-detail'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', (e) => { if (e.target === el) el.classList.add('hidden'); });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['modal-manual', 'modal-import', 'modal-mcp', 'modal-folder', 'modal-proposal-acc', 'modal-project-detail'].forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+      }
+    });
+
+    const pickManualFolder = () => {
+      state.pickerTarget = 'manual';
+      bridge.postAction('council-pick-folder', { title: 'Pilih Folder Usulan Project' });
+    };
+    document.getElementById('btn-pick-manual-folder').addEventListener('click', pickManualFolder);
+    document.getElementById('in-folder').addEventListener('click', pickManualFolder);
+
+    document.getElementById('form-manual').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!state.connected) { showToast('DAMAR Core belum terhubung.'); return; }
+      const title = document.getElementById('in-title').value.trim();
+      const mode = document.getElementById('in-mode').value;
+      const worker = document.getElementById('in-worker').value;
+      const folder = document.getElementById('in-folder').value.trim();
+      const desc = document.getElementById('in-desc').value.trim();
+      if (!title || !desc) return;
+
+      const parts = [`[PROJECT MANUAL · ${mode}] ${title} — ${desc}`];
+      if (worker) parts.push(`Preferensi worker: ${worker}.`);
+      if (folder) parts.push(`Folder usulan: ${folder}.`);
+      bridge.postAction('council-command', { text: parts.join(' '), mode: 'debate' });
+
+      document.getElementById('form-manual').reset();
+      state.manualPickedFolder = '';
+      document.getElementById('modal-manual').classList.add('hidden');
+      state.activeTab = 'queue';
+      showToast('Mengirim topik ke sesi diskusi Pandawa Council...');
+      renderAll();
+    });
+
+    document.getElementById('btn-fill-sample-json').addEventListener('click', () => {
+      const txt = document.getElementById('json-textarea').value;
+      navigator.clipboard?.writeText(txt).then(() => showToast('JSON disalin ke clipboard')).catch(() => showToast('Salin JSON gagal'));
+    });
+    document.getElementById('btn-apply-json').addEventListener('click', () => {
+      if (!state.connected) { showToast('DAMAR Core belum terhubung.'); return; }
+      try {
+        const obj = JSON.parse(document.getElementById('json-textarea').value);
+        const item = Array.isArray(obj) ? obj[0] : (obj.project || obj);
+        const title = String(item?.title || '').trim();
+        const desc = String(item?.desc || item?.mission || item?.trigger_signal || '').trim();
+        if (!title) { showToast('Field "title" wajib diisi untuk dikirim ke Council.'); return; }
+        const mode = String(item?.mode || state.activeExecMode || 'BUILD').toUpperCase();
+        const topic = `[PROJECT MANUAL · ${mode}] ${title}${desc ? ' — ' + desc : ''}`;
+        bridge.postAction('council-command', { text: topic, mode: 'debate' });
+        document.getElementById('modal-import').classList.add('hidden');
+        state.activeTab = 'queue';
+        showToast('Topik JSON dikirim ke diskusi Pandawa Council...');
+        renderAll();
+      } catch {
+        showToast('Format JSON tidak valid');
+      }
+    });
+
+    document.getElementById('acc-kind-new').addEventListener('click', () => { state.accProjectKind = 'new'; syncAccModalKindUi(); });
+    document.getElementById('acc-kind-improve').addEventListener('click', () => { state.accProjectKind = 'improvement'; syncAccModalKindUi(); });
+    document.getElementById('acc-btn-pick-folder').addEventListener('click', () => {
+      state.pickerTarget = 'acc';
+      bridge.postAction('council-pick-folder', { title: 'Pilih Folder Tujuan Project Baru' });
+    });
+
+    function submitProposalDecision(decision) {
+      if (!state.activeProposalId) return;
+      const note = document.getElementById('acc-owner-note').value.trim();
+      const projectKind = state.accProjectKind === 'improvement' ? 'improvement' : 'new';
+      let targetDir = null;
+      let existingProjectId = null;
+      if (decision === 'approve') {
+        if (projectKind === 'new') {
+          if (!state.accPickedFolder) {
+            showToast('Pilih folder tujuan project terlebih dahulu lewat PILIH FOLDER...');
+            return;
+          }
+          targetDir = state.accPickedFolder;
+        } else {
+          const sel = document.getElementById('acc-existing-select');
+          const opt = sel?.selectedOptions?.[0];
+          existingProjectId = sel?.value || null;
+          targetDir = opt?.dataset?.dir || null;
+          if (!existingProjectId || !targetDir) {
+            showToast('Belum ada project lama terdaftar; pilih Project Baru dan tentukan foldernya.');
+            return;
+          }
+        }
+      }
+      bridge.postAction('council-project-decision', {
+        proposalId: state.activeProposalId,
+        decision,
+        note,
+        projectKind,
+        targetDir,
+        existingProjectId,
+      });
+      document.getElementById('modal-proposal-acc').classList.add('hidden');
+      if (decision === 'approve') state.activeTab = 'active';
+      showToast(`Keputusan (${decision}) dikirim ke Core...`);
+    }
+    document.getElementById('acc-btn-approve').addEventListener('click', () => submitProposalDecision('approve'));
+    document.getElementById('acc-btn-revise').addEventListener('click', () => submitProposalDecision('revise'));
+    document.getElementById('acc-btn-reject').addEventListener('click', () => submitProposalDecision('reject'));
+
+    document.getElementById('btn-copy-folder').addEventListener('click', () => {
+      const txt = document.getElementById('folder-modal-path').textContent;
+      if (!txt || txt === '—') return;
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      showToast('Path disalin: ' + txt);
+    });
+    document.getElementById('btn-open-os-folder').addEventListener('click', () => {
+      const txt = document.getElementById('folder-modal-path').textContent;
+      if (!txt || txt === '—') return;
+      bridge.postAction('projects-open-folder', { path: txt });
+    });
+
+    document.getElementById('det-open-folder').addEventListener('click', () => openFolderModal(document.getElementById('det-folder').textContent));
+    document.getElementById('det-discuss-btn').addEventListener('click', () => {
+      const p = state.projects.find(x => x.id === state.selectedProjectId);
+      if (!p) return;
+      document.getElementById('modal-project-detail').classList.add('hidden');
+      document.getElementById('in-title').value = p.title;
+      document.getElementById('in-folder').value = p.folderPath || '';
+      document.getElementById('in-desc').value = `Tindak lanjut / pengembangan atas project "${p.title}": `;
+      openManualModal();
+    });
+    document.getElementById('det-enter-3d').addEventListener('click', () => {
+      document.getElementById('modal-project-detail').classList.add('hidden');
+      launchTimePortalTransition();
+    });
+    document.getElementById('btn-export-quick').addEventListener('click', () => {
+      document.getElementById('json-textarea').value = JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        execMode: state.activeExecMode.toUpperCase(),
+        projects: state.projects,
+        pendingProposals: state.pendingProposals,
+      }, null, 2);
+      document.getElementById('modal-import').classList.remove('hidden');
+    });
+
+    // =========================================================================
+    // 9. REAL CLOCK & RENDER LOOP (ZERO FAKE SIMULATION TIMERS)
+    // =========================================================================
+    window.addEventListener('resize', () => { updateStageScale(); resizeBgGrid(); resizeRelicWebGL(); resizeChartCanvas(); });
+
+    function updateClock() {
+      document.getElementById('live-clock').textContent = new Date().toTimeString().slice(0, 8);
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    initRelicWebGL();
+    resizeChartCanvas();
+    renderAll();
+
+    let prevNow = performance.now();
+    function frame(now) {
+      requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - prevNow) / 1000);
+      prevNow = now;
+      const t = now * 0.001;
+      drawLivingGrid(t);
+      renderRelicWebGL(t, dt);
+      drawModernHealthChart(t);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

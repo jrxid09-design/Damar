@@ -508,7 +508,7 @@
     control: { id: null, client: null, held: {} }, workspace: ''
   };
   var core = null;
-  var TERMINAL = ['COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN'];
+  var TERMINAL = ['COMPLETED', 'COMPLETED_NO_ARTIFACT', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN'];
   var LIVE = { ok: function (k) { return !!(state.core[k] && state.core[k].ok); }, d: function (k) { return state.core[k] && state.core[k].ok ? state.core[k].data : null; } };
 
   // ==========================================================================
@@ -518,7 +518,7 @@
     var s = String(status || '').toUpperCase(), cls = 'badge-neutral', dot = 'dot-neutral';
     if (['HEALTHY', 'READY', 'COMPLETED', 'CONFIRMED', 'EXECUTABLE', 'ACTIVE', 'ONLINE', 'TRUSTED', 'PASS', 'OK'].indexOf(s) >= 0) { cls = 'badge-healthy'; dot = 'dot-healthy'; }
     else if (['RUNNING', 'ACCEPTED', 'QUEUED', 'STARTING', 'RESUMING', 'RESTARTING', 'ATTACHED', 'PENDING', 'WARN'].indexOf(s) >= 0) { cls = 'badge-simulated'; dot = 'dot-simulated'; }
-    else if (['FAILED', 'ERROR', 'BLOCKED', 'STOPPED', 'OFFLINE', 'UNAVAILABLE', 'DENIED', 'CANCELLED', 'OUTCOME_UNKNOWN', 'UNREACHABLE', 'NOT_AVAILABLE'].indexOf(s) >= 0) { cls = 'badge-blocked'; dot = 'dot-blocked'; }
+    else if (['FAILED', 'COMPLETED_NO_ARTIFACT', 'ERROR', 'BLOCKED', 'STOPPED', 'OFFLINE', 'UNAVAILABLE', 'DENIED', 'CANCELLED', 'OUTCOME_UNKNOWN', 'UNREACHABLE', 'NOT_AVAILABLE'].indexOf(s) >= 0) { cls = 'badge-blocked'; dot = 'dot-blocked'; }
     else if (['NOT_CONFIGURED', 'DISABLED', 'INFO', 'CLOSED', 'IDLE', 'UNMANAGED'].indexOf(s) >= 0) { cls = 'badge-review'; dot = 'dot-info'; }
     return '<span class="badge ' + cls + '"><span class="status-dot ' + dot + '" aria-hidden="true"></span>' + escapeHtml(L(customLabel || s)) + '</span>';
   }
@@ -1180,7 +1180,12 @@
     var cut = function (s, n) { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
     if (e.file === 'agent-turn-history.jsonl') return (r.role === 'user' ? 'Pengguna: ' : r.role === 'assistant' ? 'Damar: ' : '') + cut(r.content, 260);
     if (e.file === 'usage-receipts.jsonl') return cut([r.provider, r.model].filter(Boolean).join(' / '), 80) + (r.member ? ' · ' + cut(r.member, 24) : '') + ' · masuk ' + num(r.inputTokens) + ' · keluar ' + num(r.outputTokens) + (r.status ? ' · ' + cut(r.status, 24) : '');
-    if (e.file === 'agent-turns.jsonl') return cut(r.type || 'Giliran', 24) + (r.step ? ' · ' + cut(r.step, 200) : r.text ? ' · ' + cut(r.text, 200) : '') + (r.status ? ' · ' + cut(r.status, 24) : '');
+    if (e.file === 'agent-turns.jsonl') {
+      if (r.type === 'POLICY_DENIED') return 'POLICY_DENIED · ' + cut(r.category || '-', 48) + (r.tool ? ' · ' + cut(r.tool, 48) : '') + (r.gateMode ? ' · gate=' + cut(r.gateMode, 20) : '') + (r.actor && r.actor.kind ? ' · aktor=' + cut(r.actor.kind + (r.actor.id ? ':' + r.actor.id : ''), 32) : '') + (r.rule ? ' · ' + cut(r.rule, 140) : '');
+      if (r.type === 'SABOTAGE') return 'SABOTAGE · ' + cut(r.kind || '-', 32) + (r.vector ? ' · vektor=' + cut(r.vector, 20) : '');
+      if (r.type === 'END') return 'END · ' + cut(r.status || '-', 32) + (r.artifacts && r.artifacts.missing && r.artifacts.missing.length ? ' · artefak hilang: ' + cut(r.artifacts.missing.join(', '), 120) : '') + (r.metrics ? ' · wall=' + num(r.metrics.wall_clock_detik) + 's · model=' + num(r.metrics.model_latency_detik) + 's · tool_gagal=' + num(r.metrics.tool_call_gagal) : '') + (r.error ? ' · ' + cut(r.error, 120) : '');
+      return cut(r.type || 'Giliran', 24) + (r.step ? ' · ' + cut(r.step, 200) : r.text ? ' · ' + cut(r.text, 200) : '') + (r.status ? ' · ' + cut(r.status, 32) : '');
+    }
     if (e.file === 'cli-sessions.jsonl') return cut(r.type || 'Sesi', 24) + (r.title ? ' · ' + cut(r.title, 80) : '') + (r.role && r.text ? ' · ' + cut(r.text, 160) : '');
     if (e.file === 'discussions.jsonl') return cut(r.type || 'Diskusi', 24) + (r.topic ? ' · ' + cut(r.topic, 160) : '');
     return e.text;
@@ -2322,7 +2327,7 @@
   root.DamarControl = root.DamarControl || {}; root.DamarControl.registerView = registerView;
 
   function setLanguage(l) { LANG = l === 'id' ? 'id' : 'en'; }
-  var api = { setLanguage: setLanguage, L: L, ERRORS: ERRORS, registerView: registerView, grantRequest: grantRequest, redact: redact, escapeHtml: escapeHtml, parseFragment: parseFragment, createCore: createCore, describeFailure: describeFailure, renderView: renderView, READS: READS, UNAVAILABLE: UNAVAILABLE, VIEWS: Object.keys(VIEWS) };
+  var api = { setLanguage: setLanguage, L: L, ERRORS: ERRORS, registerView: registerView, grantRequest: grantRequest, redact: redact, escapeHtml: escapeHtml, parseFragment: parseFragment, createCore: createCore, describeFailure: describeFailure, renderView: renderView, statusBadgeHtml: statusBadgeHtml, logLine: logLine, READS: READS, UNAVAILABLE: UNAVAILABLE, VIEWS: Object.keys(VIEWS) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (typeof document !== 'undefined') boot();
 })(typeof window !== 'undefined' ? window : globalThis);

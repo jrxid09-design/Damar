@@ -1589,9 +1589,1168 @@
     };
   }
 
+  // =========================================================================
+  // PROJECTS & 3D FOUNDRY (Owner Spatial Command + Kraton Kosmik Foundry — 100% Real Core Data)
+  // =========================================================================
+  const FOUNDRY_WORKER_DEFS = [
+    { id: 'claudecode', name: 'Claude Code', icon: 'sparkles', role: 'Core Patch & Refactor', endpoint: 'http://127.0.0.1:29623/mcp', tool: 'mcp_worker', matchRe: /claude[-_ ]?code|claudecode|^claude$/i },
+    { id: 'codex', name: 'Codex', icon: 'terminal', role: 'Test & Sandbox CLI', endpoint: 'http://127.0.0.1:29623/mcp', tool: 'mcp_worker', matchRe: /codex/i },
+    { id: 'antigravity', name: 'Antigravity', icon: 'orbit', role: 'UI & 3D Shader Build', endpoint: 'http://127.0.0.1:29623/mcp', tool: 'mcp_worker', matchRe: /antigravity|^agy$/i },
+    { id: 'opencode', name: 'OpenCode', icon: 'code-2', role: 'Schema & API Engine', endpoint: 'http://127.0.0.1:29623/mcp', tool: 'mcp_worker', matchRe: /open[-_ ]?code/i },
+    { id: 'hermes', name: 'Hermes', icon: 'send', role: 'Deploy & Telemetry', endpoint: 'http://127.0.0.1:29623/mcp', tool: 'mcp_worker', matchRe: /hermes/i },
+  ];
+
+  const PANDAWA_ACTOR_LABELS = {
+    damar: 'Damar',
+    puntadewa: 'Puntadewa',
+    werkudara: 'Werkudara',
+    janaka: 'Janaka',
+    nakula: 'Nakula',
+    sadewa: 'Sadewa',
+    owner: 'Owner',
+  };
+
+  function fmtClockShort(ts) {
+    const ms = parseTs(ts);
+    if (ms == null) return '--:--:--';
+    const d = new Date(ms);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function fmtClockHm(ts) {
+    const full = fmtClockShort(ts);
+    return full === '--:--:--' ? '--:--' : full.slice(0, 5);
+  }
+
+  function formatActorName(rawActor, rawSource) {
+    const a = String(rawActor || '').trim();
+    if (!a) return rawSource ? String(rawSource).toUpperCase() : 'Core';
+    const low = a.toLowerCase();
+    if (PANDAWA_ACTOR_LABELS[low]) return PANDAWA_ACTOR_LABELS[low];
+    if (low.startsWith('mcp-')) return 'MCP · ' + a.slice(0, 12);
+    return a.charAt(0).toUpperCase() + a.slice(1);
+  }
+
+  function formatWerkudaraRow(r) {
+    const t = parseTs(r?.t);
+    const time = fmtClockShort(t);
+    const timeShort = fmtClockHm(t);
+    const source = String(r?.source || 'core');
+    const rawActor = r?.actor || r?.member || source;
+    const actor = formatActorName(rawActor, source);
+    const kind = String(r?.kind || 'event');
+    const tool = r?.tool ? String(r.tool) : null;
+    const status = r?.status ? String(r.status) : null;
+    const detail = String(r?.detail || r?.summary || r?.verdict || r?.error || '').replace(/\s+/g, ' ').trim();
+    const headParts = [`${source}/${String(rawActor || '-').slice(0, 24)}`, kind];
+    if (tool) headParts.push(tool);
+    if (status) headParts.push(`[${status}]`);
+    const bodyText = detail || (tool ? `${kind} ${tool}${status ? ' -> ' + status : ''}` : `${kind}${status ? ' (' + status + ')' : ''}`);
+    const ttyLine = `[${time}] ${headParts.join(' ')}${detail ? ' :: ' + detail : ''}`;
+    return {
+      t,
+      time,
+      timeShort,
+      source,
+      rawActor: String(rawActor || '').toLowerCase(),
+      actor,
+      kind,
+      tool,
+      status,
+      sessionId: r?.sessionId ? String(r.sessionId) : null,
+      discussionId: r?.discussionId ? String(r.discussionId) : null,
+      turnId: r?.turnId ? String(r.turnId) : null,
+      msg: bodyText,
+      ttyLine,
+    };
+  }
+
+  function mapProjects(truth, now = Date.now()) {
+    const connected = truth?.status === 'CONNECTED';
+    const lifecycle = String(truth?.presence?.lifecycle || (connected ? 'READY' : 'OFFLINE'));
+    const asOf = parseTs(truth?.projectsLive?.fetchedAt) || parseTs(truth?.presence?.asOf);
+    const pl = truth?.projectsLive || null;
+    const ml = truth?.missionsLive || null;
+
+    const rawExecMode = String(pl?.execMode || 'build').toLowerCase();
+    const execMode = ['build', 'rnd', 'maint'].includes(rawExecMode) ? rawExecMode : 'build';
+
+    // 1. Real council-projects (Pandawa Council or Manual Input approved by Owner)
+    const rawProjects = Array.isArray(pl?.projects) ? pl.projects
+      : (Array.isArray(truth?.extras?.councilProjects) ? truth.extras.councilProjects
+      : (Array.isArray(ml?.approvedProjects) ? ml.approvedProjects : []));
+
+    const projects = rawProjects.map(p => {
+      const id = String(p.projectId || p.id || '');
+      const title = String(p.title || 'Project Council').trim();
+      const domain = String(p.domain || 'Pandawa Council').trim();
+      const mission = String(p.mission || p.desc || '').trim();
+      const isManual = p.source === 'manual' || /\[PROJECT MANUAL/i.test(title + ' ' + mission) || (!p.caseId && /manual/i.test(domain));
+      const source = isManual ? 'manual' : 'council';
+      const projectKind = p.projectKind === 'improvement' ? 'improvement' : 'new';
+      const rawStatus = String(p.status || 'ACTIVE').toUpperCase();
+      const status = ['COMPLETED', 'DONE', 'ARCHIVED', 'SELESAI'].includes(rawStatus) ? 'done'
+        : (['REVIEW', 'TESTING', 'QA'].includes(rawStatus) ? 'review'
+        : (['STRATEGY', 'PENDING'].includes(rawStatus) ? 'strategy' : 'building'));
+      const statusText = status === 'done' ? 'Selesai'
+        : (status === 'review' ? 'Review'
+        : (status === 'strategy' ? 'Strategi Council' : (projectKind === 'improvement' ? 'Aktif · Perbaikan' : 'Aktif · Council')));
+      const progress = typeof p.progress === 'number' && Number.isFinite(p.progress)
+        ? Math.max(0, Math.min(100, Math.round(p.progress)))
+        : (status === 'done' ? 100 : null);
+      const strategy = Array.isArray(p.strategy) ? p.strategy.map(s => ({
+        agent: String(s.agent || '').toLowerCase(),
+        label: String(s.label || s.agent || 'Pandawa'),
+        detail: String(s.detail || ''),
+      })) : [];
+      const dataRequirements = Array.isArray(p.dataRequirements) ? p.dataRequirements.map(String) : [];
+      const approvedAt = parseTs(p.approvedAt) || parseTs(p.createdAt) || null;
+      const updatedAt = parseTs(p.updatedAt) || approvedAt;
+      return {
+        id,
+        projectId: id,
+        proposalId: p.proposalId || null,
+        discussionId: p.discussionId || null,
+        caseId: p.caseId || null,
+        title,
+        domain,
+        source,
+        sourceLabel: source === 'manual' ? 'INPUT MANUAL' : 'PANDAWA COUNCIL',
+        modeBadge: projectKind === 'improvement' ? 'IMPROVE' : (source === 'manual' ? 'MANUAL' : 'COUNCIL'),
+        projectKind,
+        rawStatus,
+        status,
+        statusText,
+        progress,
+        folderPath: String(p.targetDir || p.folderPath || ''),
+        mission,
+        desc: mission || 'Project resmi terdaftar di council-projects.',
+        strategy,
+        dataRequirements,
+        ownerNote: p.ownerNote ? String(p.ownerNote) : null,
+        approvedAt,
+        updatedAt,
+      };
+    }).filter(p => p.id);
+
+    const activeProjects = projects.filter(p => p.status !== 'done');
+    const archiveProjects = projects.filter(p => p.status === 'done');
+
+    // 2. Real council-proposals & running discussions
+    const rawPendingProps = Array.isArray(pl?.pendingProposals) ? pl.pendingProposals
+      : (ml?.projectProposal ? [ml.projectProposal] : []);
+    const pendingProposals = rawPendingProps.map(pr => ({
+      id: String(pr.proposalId || pr.id || ''),
+      proposalId: String(pr.proposalId || pr.id || ''),
+      discussionId: pr.discussionId ? String(pr.discussionId) : null,
+      title: String(pr.title || 'Pengajuan Pandawa Council').trim(),
+      domain: String(pr.domain || 'Pandawa Council').trim(),
+      mission: String(pr.mission || pr.synthesis || '').trim(),
+      basis: String(pr.basis || '').trim(),
+      dissent: String(pr.dissent || '').trim(),
+      suggestedRoot: pr.suggestedRoot ? String(pr.suggestedRoot) : null,
+      packages: Array.isArray(pr.packages) ? pr.packages : [],
+      dataRequirements: Array.isArray(pr.dataRequirements) ? pr.dataRequirements : [],
+      autonomous: pr.autonomous === true,
+      createdAt: parseTs(pr.createdAt || pr.at) || null,
+      status: String(pr.status || 'PENDING_OWNER'),
+    })).filter(pr => pr.id);
+
+    const allProposals = Array.isArray(pl?.proposals) ? pl.proposals : pendingProposals;
+    const revisionProposalsCount = allProposals.filter(pr => pr && pr.status === 'REVISION_REQUESTED').length;
+
+    const rawDiscussions = Array.isArray(pl?.discussions) ? pl.discussions
+      : (Array.isArray(ml?.discussions) ? ml.discussions : []);
+    const discussions = rawDiscussions.map(d => {
+      const id = String(d.discussionId || d.id || '');
+      const state = String(d.state || 'UNKNOWN').toUpperCase();
+      const evs = Array.isArray(d.events) ? d.events : (Array.isArray(d.messages) ? d.messages : []);
+      const normalizedEvents = evs.map(e => ({
+        type: String(e.type || (e.tag?.includes('TOOL') ? 'tool_step' : 'message')),
+        member: String(e.member || e.speaker || '').toLowerCase(),
+        tool: e.tool ? String(e.tool) : null,
+        text: String(e.summary || e.text || '').trim(),
+        round: Number.isSafeInteger(e.round) ? e.round : (Number.isSafeInteger(d.round) ? d.round : 1),
+        at: parseTs(e.t || e.at) || parseTs(d.updatedAt) || null,
+      }));
+      return {
+        id,
+        discussionId: id,
+        topic: String(d.topic || 'Diskusi Pandawa Council').trim(),
+        state,
+        round: Number.isSafeInteger(d.round) ? d.round : 1,
+        maxRounds: Number.isSafeInteger(d.maxRounds || d.of) ? (d.maxRounds || d.of) : null,
+        autonomous: d.autonomous === true,
+        caseId: d.caseId ? String(d.caseId) : null,
+        updatedAt: parseTs(d.updatedAt) || null,
+        events: normalizedEvents,
+      };
+    }).filter(d => d.id);
+
+    const runningDiscussions = discussions.filter(d => d.state === 'RUNNING');
+
+    // Combined Council Queue (pending Owner ACC proposals + currently running discussions)
+    const queue = [
+      ...pendingProposals.map(pr => ({
+        kind: 'proposal',
+        id: pr.proposalId,
+        title: pr.title,
+        domain: pr.domain,
+        badge: 'MENUNGGU ACC',
+        subtitle: pr.mission ? pr.mission.slice(0, 140) : 'Brief selesai disusun Pandawa Council · menunggu keputusan Owner.',
+        suggestedRoot: pr.suggestedRoot,
+        at: pr.createdAt,
+        proposal: pr,
+      })),
+      ...runningDiscussions.map(d => ({
+        kind: 'discussion',
+        id: d.discussionId,
+        title: d.topic,
+        domain: d.autonomous ? 'Diskusi Otonom' : 'Diskusi Manual',
+        badge: `RONDE ${d.round}${d.maxRounds ? '/' + d.maxRounds : ''}`,
+        subtitle: 'Sedang dibahas secara berantai oleh anggota Pandawa Council.',
+        suggestedRoot: null,
+        at: d.updatedAt,
+        discussion: d,
+      })),
+    ];
+
+    // 3. Werkudara Unified Activity Journal (chronological & reverse-chronological)
+    const rawJournal = Array.isArray(pl?.werkudaraActivity) ? pl.werkudaraActivity : [];
+    const journalChrono = rawJournal
+      .filter(r => r && typeof r === 'object')
+      .map(formatWerkudaraRow)
+      .sort((a, b) => (a.t || 0) - (b.t || 0));
+    const journalNewestFirst = [...journalChrono].reverse();
+
+    // 4. Real MCP Worker Mesh & Delegations (Temuan 6: filter dead-session stale delegations honestly)
+    const DELEGATION_FRESH_MS = 10 * 60 * 1000;
+    const NON_TERMINAL_DELEGATION_STATES = new Set(['running', 'delivered', 'queued', 'in_progress']);
+    const hbArr = Array.isArray(truth?.coreHeartbeat) ? truth.coreHeartbeat : [];
+    const lastHb = hbArr.length ? hbArr[hbArr.length - 1] : null;
+    const lastOkHb = [...hbArr].reverse().find(b => b && b.ok !== false && typeof b.rttMs === 'number' && Number.isFinite(b.rttMs)) || null;
+    const rttMs = typeof lastHb?.rttMs === 'number' && Number.isFinite(lastHb.rttMs)
+      ? Math.max(0, Math.round(lastHb.rttMs))
+      : (lastOkHb ? Math.max(0, Math.round(lastOkHb.rttMs)) : null);
+
+    const mw = pl?.mcpWorkers || null;
+    const mcpEndpoint = mw?.endpoint || 'http://127.0.0.1:29623/mcp';
+    const mcpAvailable = connected && mw?.available === true;
+    const rawSessions = Array.isArray(mw?.sessions) ? mw.sessions : [];
+    const rawDelegations = Array.isArray(mw?.delegations) ? mw.delegations : [];
+    const rawNotifs = Array.isArray(mw?.notifications) ? mw.notifications : [];
+
+    const allLiveSessions = rawSessions.filter(s => s && s.state !== 'disconnected');
+    const allLiveSessionIds = new Set(allLiveSessions.map(s => s.sessionId).filter(Boolean));
+
+    const matchWorkerDef = (def, harness, clientName, workerId) => {
+      const hay = `${harness || ''} ${clientName || ''} ${workerId || ''}`.trim();
+      return def.matchRe.test(hay);
+    };
+
+    const classifyDelegation = (d) => {
+      if (!d || typeof d !== 'object') return null;
+      const stateLower = String(d.state || '').toLowerCase();
+      const nonTerminal = NON_TERMINAL_DELEGATION_STATES.has(stateLower);
+      const ts = parseTs(d.updatedAt ?? d.deliveredAt ?? d.createdAt);
+      const isFresh = ts != null && (now - ts) >= 0 && (now - ts) <= DELEGATION_FRESH_MS;
+      const sessionAlive = Boolean(d.sessionId && allLiveSessionIds.has(d.sessionId));
+      const eligibleActive = nonTerminal && (sessionAlive || isFresh);
+      const stale = nonTerminal && !eligibleActive;
+      return {
+        ...d,
+        ts,
+        stateLower,
+        nonTerminal,
+        sessionAlive,
+        isFresh,
+        eligibleActive,
+        stale,
+        historyLabel: stale ? 'Riwayat lama · Sesi tidak lagi terhubung' : null,
+      };
+    };
+
+    const classifiedDelegations = rawDelegations.map(classifyDelegation).filter(Boolean);
+    const activeDelegationsAll = classifiedDelegations.filter(d => d.eligibleActive);
+    const staleDelegationsAll = classifiedDelegations.filter(d => d.stale);
+
+    const foundryWorkers = FOUNDRY_WORKER_DEFS.map(def => {
+      const sessions = allLiveSessions.filter(s => matchWorkerDef(def, s.harness, s.clientName, s.sessionId));
+      const sessionIds = new Set(sessions.map(s => s.sessionId).filter(Boolean));
+      const workerConnected = sessions.length > 0;
+      const primarySession = sessions[0] || null;
+      const rawLatency = primarySession ? (primarySession.latencyMs ?? primarySession.rttMs) : null;
+      const sessionLatencyMs = workerConnected && typeof rawLatency === 'number' && Number.isFinite(rawLatency) && rawLatency >= 0
+        ? Math.round(rawLatency)
+        : null;
+
+      const workerDelegations = classifiedDelegations.filter(d =>
+        (d.sessionId && sessionIds.has(d.sessionId)) || matchWorkerDef(def, d.harness, d.clientName, d.workerId)
+      );
+      const staleWorkerDelegations = workerDelegations.filter(d =>
+        d.stale || (d.nonTerminal && d.sessionId && !sessionIds.has(d.sessionId) && !d.isFresh)
+      );
+      // Active ONLY when Damar has a genuinely live delegation (owned by this worker's connected session, or fresh without a dead foreign session)
+      const activeDelegations = workerConnected
+        ? workerDelegations.filter(d => {
+            if (!d.nonTerminal) return false;
+            if (d.sessionId) {
+              if (sessionIds.has(d.sessionId)) return true;
+              // Foreign/dead sessionId: only count if fresh AND that session isn't owned by a different live worker
+              return !allLiveSessionIds.has(d.sessionId) && d.isFresh;
+            }
+            return d.isFresh;
+          })
+        : [];
+      const sessionBusy = sessions.some(s =>
+        s.state === 'running'
+        || s.state === 'waiting'
+        || ((s.pendingDelegations || 0) > 0 && activeDelegations.some(d => d.sessionId === s.sessionId))
+      );
+      const active = workerConnected && (activeDelegations.length > 0 || sessionBusy);
+
+      const outputLines = [];
+      if (active) {
+        for (const d of activeDelegations.slice(-4)) {
+          const ts = fmtClockShort(d.updatedAt || d.createdAt);
+          outputLines.push(`[${ts}] DELEGASI (${String(d.state || 'aktif').toUpperCase()}): ${d.task}`);
+          if (d.result) outputLines.push(`[${ts}] ✓ ${d.result}`);
+          if (d.error) outputLines.push(`[${ts}] ✕ ${d.error}`);
+        }
+        for (const n of rawNotifs.filter(x => x && ((x.sessionId && sessionIds.has(x.sessionId)) || matchWorkerDef(def, x.harness, x.clientName, ''))).slice(-4)) {
+          outputLines.push(`[${fmtClockShort(n.at)}] [${n.kind}] ${n.title ? n.title + ': ' : ''}${n.message || ''}`);
+        }
+        for (const jr of journalChrono.filter(x => x.source === 'mcp' && x.sessionId && sessionIds.has(x.sessionId)).slice(-5)) {
+          outputLines.push(`[${jr.time}] mcp/${jr.tool || jr.kind} -> ${jr.status || 'ok'}${jr.msg && jr.msg !== jr.kind ? ' · ' + jr.msg : ''}`);
+        }
+        if (!outputLines.length && primarySession) {
+          outputLines.push(`[${fmtClockShort(primarySession.lastSeenAt)}] Sesi ${primarySession.sessionId} sedang aktif (${primarySession.state}).`);
+          if (primarySession.detail) outputLines.push(primarySession.detail);
+        }
+      }
+
+      const activeDel = activeDelegations[activeDelegations.length - 1] || null;
+      return {
+        id: def.id,
+        name: def.name,
+        icon: def.icon,
+        role: def.role,
+        endpoint: mcpEndpoint,
+        tool: activeDel?.requestedBy ? `delegasi:${activeDel.requestedBy}` : def.tool,
+        connected: workerConnected,
+        active,
+        latencyMs: sessionLatencyMs,
+        sessionId: primarySession ? primarySession.sessionId : 'IDLE',
+        clientName: primarySession ? primarySession.clientName : null,
+        lastSeenAt: primarySession ? primarySession.lastSeenAt : null,
+        statusBadge: active ? 'AKTIF' : (workerConnected ? 'IDLE' : 'OFF'),
+        taskTitle: active
+          ? (activeDel?.task || primarySession?.detail || 'Delegasi aktif dari Damar')
+          : (workerConnected ? 'Terhubung · Idle (Tidak ada delegasi aktif)' : 'Idle · Belum ada sesi worker terhubung'),
+        staleDelegationsCount: staleWorkerDelegations.length,
+        outputLines,
+      };
+    });
+
+    // Dashboard Worker Mesh adds the Pandawa Sub-Agent Bus slot (6 chips matching owner's 2x3 grid)
+    const activePandawaRuns = Array.isArray(ml?.active) ? ml.active : [];
+    const pandawaBusy = runningDiscussions.length > 0 || activePandawaRuns.length > 0;
+    const dashboardWorkers = [
+      ...foundryWorkers,
+      {
+        id: 'pandawa',
+        name: 'Pandawa Bus',
+        icon: 'cpu',
+        role: 'Sub-Agent Council Mesh',
+        endpoint: 'core://pandawa-team',
+        tool: 'pandawa_council',
+        connected,
+        active: connected && pandawaBusy,
+        latencyMs: connected ? rttMs : null,
+        sessionId: runningDiscussions[0]?.discussionId || 'pandawa-core',
+        statusBadge: !connected ? 'OFF' : (pandawaBusy ? 'DISKUSI' : 'SIAGA'),
+        taskTitle: !connected ? 'Core Terputus' : (runningDiscussions[0] ? `Diskusi: ${runningDiscussions[0].topic.slice(0, 60)}` : 'Siaga di Core'),
+        staleDelegationsCount: 0,
+        outputLines: [],
+      },
+    ];
+
+    // 5. Real Pandawa & Damar states
+    const activeTurns = Number(truth?.presence?.activity?.activeTurns || 0);
+    const activeDisc = runningDiscussions[0] || null;
+    const latestDiscMsgByMember = new Map();
+    let latestSpeaker = null;
+    if (activeDisc && Array.isArray(activeDisc.events)) {
+      for (const ev of activeDisc.events) {
+        if (ev.member && ev.text) {
+          latestDiscMsgByMember.set(ev.member, ev);
+          if (ev.type === 'message' || ev.type === 'tool_step') latestSpeaker = ev.member;
+        }
+      }
+    }
+
+    const latestJournalByActor = new Map();
+    for (const jr of journalChrono) {
+      if (jr.rawActor) latestJournalByActor.set(jr.rawActor, jr);
+    }
+
+    const pandawaDefs = [
+      { id: 'damar', name: 'Damar', role: 'Sovereign Orchestrator' },
+      { id: 'werkudara', name: 'Werkudara', role: 'Pengawas & Security Patrol' },
+      { id: 'puntadewa', name: 'Puntadewa', role: 'Arsitek Kepatuhan' },
+      { id: 'janaka', name: 'Janaka', role: 'Precision Engineering' },
+      { id: 'nakula', name: 'Nakula', role: 'Sub-Agent Data & Riset' },
+      { id: 'sadewa', name: 'Sadewa', role: 'Sub-Agent Audit Sistem' },
+    ];
+
+    const pandawaStates = {};
+    for (const def of pandawaDefs) {
+      const memberRun = activePandawaRuns.find(r => String(r.worker || '').toLowerCase() === def.id) || null;
+      const discEv = latestDiscMsgByMember.get(def.id) || null;
+      const jrEv = latestJournalByActor.get(def.id) || null;
+      const jrRecent = jrEv && jrEv.t != null && (now - jrEv.t) <= 60000;
+
+      if (!connected) {
+        pandawaStates[def.id] = { ...def, active: false, speaking: false, stateLabel: 'Core Terputus', speech: '' };
+        continue;
+      }
+      if (def.id === 'damar') {
+        const activeWorker = foundryWorkers.find(w => w.active) || null;
+        const stateLabel = activeTurns > 0
+          ? `Memproses Giliran (${activeTurns} aktif)`
+          : (activeDisc ? `Memimpin Diskusi · Ronde ${activeDisc.round}`
+          : (activeWorker ? `Delegasi Aktif -> ${activeWorker.name}` : 'Siaga di Singgasana'));
+        const speech = activeDisc && discEv?.text ? discEv.text.slice(0, 140) : (jrRecent ? jrEv.msg.slice(0, 140) : '');
+        pandawaStates.damar = { ...def, active: activeTurns > 0 || Boolean(activeDisc) || Boolean(activeWorker), speaking: latestSpeaker === 'damar', stateLabel, speech, activeWorkerId: activeWorker?.id || null };
+        continue;
+      }
+      if (def.id === 'werkudara') {
+        const inDisc = Boolean(activeDisc);
+        const patrolMode = truth?.cyber?.modePatroli === 'berkala' ? 'Patroli Berkala' : 'Pengawasan Aktif';
+        const stateLabel = inDisc
+          ? (latestSpeaker === 'werkudara' ? `Sedang Berbicara · Ronde ${activeDisc.round}` : `Berdiskusi · Ronde ${activeDisc.round}`)
+          : (memberRun ? 'Menjalankan Pemeriksaan' : `Siaga · ${patrolMode}`);
+        const speech = inDisc && discEv?.text ? discEv.text.slice(0, 140) : (jrRecent ? jrEv.msg.slice(0, 140) : '');
+        pandawaStates.werkudara = { ...def, active: inDisc || Boolean(memberRun), speaking: latestSpeaker === 'werkudara', stateLabel, speech };
+        continue;
+      }
+      const inDisc = Boolean(activeDisc);
+      const isSpeaking = inDisc && latestSpeaker === def.id;
+      const isActive = inDisc || Boolean(memberRun);
+      const stateLabel = isSpeaking
+        ? `Sedang Berbicara · Ronde ${activeDisc.round}`
+        : (inDisc ? `Berdiskusi · Ronde ${activeDisc.round}`
+        : (memberRun ? (memberRun.phase === 'RUNNING' ? 'Menjalankan Tugas Core' : 'Antrean Tugas Core') : 'Siaga'));
+      const speech = inDisc && discEv?.text ? discEv.text.slice(0, 140) : (jrRecent ? jrEv.msg.slice(0, 140) : '');
+      pandawaStates[def.id] = { ...def, active: isActive, speaking: isSpeaking, stateLabel, speech };
+    }
+
+    // 6. Real System Health (Core + Host)
+    const pendingPerms = Number(truth?.presence?.activity?.pendingPermissions || 0);
+    const queuedRuns = Number(ml?.counts?.queued || 0);
+    const mcpPct = !connected ? null : (mcpAvailable ? 100 : 0);
+    const queuePct = !connected ? null : Math.max(0, Math.min(100, 100 - pendingPerms * 15 - queuedRuns * 15 - (runningDiscussions.length >= 2 ? 20 : runningDiscussions.length * 8)));
+    const cpuLoadPct = typeof truth?.host?.host?.cpuLoadPct === 'number' ? Math.max(0, Math.min(100, Math.round(truth.host.host.cpuLoadPct))) : null;
+    const cpuPct = cpuLoadPct != null ? (100 - cpuLoadPct) : null;
+    const diskUsedPct = typeof truth?.host?.host?.disk?.usedPct === 'number' ? Math.max(0, Math.min(100, Math.round(truth.host.host.disk.usedPct))) : null;
+    const diskPct = diskUsedPct != null ? (100 - diskUsedPct) : null;
+    const validAxes = [mcpPct, queuePct, cpuPct, diskPct].filter(v => typeof v === 'number');
+    const overallPct = connected && validAxes.length ? Math.round(validAxes.reduce((a, b) => a + b, 0) / validAxes.length) : null;
+    const healthLabel = !connected ? 'TERPUTUS'
+      : (overallPct == null ? lifecycle
+      : (overallPct >= 85 ? 'OPTIMAL' : (overallPct >= 65 ? 'TERBEBAN' : 'PERHATIAN')));
+
+    // 7. Honest KPIs
+    const reviewCount = activeProjects.filter(p => p.status === 'review').length + revisionProposalsCount;
+    const strategyCount = pendingProposals.length + runningDiscussions.length;
+    const kpis = {
+      total: projects.length,
+      active: activeProjects.length,
+      review: reviewCount,
+      done: archiveProjects.length,
+      strategy: strategyCount,
+      pendingProposals: pendingProposals.length,
+      runningDiscussions: runningDiscussions.length,
+    };
+
+    return {
+      connected,
+      lifecycle,
+      asOf,
+      ageMs: ageMs(asOf, now),
+      execMode,
+      mcpEndpoint,
+      mcpAvailable,
+      projects,
+      activeProjects,
+      archiveProjects,
+      pendingProposals,
+      runningDiscussions,
+      discussions,
+      queue,
+      activeDelegations: activeDelegationsAll,
+      staleDelegations: staleDelegationsAll,
+      kpis,
+      health: {
+        overallPct,
+        label: healthLabel,
+        mcpPct,
+        queuePct,
+        cpuPct,
+        cpuLoadPct,
+        diskPct,
+        diskUsedPct,
+        ramUsedGb: truth?.host?.host?.ramUsedGb ?? null,
+        ramTotalGb: truth?.host?.host?.ramTotalGb ?? null,
+        rttMs,
+      },
+      foundryWorkers,
+      dashboardWorkers,
+      pandawaStates,
+      teamList: pandawaDefs.map(d => pandawaStates[d.id]),
+      werkudaraLogsChrono: journalChrono,
+      werkudaraLogsNewest: journalNewestFirst,
+      empty: projects.length === 0 && queue.length === 0,
+    };
+  }
+
+  function cardSummaryProjects(truth, now = Date.now()) {
+    const m = mapProjects(truth, now);
+    if (!m.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (m.kpis.pendingProposals > 0) {
+      return {
+        primary: `${m.kpis.active} project`,
+        trend: `${m.kpis.pendingProposals} menunggu ACC`,
+        status: 'Perlu ACC',
+        tone: 'warn',
+      };
+    }
+    if (m.kpis.total === 0) {
+      return {
+        primary: '0 project',
+        trend: m.kpis.runningDiscussions > 0 ? `${m.kpis.runningDiscussions} diskusi berjalan` : 'Siap di Council',
+        status: m.kpis.runningDiscussions > 0 ? 'Diskusi' : 'Kosong',
+        tone: m.kpis.runningDiscussions > 0 ? 'ok' : 'muted',
+      };
+    }
+    return {
+      primary: `${m.kpis.active} aktif`,
+      trend: `${m.kpis.total} total · ${m.execMode.toUpperCase()}`,
+      status: 'Aktif',
+      tone: 'ok',
+    };
+  }
+
+  function formatCaptureFrameStatus(capturedAt, now = Date.now()) {
+    const ms = parseTs(capturedAt);
+    if (ms == null) {
+      return { valid: false, capturedAt: null, ageMs: null, ageSec: null, stale: false, clockText: '--:--:--', ageLabel: null, statusText: 'Tangkapan belum tersedia' };
+    }
+    const diffMs = Math.max(0, now - ms);
+    const ageSec = Math.floor(diffMs / 1000);
+    const stale = diffMs > 30000;
+    const clockText = fmtClockShort(ms);
+    let ageLabel;
+    if (ageSec < 60) {
+      ageLabel = `bingkai ${ageSec} dtk lalu`;
+    } else if (ageSec < 3600) {
+      const mins = Math.floor(ageSec / 60);
+      const rem = ageSec % 60;
+      ageLabel = rem > 0 ? `bingkai ${mins} mnt ${rem} dtk lalu` : `bingkai ${mins} mnt lalu`;
+    } else {
+      const hrs = Math.floor(ageSec / 3600);
+      ageLabel = `bingkai ${hrs} jam lalu`;
+    }
+    const statusText = stale ? ageLabel : `TANGKAPAN ASLI · ${clockText}`;
+    return {
+      valid: true,
+      capturedAt: ms,
+      ageMs: diffMs,
+      ageSec,
+      stale,
+      clockText,
+      ageLabel,
+      statusText,
+    };
+  }
+
+  // =========================================================================
+  // PROJECTS3 — PURE CORE-DRIVEN 3D CHARACTER & WORKER MOTION DERIVATION
+  // =========================================================================
+  const PANDAWA_RING_IDS = ['puntadewa', 'werkudara', 'janaka', 'nakula', 'sadewa'];
+  const WERKUDARA_ALERT_KINDS = new Set(['teguran', 'review', 'verdict', 'telaah', 'catatan']);
+
+  function lerpAngleShortest(cur, tgt, alpha) {
+    const a = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 0.16;
+    const c = Number.isFinite(cur) ? cur : 0;
+    const g = Number.isFinite(tgt) ? tgt : c;
+    let d = ((g - c + Math.PI) % (Math.PI * 2));
+    if (d < 0) d += Math.PI * 2;
+    d -= Math.PI;
+    return c + d * a;
+  }
+
+  function isWerkudaraAlertRow(row) {
+    if (!row || typeof row !== 'object') return false;
+    const src = String(row.source || '').toLowerCase();
+    const kind = String(row.kind || '').toLowerCase();
+    return src === 'werkudara' && WERKUDARA_ALERT_KINDS.has(kind);
+  }
+
+  function werkudaraRowKey(row) {
+    return `${row.t ?? 'na'}|${row.kind || ''}|${row.rawActor || ''}|${String(row.msg || row.ttyLine || '').slice(0, 120)}`;
+  }
+
+  function createWerkudaraAlertTracker({ alertDurationMs = 3400, freshBootWindowMs = 8000 } = {}) {
+    let initialized = false;
+    let alertUntil = 0;
+    let lastAlertRow = null;
+    const seenKeys = new Set();
+
+    function trimSeen() {
+      if (seenKeys.size <= 600) return;
+      const keep = [...seenKeys].slice(-400);
+      seenKeys.clear();
+      for (const k of keep) seenKeys.add(k);
+    }
+
+    function getState(now = Date.now()) {
+      const active = now < alertUntil;
+      return {
+        alertActive: active,
+        alertUntil,
+        remainingMs: active ? Math.max(0, alertUntil - now) : 0,
+        alertRow: active ? lastAlertRow : null,
+      };
+    }
+
+    function observe(logsChrono, now = Date.now()) {
+      const rows = Array.isArray(logsChrono) ? logsChrono : [];
+      const matching = rows.filter(isWerkudaraAlertRow);
+
+      if (!initialized) {
+        initialized = true;
+        for (const r of matching) seenKeys.add(werkudaraRowKey(r));
+        const newest = matching.length ? matching[matching.length - 1] : null;
+        if (newest && newest.t != null && (now - newest.t) >= 0 && (now - newest.t) <= freshBootWindowMs) {
+          alertUntil = now + alertDurationMs;
+          lastAlertRow = newest;
+        }
+        return getState(now);
+      }
+
+      let newestUnseen = null;
+      for (const r of matching) {
+        const key = werkudaraRowKey(r);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          newestUnseen = r;
+        }
+      }
+      trimSeen();
+      if (newestUnseen) {
+        alertUntil = now + alertDurationMs;
+        lastAlertRow = newestUnseen;
+      }
+      return getState(now);
+    }
+
+    return Object.freeze({ observe, getState });
+  }
+
+  function deriveFoundryMotion(mappedProjects, opts = {}) {
+    const mp = (mappedProjects && typeof mappedProjects === 'object') ? mappedProjects : null;
+    const psMap = (mp?.pandawaStates && typeof mp.pandawaStates === 'object') ? mp.pandawaStates : {};
+    const workersArr = Array.isArray(mp?.foundryWorkers) ? mp.foundryWorkers : [];
+    const hasRunningDiscussion = (Array.isArray(mp?.runningDiscussions) && mp.runningDiscussions.length > 0)
+      || PANDAWA_RING_IDS.some(id => /\b(?:Berdiskusi|Sedang Berbicara)\b/i.test(String(psMap[id]?.stateLabel || '')))
+      || /\bMemimpin Diskusi\b/i.test(String(psMap.damar?.stateLabel || ''));
+
+    const speakingPandawaId = PANDAWA_RING_IDS.find(id => psMap[id]?.speaking === true) || null;
+    const speakingActorId = speakingPandawaId || (psMap.damar?.speaking === true ? 'damar' : null);
+
+    // 1. Workers (5 docks)
+    const workers = {};
+    for (const def of FOUNDRY_WORKER_DEFS) {
+      const fw = workersArr.find(w => w && w.id === def.id) || null;
+      const wConnected = Boolean(fw && fw.connected === true && fw.statusBadge !== 'OFF');
+      const wActive = Boolean(wConnected && (fw.active === true || fw.statusBadge === 'AKTIF'));
+      const mode = wActive ? 'working' : (wConnected ? 'idle' : 'off');
+      workers[def.id] = {
+        id: def.id,
+        mode,
+        connected: wConnected,
+        active: wActive,
+        statusBadge: fw?.statusBadge || (wActive ? 'AKTIF' : (wConnected ? 'IDLE' : 'OFF')),
+        loops: mode === 'working',
+        dimmed: mode === 'off',
+      };
+    }
+
+    // 2. Damar (Sovereign Orchestrator)
+    const dps = psMap.damar || null;
+    const dLabel = String(dps?.stateLabel || '');
+    const activeWorkerId = (() => {
+      if (!dps || dps.active !== true) return null;
+      if (dps.activeWorkerId && workers[dps.activeWorkerId]) {
+        if (workersArr.length === 0 || workers[dps.activeWorkerId].active) return dps.activeWorkerId;
+      }
+      const anyActiveWorker = FOUNDRY_WORKER_DEFS.find(d => workers[d.id]?.active);
+      return anyActiveWorker ? anyActiveWorker.id : null;
+    })();
+
+    let damar;
+    if (!dps || dps.active !== true) {
+      damar = {
+        id: 'damar',
+        mode: 'idle',
+        active: false,
+        speaking: false,
+        seated: true,
+        station: 'throne_seat',
+        targetWorkerId: null,
+        addressedActorId: null,
+        facingTarget: 'forge',
+        channelEnergy: false,
+        loops: false,
+      };
+    } else if (activeWorkerId) {
+      damar = {
+        id: 'damar',
+        mode: 'delegate_worker',
+        active: true,
+        speaking: Boolean(dps.speaking),
+        seated: false,
+        station: 'worker_dock',
+        targetWorkerId: activeWorkerId,
+        addressedActorId: activeWorkerId,
+        facingTarget: `worker:${activeWorkerId}`,
+        channelEnergy: true,
+        loops: true,
+      };
+    } else {
+      const isDisc = hasRunningDiscussion || /\bMemimpin Diskusi\b/i.test(dLabel);
+      const addressed = speakingPandawaId || 'forge';
+      damar = {
+        id: 'damar',
+        mode: isDisc ? 'lead_discussion' : 'process_turn',
+        active: true,
+        speaking: Boolean(dps.speaking),
+        seated: false,
+        station: 'throne_dais',
+        targetWorkerId: null,
+        addressedActorId: speakingPandawaId || 'forge',
+        facingTarget: speakingPandawaId ? `pandawa:${speakingPandawaId}` : 'forge',
+        channelEnergy: true,
+        loops: true,
+      };
+      void addressed;
+    }
+
+    // 3. Pandawa Members (Puntadewa, Janaka, Nakula, Sadewa + Werkudara)
+    const pandawa = {};
+    for (const id of PANDAWA_RING_IDS) {
+      const ps = psMap[id] || null;
+      const label = String(ps?.stateLabel || '');
+
+      if (id === 'werkudara') {
+        const wInDisc = Boolean(ps && ps.active === true && (hasRunningDiscussion || ps.speaking === true || /\b(?:Berdiskusi|Sedang Berbicara)\b/i.test(label)));
+        const wPatrol = Boolean(ps && !wInDisc && !/Core Terputus/i.test(label) && (/\b(?:Patroli|Pemeriksaan)\b/i.test(label) || ps.active === true));
+        let baseMode = 'idle';
+        let baseStation = 'alcove';
+        let baseFacing = 'forge';
+        let baseChannel = false;
+        let baseLoops = false;
+
+        if (wInDisc) {
+          if (ps.speaking === true) {
+            baseMode = 'council_speaking';
+            baseStation = 'council_ring';
+            baseFacing = 'damar';
+            baseChannel = true;
+            baseLoops = true;
+          } else {
+            baseMode = 'council_listening';
+            baseStation = 'council_ring';
+            baseFacing = 'forge';
+            baseChannel = true;
+            baseLoops = true;
+          }
+        } else if (wPatrol) {
+          baseMode = 'patrol';
+          baseStation = 'patrol_route';
+          baseFacing = 'patrol_heading';
+          baseChannel = false;
+          baseLoops = true;
+        }
+
+        const alertNow = Boolean(opts?.alertActive && ps && !/Core Terputus/i.test(label));
+        const alertActor = String(opts?.alertRow?.rawActor || '').toLowerCase();
+        const alertFacing = (alertActor && alertActor !== 'werkudara' && (alertActor === 'damar' || PANDAWA_RING_IDS.includes(alertActor)))
+          ? (alertActor === 'damar' ? 'damar' : `pandawa:${alertActor}`)
+          : 'forge';
+
+        pandawa.werkudara = {
+          id: 'werkudara',
+          mode: alertNow ? 'alert_stance' : baseMode,
+          baseMode,
+          active: alertNow || baseMode !== 'idle',
+          speaking: Boolean(wInDisc && ps?.speaking === true),
+          station: alertNow ? 'current' : baseStation,
+          facingTarget: alertNow ? alertFacing : baseFacing,
+          attentionTarget: speakingPandawaId && speakingPandawaId !== 'werkudara' ? `pandawa:${speakingPandawaId}` : 'damar',
+          channelEnergy: alertNow ? false : baseChannel,
+          loops: alertNow ? true : baseLoops,
+          alertActive: alertNow,
+        };
+        continue;
+      }
+
+      if (!ps || ps.active !== true) {
+        pandawa[id] = {
+          id,
+          mode: 'idle',
+          baseMode: 'idle',
+          active: false,
+          speaking: false,
+          station: 'alcove',
+          facingTarget: 'forge',
+          attentionTarget: null,
+          channelEnergy: false,
+          loops: false,
+          alertActive: false,
+        };
+        continue;
+      }
+
+      const inDisc = Boolean(hasRunningDiscussion || ps.speaking === true || /\b(?:Berdiskusi|Sedang Berbicara)\b/i.test(label));
+      if (inDisc && ps.speaking === true) {
+        pandawa[id] = {
+          id,
+          mode: 'council_speaking',
+          baseMode: 'council_speaking',
+          active: true,
+          speaking: true,
+          station: 'council_ring',
+          facingTarget: 'damar',
+          attentionTarget: 'damar',
+          channelEnergy: true,
+          loops: true,
+          alertActive: false,
+        };
+      } else if (inDisc) {
+        pandawa[id] = {
+          id,
+          mode: 'council_listening',
+          baseMode: 'council_listening',
+          active: true,
+          speaking: false,
+          station: 'council_ring',
+          facingTarget: 'forge',
+          attentionTarget: speakingPandawaId ? `pandawa:${speakingPandawaId}` : 'damar',
+          channelEnergy: true,
+          loops: true,
+          alertActive: false,
+        };
+      } else {
+        pandawa[id] = {
+          id,
+          mode: 'work_station',
+          baseMode: 'work_station',
+          active: true,
+          speaking: false,
+          station: 'alcove',
+          facingTarget: 'forge',
+          attentionTarget: 'forge',
+          channelEnergy: false,
+          loops: true,
+          alertActive: false,
+        };
+      }
+    }
+
+    return {
+      hasRunningDiscussion,
+      speakingActorId,
+      damar,
+      pandawa,
+      workers,
+    };
+  }
+
+  function sampleHeroMotionPose(mode, tSec = 0, phase = 0) {
+    const t = Number.isFinite(tSec) ? tSec : 0;
+    const p = Number.isFinite(phase) ? phase : 0;
+
+    if (mode === 'lead_discussion' || mode === 'process_turn') {
+      const w1 = Math.sin(t * 2.3 + p);
+      const w2 = Math.cos(t * 1.7 + p);
+      const cad = Math.sin(t * 3.6 + p);
+      return {
+        hipsOffset: [w2 * 0.018, 0],
+        hips: [-0.03, w2 * 0.07, w2 * 0.025],
+        spine: [-0.05 + w1 * 0.03, -w2 * 0.06, 0],
+        chest: [-0.04 + w1 * 0.04, Math.sin(t * 1.9 + p) * 0.07, 0],
+        neck: [0.04 + cad * 0.03, Math.sin(t * 1.5 + p) * 0.11, 0],
+        head: [0.04 + Math.sin(t * 2.9 + p) * 0.06, Math.cos(t * 1.3 + p) * 0.14, Math.sin(t * 1.8 + p) * 0.03],
+        thighL: [-0.08, 0.08, -0.05], shinL: [0.14, 0, 0], footL: [0, 0, 0],
+        thighR: [0.06, -0.08, 0.05], shinR: [0.10, 0, 0], footR: [0, 0, 0],
+        shoulderL: [-0.04, 0, -0.08],
+        upperArmL: [-0.72 + w2 * 0.16, 0.16 + w1 * 0.08, -0.36 + w2 * 0.06],
+        foreArmL: [-0.58 + Math.sin(t * 3.1 + p) * 0.18, -0.12, -0.08],
+        handL: [0.18 + Math.cos(t * 4.2 + p) * 0.14, 0, 0],
+        shoulderR: [-0.08 + w1 * 0.04, 0, 0.10],
+        upperArmR: [-0.96 + cad * 0.22, -0.14 + w2 * 0.12, 0.30 - w1 * 0.08],
+        foreArmR: [-0.46 + Math.cos(t * 3.8 + p) * 0.24, 0.14, 0.08],
+        handR: [0.22 + Math.sin(t * 4.8 + p) * 0.18, 0, 0.06 * cad],
+        floatLift: 0,
+        clothSpeed: 1.1,
+        clothUpdraft: 0.65,
+        mandalaSpin: 1.15,
+        mandalaOpacity: 0.68,
+      };
+    }
+
+    if (mode === 'delegate_worker') {
+      const w1 = Math.sin(t * 2.8 + p);
+      const beat = Math.sin(t * 4.4 + p);
+      const sweep = Math.cos(t * 2.1 + p);
+      return {
+        hipsOffset: [sweep * 0.02, 0],
+        hips: [-0.04, sweep * 0.08, 0.02 * w1],
+        spine: [-0.04 + w1 * 0.03, -sweep * 0.05, 0],
+        chest: [-0.05 + w1 * 0.035, sweep * 0.09, 0],
+        neck: [0.03 + beat * 0.025, Math.sin(t * 1.8 + p) * 0.09, 0],
+        head: [0.02 + Math.sin(t * 3.2 + p) * 0.05, Math.cos(t * 1.6 + p) * 0.11, 0],
+        thighL: [-0.10, 0.09, -0.05], shinL: [0.16, 0, 0], footL: [0, 0, 0],
+        thighR: [0.08, -0.09, 0.05], shinR: [0.12, 0, 0], footR: [0, 0, 0],
+        shoulderL: [-0.03, 0, -0.06],
+        upperArmL: [-0.44 - w1 * 0.14, 0.14, -0.44],
+        foreArmL: [-0.68 + Math.sin(t * 3.4 + p) * 0.16, -0.14, -0.08],
+        handL: [0.12 + Math.cos(t * 4.0 + p) * 0.10, 0, 0],
+        shoulderR: [-0.10, 0, 0.12],
+        upperArmR: [-1.08 + beat * 0.18, -0.10 + sweep * 0.14, 0.26],
+        foreArmR: [-0.34 + Math.cos(t * 4.4 + p) * 0.22, 0.10, 0.06],
+        handR: [0.20 + Math.sin(t * 5.6 + p) * 0.16, 0, 0],
+        floatLift: 0,
+        clothSpeed: 1.25,
+        clothUpdraft: 0.75,
+        mandalaSpin: 1.35,
+        mandalaOpacity: 0.74,
+      };
+    }
+
+    if (mode === 'council_speaking') {
+      const sp1 = Math.sin(t * 4.6 + p);
+      const sp2 = Math.cos(t * 3.3 + p);
+      const sw = Math.sin(t * 1.6 + p);
+      return {
+        hipsOffset: [sw * 0.02, 0],
+        hips: [-0.04, sw * 0.09, sw * 0.03],
+        spine: [-0.04 + sp2 * 0.035, -sw * 0.06, 0],
+        chest: [-0.03 + sp1 * 0.04, Math.sin(t * 2.2 + p) * 0.10, 0],
+        neck: [0.04 + sp2 * 0.04, Math.sin(t * 2.6 + p) * 0.12, 0],
+        head: [0.05 + Math.sin(t * 5.2 + p) * 0.075, Math.cos(t * 2.4 + p) * 0.15, Math.sin(t * 3.1 + p) * 0.04],
+        thighL: [-0.14, 0.10, -0.06], shinL: [0.24, 0, 0], footL: [0.02, 0, 0],
+        thighR: [-0.20, -0.10, 0.06], shinR: [0.30, 0, 0], footR: [0.03, 0, 0],
+        shoulderL: [-0.05 * (0.5 + 0.5 * sp2), 0, -0.08],
+        upperArmL: [-0.68 + sp2 * 0.24, 0.18 + sw * 0.10, -0.36 + sp1 * 0.07],
+        foreArmL: [-0.56 + Math.sin(t * 4.6 + 0.9 + p) * 0.26, -0.18, -0.08],
+        handL: [0.16 + Math.cos(t * 5.8 + p) * 0.20, 0, -0.06 * sp1],
+        shoulderR: [-0.07 * (0.5 + 0.5 * sp1), 0, 0.09],
+        upperArmR: [-0.86 + sp1 * 0.28, -0.16 - sw * 0.10, 0.32 - sp2 * 0.08],
+        foreArmR: [-0.52 + Math.cos(t * 4.9 + p) * 0.28, 0.18, 0.08],
+        handR: [0.20 + Math.sin(t * 6.1 + p) * 0.22, 0, 0.08 * sp2],
+        floatLift: 0.18 + Math.sin(t * 2.2 + p) * 0.06,
+        clothSpeed: 1.15,
+        clothUpdraft: 0.85,
+        mandalaSpin: 1.45,
+        mandalaOpacity: 0.82,
+      };
+    }
+
+    if (mode === 'council_listening') {
+      const flt = Math.sin(t * 2.4 + p);
+      const ch1 = Math.sin(t * 4.2 + p);
+      const ch2 = Math.cos(t * 4.2 + p);
+      const nod = Math.sin(t * 2.7 + p * 1.3);
+      return {
+        hipsOffset: [Math.sin(t * 1.2 + p) * 0.015, 0],
+        hips: [-0.08, Math.sin(t * 1.2 + p) * 0.08, 0],
+        spine: [-0.10 + flt * 0.025, Math.cos(t * 1.4 + p) * 0.05, 0],
+        chest: [-0.06 + flt * 0.035, Math.sin(t * 1.6 + p) * 0.06, 0],
+        neck: [0.08 + nod * 0.035, Math.sin(t * 1.1 + p) * 0.12, 0],
+        head: [0.05 + nod * 0.055, Math.sin(t * 0.95 + p) * 0.16, Math.cos(t * 1.3 + p) * 0.03],
+        thighL: [-0.24, 0.12, -0.08], shinL: [0.38, 0, 0], footL: [0.04, 0, 0],
+        thighR: [-0.38, -0.12, 0.08], shinR: [0.52, 0, 0], footR: [0.06, 0, 0],
+        shoulderL: [-0.06, 0, -0.08],
+        upperArmL: [-1.12 + ch1 * 0.15, 0.18 + flt * 0.06, -0.28],
+        foreArmL: [-0.34 + ch2 * 0.16, -0.08, -0.10],
+        handL: [0.18 + ch1 * 0.14, 0, 0],
+        shoulderR: [-0.06, 0, 0.08],
+        upperArmR: [-1.12 + ch2 * 0.15, -0.18 - flt * 0.06, 0.28],
+        foreArmR: [-0.34 + ch1 * 0.16, 0.08, 0.10],
+        handR: [0.18 + ch2 * 0.14, 0, 0],
+        floatLift: 0.42 + flt * 0.12,
+        clothSpeed: 1.2,
+        clothUpdraft: 1.15,
+        mandalaSpin: 1.4,
+        mandalaOpacity: 0.78,
+      };
+    }
+
+    if (mode === 'work_station') {
+      const wk1 = Math.sin(t * 3.8 + p);
+      const wk2 = Math.cos(t * 3.1 + p);
+      const scan = Math.sin(t * 1.9 + p);
+      return {
+        hipsOffset: [scan * 0.016, 0],
+        hips: [0.02, scan * 0.05, 0],
+        spine: [0.06 + wk2 * 0.025, -scan * 0.04, 0],
+        chest: [0.05 + wk1 * 0.03, scan * 0.08, 0],
+        neck: [0.06, scan * 0.12, 0],
+        head: [0.08 + Math.sin(t * 3.4 + p) * 0.05, Math.cos(t * 2.1 + p) * 0.14, 0],
+        thighL: [-0.06, 0.08, -0.04], shinL: [0.12, 0, 0], footL: [0, 0, 0],
+        thighR: [-0.08, -0.08, 0.04], shinR: [0.14, 0, 0], footR: [0, 0, 0],
+        shoulderL: [-0.04, 0, -0.07],
+        upperArmL: [-0.56 + wk1 * 0.16, 0.22, -0.40],
+        foreArmL: [-0.78 + wk2 * 0.22, -0.22, -0.08],
+        handL: [0.14 + Math.sin(t * 6.4 + p) * 0.16, 0, 0],
+        shoulderR: [-0.04, 0, 0.07],
+        upperArmR: [-0.62 - wk1 * 0.16, -0.22, 0.40],
+        foreArmR: [-0.74 - wk2 * 0.22, 0.22, 0.08],
+        handR: [0.14 + Math.cos(t * 6.4 + p) * 0.16, 0, 0],
+        floatLift: 0,
+        clothSpeed: 0.85,
+        clothUpdraft: 0.45,
+        mandalaSpin: 0.95,
+        mandalaOpacity: 0.56,
+      };
+    }
+
+    if (mode === 'alert_stance') {
+      const al1 = Math.sin(t * 4.8 + p);
+      const scan = Math.sin(t * 3.2 + p);
+      return {
+        hipsOffset: [0, 0],
+        hips: [-0.06, scan * 0.06, 0],
+        spine: [-0.07 + al1 * 0.03, -scan * 0.04, 0],
+        chest: [-0.08 + al1 * 0.04, scan * 0.09, 0],
+        neck: [0.03, scan * 0.16, 0],
+        head: [-0.03 + al1 * 0.04, scan * 0.22, 0],
+        thighL: [-0.18, 0.16, -0.10], shinL: [0.24, 0, 0], footL: [0, 0, 0],
+        thighR: [-0.22, -0.16, 0.10], shinR: [0.28, 0, 0], footR: [0, 0, 0],
+        shoulderL: [-0.04, 0, -0.10],
+        upperArmL: [-0.36 + al1 * 0.10, 0.16, -0.38],
+        foreArmL: [-0.82 + Math.cos(t * 4.8 + p) * 0.12, -0.18, -0.10],
+        handL: [0.10, 0, 0],
+        shoulderR: [-0.12, 0, 0.14],
+        upperArmR: [-1.04 + al1 * 0.18, -0.14, 0.24],
+        foreArmR: [-0.54 + Math.cos(t * 5.2 + p) * 0.18, 0.12, 0.08],
+        handR: [0.18 + al1 * 0.14, 0, 0],
+        floatLift: 0,
+        clothSpeed: 1.35,
+        clothUpdraft: 0.85,
+        mandalaSpin: 1.6,
+        mandalaOpacity: 0.86,
+      };
+    }
+
+    // Default: calm organic human idle
+    const br = Math.sin(t * 1.85 + p);
+    const sway = Math.sin(t * 0.72 + p);
+    return {
+      hipsOffset: [sway * 0.015, 0],
+      hips: [0, sway * 0.03, sway * 0.02],
+      spine: [br * 0.018, -sway * 0.02, -sway * 0.015],
+      chest: [br * 0.024, 0, 0],
+      neck: [-br * 0.015, Math.sin(t * 0.65 + p) * 0.10, 0],
+      head: [Math.sin(t * 0.95 + p) * 0.04, Math.sin(t * 0.55 + p) * 0.16, Math.cos(t * 0.7 + p) * 0.03],
+      thighL: [0.02, 0.05, -0.02], shinL: [0.04, 0, 0], footL: [0, 0, 0],
+      thighR: [-0.02, -0.05, 0.02], shinR: [0.04, 0, 0], footR: [0, 0, 0],
+      shoulderL: [0, 0, -0.05 - br * 0.02],
+      upperArmL: [0.06, 0, -0.60],
+      foreArmL: [-0.22, 0, -0.08],
+      handL: [0, 0, 0],
+      shoulderR: [0, 0, 0.05 + br * 0.02],
+      upperArmR: [0.06, 0, 0.60],
+      foreArmR: [-0.22, 0, 0.08],
+      handR: [0, 0, 0],
+      floatLift: 0,
+      clothSpeed: 0.25,
+      clothUpdraft: 0,
+      mandalaSpin: 0.22,
+      mandalaOpacity: 0.14,
+    };
+  }
+
+  function sampleWorkerMotionPose(mode, tSec = 0, idx = 0) {
+    const t = Number.isFinite(tSec) ? tSec : 0;
+    const k = Number.isFinite(idx) ? idx : 0;
+
+    if (mode === 'working') {
+      const kL = Math.sin(t * 11.5 + k * 1.7) * 0.20 + Math.sin(t * 5.3 + k) * 0.10;
+      const kR = Math.cos(t * 12.3 + k * 2.1) * 0.20 + Math.cos(t * 4.7 + k) * 0.10;
+      const sweep = Math.sin(t * 2.4 + k * 0.9);
+      return {
+        droidY: 1.54 + Math.sin(t * 4.2 + k) * 0.055,
+        droidZ: 0.26 + Math.cos(t * 2.1 + k) * 0.03,
+        droidRotX: -0.11 + Math.sin(t * 3.4 + k) * 0.035,
+        droidRotY: sweep * 0.15,
+        droidRotZ: Math.cos(t * 2.8 + k) * 0.035,
+        armL: [-0.32 + kL, 0.10 + sweep * 0.08, -0.05],
+        armR: [-0.32 + kR, -0.10 + sweep * 0.08, 0.05],
+        foreArmL: [-0.24 - kL * 0.85, 0.08 * Math.cos(t * 6.2 + k), 0],
+        foreArmR: [-0.24 - kR * 0.85, -0.08 * Math.sin(t * 6.6 + k), 0],
+        wingFlutter: 0.08 + Math.sin(t * 7.5 + k) * 0.05,
+        emissiveScale: 1.35 + Math.sin(t * 6.0 + k) * 0.22,
+      };
+    }
+
+    if (mode === 'idle') {
+      return {
+        droidY: 1.44 + Math.sin(t * 2.1 + k * 1.1) * 0.07,
+        droidZ: 0.42,
+        droidRotX: Math.sin(t * 1.4 + k) * 0.02,
+        droidRotY: Math.sin(t * 0.85 + k * 1.3) * 0.07,
+        droidRotZ: Math.cos(t * 1.1 + k) * 0.02,
+        armL: [0, 0, 0],
+        armR: [0, 0, 0],
+        foreArmL: [0, 0, 0],
+        foreArmR: [0, 0, 0],
+        wingFlutter: Math.sin(t * 1.8 + k) * 0.02,
+        emissiveScale: 0.72,
+      };
+    }
+
+    // Disconnected (OFF): completely still and dimmed — honest powered-off dock
+    return {
+      droidY: 0.96,
+      droidZ: 0.42,
+      droidRotX: 0,
+      droidRotY: 0,
+      droidRotZ: 0,
+      armL: [0, 0, 0],
+      armR: [0, 0, 0],
+      foreArmL: [0, 0, 0],
+      foreArmR: [0, 0, 0],
+      wingFlutter: 0,
+      emissiveScale: 0.06,
+    };
+  }
+
   return Object.freeze({
     parseTs,
     ageMs,
+    FOUNDRY_WORKER_DEFS,
+    formatCaptureFrameStatus,
+    lerpAngleShortest,
+    isWerkudaraAlertRow,
+    createWerkudaraAlertTracker,
+    deriveFoundryMotion,
+    sampleHeroMotionPose,
+    sampleWorkerMotionPose,
     mapMemory,
     sliceMemoryAt,
     cardSummaryMemory,
@@ -1617,6 +2776,8 @@
     cardSummaryFinance,
     mapCode,
     cardSummaryCode,
+    mapProjects,
+    cardSummaryProjects,
     cardSummaryMataDewa,
   });
 });

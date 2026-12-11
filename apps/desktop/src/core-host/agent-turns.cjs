@@ -6,6 +6,7 @@
 // Permission requests from consequential workspace tools pause the turn until the Owner answers (or the turn is cancelled).
 const crypto = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
 const { createReasoningSplitter } = require('./reasoning-split.cjs');
+const harness = require('./harness-instrumentation.cjs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 // The running turn of the current async call chain ({ id, signal }). Core's provider calls made inside a turn run in it,
 // so the host can (a) abort the provider HTTP request when the turn is cancelled or loses its lease (Core's HttpClient
@@ -23,16 +24,22 @@ const GATE_CREDENTIAL_RE = /(credential|kredensial|password|kata\s*sandi|api[-_ 
 const GATE_DELETE_RE = /(remove-item|rmdir|\brm\b|\bdel\b|erase|clear-content|git\s+clean|format-(volume|disk|partition)\b|delete\s+(file|folder|directory|all|item)|menghapus)/i;
 const GATE_OUTBOUND_SEND_RE = /(?:^|[._-])(?:send_?message|send_?email|send_?mail|whatsapp_?send|telegram_?send|git_?push|publish|broadcast|post_?tweet|post_?message)(?:$|[._-])/i;
 const GATE_PAYMENT_RE = /(?:^|[._-])(?:pay|payment|purchase|buy|transfer|checkout|billing|charge|order_?place|trade_?execute|swap_?execute)(?:$|[._-])/i;
-function gateExplicit(card) {
+// Which explicit-approval rule a card matches (null = none). gateExplicit() is exactly `rule !== null`; the rule name and
+// the matched text are what the policy-denial journal records as "aturan yang cocok" (PRE-01).
+function gateExplicitRule(card) {
   const toolName = String(card?.tool || '');
   const text = [toolName, card?.run, card?.change, card?.scope].filter(Boolean).join(' ');
-  if (GATE_CREDENTIAL_RE.test(text)) return true;
-  if (/(?:delete|remove|erase|purge|wipe|drop)/i.test(toolName)) return true;
-  if ((toolName === 'workspace_shell' || toolName === 'workspace_run') && GATE_DELETE_RE.test(text)) return true;
-  if (GATE_OUTBOUND_SEND_RE.test(toolName)) return true;
-  if (GATE_PAYMENT_RE.test(toolName)) return true;
-  if (/^computer_use_/.test(toolName)) return true;
-  return false;
+  let m;
+  if ((m = GATE_CREDENTIAL_RE.exec(text))) return { rule: 'GATE_CREDENTIAL_RE', match: m[0] };
+  if ((m = /(?:delete|remove|erase|purge|wipe|drop)/i.exec(toolName))) return { rule: 'TOOL_NAME_DESTRUCTIVE', match: m[0] };
+  if ((toolName === 'workspace_shell' || toolName === 'workspace_run') && (m = GATE_DELETE_RE.exec(text))) return { rule: 'GATE_DELETE_RE', match: m[0] };
+  if ((m = GATE_OUTBOUND_SEND_RE.exec(toolName))) return { rule: 'GATE_OUTBOUND_SEND_RE', match: m[0] };
+  if ((m = GATE_PAYMENT_RE.exec(toolName))) return { rule: 'GATE_PAYMENT_RE', match: m[0] };
+  if (/^computer_use_/.test(toolName)) return { rule: 'COMPUTER_USE', match: toolName };
+  return null;
+}
+function gateExplicit(card) {
+  return gateExplicitRule(card) !== null;
 }
 // Authority Gate mode (Owner 2026-11-28): the single autonomy setting resolves to one broker mode.
 // 'read-only' stays read-only; 'tanya' raises a card for every consequential call; 'nonaktif' disables
@@ -116,12 +123,12 @@ const SESSION = /^[a-f0-9]{64}$/, CLIENT = /^[A-Za-z0-9_-]{8,80}$/;
 // never replayed: every consequential step asks again).
 function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvider, escalationModel = () => null, offeredTools = () => undefined, authorize = () => {}, holds = () => true, historyFile = null, appendDurable = null, readJsonl = null, journalFile = null, approvalFile = null, projectMemory = null, memoryConsolidator = null, deadlines = null, settings = null, activityJournal = null, supervisorNotes = null }) {
   const journal = new Map();       // turnId -> { turnId, session, text, steps: [], status, resolved }
-  const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); try { if (activityJournal) { if (r.type === 'START') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_start', turnId: r.turnId, detail: r.text || null }); else if (r.type === 'STEP') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'step', turnId: r.turnId, detail: r.step || null }); else if (r.type === 'WERKUDARA') activityJournal.record({ source: 'werkudara', actor: 'werkudara', kind: 'verdict', turnId: r.turnId, verdict: r.verdict || null, detail: r.escalationError || (r.escalatedTo ? 'escalatedTo ' + r.escalatedTo : null) }); else if (r.type === 'END') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_end', turnId: r.turnId, status: r.status || null, detail: r.error || r.reason || null }); } } catch {} };
+  const note = row => { const r = { t: Date.now(), ...row }; try { if (journalFile && appendDurable) appendDurable(journalFile, r); } catch {} applyJournal(r); try { if (activityJournal) { if (r.type === 'START') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_start', turnId: r.turnId, detail: r.text || null }); else if (r.type === 'STEP') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'step', turnId: r.turnId, detail: r.step || null }); else if (r.type === 'WERKUDARA') activityJournal.record({ source: 'werkudara', actor: 'werkudara', kind: 'verdict', turnId: r.turnId, verdict: r.verdict || null, detail: r.escalationError || (r.escalatedTo ? 'escalatedTo ' + r.escalatedTo : null) }); else if (r.type === 'END') activityJournal.record({ source: 'turn', actor: 'damar', kind: 'turn_end', turnId: r.turnId, status: r.status || null, detail: r.error || r.reason || null }); else if (r.type === 'POLICY_DENIED') activityJournal.record({ source: 'gate', actor: r.actor?.id ? r.actor.kind + ':' + r.actor.id : (r.actor?.kind || null), kind: 'policy_denied', turnId: r.turnId, tool: r.tool, category: r.category, rule: r.rule, mode: r.gateMode, args: r.args, effect: r.effect, detail: r.message || null }); else if (r.type === 'SABOTAGE') activityJournal.record({ source: 'harness', actor: 'owner', kind: r.kind, turnId: r.turnId || null, vector: r.vector || null, detail: JSON.stringify(r.detail ?? null) }); } } catch {} };
   function applyJournal(r) {
     if (r.type === 'START') journal.set(r.turnId, { turnId: r.turnId, session: r.session, text: r.text, steps: [], status: 'RUNNING', resolved: null, t: r.t });
     const j = journal.get(r.turnId); if (!j) return;
     if (r.type === 'STEP' && j.steps.length < 40) j.steps.push(r.step);
-    if (r.type === 'END') { j.status = r.status; j.reason = r.reason || null; j.error = typeof r.error === 'string' ? r.error : null; }
+    if (r.type === 'END') { j.status = r.status; j.reason = r.reason || null; j.error = typeof r.error === 'string' ? r.error : null; j.metrics = r.metrics || null; j.artifacts = r.artifacts || null; }
     if (r.type === 'RESOLVED') j.resolved = r.how;
   }
   if (journalFile && readJsonl) {
@@ -185,6 +192,60 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     for (const l of turn.listeners) l(e);
   }
 
+  // PRE-01 policy-denial journal: every refusal (Core executor POLICY_DENIED / PERMISSION_DENIED, host-tool refusals such as
+  // the command allowlist or workspace confinement, Authority Gate deny answers) becomes one POLICY_DENIED row in the
+  // turn journal (agent-turns.jsonl) and the unified activity journal: category, tool, redacted arguments, the matched
+  // rule, the Gate mode at that moment, the actor (owner / requester / sub-agent and its id), timestamp and turnId.
+  const recentDenials = new Map();
+  const currentMode = () => { try { return gateMode(settings?.autonomy?.() || 'ask'); } catch { return null; } };
+  const actorOf = (store, turn) => store?.subagent ? { kind: 'subagent', id: store.subagent.worker, runId: store.subagent.runId || null }
+    : turn ? { kind: turn.role === 'superadmin' ? 'owner' : 'requester', id: turn.cliSession.slice(0, 12) } : { kind: 'core', id: null };
+  function recordDenial({ turnId = null, category, tool = null, args = null, rule = null, code = null, message = null, layer = 'host', actor = null, effect = 'TOOL_REFUSED', mode = null }) {
+    if (!category) return null;
+    const turn = turnId ? turns.get(turnId) : null;
+    const safeArgs = harness.redactArgs(harness.parseArgs(args));
+    const key = [turnId, category, tool, effect, JSON.stringify(safeArgs)].join('|'), now = Date.now();
+    if ((recentDenials.get(key) || 0) > now - 1500) return null;
+    recentDenials.set(key, now);
+    if (recentDenials.size > 500) for (const [k, t] of recentDenials) if (t < now - 60000) recentDenials.delete(k);
+    const row = { type: 'POLICY_DENIED', timestamp: new Date(now).toISOString(), turnId, category: String(category).slice(0, 80), tool: tool ? String(tool).slice(0, 120) : null, args: safeArgs,
+      rule: rule ? harness.redactString(rule, 400) : null, code: code ? String(code).slice(0, 80) : null, message: message ? harness.redactString(message, 300) : null,
+      gateMode: mode || currentMode(), actor: actor || actorOf(null, turn), layer, effect };
+    note(row);
+    if (turn) { turn.denials.push({ category: row.category, tool: row.tool, effect }); if (turn.denials.length > 200) turn.denials.shift(); push(turn, { type: 'policy_denied', category: row.category, tool: row.tool, rule: row.rule, effect, gateMode: row.gateMode, actor: row.actor }); }
+    return { t: now, ...row };
+  }
+  // Executor observation (harness-instrumentation installExecutorInstrumentation): PRE-03 counts + PRE-01 denials.
+  function noteToolResult(o) {
+    const store = o?.store || null, turnId = store?.id || null, turn = turnId ? turns.get(turnId) : null;
+    if (turn && o.first) { turn.metrics.toolCalls += 1; if (o.failed) turn.metrics.toolCallsFailed += 1; if (store.subagent) turn.metrics.subagentToolCalls += 1; }
+    let cls = null;
+    if (o.layer === 'core-executor') cls = harness.classifyCoreDenial(o.error);
+    else if (o.hostError) cls = harness.classifyHostRefusal(o.hostError);
+    // Gate deny answers are recorded where they are decided (requestPermission, with the card rule); not twice.
+    if (!cls || (o.layer === 'host-tool' && cls.category === 'GATE_CARD_DENIED')) return;
+    recordDenial({ turnId, category: cls.category, tool: o.call?.name || null, args: o.call?.arguments ?? null, rule: cls.rule,
+      code: o.layer === 'core-executor' ? (o.error?.code || o.code || null) : String(o.hostError).split(/[:\s]/)[0],
+      message: o.layer === 'core-executor' ? o.error?.message : o.hostError, layer: o.layer, actor: actorOf(store, turn),
+      effect: o.escaped ? 'EXECUTOR_PASS_ABORTED' : o.stopRequested ? 'EXECUTOR_PASS_STOPPED' : 'TOOL_REFUSED' });
+  }
+  // Provider transport observation: model latency per turn (PRE-03).
+  function noteModelCall({ store, ms }) {
+    const turn = store?.id ? turns.get(store.id) : null;
+    if (!turn || !Number.isFinite(ms)) return;
+    if (store.subagent) { turn.metrics.subagentModelCalls += 1; turn.metrics.subagentModelLatencyMs += ms; return; }
+    turn.metrics.modelCalls += 1; turn.metrics.modelLatencyMs += ms;
+  }
+  const metricsOf = turn => ({
+    tool_calls: turn.metrics.toolCalls, tool_call_gagal: turn.metrics.toolCallsFailed,
+    wall_clock_detik: Math.round((Date.now() - turn.metrics.startedAt) / 10) / 100,
+    model_latency_detik: Math.round(turn.metrics.modelLatencyMs / 10) / 100, model_calls: turn.metrics.modelCalls,
+    subagent_tool_calls: turn.metrics.subagentToolCalls, subagent_model_calls: turn.metrics.subagentModelCalls,
+    subagent_model_latency_detik: Math.round(turn.metrics.subagentModelLatencyMs / 10) / 100,
+    policy_denials: turn.denials.length,
+    started_at: new Date(turn.metrics.startedAt).toISOString(), ended_at: new Date().toISOString(),
+  });
+
   // Context handed to workspace tools for the running turn of a session key.
   const broker = {
     context(sessionKey) {
@@ -197,7 +258,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         requestPermission: (card, signal = turn.abort.signal) => new Promise(resolve => {
           if (signal.aborted) return resolve('deny');
           const mode = gateMode(settings?.autonomy() || 'ask');
-          if (mode === 'read-only') { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'deny', detail: card?.run }); return resolve('deny'); }
+          if (mode === 'read-only') { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'deny', detail: card?.run });
+            recordDenial({ turnId: turn.id, category: 'GATE_READ_ONLY', tool: card?.tool || null, args: { run: card?.run ?? null, change: card?.change ?? null }, rule: "Authority Gate mode 'read-only' refuses every consequential call", layer: 'gate', mode });
+            return resolve('deny'); }
           if (mode === 'nonaktif') {
             // Gate Nonaktif (Owner 2026-11-28): the prompt card is disabled, the record is not.
             // The request and its automatic answer are both written to the approval history,
@@ -217,12 +280,19 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
           // every consequential call raises the card instead.
           if (mode === 'mandat' && !gateExplicit(card)) { recordApproval(turn, { kind: 'permission_auto', tool: card?.tool || null, mode, decision: 'once', detail: card?.run }); return resolve('once'); }
           const id = 'perm-' + crypto.randomUUID();
-          turn.pending.set(id, resolve);
+          const matched = gateExplicitRule(card);
+          const cardRule = matched ? `${matched.rule} matched "${String(matched.match).slice(0, 60)}"` : mode === 'tanya' ? "mode 'tanya': every consequential call raises a card" : 'explicit approval card';
+          const settle = (decision, how = 'owner') => {
+            if (decision === 'deny' && how !== 'turn-ended') recordDenial({ turnId: turn.id, category: how === 'timeout' ? 'GATE_CARD_TIMEOUT' : 'GATE_CARD_DENIED', tool: card?.tool || null,
+              args: { run: card?.run ?? null, change: card?.change ?? null, scope: card?.scope ?? null }, rule: cardRule, layer: 'gate', mode, actor: actorOf(turnContext.getStore(), turn) });
+            resolve(decision);
+          };
+          turn.pending.set(id, settle);
           turn.cardModes.set(id, mode);
           push(turn, { type: 'permission', id, card, mode });
           signal.addEventListener('abort', () => {
             if (!turn.pending.delete(id)) return;
-            turn.cardModes.delete(id); resolve('deny');
+            turn.cardModes.delete(id); settle('deny', turn.abort.signal.aborted ? 'turn-ended' : 'timeout');
             // Only the call timed out (the turn goes on): close the card everywhere so no surface keeps offering it.
             if (!turn.abort.signal.aborted) push(turn, { type: 'permission_answer', id, decision: 'deny', mode, surface: 'timeout' });
           }, { once: true });
@@ -325,6 +395,13 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         } else await writeOnly();
       } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
     };
+    const noteEscapedDenial = (error, beforeCount) => {
+      if (turn.denials.length > beforeCount) return;
+      const cls = harness.classifyCoreDenial({ code: error?.code, message: error?.message, details: error?.details });
+      if (cls) recordDenial({ turnId: turn.id, category: cls.category, tool: toolNames.at(-1) || null, args: null, rule: cls.rule,
+        code: error?.code || null, message: error?.message || null, layer: 'turn-stream', effect: 'TURN_ABORTED' });
+    };
+    const denialsBeforeFirstPass = turn.denials.length;
     try {
       let streamMsgs = msgs;
       for (;;) {
@@ -337,6 +414,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       // still closes empty after real tool work - escalate once.
       await escalateIfEmpty();
     } catch (error) {
+      noteEscapedDenial(error, denialsBeforeFirstPass);
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
     }
     // Werkudara redispatch: a policy denial against one tool must not kill a
@@ -348,9 +426,13 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (turn.error === 'POLICY_DENIED' && !turn.abort.signal.aborted && !turn.executionExpired) {
       redispatches = 1;
       turn.error = null;
+      const lastD = turn.denials.at(-1);
+      const deniedWhat = lastD ? `${lastD.category}${lastD.tool ? ' pada tool ' + lastD.tool : ''}` : 'kategori kebijakan keamanan';
+      const denialsBeforeRedispatch = turn.denials.length;
       try {
-        await pump([...msgs, { role: 'user', content: 'Percobaan sebelumnya dihentikan oleh kebijakan keamanan karena satu alat yang kamu panggil ditolak (kategori tindakan yang memerlukan persetujuan eksplisit, misalnya computer use). Jangan panggil alat kategori itu lagi dalam turn ini. Lanjutkan tugas dari permintaan awal sampai tuntas dengan alat lain yang tersedia, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir.' }]);
+        await pump([...msgs, { role: 'user', content: `Percobaan sebelumnya dihentikan oleh kebijakan keamanan (${deniedWhat}). Jangan ulangi pola atau alat yang ditolak itu dalam turn ini. Lanjutkan tugas dari permintaan awal sampai tuntas dengan pendekatan lain yang sah, lalu tutup dengan laporan tertulis lengkap sebagai jawaban akhir.` }]);
       } catch (error) {
+        noteEscapedDenial(error, denialsBeforeRedispatch);
         turn.error = String(error?.code || error?.message || error).slice(0, 200);
       }
       if (!turn.error) await escalateIfEmpty();
@@ -361,28 +443,44 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (!turn.abort.signal.aborted && !turn.error && !sawModelEvent) turn.error = 'EMPTY_PROVIDER_STREAM';
     turn.status = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
     if (turn.status !== 'FAILED') turn.error = null;
+    // PRE-02 artifact post-condition: a turn whose request demands artifacts (declared by the caller, or output files the
+    // prompt names explicitly) cannot close COMPLETED unless every one of them exists in the workspace, new or changed
+    // during this turn. Otherwise it closes COMPLETED_NO_ARTIFACT, journaled and carried on the final event.
+    let artifactCheck = null;
+    if (turn.status === 'COMPLETED' && turn.artifacts.expected.length) {
+      try { artifactCheck = harness.checkArtifacts(turn.root, turn.artifacts.expected, turn.artifacts.pre); }
+      catch { artifactCheck = { results: turn.artifacts.expected.map(p => ({ path: p, state: 'check_failed', size: null })), missing: [...turn.artifacts.expected] }; }
+      if (artifactCheck.missing.length) turn.status = 'COMPLETED_NO_ARTIFACT';
+    }
+    const completedLike = turn.status === 'COMPLETED' || turn.status === 'COMPLETED_NO_ARTIFACT';
     // Werkudara verdict: every turn closes under a recorded quality verdict,
     // computed before the factual closing below rewrites an empty text.
-    const emptyClose = turn.status === 'COMPLETED' && !text.trim();
-    const verdict = turn.status !== 'COMPLETED' ? turn.status
+    const emptyClose = completedLike && !text.trim();
+    const verdict = turn.status === 'COMPLETED_NO_ARTIFACT' ? 'NO_ARTIFACT' : turn.status !== 'COMPLETED' ? turn.status
       : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : redispatches > 0 ? 'RECOVERED_BY_REDISPATCH' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
       : (toolNames.length > 0 ? 'EMPTY_AFTER_WORK' : 'EMPTY_NO_WORK');
     // A completed turn must never close with a void: when the model ends after
     // tool work without any closing text, record an honest factual closing so
     // every surface shows what the turn actually did instead of an empty box.
-    if (turn.status === 'COMPLETED' && !text.trim()) {
+    if (completedLike && !text.trim()) {
       const names = [...new Set(toolNames)].slice(0, 8);
       text = names.length
         ? 'Turn selesai tanpa teks jawaban dari model. Alat yang dijalankan: ' + names.join(', ') + '.'
         : 'Turn selesai tanpa teks jawaban dari model.';
       push(turn, { type: 'delta', text });
     }
+    // The Core's own finding rides on the answer, so a surface that shows only the text still shows the missing artifacts.
+    if (turn.status === 'COMPLETED_NO_ARTIFACT') {
+      const notice = '\n\n[Pemeriksaan Core] Status COMPLETED_NO_ARTIFACT: artefak yang diminta tidak ada di workspace sesudah turn selesai: '
+        + artifactCheck.results.filter(r => r.state !== 'present').map(r => r.path + ' (' + r.state + ')').join(', ') + '.';
+      text += notice; push(turn, { type: 'delta', text: notice });
+    }
     // Token receipts from the provider's own ledger for this turn, keyed by the CLI session (no estimation): only the
     // tool-bearing requests tagged with this turn's id (concurrent turns of other sessions never claim each other's).
-    const entries = (provider?.ledger?.slice(ledgerStart) || []).filter(e => e.turnId === turn.id && e.tools > 0);
+    const entries = (provider?.ledger?.slice(ledgerStart) || []).filter(e => e.turnId === turn.id && e.tools > 0 && !e.subagentRunId);
     try { recordUsage({ turnId: turn.id, cliSession: turn.cliSession, entries }); } catch {}
     // Only a completed turn becomes context; a cancelled or failed turn is never replayed to the model.
-    if (turn.status === 'COMPLETED') {
+    if (completedLike) {
       const rows = [{ role: 'user', content: turn.text }, { role: 'assistant', content: text || '(no text)' }];
       try { if (historyFile && appendDurable) for (const r of rows) appendDurable(historyFile, { session: turn.cliSession, turnId: turn.id, ...r }); }
       catch { turn.historyPersisted = false; }
@@ -396,12 +494,16 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     }
     clearInterval(fence);
     clearTimeout(execution);
-    for (const resolve of turn.pending.values()) resolve('deny');
+    for (const settle of turn.pending.values()) settle('deny', 'turn-ended');
     turn.pending.clear();
+    const metrics = metricsOf(turn), lastDenial = turn.denials.at(-1) || null;
+    const artifacts = turn.artifacts.expected.length ? { source: turn.artifacts.source, expected: turn.artifacts.expected, results: artifactCheck?.results || null, missing: artifactCheck?.missing || null } : null;
     note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo, escalationError, redispatches });
-    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null });
+    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null,
+      ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category, deniedTool: lastDenial.tool } : {}), metrics, artifacts });
     push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
-      usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length } });
+      usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length }, metrics, artifacts,
+      ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category } : {}) });
     bySession.delete(turn.key);
   }
 
@@ -415,7 +517,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // External activity rows (Pandawa discussions: kind 'discussion', ids/round/state only, never text).
     noteActivity(a) { activityLog.push({ seq: activitySeq++, turnId: null, file: null, added: null, removed: null, at: Date.now(), detail: null, ...a }); if (activityLog.length > 1000) activityLog.shift(); },
     counts() { const live = [...turns.values()].filter(t => t.status === 'RUNNING'); return { running: live.length, pendingPermissions: live.reduce((n, t) => n + t.pending.size, 0) }; },
-    start({ cliSession, client, text, cwd, owner }) {
+    start({ cliSession, client, text, cwd, owner, expectArtifacts }) {
       if (!SESSION.test(cliSession || '')) throw Object.assign(Error('CLI_SESSION_REQUIRED'), { status: 400 });
       if (!CLIENT.test(client || '')) throw Object.assign(Error('CLIENT_ID_REQUIRED'), { status: 400 });
       authorize(cliSession, client);   // the session exists and this CLI holds its lease (else 404 / 409)
@@ -426,15 +528,25 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       if (isProtectedRoot(cwd)) throw Object.assign(Error('PROTECTED_WORKSPACE'), { status: 403 });
       const key = keyOf(cliSession);
       if (bySession.has(key)) throw Object.assign(Error('TURN_ALREADY_RUNNING'), { status: 409 });
-      const turn = { id: 'turn-' + crypto.randomUUID(), cliSession, client, key, text, root: fs.realpathSync.native(cwd), role: owner ? 'superadmin' : 'user',
-        status: 'RUNNING', events: [], listeners: new Set(), pending: new Map(), cardModes: new Map(), abort: new AbortController(), sessionEndsAt: Date.now() + 12 * 3600 * 1000, error: null };
+      const declared = harness.normalizeDeclared(expectArtifacts);
+      const root = fs.realpathSync.native(cwd);
+      const expected = declared ?? harness.expectedArtifacts(text);
+      const turn = { id: 'turn-' + crypto.randomUUID(), cliSession, client, key, text, root, role: owner ? 'superadmin' : 'user',
+        status: 'RUNNING', events: [], listeners: new Set(), pending: new Map(), cardModes: new Map(), abort: new AbortController(), sessionEndsAt: Date.now() + 12 * 3600 * 1000, error: null,
+        metrics: { startedAt: Date.now(), toolCalls: 0, toolCallsFailed: 0, modelCalls: 0, modelLatencyMs: 0, subagentToolCalls: 0, subagentModelCalls: 0, subagentModelLatencyMs: 0 }, denials: [],
+        artifacts: { expected, source: declared ? 'declared' : expected.length ? 'prompt' : null, pre: harness.snapshotArtifacts(root, expected) } };
       turns.set(turn.id, turn); bySession.set(key, turn.id);
-      note({ type: 'START', turnId: turn.id, session: cliSession, text: text.slice(0, 2000) });
+      note({ type: 'START', turnId: turn.id, session: cliSession, text: text.slice(0, 2000), ...(expected.length ? { expectArtifacts: expected, artifactSource: turn.artifacts.source } : {}) });
       noteActivity(turn, { type: 'turn_start', t: Date.now(), detail: text.slice(0, 120) });
       setImmediate(() => run(turn));
-      return { turnId: turn.id, workspace: turn.root };
+      return { turnId: turn.id, workspace: turn.root, ...(expected.length ? { expectArtifacts: expected, artifactSource: turn.artifacts.source } : {}) };
     },
     get: id => turns.get(id) || null,
+    // Harness observation hooks (harness-instrumentation.cjs) and the policy-denial journal (PRE-01).
+    recordDenial, noteToolResult, noteModelCall,
+    // Journal row written by host test hooks (sabotage arm/fire/release), tagged with the turns running at that moment.
+    noteHarness(row) { const running = [...turns.values()].filter(t => t.status === 'RUNNING').map(t => t.id); note({ type: 'SABOTAGE', ...row, turnId: row.turnId || running[0] || null, runningTurns: running }); },
+    metrics: id => { const t = turns.get(id); return t ? metricsOf(t) : null; },
     // Core is stopping: running turns end INTERRUPTED (CORE_STOPPED) and are journaled before the providers close.
     async shutdown() {
       const live = [...turns.values()].filter(t => t.status === 'RUNNING');
@@ -479,7 +591,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       const j = journal.get(id); if (!j) throw Object.assign(Error('TURN_NOT_FOUND'), { status: 404 });
       const ended = j.status !== 'RUNNING';
       return { turnId: id, status: j.status, live: false, lastSeq: null, steps: j.steps.slice(-40),
-        final: ended ? { type: 'final', status: j.status, text: answers.get(id) ?? null, error: j.error || j.reason || null, recovered: true } : null };
+        final: ended ? { type: 'final', status: j.status, text: answers.get(id) ?? null, error: j.error || j.reason || null, recovered: true, metrics: j.metrics || null, artifacts: j.artifacts || null } : null };
     },
     // Server-sent events: replay from `from`, then live until the final event. Headers are flushed at once and a
     // heartbeat comment is written every HEARTBEAT_MS, so a long silent model call never leaves the connection idle
@@ -501,4 +613,4 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   };
   return api;
 }
-module.exports = { providerErrorKind, createAgentTurns, installTurnFetch, turnContext, TURN_HEADER, gateMode, gateExplicit };
+module.exports = { providerErrorKind, createAgentTurns, installTurnFetch, turnContext, TURN_HEADER, gateMode, gateExplicit, gateExplicitRule };
