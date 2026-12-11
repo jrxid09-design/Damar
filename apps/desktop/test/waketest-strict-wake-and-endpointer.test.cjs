@@ -505,3 +505,256 @@ test('WAKETEST 6: Rute /api/r9/voice/* di core-host.cjs memperpanjang batas time
     'core-host.cjs must extend socket/response timeout (>=60000ms) on /api/r9/voice/* past inherited 5000ms server.timeout'
   );
 });
+
+test('WAKETEST2 7: Pengetatan halusinasi repetisi umum, gerbang kepercayaan avgLogprob, disambiguasi fonetik bare Dam vs Damn, dan pemangkasan ekor derau panjang', () => {
+  // 1. General Whisper repetition-loop hallucinations (including truncated 2.5x repeats like WAKETEST2_RUN1 G4_02#2) MUST be rejected
+  for (const halluc of [
+    'Mar, ini kena, ini kena, ini k',
+    'Mar, ini kena, ini kena, ini kena',
+    'Damar, saya mau, saya mau, saya m',
+    'Dam, terima kasih, terima kasih, terima kasih',
+    'Mar, mereka datang ke sini',
+    'Dam, besok kita berangkat pagi',
+  ]) {
+    const res = capture.matchWakePhrase(halluc);
+    assert.equal(res.detected, false, `hallucination or non-directive short vocative MUST NOT trigger: "${halluc}" -> ${JSON.stringify(res)}`);
+  }
+
+  // 2. Valid short vocatives (bare or with clear directive/question opener) MUST STILL trigger
+  for (const [valid, expectedWake] of [
+    ['Mar', 'mar'],
+    ['Mar.', 'mar'],
+    ['Dam', 'dam'],
+    ['Dam.', 'dam'],
+    ['Dam, jam berapa sekarang?', 'dam'],
+    ['Mar, cek status sistem sekarang', 'mar'],
+    ['Dam, tolong buka pengaturan', 'dam'],
+    ['Mar, tunggu sebentar', 'mar'],
+    ['Damar, jam berapa sekarang?', 'damar'],
+    ['Halo Damar', 'halo damar'],
+  ]) {
+    const res = capture.matchWakePhrase(valid);
+    assert.equal(res.detected, true, `valid wake phrase must still trigger: "${valid}"`);
+    assert.equal(res.wakeWord, expectedWake);
+  }
+
+  // 3. WAKE_PROMPT includes contrastive "damn" alongside "dumb" without biasing standalone 3-letter "dam"
+  assert.ok(/\bdamn\b/i.test(String(capture.WAKE_PROMPT || '')), 'WAKE_PROMPT must include contrastive "damn"');
+  assert.ok(!/(?:^|[\s,])dam(?:$|[\s,.])/i.test(String(capture.WAKE_PROMPT || '')), 'WAKE_PROMPT must never include standalone 3-letter "dam"');
+
+  // 4. Confidence gate rejects low-avgLogprob noise hallucinations (desk knocks, door thumps, keyboard clacks) while allowing real speech
+  assert.equal(typeof capture.isWakeConfidenceAccepted, 'function', 'isWakeConfidenceAccepted must be exported');
+  assert.equal(capture.isWakeConfidenceAccepted(-2.18), false);
+  assert.equal(capture.isWakeConfidenceAccepted(-1.79), false);
+  assert.equal(capture.isWakeConfidenceAccepted(-1.36), false);
+  assert.equal(capture.isWakeConfidenceAccepted(-1.16), false);
+  assert.equal(capture.isWakeConfidenceAccepted(-0.99), true);
+  assert.equal(capture.isWakeConfidenceAccepted(-0.42), true);
+  assert.equal(capture.isWakeConfidenceAccepted(-0.07), true);
+  assert.equal(capture.isWakeConfidenceAccepted(null), true);
+
+  // 5. Bare "Dam" vs English "Damn"/"Dumb" phonetic disambiguation helper
+  assert.equal(typeof capture.isBareDamEnglishLookalike, 'function', 'isBareDamEnglishLookalike must be exported');
+  assert.equal(typeof capture.DAM_DISAMBIG_PROMPT, 'string', 'DAM_DISAMBIG_PROMPT must be exported');
+  for (const engLookalike of ['Damn.', 'damn!', 'Dumb.', 'Dan.', 'Done.', 'Them.', 'Down.', '']) {
+    assert.equal(capture.isBareDamEnglishLookalike(engLookalike), true, `English pass "${engLookalike}" must reject bare Dam candidate`);
+  }
+  for (const confirmedDam of ['Dam.', 'Dam', 'dam!', 'Damar.', 'Damm.']) {
+    assert.equal(capture.isBareDamEnglishLookalike(confirmedDam), false, `English pass "${confirmedDam}" must confirm valid Dam call`);
+  }
+
+  // 6. voice-stt.cjs requests verbose_json and extracts avgLogprob/noSpeechProb, and idle_present.html wires confidence gate + bare Dam disambiguation
+  const voiceSttSrc = fs.readFileSync(path.resolve(__dirname, '../src/core-host/voice-stt.cjs'), 'utf8');
+  assert.ok(voiceSttSrc.includes('verbose_json'), 'voice-stt.cjs must request verbose_json from whisper-server');
+  assert.ok(voiceSttSrc.includes('avgLogprob'), 'voice-stt.cjs must return avgLogprob');
+  const htmlSrc = fs.readFileSync(path.resolve(__dirname, '../src/presence/renderer/idle_present.html'), 'utf8');
+  assert.ok(htmlSrc.includes('isWakeConfidenceAccepted'), 'idle_present.html must gate wake matches with isWakeConfidenceAccepted');
+  assert.ok(htmlSrc.includes('isBareDamEnglishLookalike'), 'idle_present.html must disambiguate bare Dam candidates with isBareDamEnglishLookalike');
+});
+
+test('WAKETEST2 8: core-presence.cjs meneruskan avgLogprob dan noSpeechProb dari /api/r9/voice/transcribe agar gerbang kepercayaan wake aktif live', async t => {
+  const sessDir = fs.mkdtempSync(path.join(os.tmpdir(), 'waketest2-logprob-'));
+  t.after(() => fs.rmSync(sessDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(sessDir, 'session.json'), JSON.stringify({ address: 'http://127.0.0.1:29623' }));
+  fs.writeFileSync(path.join(sessDir, 'credentials.json'), JSON.stringify({ owner: 'tok-owner', requester: 'tok-req' }));
+
+  const mkResp = (bodyObj) => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(bodyObj),
+  });
+
+  const client = createCorePresence({
+    sessionDirectory: sessDir,
+    endpoint: 'http://127.0.0.1:29623',
+    transport: async () => mkResp({
+      success: true,
+      data: {
+        text: 'Damar.',
+        engine: 'whisper.cpp',
+        model: 'base',
+        language: 'id',
+        audioMs: 920,
+        sttMs: 310,
+        totalMs: 315,
+        avgLogprob: -1.7842,
+        noSpeechProb: 0.612,
+      },
+    }),
+  });
+
+  const b64 = capture.bytesToBase64(capture.encodeWav(new Float32Array(8000), 16000));
+  const res = await client.transcribeVoice({ wavBase64: b64, language: 'id' });
+  assert.equal(res.ok, true);
+  assert.equal(res.data.text, 'Damar.');
+  assert.equal(res.data.avgLogprob, -1.7842, 'core-presence transcribeVoice must preserve numeric avgLogprob from Core');
+  assert.equal(res.data.noSpeechProb, 0.612, 'core-presence transcribeVoice must preserve numeric noSpeechProb from Core');
+  assert.equal(capture.isWakeConfidenceAccepted(res.data.avgLogprob), false, 'forwarded low avgLogprob must trip wake confidence gate');
+});
+
+test('WAKETEST2 9: matchWakePhrase menerima gema 2x sah ("Mar, Mar,", "Dam, Dam.") serta ejaan fonetik "Alu Damar"/"Damm." tanpa membuka celah palsu, dan createWakeSegmenter memangkas derau tepi pada segmen pendek <=1800ms', () => {
+  // 1. Single bare wake-word echo (2x, like RUN2 G1_04_mar#3 "Mar, Mar,") MUST trigger with empty inlineCommand
+  for (const [phrase, expectedWake] of [
+    ['Mar, Mar,', 'mar'],
+    ['Mar Mar.', 'mar'],
+    ['Dam, Dam.', 'dam'],
+    ['Alu Damar?', 'halo damar'],
+    ['Alu Damar', 'halo damar'],
+    ['Damm.', 'dam'],
+    ['Damm!', 'dam'],
+  ]) {
+    const res = capture.matchWakePhrase(phrase);
+    assert.equal(res.detected, true, `valid echo/phonetic wake phrase MUST trigger: "${phrase}" -> ${JSON.stringify(res)}`);
+    assert.equal(res.wakeWord, expectedWake);
+    assert.equal(res.inlineCommand, '');
+  }
+
+  // 2. 3x+ repetitions, non-directive short tails, fillers, and lookalikes MUST STILL be rejected
+  for (const invalid of [
+    'Mar, Mar, Mar.',
+    'Dam, Dam, Dam.',
+    'Mar, ya.',
+    'Dam, ok.',
+    'Mar, Dam.',
+    'Alu Damarwulan',
+    'Damn.',
+    'Dumb.',
+    'Damai.',
+    'Mark.',
+    'Mak.',
+    'Mar, ini kena, ini kena, ini k',
+  ]) {
+    const res = capture.matchWakePhrase(invalid);
+    assert.equal(res.detected, false, `invalid/hallucination/lookalike MUST NOT trigger: "${invalid}" -> ${JSON.stringify(res)}`);
+  }
+
+  // 3. createWakeSegmenter trims excess leading/trailing room hum even on short segments (<= 1800 ms) while preserving natural ~240/260 ms speech margins
+  const sr = 48000;
+  const seg = capture.createWakeSegmenter({ sampleRate: sr, preRollMs: 280, silenceMs: 650, minSpeechMs: 45, maxMs: 4200, threshold: 0.0075 });
+  const pcm = new Float32Array(Math.round(sr * 1.65));
+  for (let i = 0; i < pcm.length; i++) {
+    pcm[i] = 0.0085 * Math.sin((2 * Math.PI * 165 * i) / sr); // room hum RMS ~0.0060
+  }
+  // 160 ms speech utterance ("Dam"/"Mar") at t=350..510 ms, followed by 650+ ms trailing room hum (raw segment ~1100..1250 ms <= 1800 ms)
+  const s0 = Math.round(sr * 0.35);
+  const sLen = Math.round(sr * 0.16);
+  for (let i = 0; i < sLen && s0 + i < pcm.length; i++) {
+    pcm[s0 + i] += 0.095 * (0.65 * Math.sin((2 * Math.PI * 220 * i) / sr) + 0.35 * Math.sin((2 * Math.PI * 880 * i) / sr));
+  }
+  let emitted = null;
+  for (let off = 0; off < pcm.length; off += 2048) {
+    const out = seg.push(pcm.subarray(off, Math.min(pcm.length, off + 2048)));
+    if (out && out.wavBase64) emitted = out;
+  }
+  assert.ok(emitted && emitted.wavBase64, 'short 1-syllable speech segment must still emit');
+  assert.ok(emitted.durationMs >= 420 && emitted.durationMs <= 820,
+    `short wake segment with 650ms trailing hum must be trimmed tightly (~660ms), got ${emitted.durationMs}ms`);
+});
+
+test('WAKETEST2 10: Disambiguasi Inggris untuk kandidat bare "Damar" ber-avgLogprob rendah (G3_01_damn#2) dan minSpeechMs=38ms agar panggilan 1 frame 48kHz (G1_01_dam#1) tidak terbuang', () => {
+  // 1. needsDamEnglishDisambiguation triggers for bare "dam" always and for low-confidence bare "damar" (< -0.65), skipping high-confidence real "Damar"
+  assert.equal(typeof capture.needsDamEnglishDisambiguation, 'function', 'needsDamEnglishDisambiguation must be exported');
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'dam', inlineCommand: '' }, -0.40, 'id'), true);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: '' }, -0.9992, 'id'), true);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: '' }, -0.66, 'id'), true);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: '' }, -0.15, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: '' }, -0.48, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: '' }, null, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'damar', inlineCommand: 'jam berapa' }, -0.95, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'halo damar', inlineCommand: '' }, -0.95, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'mar', inlineCommand: '' }, -0.95, 'id'), false);
+  assert.equal(capture.needsDamEnglishDisambiguation({ detected: true, wakeWord: 'dam', inlineCommand: '' }, -0.40, 'en'), false);
+
+  // 2. Single 2048-sample (42.67 ms @ 48 kHz) loud crisp 1-syllable "Dam" (RMS ~0.077 over floor ~0.0047) MUST NOT be dropped by minSpeechMs=45 > 42.67
+  const sr = 48000;
+  const seg = capture.createWakeSegmenter({ sampleRate: sr });
+  const pcm = new Float32Array(Math.round(sr * 1.2));
+  for (let i = 0; i < pcm.length; i++) {
+    pcm[i] = 0.0066 * Math.sin((2 * Math.PI * 165 * i) / sr); // ambient floor RMS ~0.0047
+  }
+  // Place entire 40 ms crisp syllable cleanly inside chunk #10 (samples 20480..22528 = 42.67 ms)
+  const c0 = 2048 * 10 + 64;
+  const wLen = 1920; // 40 ms
+  for (let i = 0; i < wLen; i++) {
+    pcm[c0 + i] += 0.11 * (0.65 * Math.sin((2 * Math.PI * 220 * i) / sr) + 0.35 * Math.sin((2 * Math.PI * 880 * i) / sr));
+  }
+  let emitted = null;
+  for (let off = 0; off < pcm.length; off += 2048) {
+    const out = seg.push(pcm.subarray(off, Math.min(pcm.length, off + 2048)));
+    if (out && out.wavBase64) emitted = out;
+  }
+  assert.ok(emitted && emitted.wavBase64, 'single 42.67ms 48kHz frame containing crisp loud "Dam" MUST emit a VAD segment');
+
+  // 3. idle_present.html wires needsDamEnglishDisambiguation and minSpeechMs <= 38
+  const htmlSrc = fs.readFileSync(path.resolve(__dirname, '../src/presence/renderer/idle_present.html'), 'utf8');
+  assert.ok(htmlSrc.includes('needsDamEnglishDisambiguation'), 'idle_present.html must call needsDamEnglishDisambiguation');
+  assert.ok(/minSpeechMs:\s*38\b/.test(htmlSrc), 'idle_present.html createWakeSegmenter must use minSpeechMs: 38 (< 42.67ms 48kHz frame)');
+});
+
+test('WAKETEST2 11: Menolak variasi "Damar, dimaris" dan menolak gema prompt EN multi-kata ("Damar, Damar, Mar.") pada isBareDamEnglishLookalike', () => {
+  for (const invalid of ['Damar, dimaris,', 'Damar dimaris', 'Damar, demaris.', 'Damar, damaris.']) {
+    const res = capture.matchWakePhrase(invalid);
+    assert.equal(res.detected, false, `Damaris phonetic split MUST NOT trigger: "${invalid}" -> ${JSON.stringify(res)}`);
+  }
+  for (const echoOrMulti of ['Damar, Damar, Mar.', 'Damar, damn.', 'Damar, Mar.', 'Dam, Mar.', 'Dam, Dam, Dam.']) {
+    assert.equal(capture.isBareDamEnglishLookalike(echoOrMulti), true, `multi-word/prompt-echo EN transcript "${echoOrMulti}" must reject bare Dam/Damar candidate`);
+  }
+  for (const cleanConfirmed of ['Dam.', 'Dam', 'Damm.', 'Damar.', 'Dam, Dam.']) {
+    assert.equal(capture.isBareDamEnglishLookalike(cleanConfirmed), false, `clean bare EN confirmation "${cleanConfirmed}" must remain accepted`);
+  }
+});
+
+test('WAKETEST2 12: createWakeSegmenter pulih cepat dari frame warmup mikrofon mendekati nol (0.00019) ke lantai derau ruangan nyata (0.0065) sehingga panggilan sah pasca-reopen tidak menjadi segmen runaway 4224ms', () => {
+  const sr = 48000;
+  const seg = capture.createWakeSegmenter({ sampleRate: sr, preRollMs: 280, silenceMs: 460, minSpeechMs: 38, maxMs: 4200, threshold: 0.0075 });
+
+  // 1. Simulate Chromium/Windows USB mic warmup: 6 frames (~256 ms) of near-zero silence (RMS ~0.00019)
+  const warmupFrame = new Float32Array(2048);
+  for (let i = 0; i < warmupFrame.length; i++) warmupFrame[i] = 0.00027 * Math.sin((2 * Math.PI * 165 * i) / sr);
+  for (let f = 0; f < 6; f++) assert.equal(seg.push(warmupFrame), null);
+
+  // 2. Real ambient room floor arrives (RMS ~0.0065 for ~600 ms = 14 frames)
+  const roomFrame = new Float32Array(2048);
+  for (let i = 0; i < roomFrame.length; i++) roomFrame[i] = 0.0092 * Math.sin((2 * Math.PI * 165 * i) / sr);
+  for (let f = 0; f < 14; f++) assert.equal(seg.push(roomFrame), null);
+
+  // Floor MUST have adapted upward out of 0.00019 lock-up (>= 0.0045)
+  assert.ok(seg.levelFloor >= 0.0045, `expected noise floor to recover from 0.00019 warmup lock-up to >=0.0045, got ${seg.levelFloor}`);
+
+  // 3. Real room hum swells slightly to RMS ~0.0082 (> threshold 0.0075), then user says crisp 180 ms "Damar" (RMS ~0.085), followed by 700 ms of 0.0082 room hum
+  const totalSamples = Math.round(sr * 1.4);
+  const pcm = new Float32Array(totalSamples);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = 0.0116 * Math.sin((2 * Math.PI * 165 * i) / sr); // RMS ~0.0082
+  const s0 = Math.round(sr * 0.20);
+  const sLen = Math.round(sr * 0.18);
+  for (let i = 0; i < sLen && s0 + i < pcm.length; i++) {
+    pcm[s0 + i] += 0.11 * (0.65 * Math.sin((2 * Math.PI * 220 * i) / sr) + 0.35 * Math.sin((2 * Math.PI * 880 * i) / sr));
+  }
+  let emitted = null;
+  for (let off = 0; off < pcm.length; off += 2048) {
+    const out = seg.push(pcm.subarray(off, Math.min(pcm.length, off + 2048)));
+    if (out && out.wavBase64) emitted = out;
+  }
+  assert.ok(emitted && emitted.wavBase64, 'valid "Damar" call after mic warmup MUST emit a clean segment');
+  assert.ok(emitted.durationMs <= 1200, `segment MUST NOT run away on 0.0082 room hum (expected <=1200ms, got ${emitted.durationMs}ms)`);
+});

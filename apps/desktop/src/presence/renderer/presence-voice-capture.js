@@ -501,7 +501,11 @@
       const p10 = Math.max(1e-5, sorted[Math.floor(sorted.length * 0.10)] || 1e-5);
       // Use p10 (anchored in pre-roll / post-silence even when continuous voiced phrases like "Halo Damar" fill >70% of the clip):
       // real speech has >= 2.2x vowel-vs-floor contrast, whereas flat room/fan hum swells stay below 2.2x.
-      return (maxWin / p10) >= 2.2;
+      const hasContrast = (maxWin / p10) >= 2.2;
+      if (!hasContrast && maxWin < 0.025) {
+        floor = floor == null ? Math.max(0.0004, p10) : Math.min(0.02, Math.max(0.0004, floor * 0.50 + p10 * 0.50));
+      }
+      return hasContrast;
     }
 
     function finalizeSegment(chunks) {
@@ -529,8 +533,14 @@
 
       if (!activeChunks) {
         if (level <= onsetThreshold) {
-          if (floor == null || level <= effFloor * 1.85) {
-            floor = floor == null ? level : (level < floor ? floor * 0.90 + level * 0.10 : floor * 0.97 + level * 0.03);
+          if (floor == null) {
+            floor = Math.max(0.0004, level);
+          } else if (level <= effFloor * 1.85) {
+            floor = Math.max(0.0004, level < floor ? floor * 0.90 + level * 0.10 : floor * 0.97 + level * 0.03);
+          } else {
+            // Still below onsetThreshold (ambient noise, not speech), yet well above a stale mic-warmup floor:
+            // recover upward briskly so real room hum never triggers runaway 4224 ms segments after mic reopen.
+            floor = Math.max(0.0004, floor * 0.80 + level * 0.20);
           }
           preRoll.push({ samples: copy, ms: frameMs });
           preRollDurationMs += frameMs;
@@ -572,8 +582,8 @@
         quietMs = 0;
         totalMs = 0;
         peakRms = 0;
-        if (totalMs === 0 && segPeak < threshold * 1.25) {
-          floor = floor == null ? segPeak : floor * 0.85 + segPeak * 0.15;
+        if (segPeak < threshold * 1.25) {
+          floor = floor == null ? Math.max(0.0004, segPeak) : Math.max(0.0004, floor * 0.50 + segPeak * 0.50);
           return null;
         }
         if (!hadEnoughSpeech) return null;
