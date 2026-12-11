@@ -22,6 +22,44 @@
     return ms == null ? null : Math.max(0, now - ms);
   }
 
+  // Real-Core live activity pulse window (ms): keeps a brief visible transfer
+  // pulse for fast tool/memory/model events, then settles cleanly to idle.
+  const ACTIVE_PULSE_WINDOW_MS = 15000;
+
+  function computeTurnActivity(truth, now = Date.now()) {
+    const events = Array.isArray(truth?.activityEvents) ? truth.activityEvents : [];
+    const activeTurns = Number(truth?.presence?.activity?.activeTurns || 0);
+    const activePandawaRuns = Number(truth?.presence?.activity?.activePandawaRuns || 0);
+    const finalizedTurns = new Set();
+    const startedTurns = new Set();
+    const recentTurnIds = new Set();
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      if (ev.turnId && ev.kind === 'final') finalizedTurns.add(ev.turnId);
+      if (ev.turnId && ev.kind === 'turn_start') startedTurns.add(ev.turnId);
+      const t = parseTs(ev.at);
+      if (ev.turnId && t != null && now - t >= 0 && now - t <= ACTIVE_PULSE_WINDOW_MS && ev.kind !== 'final') {
+        recentTurnIds.add(ev.turnId);
+      }
+    }
+    const openTurns = new Set();
+    for (const tid of startedTurns) {
+      if (!finalizedTurns.has(tid) && (activeTurns > 0 || activePandawaRuns > 0 || recentTurnIds.has(tid))) {
+        openTurns.add(tid);
+      }
+    }
+    const isFresh = (ts) => {
+      const ms = parseTs(ts);
+      return ms != null && now - ms >= 0 && now - ms <= ACTIVE_PULSE_WINDOW_MS;
+    };
+    const isEventActive = (ev) => {
+      if (!ev || ev.kind === 'final') return false;
+      if (ev.turnId && openTurns.has(ev.turnId)) return true;
+      return isFresh(ev.at);
+    };
+    return { events, activeTurns, activePandawaRuns, openTurns, finalizedTurns, recentTurnIds, isFresh, isEventActive };
+  }
+
   // =========================================================================
   // WAVE A — MODULE 1: MEMORY (Zep/Graphiti bi-temporal + Park reflection tree + CLS replay queue)
   // =========================================================================
@@ -142,6 +180,53 @@
     const totalDocuments = stats?.documents != null ? Number(stats.documents) : 0;
     const embeddingsAvailable = Boolean(stats?.embeddings);
 
+    const memoryEntities = rawLinks.map(l => ({ memoryId: Number(l.memory_id), entityId: Number(l.entity_id), role: String(l.role || 'mentions') }));
+
+    // Real Core activity pulse for Memory graph (never fabricated):
+    // 1. Live activity events: memory_recall / memory_write (IDs from Core)
+    // 2. Fresh SQLite timestamps: lastRecalledAt / createdAt / recordedAt within ACTIVE_PULSE_WINDOW_MS
+    const turnAct = computeTurnActivity(truth, now);
+    const activeMemoryIds = new Set();
+    const activeEntityIds = new Set();
+    const activeEdgeIds = new Set();
+    const activeTripleNames = new Set();
+    for (const ev of turnAct.events) {
+      if (!ev || !turnAct.isEventActive(ev)) continue;
+      if ((ev.kind === 'memory_recall' || ev.kind === 'memory_write') && Array.isArray(ev.memoryIds)) {
+        for (const id of ev.memoryIds) {
+          const nId = Number(id);
+          if (Number.isSafeInteger(nId)) activeMemoryIds.add(nId);
+        }
+      }
+    }
+    for (const m of memories) {
+      if (turnAct.isFresh(m.lastRecalledAt) || turnAct.isFresh(m.createdAt)) {
+        activeMemoryIds.add(m.id);
+      }
+    }
+    if (activeMemoryIds.size > 0) {
+      for (const l of memoryEntities) {
+        if (activeMemoryIds.has(l.memoryId)) activeEntityIds.add(l.entityId);
+      }
+    }
+    for (const e of entities) {
+      if (turnAct.isFresh(e.lastSeenAt) && (activeMemoryIds.size > 0 || turnAct.activeTurns > 0 || turnAct.openTurns.size > 0)) {
+        activeEntityIds.add(e.id);
+      }
+    }
+    const activeEntNames = new Set(
+      entities.filter(e => activeEntityIds.has(e.id)).map(e => e.name.toLowerCase())
+    );
+    for (const ed of edges) {
+      if (turnAct.isFresh(ed.recordedAt) || activeEntNames.has(ed.subject.toLowerCase()) || activeEntNames.has(ed.object.toLowerCase())) {
+        if (turnAct.isFresh(ed.recordedAt)) {
+          activeTripleNames.add(ed.subject.toLowerCase());
+          activeTripleNames.add(ed.object.toLowerCase());
+        }
+        activeEdgeIds.add(ed.id);
+      }
+    }
+
     return {
       connected,
       fetchedAt,
@@ -157,9 +242,16 @@
       entities,
       relations,
       edges,
-      memoryEntities: rawLinks.map(l => ({ memoryId: Number(l.memory_id), entityId: Number(l.entity_id), role: String(l.role || 'mentions') })),
+      memoryEntities,
       replayQueue,
       invalidatedCount: memories.filter(m => m.invalidAt != null).length + edges.filter(ed => ed.supersededAt != null || ed.validTo != null).length,
+      activity: {
+        pulsing: activeMemoryIds.size > 0 || activeEntityIds.size > 0 || activeEdgeIds.size > 0,
+        activeMemoryIds: [...activeMemoryIds],
+        activeEntityIds: [...activeEntityIds],
+        activeEdgeIds: [...activeEdgeIds],
+        activeTripleNames: [...activeTripleNames],
+      },
       empty: totalMemories === 0 && totalEntities === 0 && edges.length === 0,
     };
   }
@@ -423,6 +515,58 @@
     const autonomyKey = PARASURAMAN_BY_AUTONOMY[rawAutonomy] ? rawAutonomy : 'mandat';
     const autonomyVector = PARASURAMAN_BY_AUTONOMY[autonomyKey];
 
+    // Real Core activity pulse for Models graph (never fabricated):
+    // Lights up ONLY while Core has an active turn, an active Pandawa run,
+    // or a recent unfinalized/active model turn in activityEvents.
+    const turnAct = computeTurnActivity(truth, now);
+    const pulsingProviderSet = new Set();
+    const pulsingModelSet = new Set();
+    const normalizeModel = s => String(s || '').trim().toLowerCase();
+    const matchModelName = (candidate, target) => {
+      const a = normalizeModel(candidate), b = normalizeModel(target);
+      if (!a || !b) return false;
+      return a === b || a.split('/').pop() === b.split('/').pop();
+    };
+
+    const activeRuns = Array.isArray(truth?.missionsLive?.active) ? truth.missionsLive.active : [];
+    let hasLiveRun = false;
+    for (const r of activeRuns) {
+      if (!r || (r.phase && r.phase !== 'RUNNING' && r.phase !== 'ACCEPTED')) continue;
+      hasLiveRun = true;
+      if (r.model) {
+        pulsingModelSet.add(r.model);
+        for (const p of providers) {
+          if (matchModelName(p.model, r.model) || p.namedModels.some(nm => matchModelName(nm, r.model))) {
+            pulsingProviderSet.add(p.id);
+          }
+        }
+      }
+    }
+
+    let hasActiveTurnEvent = false;
+    for (const ev of turnAct.events) {
+      if (!ev || !turnAct.isEventActive(ev)) continue;
+      if (['turn_start', 'read', 'edit', 'run', 'shell', 'discussion'].includes(ev.kind)) {
+        hasActiveTurnEvent = true;
+        if (ev.provider) pulsingProviderSet.add(ev.provider);
+        if (ev.model) pulsingModelSet.add(ev.model);
+      }
+    }
+
+    const coreBusy = turnAct.activeTurns > 0 || turnAct.activePandawaRuns > 0 || turnAct.openTurns.size > 0 || hasLiveRun || hasActiveTurnEvent;
+    if (coreBusy && activeId && pulsingProviderSet.size === 0) {
+      pulsingProviderSet.add(activeId);
+    }
+    if (coreBusy && activeModel && pulsingModelSet.size === 0) {
+      pulsingModelSet.add(activeModel);
+    }
+
+    const providersWithPulse = providers.map(p => {
+      const pModels = p.namedModels.filter(nm => [...pulsingModelSet].some(pm => matchModelName(nm, pm)));
+      const pulsing = pulsingProviderSet.has(p.id) || pModels.length > 0;
+      return { ...p, pulsing, pulsingModels: pModels };
+    });
+
     return {
       connected,
       asOf,
@@ -433,12 +577,19 @@
       liveInference: pv?.liveInference === true,
       activeModelMissing: pv?.activeModelMissing || null,
       combos: Array.isArray(pv?.combos) ? pv.combos : [],
-      providers,
+      providers: providersWithPulse,
       totalCatalogModels,
       staleCount,
       autonomyKey,
       autonomyVector,
       usage: truth?.extras?.usage || null,
+      activity: {
+        pulsing: coreBusy && (pulsingProviderSet.size > 0 || pulsingModelSet.size > 0),
+        activeTurns: turnAct.activeTurns,
+        activePandawaRuns: turnAct.activePandawaRuns,
+        pulsingProviders: [...pulsingProviderSet],
+        pulsingModels: [...pulsingModelSet],
+      },
       empty: providers.length === 0,
     };
   }
@@ -483,6 +634,14 @@
       } else if (kind === 'discussion') {
         phase = 'Thought';
         summary = `Diskusi Pandawa ronde ${ev.round ?? '?'}/${ev.of ?? '?'} (${ev.state || 'RUNNING'})`;
+      } else if (kind === 'memory_recall') {
+        phase = 'Thought';
+        const cnt = Array.isArray(ev.memoryIds) ? ev.memoryIds.length : 0;
+        summary = `Memanggil ${cnt} memori persisten`;
+      } else if (kind === 'memory_write') {
+        phase = 'Observation';
+        const cnt = Array.isArray(ev.memoryIds) ? ev.memoryIds.length : 0;
+        summary = `Menyimpan ${cnt} memori persisten`;
       } else {
         phase = 'Observation';
         summary = ev.label || ev.status || kind || 'Peristiwa';
@@ -511,22 +670,48 @@
     const kap = truth?.extras?.kapabilitas || null;
     const events = Array.isArray(truth?.activityEvents) ? truth.activityEvents : [];
     const reactStream = mapReActStream(events);
+    const turnAct = computeTurnActivity(truth, now);
 
-    // Count real tool invocations from activityEvents
+    // Count real tool invocations from activityEvents + track currently active/pulsing calls
     const callCounts = new Map();
     const lastCalledAt = new Map();
+    const activeToolNames = new Set();
+    const activeToolReason = new Map();
+    const fileMap = new Map();
     for (const ev of events) {
       if (!ev || !['read', 'edit', 'run', 'shell', 'permission'].includes(ev.kind)) continue;
       const toolName = String(ev.tool || ev.kind || '').toLowerCase();
       if (!toolName) continue;
       callCounts.set(toolName, (callCounts.get(toolName) || 0) + 1);
-      const t = parseTs(ev.at) || now;
-      lastCalledAt.set(toolName, Math.max(lastCalledAt.get(toolName) || 0, t));
+      const t = parseTs(ev.at);
+      if (t != null) lastCalledAt.set(toolName, Math.max(lastCalledAt.get(toolName) || 0, t));
+      const inOpenTurn = Boolean(ev.turnId && turnAct.openTurns.has(ev.turnId));
+      const inWindow = turnAct.isFresh(ev.at);
+      if (inOpenTurn || inWindow) {
+        activeToolNames.add(toolName);
+        activeToolReason.set(toolName, inOpenTurn ? 'active_turn' : 'recent_call');
+      }
+      if (ev.file) {
+        const fname = String(ev.file).trim();
+        if (fname) {
+          const prev = fileMap.get(fname);
+          const pulsing = inOpenTurn || inWindow;
+          fileMap.set(fname, {
+            id: 'file:' + fname,
+            name: fname,
+            tool: toolName,
+            kind: ev.kind,
+            at: t ?? prev?.at ?? null,
+            count: (prev?.count || 0) + 1,
+            pulsing: Boolean(prev?.pulsing || pulsing),
+          });
+        }
+      }
     }
 
     const matchCalls = (id, tools = []) => {
       const lowId = String(id || '').toLowerCase();
-      let count = 0, lastAt = null;
+      let count = 0, lastAt = null, pulsing = false, pulseReason = null;
       for (const [tName, c] of callCounts.entries()) {
         const hit = tName === lowId || tName.startsWith(lowId + '__') || tName.includes(lowId)
           || tools.some(x => String(x).toLowerCase() === tName);
@@ -534,9 +719,13 @@
           count += c;
           const lt = lastCalledAt.get(tName);
           if (lt && (!lastAt || lt > lastAt)) lastAt = lt;
+          if (activeToolNames.has(tName)) {
+            pulsing = true;
+            pulseReason = activeToolReason.get(tName) || 'recent_call';
+          }
         }
       }
-      return { count, lastAt };
+      return { count, lastAt, pulsing, pulseReason };
     };
 
     const nodes = [];
@@ -546,6 +735,7 @@
         id: 'mcp:' + s.id, name: s.id, group: 'mcp', control: 'Model may call',
         transport: s.transport || 'stdio', running: s.running === true,
         toolCount: s.tools.length, invokedCount: m.count, invoked: m.count > 0, lastCalledAt: m.lastAt,
+        pulsing: m.pulsing, pulseReason: m.pulseReason,
         lastError: s.lastError || null,
       });
     }
@@ -556,6 +746,7 @@
         id: 'prod:' + ps.id, name: ps.name || ps.id, group: 'mcp', control: 'Model may call',
         transport: ps.transport || 'http', running: ps.connected === true,
         toolCount: 0, invokedCount: m.count, invoked: m.count > 0, lastCalledAt: m.lastAt,
+        pulsing: m.pulsing, pulseReason: m.pulseReason,
         lastError: null,
       });
     }
@@ -565,6 +756,7 @@
         id: 'plugin:' + (p.id || p.name), name: p.name || p.id, group: 'plugin', control: 'App supplies',
         transport: p.source || 'builtin', running: p.loaded === true,
         toolCount: p.toolCount || 0, invokedCount: m.count, invoked: m.count > 0, lastCalledAt: m.lastAt,
+        pulsing: m.pulsing, pulseReason: m.pulseReason,
         lastError: null,
       });
     }
@@ -574,11 +766,22 @@
         id: 'skill:' + sk.name, name: sk.name, group: 'skill', control: 'User invokes',
         transport: 'local', running: sk.enabled !== false,
         toolCount: 0, invokedCount: m.count, invoked: m.count > 0, lastCalledAt: m.lastAt,
+        pulsing: m.pulsing, pulseReason: m.pulseReason,
         lastError: null,
       });
     }
 
+    // Attach each real active file to its matched capability node (or Damar core if builtin workspace tool)
+    const activeFiles = [...fileMap.values()].slice(-12).map(f => {
+      const ownerNode = nodes.find(n => {
+        const low = String(n.name || '').toLowerCase();
+        return f.tool === low || f.tool.startsWith(low + '__') || f.tool.includes(low);
+      });
+      return { ...f, parentId: ownerNode ? ownerNode.id : 'core:damar' };
+    });
+
     const activeInvokedNodes = nodes.filter(n => n.invoked).length;
+    const pulsingNodesCount = nodes.filter(n => n.pulsing).length + activeFiles.filter(f => f.pulsing).length;
     const totalCalls = [...callCounts.values()].reduce((a, b) => a + b, 0);
 
     return {
@@ -594,7 +797,10 @@
         clientsRunning: summary?.clientsRunning ?? null,
       },
       nodes,
+      activeFiles,
       activeInvokedNodes,
+      pulsingNodesCount,
+      isPulsing: pulsingNodesCount > 0,
       totalCalls,
       reactStream,
       empty: nodes.length === 0 && !summary,

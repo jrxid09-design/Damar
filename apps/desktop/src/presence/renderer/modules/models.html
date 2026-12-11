@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DAMAR MODELS | Constellation, ModelSync Freshness &amp; Autonomy Vector</title>
+  <title>DAMAR MODELS</title>
   <link rel="stylesheet" href="/modules/module-shell.css" />
   <style>
     .stage-bars { display: flex; flex-direction: column; gap: 8px; }
-    .stage-row { display: flex; flex-direction: column; gap: 3px; }
+    .stage-row { display: flex; flex-direction: column; gap: 4px; }
     .stage-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
     .stage-name { font-weight: 700; color: var(--gold-pale); letter-spacing: 0.05em; text-transform: uppercase; }
     .stage-mode { font-size: 10.5px; color: var(--text-secondary); }
@@ -24,7 +24,6 @@
       background: linear-gradient(90deg, #b38728 0%, #e5c158 65%, #f9e498 100%);
       transition: width 260ms var(--ease-out);
     }
-    .stage-desc { font-size: 10px; color: var(--text-muted); }
     .side-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
   </style>
 </head>
@@ -35,7 +34,6 @@
     <header class="topbar">
       <div class="topbar-left">
         <span class="topbar-title">Models</span>
-        <span class="topbar-sub">Konstelasi Katalog Provider · Kesegaran ModelSync · Vektor Otonomi 4-Tahap (Parasuraman)</span>
       </div>
       <div class="topbar-right">
         <span class="badge muted" id="inferBadge"><span class="dot"></span>Inferensi: —</span>
@@ -44,29 +42,29 @@
     </header>
 
     <section class="kpi-row">
-      <div class="kpi"><div class="kpi-val" id="kActive">—</div><div class="kpi-lbl">Model Aktif</div><div class="kpi-sub" id="kProvSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kProv">—</div><div class="kpi-lbl">Provider Terdaftar</div><div class="kpi-sub" id="kGrantSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kCat">—</div><div class="kpi-lbl">Katalog Model</div><div class="kpi-sub" id="kStaleSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kTok">—</div><div class="kpi-lbl">Token Terpakai</div><div class="kpi-sub" id="kTokSub">—</div></div>
+      <div class="kpi"><div class="kpi-val" id="kActive">—</div><div class="kpi-lbl">Model Aktif</div></div>
+      <div class="kpi"><div class="kpi-val" id="kProv">—</div><div class="kpi-lbl">Provider</div></div>
+      <div class="kpi"><div class="kpi-val" id="kCat">—</div><div class="kpi-lbl">Katalog Model</div></div>
+      <div class="kpi"><div class="kpi-val" id="kTok">—</div><div class="kpi-lbl">Token Terpakai</div></div>
     </section>
 
     <main class="grid grid-2">
-      <!-- Left: Live Constellation Canvas -->
+      <!-- Left: Obsidian Force-Directed Model Constellation -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">Konstelasi Katalog Model per Provider</span>
-          <span class="panel-sub" id="constMeta">—</span>
+          <span class="panel-title">Graf Model</span>
+          <span class="panel-sub" id="constMeta"></span>
         </div>
         <div class="canvas-box">
           <canvas id="constellationCanvas"></canvas>
         </div>
       </section>
 
-      <!-- Right: Parasuraman 4-Stage Autonomy Vector + ModelSync Freshness List -->
+      <!-- Right: Autonomy Vector + ModelSync Provider List -->
       <div class="side-col">
         <section class="panel">
           <div class="panel-head">
-            <span class="panel-title">Vektor Otonomi 4-Tahap (Parasuraman)</span>
+            <span class="panel-title">Vektor Otonomi</span>
             <span class="badge warn" id="autonomyBadge"><span class="dot"></span>—</span>
           </div>
           <div class="stage-bars" id="vectorBars"></div>
@@ -74,8 +72,7 @@
 
         <section class="panel" style="flex:1;">
           <div class="panel-head">
-            <span class="panel-title">Kesegaran Sinkronisasi ModelSync per Provider</span>
-            <span class="panel-sub">Interval Core: 15 mnt</span>
+            <span class="panel-title">Sinkronisasi Provider</span>
           </div>
           <div class="list" id="providerList"></div>
         </section>
@@ -83,124 +80,121 @@
     </main>
 
     <footer class="prov-bar">
-      <span>Sumber: /api/r9/provider (catalogSync) + /api/r9/settings (autonomy) + /api/r9/provider/budget</span>
-      <span class="mono" id="provMeta">Menunggu data Core…</span>
+      <span>/api/r9/provider · /api/r9/settings</span>
+      <span class="mono" id="provMeta">Menunggu Core…</span>
     </footer>
   </div>
 
   <script src="/modules/module-shell.js"></script>
   <script src="/modules/module-mappers.js"></script>
+  <script src="/modules/obsidian-graph.js"></script>
   <script>
     'use strict';
-    const { esc, formatAge, freshnessBadge, observeCanvas, connect } = window.DamarModuleShell;
+    const { esc, formatAge, freshnessBadge, connect } = window.DamarModuleShell;
     const { mapModels } = window.DamarModuleMappers;
+    const { mountObsidianGraph } = window.DamarObsidianGraph;
 
+    let lastTruth = null;
     let model = null;
+    let settleTimer = null;
 
-    function drawConstellation(ctx, w, h) {
-      ctx.clearRect(0, 0, w, h);
-      if (!model || model.empty) {
-        ctx.fillStyle = 'rgba(166, 157, 142, 0.75)';
-        ctx.font = '600 13px "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(model?.connected ? 'Belum ada provider terhubung' : 'Menunggu sambungan DAMAR Core…', w / 2, h / 2 - 6);
-        ctx.fillStyle = 'rgba(110, 102, 89, 0.85)';
-        ctx.font = '11px "Segoe UI", sans-serif';
-        ctx.fillText('Hubungkan provider di DAMAR Control untuk melihat konstelasi model asli.', w / 2, h / 2 + 14);
-        return;
-      }
+    const graphCtrl = mountObsidianGraph(document.getElementById('constellationCanvas'), {
+      physics: { repulsion: 2400, defaultRestLength: 88, centerPull: 0.0085, anchorPull: 0.06, driftAmp: 0.05 },
+      emptyText: () => (model?.connected ? 'Belum ada provider terhubung' : 'Menunggu Core…'),
+    });
 
-      const cx = w / 2, cy = h / 2;
-      const orbitR = Math.min(w, h) * 0.30;
+    function buildGraphData() {
+      if (!model || model.empty) return { nodes: [], edges: [] };
 
-      // Central Core hub
-      ctx.beginPath();
-      ctx.arc(cx, cy, 18, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(212, 175, 55, 0.16)';
-      ctx.fill();
-      ctx.strokeStyle = '#e5c158';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#f9e498';
-      ctx.font = '700 9.5px "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('CORE', cx, cy + 3);
+      const nodes = [];
+      const edges = [];
+      const anyPulsing = Boolean(model.activity?.pulsing);
 
-      const provs = model.providers;
-      provs.forEach((p, idx) => {
-        const ang = (idx / Math.max(1, provs.length)) * Math.PI * 2 - Math.PI / 2;
-        const px = cx + Math.cos(ang) * orbitR;
-        const py = cy + Math.sin(ang) * orbitR;
+      nodes.push({
+        id: 'core:damar',
+        label: 'Damar',
+        group: 'core',
+        isCore: true,
+        radius: 19,
+        color: '#e5c158',
+        pulseColor: '#20E5A0',
+        active: anyPulsing,
+        labelAlways: true,
+      });
+
+      for (const p of model.providers) {
         const isStale = p.sync.stale || p.sync.neverSynced;
+        const provId = 'prov:' + p.id;
+        const provPulsing = Boolean(p.pulsing);
+        const pulsingModelsSet = new Set(p.pulsingModels || []);
 
-        // Spoke from Core to Provider
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(px, py);
-        if (isStale) {
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = 'rgba(110, 102, 89, 0.45)';
-        } else if (p.isActive) {
-          ctx.strokeStyle = 'rgba(249, 228, 152, 0.85)';
-          ctx.lineWidth = 2;
-        } else {
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
-        }
-        ctx.stroke();
-        ctx.restore();
-
-        // Satellite models around provider
-        const satModels = p.namedModels.slice(0, 8);
-        const satR = Math.min(54, Math.max(30, orbitR * 0.44));
-        satModels.forEach((mName, mi) => {
-          const sa = ang + ((mi - (satModels.length - 1) / 2) * 0.48);
-          const sx = px + Math.cos(sa) * satR;
-          const sy = py + Math.sin(sa) * satR;
-          const isActModel = p.isActive && mName === model.activeModel;
-
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(sx, sy);
-          ctx.strokeStyle = isActModel ? 'rgba(32, 229, 160, 0.65)' : 'rgba(212, 175, 55, 0.22)';
-          ctx.lineWidth = isActModel ? 1.5 : 1;
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.arc(sx, sy, isActModel ? 5.5 : 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = isActModel ? '#20E5A0' : (isStale ? '#6e6659' : '#e5c158');
-          ctx.fill();
-
-          ctx.fillStyle = isActModel ? '#9cf5d5' : 'rgba(250, 246, 238, 0.72)';
-          ctx.font = (isActModel ? '700 ' : '500 ') + '9px "Cascadia Code", monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText(mName.split('/').pop().slice(0, 16), sx, sy - 8);
+        nodes.push({
+          id: provId,
+          label: String(p.label).slice(0, 18),
+          group: 'provider',
+          radius: provPulsing ? 14 : (p.isActive ? 12.5 : 10),
+          color: isStale ? '#4e483e' : (p.isActive ? '#e5c158' : '#b38728'),
+          pulseColor: '#20E5A0',
+          active: provPulsing,
+          faded: isStale && !provPulsing,
+          labelAlways: true,
+          data: p,
         });
 
-        // Provider node
-        ctx.beginPath();
-        ctx.arc(px, py, p.isActive ? 13 : 10, 0, Math.PI * 2);
-        ctx.fillStyle = isStale ? '#3b3730' : (p.isActive ? '#e5c158' : '#b38728');
-        ctx.fill();
-        ctx.strokeStyle = p.isActive ? '#f9e498' : 'rgba(249,228,152,0.4)';
-        ctx.lineWidth = p.isActive ? 2 : 1;
-        ctx.stroke();
+        edges.push({
+          id: `core->${provId}`,
+          source: 'core:damar',
+          target: provId,
+          active: provPulsing,
+          faded: isStale && !provPulsing,
+          dashed: isStale,
+          color: p.isActive ? '#f9e498' : '#d4af37',
+          pulseColor: '#20E5A0',
+          restLength: 102,
+          width: provPulsing ? 2 : (p.isActive ? 1.5 : 1.1),
+        });
 
-        ctx.fillStyle = '#faf6ee';
-        ctx.font = '700 10.5px "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(String(p.label).slice(0, 18), px, py + (p.isActive ? 24 : 21));
-        ctx.fillStyle = isStale ? '#FF8738' : '#a69d8e';
-        ctx.font = '9.5px "Cascadia Code", monospace';
-        ctx.fillText(`${p.totalModels} mdl${isStale ? ' · STALE' : ''}`, px, py + (p.isActive ? 35 : 32));
-      });
+        const satModels = p.namedModels.slice(0, 8);
+        for (const mName of satModels) {
+          const mdlId = `mdl:${p.id}:${mName}`;
+          const isConfiguredActive = p.isActive && mName === model.activeModel;
+          const isModelPulsing = pulsingModelsSet.has(mName);
+
+          nodes.push({
+            id: mdlId,
+            label: mName.split('/').pop().slice(0, 18),
+            group: 'model',
+            radius: isModelPulsing ? 7.5 : (isConfiguredActive ? 6 : 4.2),
+            color: isConfiguredActive ? '#20E5A0' : (isStale ? '#6e6659' : '#e5c158'),
+            pulseColor: '#20E5A0',
+            active: isModelPulsing,
+            faded: isStale && !isModelPulsing,
+            labelAlways: isConfiguredActive || isModelPulsing || satModels.length <= 4,
+            data: { provider: p.id, model: mName },
+          });
+
+          edges.push({
+            id: `${provId}->${mdlId}`,
+            source: provId,
+            target: mdlId,
+            active: isModelPulsing,
+            faded: isStale && !isModelPulsing,
+            color: isConfiguredActive ? '#20E5A0' : '#d4af37',
+            pulseColor: '#20E5A0',
+            restLength: 60,
+            width: isModelPulsing ? 1.7 : (isConfiguredActive ? 1.3 : 1),
+          });
+        }
+      }
+
+      return { nodes, edges };
     }
 
-    const canvasCtrl = observeCanvas(document.getElementById('constellationCanvas'), drawConstellation);
-
     function renderAll(truth) {
-      model = mapModels(truth, Date.now());
-      const fb = freshnessBadge(model.connected, model.asOf, 30000);
+      lastTruth = truth;
+      const now = Date.now();
+      model = mapModels(truth, now);
+      const fb = freshnessBadge(model.connected, model.asOf, 30000, now);
       const freshEl = document.getElementById('freshBadge');
       freshEl.className = 'badge ' + fb.cls;
       freshEl.innerHTML = `<span class="dot"></span>${esc(fb.label)}`;
@@ -210,21 +204,16 @@
       inf.innerHTML = `<span class="dot"></span>Inferensi: ${model.liveInference ? 'Aktif' : 'Nonaktif'}`;
 
       document.getElementById('kActive').textContent = model.activeModel ? model.activeModel.split('/').pop() : '—';
-      document.getElementById('kProvSub').textContent = model.activeProvider ? `Provider: ${model.activeProvider}` : 'Belum ada provider aktif';
       document.getElementById('kProv').textContent = model.connected ? String(model.providers.length) : '—';
-      document.getElementById('kGrantSub').textContent = model.executable ? 'Grant aktif' : 'Grant belum siap';
       document.getElementById('kCat').textContent = model.connected ? String(model.totalCatalogModels) : '—';
-      document.getElementById('kStaleSub').textContent = model.staleCount > 0 ? `${model.staleCount} provider stale` : 'Semua sinkron segar';
       document.getElementById('kTok').textContent = model.usage?.totalTokens != null ? Number(model.usage.totalTokens).toLocaleString('id-ID') : '—';
-      document.getElementById('kTokSub').textContent = model.usage?.limitTokens ? `Batas ${Number(model.usage.limitTokens).toLocaleString('id-ID')}` : 'Tanpa batas token';
 
       document.getElementById('constMeta').textContent = model.activeModelMissing
-        ? `Peringatan: model aktif ${model.activeModelMissing.model} tidak ditemukan di katalog upstream`
-        : `${model.providers.length} provider · ${model.combos.length} combo`;
+        ? `Model ${model.activeModelMissing.model} tidak ada di katalog`
+        : '';
 
-      // Parasuraman 4-stage vector
       const ab = document.getElementById('autonomyBadge');
-      ab.innerHTML = `<span class="dot"></span>Profil: ${esc(model.autonomyVector.profile)}`;
+      ab.innerHTML = `<span class="dot"></span>${esc(model.autonomyVector.profile)}`;
       document.getElementById('vectorBars').innerHTML = model.autonomyVector.stages.map(s => `
         <div class="stage-row">
           <div class="stage-head">
@@ -232,33 +221,36 @@
             <span class="stage-mode">${esc(s.mode)} · <span class="mono">${s.level}%</span></span>
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:${s.level}%"></div></div>
-          <div class="stage-desc">${esc(s.desc)}</div>
         </div>
       `).join('');
 
-      // ModelSync provider freshness list
       const pList = document.getElementById('providerList');
       if (!model.providers.length) {
-        pList.innerHTML = '<div class="empty"><strong>Belum ada provider</strong><span>Tambahkan provider di DAMAR Control untuk menyinkronkan katalog model.</span></div>';
+        pList.innerHTML = '<div class="empty"><strong>Belum ada provider</strong></div>';
       } else {
         pList.innerHTML = model.providers.map(p => {
           const syncCls = p.sync.stale ? 'alert' : (p.sync.neverSynced ? 'muted' : 'ok');
-          const syncTxt = p.sync.syncedAt ? (p.sync.stale ? 'STALE · ' : 'Segar · ') + formatAge(p.sync.syncedAt) : 'Belum tersinkron';
+          const syncTxt = p.sync.syncedAt ? (p.sync.stale ? 'STALE · ' : 'Segar · ') + formatAge(p.sync.syncedAt, now) : 'Belum sinkron';
           return `
             <div class="row ${p.sync.stale ? 'faded' : ''}">
               <div class="row-top">
                 <span class="row-main">${esc(p.label)} ${p.isActive ? '<span class="badge ok" style="margin-left:4px;"><span class="dot"></span>Aktif</span>' : ''}</span>
                 <span class="badge ${syncCls}"><span class="dot"></span>${esc(syncTxt)}</span>
               </div>
-              <div class="row-sub">Model: <span class="mono">${esc(p.model || '-')}</span> · Katalog: ${p.totalModels} · Grant: ${esc(p.grantStatus)} · Kunci sehat: ${p.healthyKeys}/${p.keyCount}</div>
-              ${p.sync.lastError ? `<div class="row-sub" style="color:#ffb3b7;">Galat sync: ${esc(p.sync.lastError)}</div>` : ''}
+              <div class="row-sub"><span class="mono">${esc(p.model || '-')}</span> · ${p.totalModels} mdl · ${p.healthyKeys}/${p.keyCount} kunci</div>
+              ${p.sync.lastError ? `<div class="row-sub" style="color:#ffb3b7;">${esc(p.sync.lastError)}</div>` : ''}
             </div>
           `;
         }).join('');
       }
 
-      document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf)}` : 'Menunggu snapshot';
-      canvasCtrl.redraw();
+      document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf, now)}` : 'Menunggu snapshot';
+      graphCtrl.setData(buildGraphData());
+
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      if (model.activity?.pulsing && !model.activity.activeTurns && !model.activity.activePandawaRuns) {
+        settleTimer = setTimeout(() => { if (lastTruth) renderAll(lastTruth); }, 15500);
+      }
     }
 
     connect('models', renderAll);

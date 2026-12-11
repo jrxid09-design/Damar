@@ -3,20 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DAMAR MEMORY | Bi-Temporal Graph &amp; Reflection Tree</title>
+  <title>DAMAR MEMORY</title>
   <link rel="stylesheet" href="/modules/module-shell.css" />
   <style>
     .slider-bar {
       display: flex;
       align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding: 8px 11px;
+      gap: 7px;
+      flex-wrap: nowrap;
+      padding: 5px 9px;
       border-radius: 9px;
       background: rgba(13, 13, 17, 0.88);
       border: 1px solid rgba(212, 175, 55, 0.22);
     }
-    .slider-bar input[type="range"] { flex: 1; min-width: 140px; }
+    .slider-bar input[type="range"] { flex: 1; min-width: 60px; }
+    .slider-bar .btn { padding: 3px 8px; font-size: 10.5px; white-space: nowrap; }
+    .slider-bar .mono { white-space: nowrap; font-size: 10px !important; }
     .mode-pill {
       padding: 2px 8px;
       border-radius: 999px;
@@ -78,7 +80,6 @@
     <header class="topbar">
       <div class="topbar-left">
         <span class="topbar-title">Memory</span>
-        <span class="topbar-sub">Graf Bi-Temporal (Zep/Graphiti) · Pohon Refleksi &amp; Antrean Replay CLS</span>
       </div>
       <div class="topbar-right">
         <span class="badge muted" id="embedBadge"><span class="dot"></span>Embedding: —</span>
@@ -87,17 +88,17 @@
     </header>
 
     <section class="kpi-row">
-      <div class="kpi"><div class="kpi-val" id="kMem">—</div><div class="kpi-lbl">Memori Tersimpan</div><div class="kpi-sub" id="kMemSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kEnt">—</div><div class="kpi-lbl">Entitas</div><div class="kpi-sub" id="kEntSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kEdge">—</div><div class="kpi-lbl">Relasi / Sisi Graf</div><div class="kpi-sub" id="kEdgeSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kInv">—</div><div class="kpi-lbl">Ter-invalidasi (Arsip)</div><div class="kpi-sub">Pudar, tidak dihapus</div></div>
+      <div class="kpi"><div class="kpi-val" id="kMem">—</div><div class="kpi-lbl">Memori</div></div>
+      <div class="kpi"><div class="kpi-val" id="kEnt">—</div><div class="kpi-lbl">Entitas</div></div>
+      <div class="kpi"><div class="kpi-val" id="kEdge">—</div><div class="kpi-lbl">Relasi</div></div>
+      <div class="kpi"><div class="kpi-val" id="kInv">—</div><div class="kpi-lbl">Arsip</div></div>
     </section>
 
     <main class="grid grid-2">
-      <!-- Left: Bi-Temporal Knowledge Graph + Time Slider -->
+      <!-- Left: Obsidian Force-Directed Memory Graph + Time Slider -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">Graf Bi-Temporal Memori &amp; Entitas</span>
+          <span class="panel-title">Graf Memori</span>
           <div class="legend">
             <span><i class="swatch" style="background:#f9e498"></i>Entitas</span>
             <span><i class="swatch" style="background:#e5a83b"></i>Konsolidasi</span>
@@ -120,11 +121,11 @@
         <div class="inspector" id="nodeInspector"></div>
       </section>
 
-      <!-- Right: Reflection Tree (Fast vs Slow) + CLS Replay Queue -->
+      <!-- Right: Reflection Tree + Replay Queue -->
       <div class="side-col">
         <section class="panel" style="flex:1.15;">
           <div class="panel-head">
-            <span class="panel-title">Pohon Refleksi (CLS 2-Lapis)</span>
+            <span class="panel-title">Pohon Refleksi</span>
             <div class="tree-tabs">
               <button class="tab-btn active" data-tab="consolidated">Terkonsolidasi (<span id="cntSlow">0</span>)</button>
               <button class="tab-btn" data-tab="episodic">Episodik (<span id="cntFast">0</span>)</button>
@@ -135,40 +136,51 @@
 
         <section class="panel" style="flex:0.85;">
           <div class="panel-head">
-            <span class="panel-title">Antrean Replay Konsolidasi (CLS)</span>
+            <span class="panel-title">Antrean Replay</span>
             <span class="badge info" id="replayCountBadge"><span class="dot"></span>0 item</span>
           </div>
-          <div class="panel-sub" style="font-size:10.5px;">Diturunkan dari memori episodik aktif berdasarkan skor kepentingan, pemanggilan, dan kebaruan (belum ada tabel antrean CLS terpisah di Core).</div>
           <div class="list" id="replayList"></div>
         </section>
       </div>
     </main>
 
     <footer class="prov-bar">
-      <span id="provSource">Sumber: memory.db (read-only) + /api/v1/console/memory/stats</span>
-      <span class="mono" id="provMeta">Menunggu data Core…</span>
+      <span id="provSource">memory.db</span>
+      <span class="mono" id="provMeta">Menunggu Core…</span>
     </footer>
   </div>
 
   <script src="/modules/module-shell.js"></script>
   <script src="/modules/module-mappers.js"></script>
+  <script src="/modules/obsidian-graph.js"></script>
   <script>
     'use strict';
-    const { esc, formatAge, formatTime, freshnessBadge, observeCanvas, connect } = window.DamarModuleShell;
+    const { esc, formatAge, formatTime, freshnessBadge, connect } = window.DamarModuleShell;
     const { mapMemory, sliceMemoryAt } = window.DamarModuleMappers;
+    const { mountObsidianGraph } = window.DamarObsidianGraph;
 
+    let lastTruth = null;
     let model = null;
     let activeTab = 'consolidated';
     let isReplay = false;
     let selectedRatio = 1;
-    let plottedNodes = [];
     let selectedNode = null;
+    let settleTimer = null;
 
     const slider = document.getElementById('timeSlider');
     const btnLive = document.getElementById('btnLive');
     const replayPill = document.getElementById('replayPill');
     const sliderTime = document.getElementById('sliderTime');
     const inspector = document.getElementById('nodeInspector');
+
+    const graphCtrl = mountObsidianGraph(document.getElementById('memGraphCanvas'), {
+      physics: { repulsion: 2800, defaultRestLength: 86, centerPull: 0.0085, driftAmp: 0.05 },
+      emptyText: () => (model?.connected ? 'Belum ada simpul memori' : 'Menunggu Core…'),
+      onSelect: (node) => {
+        selectedNode = node ? node.data : null;
+        renderInspector();
+      },
+    });
 
     function currentSliceTs() {
       if (!model || !model.timeRange.minTs || !model.timeRange.maxTs || !isReplay) return Date.now();
@@ -182,7 +194,7 @@
         btnLive.disabled = true;
         replayPill.className = 'mode-pill live';
         replayPill.textContent = 'LIVE';
-        sliderTime.textContent = 'Belum ada linimasa';
+        sliderTime.textContent = '—';
         return;
       }
       slider.disabled = false;
@@ -191,7 +203,7 @@
         slider.value = '1000';
         replayPill.className = 'mode-pill live';
         replayPill.textContent = 'LIVE';
-        sliderTime.textContent = 'Saat ini · ' + formatTime(Date.now());
+        sliderTime.textContent = formatTime(Date.now());
       } else {
         replayPill.className = 'mode-pill replay';
         replayPill.textContent = 'REPLAY';
@@ -199,12 +211,158 @@
       }
     }
 
+    function buildGraphData() {
+      if (!model || model.empty) return { nodes: [], edges: [] };
+      const slice = sliceMemoryAt(model, currentSliceTs());
+      const act = (!isReplay && model.activity) ? model.activity : { activeMemoryIds: [], activeEntityIds: [], activeEdgeIds: [], activeTripleNames: [] };
+      const activeMemSet = new Set(act.activeMemoryIds || []);
+      const activeEntSet = new Set(act.activeEntityIds || []);
+      const activeEdgeSet = new Set(act.activeEdgeIds || []);
+      const activeTripleSet = new Set(act.activeTripleNames || []);
+
+      const nodes = [];
+      const edges = [];
+      const entById = new Map();
+      const entByName = new Map();
+
+      const ents = slice.entities.slice(0, 28);
+      for (const e of ents) {
+        const id = 'ent:' + e.id;
+        const isAct = activeEntSet.has(e.id);
+        nodes.push({
+          id,
+          label: String(e.name || '').slice(0, 20),
+          group: 'entity',
+          radius: 6 + Math.min(7, e.importance * 6),
+          color: '#f9e498',
+          pulseColor: '#20E5A0',
+          active: isAct,
+          faded: Boolean(e.merged),
+          labelAlways: true,
+          ringBias: 0.24,
+          data: { kind: 'entity', data: e },
+        });
+        entById.set(e.id, id);
+        entByName.set(e.name.toLowerCase(), id);
+      }
+
+      // Anchors ONLY for real memory_edges subjects/objects not yet in entities table
+      const extraLabels = [];
+      for (const ed of slice.edges.slice(0, 32)) {
+        for (const label of [ed.subject, ed.object]) {
+          const k = label.toLowerCase();
+          if (label && !entByName.has(k) && !extraLabels.includes(label)) extraLabels.push(label);
+        }
+      }
+      for (const label of extraLabels.slice(0, 16)) {
+        const key = label.toLowerCase();
+        const id = 'triple:' + key;
+        nodes.push({
+          id,
+          label: String(label).slice(0, 20),
+          group: 'triple-node',
+          radius: 5.5,
+          color: '#f9e498',
+          pulseColor: '#20E5A0',
+          active: activeTripleSet.has(key),
+          faded: false,
+          labelAlways: true,
+          ringBias: 0.18,
+          data: { kind: 'triple-node', data: { name: label, kind: 'graph-node' } },
+        });
+        entByName.set(key, id);
+      }
+
+      const memById = new Map();
+      const mems = slice.memories.slice(0, 36);
+      for (const m of mems) {
+        const id = 'mem:' + m.id;
+        const isAct = activeMemSet.has(m.id);
+        const label = String(m.summary || m.content || '').replace(/\s+/g, ' ').trim().slice(0, 18);
+        nodes.push({
+          id,
+          label,
+          group: m.type === 'episodic' ? 'episodic' : 'consolidated',
+          radius: 4.5 + Math.min(5.5, m.importance * 4.5 + Math.min(2.5, m.recallCount * 0.7)),
+          color: m.type === 'episodic' ? '#39C6ED' : '#e5a83b',
+          pulseColor: m.type === 'episodic' ? '#39C6ED' : '#20E5A0',
+          active: isAct,
+          faded: Boolean(m.invalidatedAtSlice),
+          labelAlways: isAct,
+          ringBias: 0.38,
+          data: { kind: 'memory', data: m },
+        });
+        memById.set(m.id, { id, faded: Boolean(m.invalidatedAtSlice), active: isAct });
+      }
+
+      // Memory <-> Entity edges
+      for (const l of model.memoryEntities || []) {
+        const mn = memById.get(l.memoryId);
+        const en = entById.get(l.entityId);
+        if (!mn || !en) continue;
+        edges.push({
+          id: `me:${l.memoryId}-${l.entityId}`,
+          source: mn.id,
+          target: en,
+          active: mn.active,
+          faded: mn.faded,
+          dashed: mn.faded,
+          color: '#d4af37',
+          pulseColor: '#20E5A0',
+          restLength: 74,
+          width: 1,
+        });
+      }
+
+      // Entity <-> Entity relations
+      for (const r of slice.relations) {
+        const a = entById.get(r.fromId);
+        const b = entById.get(r.toId);
+        if (!a || !b) continue;
+        edges.push({
+          id: `rel:${r.id}`,
+          source: a,
+          target: b,
+          active: activeEntSet.has(r.fromId) && activeEntSet.has(r.toId),
+          color: '#f9e498',
+          pulseColor: '#20E5A0',
+          restLength: 88,
+          width: 1.2,
+        });
+      }
+
+      // Bi-temporal memory_edges (invalidated stay visible, faded + dashed)
+      for (const ed of slice.edges) {
+        const a = entByName.get(ed.subject.toLowerCase());
+        const b = entByName.get(ed.object.toLowerCase());
+        if (!a || !b) continue;
+        edges.push({
+          id: `edge:${ed.id}`,
+          source: a,
+          target: b,
+          active: !ed.invalidatedAtSlice && activeEdgeSet.has(ed.id),
+          faded: Boolean(ed.invalidatedAtSlice),
+          dashed: Boolean(ed.invalidatedAtSlice),
+          color: ed.invalidatedAtSlice ? '#6e6659' : '#e5c158',
+          pulseColor: '#f9e498',
+          restLength: 92,
+          width: ed.invalidatedAtSlice ? 1 : 1.4,
+        });
+      }
+
+      return { nodes, edges };
+    }
+
+    function syncGraph() {
+      graphCtrl.setData(buildGraphData());
+    }
+
     slider.addEventListener('input', () => {
       const v = Number(slider.value) / 1000;
       if (v >= 0.998) { isReplay = false; selectedRatio = 1; }
       else { isReplay = true; selectedRatio = Math.max(0, Math.min(1, v)); }
       updateSliderUi();
-      canvasCtrl.redraw();
+      syncGraph();
       renderReflectionList();
     });
 
@@ -212,7 +370,7 @@
       isReplay = false;
       selectedRatio = 1;
       updateSliderUi();
-      canvasCtrl.redraw();
+      syncGraph();
       renderReflectionList();
     });
 
@@ -224,186 +382,22 @@
       });
     });
 
-    function drawGraph(ctx, w, h) {
-      ctx.clearRect(0, 0, w, h);
-      plottedNodes = [];
-      if (!model || model.empty) {
-        ctx.fillStyle = 'rgba(166, 157, 142, 0.72)';
-        ctx.font = '600 13px "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(model?.connected ? 'Belum ada simpul memori di memory.db' : 'Menunggu sambungan DAMAR Core…', w / 2, h / 2 - 6);
-        ctx.fillStyle = 'rgba(110, 102, 89, 0.85)';
-        ctx.font = '11px "Segoe UI", sans-serif';
-        ctx.fillText('Simpul entitas & relasi bi-temporal akan tampil otomatis dari data asli.', w / 2, h / 2 + 14);
-        return;
-      }
-
-      const slice = sliceMemoryAt(model, currentSliceTs());
-      const cx = w / 2, cy = h / 2;
-      const radEnt = Math.min(w, h) * 0.25;
-      const radMem = Math.min(w, h) * 0.41;
-
-      // Subtle holographic rings
-      ctx.strokeStyle = 'rgba(212, 175, 55, 0.10)';
-      ctx.lineWidth = 1;
-      for (const r of [radEnt, radMem]) {
-        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-      }
-
-      const entPos = new Map();
-      const entByName = new Map();
-      const ents = slice.entities.slice(0, 28);
-      ents.forEach((e, i) => {
-        const ang = (i / Math.max(1, ents.length)) * Math.PI * 2 - Math.PI / 2;
-        const x = cx + Math.cos(ang) * radEnt;
-        const y = cy + Math.sin(ang) * radEnt;
-        const node = { kind: 'entity', x, y, r: 6 + Math.min(8, e.importance * 7), data: e, faded: e.merged };
-        entPos.set(e.id, node);
-        entByName.set(e.name.toLowerCase(), node);
-        plottedNodes.push(node);
-      });
-
-      // Synthesize virtual entity anchors ONLY for real memory_edges subjects/objects not yet in entities table
-      const extraLabels = [];
-      for (const ed of slice.edges.slice(0, 32)) {
-        for (const label of [ed.subject, ed.object]) {
-          const k = label.toLowerCase();
-          if (label && !entByName.has(k) && !extraLabels.includes(label)) extraLabels.push(label);
-        }
-      }
-      extraLabels.slice(0, 16).forEach((label, i) => {
-        const ang = ((i + 0.5) / Math.max(1, extraLabels.length)) * Math.PI * 2;
-        const x = cx + Math.cos(ang) * (radEnt * 0.62);
-        const y = cy + Math.sin(ang) * (radEnt * 0.62);
-        const node = { kind: 'triple-node', x, y, r: 5.5, data: { name: label, kind: 'graph-node' }, faded: false };
-        entByName.set(label.toLowerCase(), node);
-        plottedNodes.push(node);
-      });
-
-      const memPos = new Map();
-      const mems = slice.memories.slice(0, 36);
-      mems.forEach((m, i) => {
-        const ang = (i / Math.max(1, mems.length)) * Math.PI * 2 - Math.PI / 2;
-        const x = cx + Math.cos(ang) * radMem;
-        const y = cy + Math.sin(ang) * radMem;
-        const node = { kind: 'memory', x, y, r: 4.5 + Math.min(6, m.importance * 5 + Math.min(3, m.recallCount)), data: m, faded: m.invalidatedAtSlice };
-        memPos.set(m.id, node);
-        plottedNodes.push(node);
-      });
-
-      // Draw memory <-> entity links
-      for (const l of model.memoryEntities || []) {
-        const mn = memPos.get(l.memoryId), en = entPos.get(l.entityId);
-        if (!mn || !en) continue;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(mn.x, mn.y);
-        ctx.lineTo(en.x, en.y);
-        if (mn.faded) { ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(110, 102, 89, 0.25)'; }
-        else { ctx.strokeStyle = 'rgba(212, 175, 55, 0.22)'; }
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw entity_relations
-      for (const r of slice.relations) {
-        const a = entPos.get(r.fromId), b = entPos.get(r.toId);
-        if (!a || !b) continue;
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = 'rgba(249, 228, 152, 0.36)';
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-      }
-
-      // Draw bi-temporal memory_edges (invalidated rendered faded + dashed, never vanished)
-      for (const ed of slice.edges) {
-        const a = entByName.get(ed.subject.toLowerCase());
-        const b = entByName.get(ed.object.toLowerCase());
-        if (!a || !b) continue;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        if (ed.invalidatedAtSlice) {
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = 'rgba(110, 102, 89, 0.45)';
-          ctx.lineWidth = 1.1;
-        } else {
-          ctx.strokeStyle = 'rgba(229, 193, 88, 0.65)';
-          ctx.lineWidth = 1.6;
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Draw nodes
-      for (const n of plottedNodes) {
-        const isSel = selectedNode && selectedNode.kind === n.kind && selectedNode.data.id === n.data.id && selectedNode.data.name === n.data.name;
-        ctx.save();
-        ctx.globalAlpha = n.faded ? 0.34 : 0.96;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-        if (n.kind === 'entity' || n.kind === 'triple-node') {
-          ctx.fillStyle = n.faded ? '#6e6659' : '#f9e498';
-        } else {
-          ctx.fillStyle = n.faded ? '#6e6659' : (n.data.type === 'episodic' ? '#39C6ED' : '#e5a83b');
-        }
-        ctx.fill();
-        if (isSel) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        } else if (n.faded) {
-          ctx.setLineDash([2, 2]);
-          ctx.strokeStyle = '#a69d8e';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-        if (n.kind === 'entity' || n.kind === 'triple-node') {
-          ctx.fillStyle = n.faded ? 'rgba(166,157,142,0.55)' : 'rgba(250,246,238,0.88)';
-          ctx.font = '600 10px "Segoe UI", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(String(n.data.name || '').slice(0, 18), n.x, n.y - n.r - 4);
-        }
-        ctx.restore();
-      }
-    }
-
-    const canvas = document.getElementById('memGraphCanvas');
-    const canvasCtrl = observeCanvas(canvas, drawGraph);
-
-    canvas.addEventListener('click', (ev) => {
-      const rect = canvas.getBoundingClientRect();
-      const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
-      let hit = null, best = 18;
-      for (const n of plottedNodes) {
-        const d = Math.hypot(n.x - mx, n.y - my);
-        if (d <= n.r + 7 && d < best) { best = d; hit = n; }
-      }
-      selectedNode = hit;
-      renderInspector();
-      canvasCtrl.redraw();
-    });
-
     function renderInspector() {
       if (!selectedNode) { inspector.classList.remove('open'); return; }
       inspector.classList.add('open');
       if (selectedNode.kind === 'memory') {
         const m = selectedNode.data;
-        inspector.innerHTML = `<div class="row-top"><span class="row-main">Memori #${m.id} · <span class="tag ${m.type === 'episodic' ? 'fast' : 'slow'}">${esc(m.type)}</span>${m.invalidatedAtSlice ? ' <span class="tag invalid">invalid_at ' + esc(formatTime(m.invalidAt)) + '</span>' : ''}</span><span class="mono" style="font-size:10.5px;color:var(--text-muted)">imp ${m.importance.toFixed(2)} · recall ${m.recallCount}x</span></div><div class="row-sub" style="color:var(--text-primary)">${esc(m.summary || m.content)}</div><div class="row-sub">Sumber: ${esc(m.source)} · Terjadi: ${esc(formatTime(m.occurredAt))}</div>`;
+        inspector.innerHTML = `<div class="row-top"><span class="row-main">Memori #${m.id} · <span class="tag ${m.type === 'episodic' ? 'fast' : 'slow'}">${esc(m.type)}</span>${m.invalidatedAtSlice ? ' <span class="tag invalid">invalid_at ' + esc(formatTime(m.invalidAt)) + '</span>' : ''}</span><span class="mono" style="font-size:10.5px;color:var(--text-muted)">imp ${m.importance.toFixed(2)} · recall ${m.recallCount}x</span></div><div class="row-sub" style="color:var(--text-primary)">${esc(m.summary || m.content)}</div><div class="row-sub">${esc(m.source)} · ${esc(formatTime(m.occurredAt))}</div>`;
       } else {
         const e = selectedNode.data;
-        inspector.innerHTML = `<div class="row-top"><span class="row-main">${esc(e.name)} <span class="tag">${esc(e.kind || 'entitas')}</span></span><span class="mono" style="font-size:10.5px;color:var(--text-muted)">${e.lastSeenAt ? 'terakhir ' + esc(formatAge(e.lastSeenAt)) : ''}</span></div><div class="row-sub">Entitas asli dari memory.db${e.merged ? ' (digabung ke entitas lain)' : ''}.</div>`;
+        inspector.innerHTML = `<div class="row-top"><span class="row-main">${esc(e.name)} <span class="tag">${esc(e.kind || 'entitas')}</span></span><span class="mono" style="font-size:10.5px;color:var(--text-muted)">${e.lastSeenAt ? esc(formatAge(e.lastSeenAt)) : ''}</span></div>`;
       }
     }
 
     function renderReflectionList() {
       const list = document.getElementById('reflectionList');
       if (!model || model.empty) {
-        list.innerHTML = '<div class="empty"><strong>Belum ada memori tersimpan</strong><span>Memori episodik dan konsolidasi akan muncul di sini saat percakapan atau fakta tersimpan ke memory.db.</span></div>';
+        list.innerHTML = '<div class="empty"><strong>Belum ada memori</strong></div>';
         return;
       }
       const slice = sliceMemoryAt(model, currentSliceTs());
@@ -413,7 +407,7 @@
       document.getElementById('cntFast').textContent = String(fast.length);
       const items = activeTab === 'consolidated' ? slow : fast;
       if (!items.length) {
-        list.innerHTML = `<div class="empty"><strong>Belum ada entri ${activeTab === 'consolidated' ? 'terkonsolidasi' : 'episodik'}</strong><span>Pada titik waktu terpilih, lapisan ini kosong.</span></div>`;
+        list.innerHTML = `<div class="empty"><strong>Kosong</strong></div>`;
         return;
       }
       list.innerHTML = items.slice(0, 24).map(m => `
@@ -432,16 +426,16 @@
       const list = document.getElementById('replayList');
       const badge = document.getElementById('replayCountBadge');
       const q = model?.replayQueue || [];
-      badge.innerHTML = `<span class="dot"></span>${q.length} menunggu`;
+      badge.innerHTML = `<span class="dot"></span>${q.length} item`;
       if (!q.length) {
-        list.innerHTML = '<div class="empty"><strong>Antrean replay kosong</strong><span>Tidak ada memori episodik aktif yang menunggu konsolidasi.</span></div>';
+        list.innerHTML = '<div class="empty"><strong>Antrean kosong</strong></div>';
         return;
       }
       list.innerHTML = q.map(m => `
         <div class="row">
           <div class="row-top">
             <span class="row-main">${esc((m.summary || m.content).slice(0, 96))}</span>
-            <span class="mono" style="font-size:10.5px;color:var(--gold-pale)">skor ${m.replayPriority.toFixed(2)}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--gold-pale)">${m.replayPriority.toFixed(2)}</span>
           </div>
           <div class="row-sub">imp ${m.importance.toFixed(2)} · recall ${m.recallCount}x · ${esc(formatAge(m.occurredAt))}</div>
         </div>
@@ -449,32 +443,36 @@
     }
 
     function renderAll(truth) {
-      model = mapMemory(truth, Date.now());
-      const fb = freshnessBadge(model.connected, model.fetchedAt, 60000);
+      lastTruth = truth;
+      const now = Date.now();
+      model = mapMemory(truth, now);
+      const fb = freshnessBadge(model.connected, model.fetchedAt, 60000, now);
       const freshBadge = document.getElementById('freshBadge');
       freshBadge.className = 'badge ' + fb.cls;
       freshBadge.innerHTML = `<span class="dot"></span>${esc(fb.label)}`;
 
       const embedBadge = document.getElementById('embedBadge');
       embedBadge.className = 'badge ' + (model.stats.embeddings ? 'ok' : 'muted');
-      embedBadge.innerHTML = `<span class="dot"></span>Embedding: ${model.stats.embeddings ? 'Aktif' : 'Belum dikonfigurasi'}`;
+      embedBadge.innerHTML = `<span class="dot"></span>Embedding: ${model.stats.embeddings ? 'Aktif' : 'Nonaktif'}`;
 
       document.getElementById('kMem').textContent = model.connected ? String(model.stats.memories) : '—';
-      document.getElementById('kMemSub').textContent = model.connected ? `+${model.added24h} dalam 24 jam · ${model.stats.documents} dok` : 'Core terputus';
       document.getElementById('kEnt').textContent = model.connected ? String(model.stats.entities) : '—';
-      document.getElementById('kEntSub').textContent = model.dbAvailable ? `${model.entities.length} termuat di graf` : 'DB belum terbaca';
       document.getElementById('kEdge').textContent = model.connected ? String(model.edges.length + model.relations.length) : '—';
-      document.getElementById('kEdgeSub').textContent = `${model.edges.length} bi-temporal · ${model.relations.length} relasi`;
       document.getElementById('kInv').textContent = model.connected ? String(model.invalidatedCount) : '—';
 
       document.getElementById('provMeta').textContent = model.dbAvailable
-        ? `DB tersambung · sinkron ${formatAge(model.fetchedAt)}`
-        : `DB: ${model.dbReason || 'belum tersedia'}`;
+        ? `Sinkron ${formatAge(model.fetchedAt, now)}`
+        : (model.dbReason || 'DB belum tersedia');
 
       updateSliderUi();
       renderReflectionList();
       renderReplayQueue();
-      canvasCtrl.redraw();
+      syncGraph();
+
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      if (model.activity?.pulsing && !isReplay) {
+        settleTimer = setTimeout(() => { if (lastTruth) renderAll(lastTruth); }, 15500);
+      }
     }
 
     connect('memory', renderAll);

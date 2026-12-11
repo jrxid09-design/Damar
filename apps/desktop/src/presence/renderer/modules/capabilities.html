@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DAMAR CAPABILITIES | Live MCP Graph &amp; ReAct Stream</title>
+  <title>DAMAR CAPABILITIES</title>
   <link rel="stylesheet" href="/modules/module-shell.css" />
   <style>
     .phase {
@@ -35,27 +35,25 @@
     <header class="topbar">
       <div class="topbar-left">
         <span class="topbar-title">Capabilities</span>
-        <span class="topbar-sub">Graf Kemampuan MCP/Plugin/Skill (Menyala Hanya Saat Dipanggil) · Aliran ReAct Live</span>
       </div>
       <div class="topbar-right">
-        <span class="badge muted" id="callBadge"><span class="dot"></span>0 panggilan sesi ini</span>
+        <span class="badge muted" id="callBadge"><span class="dot"></span>0 panggilan</span>
         <span class="badge muted" id="freshBadge"><span class="dot"></span>Menunggu Core…</span>
       </div>
     </header>
 
     <section class="kpi-row">
-      <div class="kpi"><div class="kpi-val" id="kTools">—</div><div class="kpi-lbl">Tool Terpapar</div><div class="kpi-sub" id="kToolsSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kMcp">—</div><div class="kpi-lbl">Server MCP Aktif</div><div class="kpi-sub" id="kMcpSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kPlug">—</div><div class="kpi-lbl">Plugin &amp; Skill</div><div class="kpi-sub" id="kPlugSub">—</div></div>
-      <div class="kpi"><div class="kpi-val" id="kLit">—</div><div class="kpi-lbl">Simpul Menyala</div><div class="kpi-sub">Hanya dari panggilan asli</div></div>
+      <div class="kpi"><div class="kpi-val" id="kTools">—</div><div class="kpi-lbl">Tool Terpapar</div></div>
+      <div class="kpi"><div class="kpi-val" id="kMcp">—</div><div class="kpi-lbl">Server MCP</div></div>
+      <div class="kpi"><div class="kpi-val" id="kPlug">—</div><div class="kpi-lbl">Plugin &amp; Skill</div></div>
+      <div class="kpi"><div class="kpi-val" id="kLit">—</div><div class="kpi-lbl">Simpul Aktif</div></div>
     </section>
 
     <main class="grid grid-2">
-      <!-- Left: Capability Graph Canvas -->
+      <!-- Left: Obsidian Force-Directed Capability Graph -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">Graf Kemampuan (Host → MCP / Plugin / Skill)</span>
-          <span class="panel-sub">Simpul redup = belum pernah dipanggil sesi ini</span>
+          <span class="panel-title">Graf Kemampuan</span>
         </div>
         <div class="canvas-box">
           <canvas id="capGraphCanvas"></canvas>
@@ -66,7 +64,7 @@
       <div class="side-col">
         <section class="panel" style="flex:1.1;">
           <div class="panel-head">
-            <span class="panel-title">Aliran ReAct Live (Thought → Action → Observation)</span>
+            <span class="panel-title">Aliran ReAct</span>
             <span class="panel-sub" id="reactCount">0 langkah</span>
           </div>
           <div class="list" id="reactList"></div>
@@ -74,7 +72,7 @@
 
         <section class="panel" style="flex:0.9;">
           <div class="panel-head">
-            <span class="panel-title">Katalog &amp; Taksonomi Kendali MCP</span>
+            <span class="panel-title">Katalog Kemampuan</span>
             <span class="panel-sub" id="nodeCount">0 simpul</span>
           </div>
           <div class="list" id="capList"></div>
@@ -83,119 +81,137 @@
     </main>
 
     <footer class="prov-bar">
-      <span>Sumber: /api/r9/kapabilitas + /api/v1/console/mcp/* + /api/r9/activity (live)</span>
-      <span class="mono" id="provMeta">Menunggu data Core…</span>
+      <span>/api/r9/kapabilitas · /api/r9/activity</span>
+      <span class="mono" id="provMeta">Menunggu Core…</span>
     </footer>
   </div>
 
   <script src="/modules/module-shell.js"></script>
   <script src="/modules/module-mappers.js"></script>
+  <script src="/modules/obsidian-graph.js"></script>
   <script>
     'use strict';
-    const { esc, formatAge, formatTime, freshnessBadge, observeCanvas, connect } = window.DamarModuleShell;
+    const { esc, formatAge, formatTime, freshnessBadge, connect } = window.DamarModuleShell;
     const { mapCapabilities } = window.DamarModuleMappers;
+    const { mountObsidianGraph } = window.DamarObsidianGraph;
 
+    let lastTruth = null;
     let model = null;
+    let settleTimer = null;
 
-    function drawCapGraph(ctx, w, h) {
-      ctx.clearRect(0, 0, w, h);
-      if (!model || !model.nodes.length) {
-        ctx.fillStyle = 'rgba(166, 157, 142, 0.75)';
-        ctx.font = '600 13px "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(model?.connected ? 'Belum ada simpul kapabilitas terbaca' : 'Menunggu sambungan DAMAR Core…', w / 2, h / 2 - 6);
-        ctx.fillStyle = 'rgba(110, 102, 89, 0.85)';
-        ctx.font = '11px "Segoe UI", sans-serif';
-        ctx.fillText('Simpul MCP, plugin, dan skill hanya menyala saat dipanggil oleh giliran agen asli.', w / 2, h / 2 + 14);
-        return;
+    const graphCtrl = mountObsidianGraph(document.getElementById('capGraphCanvas'), {
+      physics: { repulsion: 2600, defaultRestLength: 96, centerPull: 0.008, anchorPull: 0.06, driftAmp: 0.055 },
+      emptyText: () => (model?.connected ? 'Belum ada simpul kapabilitas' : 'Menunggu Core…'),
+    });
+
+    function buildGraphData() {
+      if (!model || !model.nodes.length) return { nodes: [], edges: [] };
+
+      const nodes = [];
+      const edges = [];
+
+      // Simpul inti graf kemampuan bernama "Damar"
+      nodes.push({
+        id: 'core:damar',
+        label: 'Damar',
+        group: 'core',
+        isCore: true,
+        radius: 20,
+        color: '#e5c158',
+        pulseColor: '#20E5A0',
+        active: Boolean(model.isPulsing),
+        labelAlways: true,
+      });
+
+      const capNodes = model.nodes.slice(0, 32);
+      const presentIds = new Set(['core:damar']);
+      for (const n of capNodes) {
+        const isPulsing = Boolean(n.pulsing);
+        const col = n.group === 'mcp' ? '#e5c158' : (n.group === 'plugin' ? '#39C6ED' : '#a69d8e');
+        nodes.push({
+          id: n.id,
+          label: String(n.name).slice(0, 18) + (n.invoked ? ` (${n.invokedCount})` : ''),
+          group: n.group,
+          radius: isPulsing ? 9.5 : (n.invoked ? 7.5 : 5.5),
+          color: n.invoked ? '#20E5A0' : col,
+          pulseColor: '#20E5A0',
+          active: isPulsing,
+          faded: !n.invoked && !isPulsing,
+          labelAlways: isPulsing || n.invoked,
+          data: n,
+        });
+        presentIds.add(n.id);
+
+        edges.push({
+          id: `damar->${n.id}`,
+          source: 'core:damar',
+          target: n.id,
+          active: isPulsing,
+          faded: !n.invoked && !isPulsing,
+          dashed: !n.invoked && !isPulsing,
+          color: n.invoked ? '#f9e498' : '#6e6659',
+          pulseColor: '#20E5A0',
+          restLength: n.group === 'mcp' ? 92 : (n.group === 'plugin' ? 106 : 118),
+          width: isPulsing ? 1.8 : (n.invoked ? 1.35 : 1),
+        });
       }
 
-      const cx = w / 2, cy = h / 2;
-      const rOuter = Math.min(w, h) * 0.37;
+      // Real files touched during Core activity (never fabricated)
+      for (const f of (model.activeFiles || []).slice(0, 10)) {
+        const parent = presentIds.has(f.parentId) ? f.parentId : 'core:damar';
+        const isPulsing = Boolean(f.pulsing);
+        nodes.push({
+          id: f.id,
+          label: String(f.name).slice(0, 20),
+          group: 'file',
+          radius: isPulsing ? 6.5 : 4.5,
+          color: '#39C6ED',
+          pulseColor: '#39C6ED',
+          active: isPulsing,
+          faded: !isPulsing,
+          labelAlways: isPulsing,
+          data: f,
+        });
+        edges.push({
+          id: `${parent}->${f.id}`,
+          source: parent,
+          target: f.id,
+          active: isPulsing,
+          faded: !isPulsing,
+          dashed: !isPulsing,
+          color: '#39C6ED',
+          pulseColor: '#39C6ED',
+          pulseDir: f.kind === 'read' ? -1 : 1,
+          restLength: 62,
+          width: isPulsing ? 1.5 : 1,
+        });
+      }
 
-      // Host node in center
-      ctx.beginPath();
-      ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(212, 175, 55, 0.18)';
-      ctx.fill();
-      ctx.strokeStyle = model.totalCalls > 0 ? '#f9e498' : 'rgba(212, 175, 55, 0.45)';
-      ctx.lineWidth = model.totalCalls > 0 ? 2 : 1.2;
-      ctx.stroke();
-      ctx.fillStyle = '#f9e498';
-      ctx.font = '700 9.5px "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('HOST', cx, cy + 3);
-
-      const nodes = model.nodes.slice(0, 32);
-      nodes.forEach((n, idx) => {
-        const ang = (idx / Math.max(1, nodes.length)) * Math.PI * 2 - Math.PI / 2;
-        const x = cx + Math.cos(ang) * rOuter;
-        const y = cy + Math.sin(ang) * rOuter;
-
-        // Edge: lights up ONLY when actually invoked
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(x, y);
-        if (n.invoked) {
-          ctx.strokeStyle = 'rgba(249, 228, 152, 0.85)';
-          ctx.lineWidth = 2;
-        } else {
-          ctx.setLineDash([3, 4]);
-          ctx.strokeStyle = 'rgba(110, 102, 89, 0.28)';
-          ctx.lineWidth = 1;
-        }
-        ctx.stroke();
-        ctx.restore();
-
-        // Node circle
-        ctx.save();
-        ctx.globalAlpha = n.invoked ? 1.0 : 0.38;
-        ctx.beginPath();
-        ctx.arc(x, y, n.invoked ? 8.5 : 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = n.invoked
-          ? '#20E5A0'
-          : (n.group === 'mcp' ? '#e5c158' : n.group === 'plugin' ? '#39C6ED' : '#a69d8e');
-        ctx.fill();
-        if (n.invoked) {
-          ctx.strokeStyle = '#f9e498';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-        }
-        ctx.fillStyle = n.invoked ? '#faf6ee' : 'rgba(166, 157, 142, 0.75)';
-        ctx.font = (n.invoked ? '700 ' : '500 ') + '9.5px "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(String(n.name).slice(0, 15) + (n.invoked ? ` (${n.invokedCount})` : ''), x, y - 10);
-        ctx.restore();
-      });
+      return { nodes, edges };
     }
 
-    const canvasCtrl = observeCanvas(document.getElementById('capGraphCanvas'), drawCapGraph);
-
     function renderAll(truth) {
-      model = mapCapabilities(truth, Date.now());
-      const fb = freshnessBadge(model.connected, model.asOf, 30000);
+      lastTruth = truth;
+      const now = Date.now();
+      model = mapCapabilities(truth, now);
+      const fb = freshnessBadge(model.connected, model.asOf, 30000, now);
       const freshEl = document.getElementById('freshBadge');
       freshEl.className = 'badge ' + fb.cls;
       freshEl.innerHTML = `<span class="dot"></span>${esc(fb.label)}`;
 
       const cb = document.getElementById('callBadge');
       cb.className = 'badge ' + (model.totalCalls > 0 ? 'ok' : 'muted');
-      cb.innerHTML = `<span class="dot"></span>${model.totalCalls} panggilan sesi ini`;
+      cb.innerHTML = `<span class="dot"></span>${model.totalCalls} panggilan`;
 
       document.getElementById('kTools').textContent = model.summary.toolsExposed != null ? `${model.summary.toolsExposed}/${model.summary.toolsTotal ?? '-'}` : '—';
-      document.getElementById('kToolsSub').textContent = model.summary.clientsRunning != null ? `${model.summary.clientsRunning} klien berjalan` : 'Registry Core';
-      document.getElementById('kMcp').textContent = model.connected ? String(model.summary.mcpConnected) : '—';
-      document.getElementById('kMcpSub').textContent = `dari ${model.summary.mcpServers} server MCP`;
-      document.getElementById('kPlug').textContent = model.connected ? String(model.summary.plugins) : '—';
-      document.getElementById('kPlugSub').textContent = `${model.nodes.filter(n => n.group === 'skill').length} skill profil`;
+      document.getElementById('kMcp').textContent = model.connected ? `${model.summary.mcpConnected}/${model.summary.mcpServers}` : '—';
+      document.getElementById('kPlug').textContent = model.connected ? String(model.summary.plugins + model.nodes.filter(n => n.group === 'skill').length) : '—';
       document.getElementById('kLit').textContent = model.connected ? `${model.activeInvokedNodes}/${model.nodes.length}` : '—';
 
-      // ReAct stream
       document.getElementById('reactCount').textContent = model.reactStream.length + ' langkah';
       const rList = document.getElementById('reactList');
       if (!model.reactStream.length) {
-        rList.innerHTML = '<div class="empty"><strong>Belum ada langkah ReAct pada sesi ini</strong><span>Saat agen menjalankan giliran, aliran Thought → Action → Observation dari Core akan mengalir di sini secara langsung.</span></div>';
+        rList.innerHTML = '<div class="empty"><strong>Belum ada langkah ReAct</strong></div>';
       } else {
         rList.innerHTML = model.reactStream.slice(0, 24).map(r => `
           <div class="row">
@@ -208,25 +224,29 @@
         `).join('');
       }
 
-      // Capability catalog list
       document.getElementById('nodeCount').textContent = model.nodes.length + ' simpul';
       const cList = document.getElementById('capList');
       if (!model.nodes.length) {
-        cList.innerHTML = '<div class="empty"><strong>Belum ada kapabilitas terdaftar</strong><span>Server MCP, plugin, dan skill dari Core tampil di sini.</span></div>';
+        cList.innerHTML = '<div class="empty"><strong>Belum ada kapabilitas</strong></div>';
       } else {
         cList.innerHTML = model.nodes.map(n => `
           <div class="row ${n.invoked ? '' : 'faded'}">
             <div class="row-top">
               <span class="row-main">${esc(n.name)} <span class="ctrl-tag">${esc(n.control)}</span></span>
-              <span class="badge ${n.invoked ? 'ok' : 'muted'}"><span class="dot"></span>${n.invoked ? n.invokedCount + 'x dipanggil' : 'Belum dipanggil'}</span>
+              <span class="badge ${n.pulsing ? 'ok' : (n.invoked ? 'warn' : 'muted')}"><span class="dot"></span>${n.pulsing ? 'Aktif · ' + n.invokedCount + 'x' : (n.invoked ? n.invokedCount + 'x' : 'Siaga')}</span>
             </div>
-            <div class="row-sub">${esc(n.group.toUpperCase())} · transpor ${esc(n.transport)} · ${n.running ? 'aktif' : 'tidak aktif'}${n.lastError ? ' · ' + esc(n.lastError) : ''}</div>
+            <div class="row-sub">${esc(n.group.toUpperCase())} · ${esc(n.transport)} · ${n.running ? 'aktif' : 'nonaktif'}${n.lastError ? ' · ' + esc(n.lastError) : ''}</div>
           </div>
         `).join('');
       }
 
-      document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf)}` : 'Menunggu snapshot';
-      canvasCtrl.redraw();
+      document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf, now)}` : 'Menunggu snapshot';
+      graphCtrl.setData(buildGraphData());
+
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      if (model.isPulsing) {
+        settleTimer = setTimeout(() => { if (lastTruth) renderAll(lastTruth); }, 15500);
+      }
     }
 
     connect('capabilities', renderAll);

@@ -218,9 +218,10 @@ function createMemoryConsolidator({ memoryEngine, memoryService = null, settings
       }
     } catch {}
 
-    if (!seen.size) return { text: null, used: 0 };
+    if (!seen.size) return { text: null, used: 0, ids: [] };
     const items = [...seen.values()].sort((a, b) => (b.importance || 0) - (a.importance || 0));
     const lines = [];
+    const usedIds = [];
     let chars = 0;
     for (const item of items) {
       const content = cleanSnippet(item.content, 300).replace(/<\/?persistent-memory>/gi, '');
@@ -228,11 +229,14 @@ function createMemoryConsolidator({ memoryEngine, memoryService = null, settings
       const line = `- ${content}`;
       if (chars + line.length + 1 > maxChars) break;
       lines.push(line);
+      const numId = Number(item.id);
+      if (Number.isSafeInteger(numId)) usedIds.push(numId);
       chars += line.length + 1;
     }
-    if (!lines.length) return { text: null, used: 0 };
+    if (!lines.length) return { text: null, used: 0, ids: [] };
     return {
       used: lines.length,
+      ids: usedIds,
       text: 'Memori persisten Damar dari percakapan sebelumnya (fakta dan konteks pemilik lintas sesi; gunakan untuk menjawab pertanyaan tentang pemilik atau hal yang pernah disampaikan):\n<persistent-memory>\n'
         + lines.join('\n')
         + '\n</persistent-memory>',

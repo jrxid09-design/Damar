@@ -540,6 +540,11 @@ function pendingPermission(activity = []) {
 const int = v => (Number.isSafeInteger(v) ? v : null);
 const activityRow = a => ({ seq: a.seq, turnId: text(a.turnId, 60), kind: text(a.kind, 20), file: text(a.file, 120), added: int(a.added),
   removed: int(a.removed), status: text(a.status, 20), at: a.at ?? null,
+  // Real Core tool/model/memory-ID metadata for live graph pulse (strictly redacted: no prompts, args, or memory text).
+  ...(a.tool ? { tool: text(a.tool, 80) } : {}),
+  ...(a.provider ? { provider: text(a.provider, 40) } : {}),
+  ...(a.model ? { model: text(a.model, 80) } : {}),
+  ...(Array.isArray(a.memoryIds) && a.memoryIds.length ? { memoryIds: a.memoryIds.map(Number).filter(Number.isSafeInteger).slice(0, 24) } : {}),
   // Mata Dewa watchlist alert: source + label ("<camera> · watchlist match"); the plate (detail) is owner-only and never copied.
   ...(a.kind === 'alert' ? { source: text(a.source, 20), label: text(a.label, 80) } : {}),
   // Pandawa discussion progress: ids/round/state only, never text.

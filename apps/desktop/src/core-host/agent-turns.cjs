@@ -165,7 +165,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   }
   function noteActivity(turn, e) {
     let a = null;
-    if (e.type === 'turn_start') a = { kind: 'turn_start', detail: e.detail || null };
+    if (e.type === 'turn_start') a = { kind: 'turn_start', ...(e.provider ? { provider: String(e.provider).slice(0, 40) } : {}), ...(e.model ? { model: String(e.model).slice(0, 80) } : {}), detail: e.detail || null };
+    else if (e.type === 'memory_recall' && Array.isArray(e.memoryIds) && e.memoryIds.length) a = { kind: 'memory_recall', memoryIds: e.memoryIds.map(Number).filter(Number.isSafeInteger).slice(0, 24) };
+    else if (e.type === 'memory_write' && Array.isArray(e.memoryIds) && e.memoryIds.length) a = { kind: 'memory_write', memoryIds: e.memoryIds.map(Number).filter(Number.isSafeInteger).slice(0, 24) };
     else if (e.type === 'tool_call' && e.name) a = { kind: classifyToolCallKind(e.name), tool: String(e.name).slice(0, 80), detail: String(e.name).slice(0, 200) };
     else if (e.type === 'tool' && ['READ', 'GLOB', 'GREP'].includes(e.badge)) a = { kind: 'read', tool: e.badge, file: e.badge === 'READ' ? base(e.target) : null, detail: e.target };
     else if (e.type === 'tool' && ['RUN', 'VERIFY'].includes(e.badge)) a = { kind: 'run', tool: e.badge, detail: e.target };
@@ -307,6 +309,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     const persistentMemory = memoryConsolidator
       ? await memoryConsolidator.recallContext(turn.text, { maxChars: 2200 }).catch(() => null)
       : null;
+    if (Array.isArray(persistentMemory?.ids) && persistentMemory.ids.length) {
+      noteActivity(turn, { type: 'memory_recall', memoryIds: persistentMemory.ids, t: Date.now() });
+    }
     const cog = cogMod.contextFor({ settings, projectMemory, persistentMemory, root: turn.root, text: turn.text, history: history.get(turn.cliSession) || [], skills: settings?.route(turn.root, turn.text) || [] });
     const msgs = cog.messages; push(turn, cog.trace);
     // Werkudara directives (Owner mandate 2026-12-05): pending corrections from the
@@ -490,7 +495,11 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       h.push(...rows);
       history.set(turn.cliSession, h.slice(-HISTORY_TURNS * 2));
       if (memoryConsolidator) {
-        await memoryConsolidator.recordTurn({ session: turn.cliSession, root: turn.root, userText: turn.text, assistantText: text || '' }).catch(() => {});
+        const rec = await memoryConsolidator.recordTurn({ session: turn.cliSession, root: turn.root, userText: turn.text, assistantText: text || '' }).catch(() => null);
+        const committedIds = Array.isArray(rec?.committed)
+          ? rec.committed.map(c => Number(c?.id ?? c?.memory?.id)).filter(Number.isSafeInteger)
+          : [];
+        if (committedIds.length) noteActivity(turn, { type: 'memory_write', memoryIds: committedIds, t: Date.now() });
       }
     }
     clearInterval(fence);
@@ -538,7 +547,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         artifacts: { expected, source: declared ? 'declared' : expected.length ? 'prompt' : null, pre: harness.snapshotArtifacts(root, expected) } };
       turns.set(turn.id, turn); bySession.set(key, turn.id);
       note({ type: 'START', turnId: turn.id, session: cliSession, text: text.slice(0, 2000), ...(expected.length ? { expectArtifacts: expected, artifactSource: turn.artifacts.source } : {}) });
-      noteActivity(turn, { type: 'turn_start', t: Date.now(), detail: text.slice(0, 120) });
+      noteActivity(turn, { type: 'turn_start', t: Date.now(), provider: selectedProvider?.id || null, model: selectedProvider?.model || null, detail: text.slice(0, 120) });
       setImmediate(() => run(turn));
       return { turnId: turn.id, workspace: turn.root, ...(expected.length ? { expectArtifacts: expected, artifactSource: turn.artifacts.source } : {}) };
     },

@@ -167,7 +167,7 @@ html, body {
   overflow-x: hidden;
   padding-right: 2px;
 }
-.grid-2 { grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); }
+.grid-2 { grid-template-columns: minmax(0, 1.55fr) minmax(215px, 0.95fr); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-auto { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 
@@ -235,7 +235,7 @@ html, body {
   position: relative;
   width: 100%;
   flex: 1;
-  min-height: 220px;
+  min-height: 120px;
   border-radius: 9px;
   border: 1px solid rgba(212, 175, 55, 0.18);
   background: radial-gradient(circle at 50% 50%, rgba(26, 24, 32, 0.55) 0%, rgba(7, 7, 9, 0.94) 100%);
@@ -327,9 +327,11 @@ input[type="range"] {
 ::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.26); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(249, 228, 152, 0.45); }
 
-/* Responsive collapse (narrow stage / resized Presence window) */
-@media (max-width: 960px) {
-  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+/* Responsive collapse (very narrow stage / resized Presence window) */
+@media (max-width: 640px) {
+  .grid-2, .grid-3 { grid-template-columns: 1fr; grid-auto-rows: max-content; align-content: start; }
+  .grid-2 > .panel, .grid-2 > .side-col { min-height: auto; }
+  .grid-2 .canvas-box { min-height: 260px; }
   .topbar-sub { max-width: 100%; }
 }
 @media (max-width: 600px) {

@@ -59,6 +59,7 @@ const FILES = Object.freeze({
   '/modules/module-shell.css': 'modules/module-shell.css',
   '/modules/module-shell.js': 'modules/module-shell.js',
   '/modules/module-mappers.js': 'modules/module-mappers.js',
+  '/modules/obsidian-graph.js': 'modules/obsidian-graph.js',
   '/modules/memory.html': 'modules/memory.html',
   '/modules/authority.html': 'modules/authority.html',
   '/modules/models.html': 'modules/models.html',
