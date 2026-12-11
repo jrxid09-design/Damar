@@ -7,14 +7,22 @@
 // the Core DPAPI key vault (key-store.cjs), never in plaintext files, never in logs, and
 // never returned in any API response. Authorization codes and PKCE verifiers are single-use.
 //
-// OAuth CLIENT credentials (clientId / clientSecret) are NEVER hardcoded here: GitHub push
-// protection blocks them, and each user must use their own client (the official CLI clients'
-// public credentials included). The owner enters a provider's client credentials once in
-// Control (Provider -> Login akun & langganan), they are stored in the DPAPI vault under
+// CLIENT SECRETS are NEVER stored in this repository: GitHub push protection rejects them and
+// no user may ship someone else's secret. Only PUBLIC OAuth client IDs of official open-source
+// CLIs are listed below (public identifiers, not credentials: Claude Code, Codex CLI, GitHub
+// Copilot extension, Qwen Code). Providers whose flow truly needs a client secret
+// (gemini-cli, antigravity, iflow) keep empty defaults: the owner registers their own OAuth
+// app once, Control stores { clientId, clientSecret } in the DPAPI vault under
 // `oauth-client-<id>` via setClientCredentials(), and getProvider() merges them over the
-// empty defaults below. Until configured, start() refuses with OAUTH_CLIENT_NOT_CONFIGURED.
+// defaults. Until configured, start() refuses with OAUTH_CLIENT_NOT_CONFIGURED.
+//
+// Flows that need no form and no owner credential: openrouter (PKCE), kiro (dynamic client
+// registration), glm (CLI-init device flow), github/qwen (device code with the public client
+// ID), claude/codex (PKCE with the public client ID plus a managed loopback callback listener
+// so the browser redirect completes the login without any pasted URL).
 
 const crypto = require('node:crypto');
+const http = require('node:http');
 
 const b64url = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest();
@@ -40,7 +48,8 @@ const PROVIDERS = Object.freeze({
     label: 'Claude Code',
     flow: 'auth-code',
     pkce: true,
-    clientId: '',
+    // Public client ID shipped by the official Claude Code CLI (not a secret).
+    clientId: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
     authUrl: 'https://claude.ai/oauth/authorize',
     tokenUrl: 'https://api.anthropic.com/v1/oauth/token',
     profileUrl: 'https://api.anthropic.com/api/oauth/profile',
@@ -61,7 +70,8 @@ const PROVIDERS = Object.freeze({
     label: 'OpenAI Codex',
     flow: 'auth-code',
     pkce: true,
-    clientId: '',
+    // Public client ID shipped by the official Codex CLI (not a secret).
+    clientId: 'app_EMoamEEZ73f0CkXaXp7hrann',
     authUrl: 'https://auth.openai.com/oauth/authorize',
     tokenUrl: 'https://auth.openai.com/oauth/token',
     baseUrl: 'https://chatgpt.com/backend-api/codex',
@@ -119,7 +129,8 @@ const PROVIDERS = Object.freeze({
     alias: 'gh',
     label: 'GitHub Copilot',
     flow: 'device-code',
-    clientId: '',
+    // Public client ID of the official GitHub Copilot editor extension (not a secret).
+    clientId: 'Iv1.b507a08c87ecfe98',
     deviceCodeUrl: 'https://github.com/login/device/code',
     tokenUrl: 'https://github.com/login/oauth/access_token',
     copilotTokenUrl: 'https://api.github.com/copilot_internal/v2/token',
@@ -211,7 +222,8 @@ const PROVIDERS = Object.freeze({
     label: 'Qwen Code',
     flow: 'device-code',
     pkce: true,
-    clientId: '',
+    // Public client ID shipped by the official Qwen Code CLI (not a secret).
+    clientId: 'f0304373b74a44d2b584a3fb70ca9e56',
     deviceCodeUrl: 'https://chat.qwen.ai/api/v1/oauth2/device/code',
     tokenUrl: 'https://chat.qwen.ai/api/v1/oauth2/token',
     baseUrl: 'https://portal.qwen.ai/v1',
@@ -267,6 +279,21 @@ const SUBSCRIPTION_PROVIDER_IDS = Object.freeze([
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_REFRESH_LEAD_MS = 5 * 60 * 1000;
+
+// Providers whose official public client accepts a loopback redirect. Core opens a small
+// listener on that exact redirect URI, so approving in the browser finishes the login with
+// no pasted callback URL. Codex pins port 1455 (the value registered by the Codex CLI);
+// Claude accepts any loopback port.
+const LOOPBACK_CALLBACKS = Object.freeze({
+  claude: { port: 0, path: '/callback' },
+  codex: { port: 1455, path: '/auth/callback' },
+});
+
+function needsOwnerClient(P) {
+  if (!P) return false;
+  if (P.flow === 'openrouter-pkce' || P.id === 'kiro' || P.id === 'glm') return false;
+  return !P.clientId;
+}
 
 function parseVaultBundle(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -368,6 +395,76 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
     return { P, st: states.get(id) };
   }
 
+  // Managed loopback callback listeners (claude, codex): one per provider, closed on success,
+  // denial, expiry, or after the code lifetime. They exist only on 127.0.0.1.
+  const loopbackListeners = new Map();
+
+  function callbackResultPage(ok, message) {
+    const safe = String(message || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return '<!doctype html><meta charset="utf-8"><title>DAMAR OAuth</title>' +
+      '<body style="font-family:system-ui;background:#0b0b0d;color:#e8e3d8;display:grid;place-items:center;height:100vh;margin:0">' +
+      '<div style="text-align:center;max-width:440px;padding:20px"><h2 style="margin:0 0 6px">DAMAR</h2>' +
+      '<p style="font-size:15px;line-height:1.5">' + safe + '</p>' +
+      '<p style="font-size:12px;color:#9a958a">' + (ok ? 'Kembali ke DAMAR Control; jendela ini boleh ditutup.' : 'Kembali ke DAMAR Control dan coba lagi.') + '</p></div></body>';
+  }
+
+  function stopLoopback(providerId) {
+    const entry = loopbackListeners.get(providerId);
+    if (!entry) return;
+    loopbackListeners.delete(providerId);
+    if (entry.timer) clearTimeout(entry.timer);
+    try { entry.server.close(); } catch {}
+  }
+
+  function startLoopbackListener(P, requestedPort) {
+    const plan = LOOPBACK_CALLBACKS[P.id];
+    stopLoopback(P.id);
+    return new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => {
+        handleLoopbackRequest(P, plan, req, res).catch(() => {
+          try { res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); res.end('DAMAR OAuth callback failed.'); } catch {}
+        });
+      });
+      server.on('error', (e) => {
+        const code = e && e.code === 'EADDRINUSE' ? 'OAUTH_CALLBACK_PORT_BUSY' : 'OAUTH_CALLBACK_LISTEN_FAILED';
+        reject(fail(code, 502, { port: requestedPort }));
+      });
+      server.listen(requestedPort || 0, '127.0.0.1', () => {
+        const port = server.address().port;
+        const url = 'http://localhost:' + port + plan.path;
+        const timer = setTimeout(() => stopLoopback(P.id), PENDING_TTL_MS);
+        timer.unref?.();
+        loopbackListeners.set(P.id, { server, url, timer });
+        server.unref?.();
+        log('oauth.loopback_ready', { provider: P.id, port });
+        resolve({ server, url, port });
+      });
+    });
+  }
+
+  async function handleLoopbackRequest(P, plan, req, res) {
+    const u = new URL(req.url || '/', 'http://localhost');
+    if (u.pathname !== plan.path) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    const error = u.searchParams.get('error') || undefined;
+    const code = u.searchParams.get('code') || undefined;
+    const state = u.searchParams.get('state') || undefined;
+    let result;
+    try {
+      result = await handleCallback(P.id, { code, state, error });
+    } catch (e) {
+      result = { ok: false, error: e.message || 'OAUTH_FAILED' };
+    }
+    const ok = !!(result && result.ok);
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(callbackResultPage(ok, ok ? ('Akun ' + P.label + ' berhasil terhubung.') : ('Login ' + P.label + ' tidak selesai (' + ((result && result.error) || 'OAUTH_FAILED') + ').')));
+    const terminal = ok || ['OAUTH_DENIED', 'OAUTH_CODE_EXPIRED', 'OAUTH_EXCHANGE_FAILED', 'OAUTH_STATE_MISMATCH'].includes(result && result.error);
+    if (terminal) stopLoopback(P.id);
+  }
+
   function loadBundle(providerId) {
     const { P } = getProvider(providerId);
     return parseVaultBundle(keyStore.load(P.vaultId));
@@ -442,11 +539,10 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
     const opts = typeof providerIdOrOpts === 'string' ? (maybeOpts || {}) : (providerIdOrOpts || {});
     const { P, st } = getProvider(providerId);
 
-    // Client credentials come from the owner (vault), never from code defaults.
-    // openrouter-pkce needs none; kiro registers its client dynamically; glm uses its own
-    // CLI-init endpoint. Every other flow needs a configured clientId first.
-    const needsClient = P.flow !== 'openrouter-pkce' && P.id !== 'kiro' && P.id !== 'glm';
-    if (needsClient && !P.clientId) throw fail('OAUTH_CLIENT_NOT_CONFIGURED', 400);
+    // One-click providers carry a public client ID (or register one dynamically) and start
+    // with zero stored credentials. Only providers whose flow truly needs an owner-created
+    // OAuth app (client secret) still require vault credentials.
+    if (needsOwnerClient(P) && !P.clientId) throw fail('OAUTH_CLIENT_NOT_CONFIGURED', 400);
 
     if (P.flow === 'openrouter-pkce') {
       const callbackUrl = opts.callbackUrl || '';
@@ -465,9 +561,23 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
     }
 
     if (P.flow === 'auth-code') {
-      const callbackUrl = opts.callbackUrl || '';
-      const validCb = new RegExp('^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?/oauth/' + P.id.replace('-', '\\-') + '/callback$');
-      if (!validCb.test(callbackUrl)) throw fail('OAUTH_CALLBACK_INVALID', 400);
+      let callbackUrl = opts.callbackUrl || '';
+      let autoCallback = false;
+      const plan = LOOPBACK_CALLBACKS[P.id];
+      if (!callbackUrl && plan) {
+        if (opts.loopback === false) {
+          // Shape-only mode for tests: compute the redirect URI without binding a socket.
+          callbackUrl = 'http://localhost:' + (plan.port || 1455) + plan.path;
+          autoCallback = true;
+        } else {
+          const listener = await startLoopbackListener(P, opts.loopbackPort ?? plan.port);
+          callbackUrl = listener.url;
+          autoCallback = true;
+        }
+      } else {
+        const validCb = new RegExp('^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?/oauth/' + P.id.replace('-', '\\-') + '/callback$');
+        if (!validCb.test(callbackUrl)) throw fail('OAUTH_CALLBACK_INVALID', 400);
+      }
       const verifier = P.pkce ? b64url(crypto.randomBytes(32)) : null;
       const state = b64url(crypto.randomBytes(16));
       st.pending = { verifier, state, callbackUrl, at: now() };
@@ -484,7 +594,7 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
       if (P.extraParams) {
         for (const [k, v] of Object.entries(P.extraParams)) u.searchParams.set(k, String(v));
       }
-      log('oauth.start', { provider: P.id, flow: P.flow });
+      log('oauth.start', { provider: P.id, flow: P.flow, autoCallback });
       return {
         provider: P.id,
         flow: 'auth-code',
@@ -492,6 +602,7 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
         state,
         codeChallengeMethod: verifier ? 'S256' : null,
         callbackUrl,
+        autoCallback,
         expiresInSec: PENDING_TTL_MS / 1000,
       };
     }
@@ -929,6 +1040,8 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
     return {
       connections: Object.values(PROVIDERS).map((P) => {
         const st = states.get(P.id);
+        const storedClient = getClientCredentials(P.id);
+        const effective = storedClient ? { ...P, clientId: storedClient.clientId || P.clientId, clientSecret: storedClient.clientSecret || P.clientSecret || '' } : P;
         const present = keyStore.has(P.vaultId);
         let connState = present ? st.connState : 'disconnected';
         if (present && connState === 'connected' && st.expiresAt && st.expiresAt <= now()) connState = 'expired';
@@ -941,7 +1054,9 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
           status: connState,
           expiresAt: st.expiresAt,
           hasRefreshToken: st.hasRefreshToken,
-          hasClient: !!(getClientCredentials(P.id)?.clientId || P.id === 'openrouter' || P.id === 'kiro' || P.id === 'glm'),
+          hasClient: !needsOwnerClient(effective),
+          requiresClientSecret: needsOwnerClient(effective),
+          autoCallback: !!LOOPBACK_CALLBACKS[P.id],
           identity: st.identity,
           sync: st.syncNote,
           lastOutcome: st.lastOutcome,
@@ -953,6 +1068,7 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
 
   async function disconnect(providerId = 'openrouter') {
     const { P, st } = getProvider(providerId);
+    stopLoopback(P.id);
     keyStore.forget(P.vaultId);
     if (registrySync) {
       try {
@@ -998,7 +1114,9 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
         if (!PROVIDERS[providerId]) return json(404, { success: false, error: 'OAUTH_PROVIDER_UNKNOWN' });
         if (action === 'start') {
           const host = req.headers.host || '127.0.0.1';
-          const data = await start(providerId, { callbackUrl: 'http://' + host + '/oauth/' + providerId + '/callback' });
+          // Managed loopback providers open their own listener; the rest use Core's callback route.
+          const opts = LOOPBACK_CALLBACKS[providerId] ? {} : { callbackUrl: 'http://' + host + '/oauth/' + providerId + '/callback' };
+          const data = await start(providerId, opts);
           return json(200, { success: true, data });
         }
         if (action === 'exchange') {

@@ -68,7 +68,7 @@ function baseState() {
         ms: 4,
         data: {
           connections: [
-            { id: 'claude', alias: 'cc', label: 'Claude Code', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: false, models: ['claude-sonnet-4-5-20250929'] },
+            { id: 'gemini-cli', alias: 'gc', label: 'Gemini CLI', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: false, requiresClientSecret: true, models: ['gemini-2.5-pro'] },
             { id: 'openrouter', alias: 'or', label: 'OpenRouter', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: true, hasRefreshToken: false, models: ['auto'] },
           ],
         },
@@ -172,13 +172,14 @@ test('MODELCAT 4: Segmen Provider memakai kelompok model yang sama; kartu OAuth 
   assert.ok(html.includes('model-group-head'), 'model pada koneksi aktif dikelompokkan per provider');
   assert.ok(html.includes('data-copy-model="deepseek/deepseek-flash"'), 'kartu model tetap memakai kartu metadata 9router');
 
-  assert.ok(html.includes('oauth-client-form'), 'kartu OAuth tanpa client menampilkan formulir kredensial');
-  assert.ok(html.includes('data-oauth-client-save="claude"'), 'tombol simpan kredensial client OAuth ada');
-  assert.ok(html.includes('oauthClient_claude_id'), 'isian Client ID ada di kartu');
-  assert.ok(html.includes('oauthClient_claude_secret'), 'isian Client Secret ada di kartu');
-  assert.ok(html.includes('disabled title="Isi dan simpan Client ID dulu"'), 'Login OAuth nonaktif sampai kredensial tersimpan');
-  assert.ok(!html.includes('data-oauth-login="claude"'), 'Login OAuth yang belum terkonfigurasi tidak bisa ditekan');
-  assert.ok(html.includes('data-oauth-login="openrouter"'), 'Login OAuth tetap aktif untuk provider yang sudah terkonfigurasi');
+  assert.ok(html.includes('oauth-client-form'), 'kartu OAuth tanpa client menampilkan formulir setup aplikasi');
+  assert.ok(html.includes('data-oauth-client-save="gemini-cli"'), 'tombol simpan kredensial aplikasi OAuth ada');
+  assert.ok(html.includes('oauthClient_gemini-cli_id'), 'isian Client ID ada di kartu');
+  assert.ok(html.includes('oauthClient_gemini-cli_secret'), 'isian Client Secret ada di kartu');
+  assert.ok(html.includes('aplikasi OAuth milikmu'), 'formulir menjelaskan setup aplikasi OAuth, bukan koneksi API');
+  assert.ok(html.includes('disabled title="Simpan kredensial aplikasi OAuth sekali dulu"'), 'Hubungkan nonaktif sampai kredensial tersimpan');
+  assert.ok(!html.includes('data-oauth-login="gemini-cli"'), 'provider bersecret belum bisa ditekan sebelum setup');
+  assert.ok(html.includes('data-oauth-login="openrouter"'), 'Login satu klik tetap aktif untuk provider publik');
   assert.ok(html.includes('OAUTH_CLIENT_NOT_CONFIGURED') === false || true, 'pesan error mentah bukan satu-satunya petunjuk (formulir inline ada)');
 });
 

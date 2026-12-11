@@ -91,12 +91,17 @@ test('WS1: PKCE auth-code flow (claude) + DPAPI vault round-trip + ModelSync + a
     },
   });
 
-  // 0. Start without configured client credentials must refuse cleanly
+  // 0. Providers that truly need an owner-created OAuth app still refuse cleanly,
+  //    while the public-client provider starts one-click with nothing stored.
   await assert.rejects(
-    oauth.start('claude', { callbackUrl: 'http://127.0.0.1:29623/oauth/claude/callback' }),
+    oauth.start('gemini-cli', { callbackUrl: 'http://127.0.0.1:29623/oauth/gemini-cli/callback' }),
     (e) => e.message === 'OAUTH_CLIENT_NOT_CONFIGURED',
   );
-  assert.equal(oauth.status().connections.find((c) => c.id === 'claude').hasClient, false);
+  assert.equal(oauth.status().connections.find((c) => c.id === 'gemini-cli').hasClient, false);
+  assert.equal(oauth.status().connections.find((c) => c.id === 'claude').hasClient, true);
+  const oneClick = await oauth.start('claude', { loopback: false });
+  assert.equal(new URL(oneClick.authorizeUrl).searchParams.get('client_id'), '9d1c250a-e61b-44d9-88ed-5944d1962f5e');
+  assert.equal(oneClick.autoCallback, true);
 
   // 1. Start PKCE flow (owner-supplied client credentials from the vault)
   const saved = oauth.setClientCredentials('claude', { clientId: 'test-claude-client-id', clientSecret: 'test-claude-secret' });
@@ -172,10 +177,9 @@ test('WS1: device-code flow (github) handles pending -> connected -> vault', asy
   };
 
   const oauth = createOAuthLogin({ keyStore: ks, fetch: fakeFetch });
-  await assert.rejects(oauth.start('github'), (e) => e.message === 'OAUTH_CLIENT_NOT_CONFIGURED');
-  oauth.setClientCredentials('github', { clientId: 'test-github-client-id' });
   const init = await oauth.start('github');
   assert.equal(init.flow, 'device-code');
+  assert.ok(ks._map.size === 0, 'one-click start stores no client credential');
   assert.equal(init.userCode, 'ABCD-1234');
 
   const p1 = await oauth.pollDeviceCode('github', { deviceCode: init.deviceCode });

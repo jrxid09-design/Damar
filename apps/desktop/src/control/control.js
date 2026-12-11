@@ -1770,33 +1770,42 @@
     var isInv = oc.status === 'invalid';
     var flowTag = oc.flow === 'device-code' ? 'Device Code' : (oc.pkce ? 'OAuth PKCE' : 'OAuth');
     var needsClient = oc.hasClient === false;
+    var oneClick = !needsClient && (oc.autoCallback || oc.id === 'openrouter' || oc.id === 'kiro' || oc.id === 'glm' || oc.flow === 'device-code');
     var badge = isConn ? statusBadgeHtml('READY', 'Terhubung') : isExp ? statusBadgeHtml('PENDING', 'Kedaluwarsa') : isInv ? statusBadgeHtml('BLOCKED', 'Login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum login');
     var acts = needsClient
-      ? '<button type="button" class="btn btn-primary btn-sm" disabled title="Isi dan simpan Client ID dulu">' + escapeHtml(L('Login OAuth')) + '</button>'
+      ? '<button type="button" class="btn btn-primary btn-sm" disabled title="Simpan kredensial aplikasi OAuth sekali dulu">' + escapeHtml(L('Hubungkan')) + '</button>'
       : isConn || isExp
         ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"', 'btn-ghost') +
           (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"', 'btn-secondary') : '') +
           btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
-        : btn('Login OAuth', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
+        : btn('Login', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
     var metaPills = '<code class="model-code-pill">' + escapeHtml(oc.alias || oc.id) + '</code>' +
       '<span class="model-cap-pill">' + escapeHtml(flowTag) + '</span>' +
+      (oneClick ? '<span class="model-cap-pill">Satu klik</span>' : '') +
       (Array.isArray(oc.models) && oc.models.length ? '<span class="model-cap-pill">' + fmtInt(oc.models.length) + ' model</span>' : '');
     var extraInfo = [];
     if (oc.identity && oc.identity.label) extraInfo.push(L('Akun') + ': ' + oc.identity.label);
     if (oc.expiresAt) extraInfo.push((isExp ? 'Kedaluwarsa ' : 'Berlaku s.d. ') + new Date(oc.expiresAt).toLocaleString('id-ID'));
-    // A provider whose OAuth client is not in the vault cannot start login. Show the credential
-    // form inline (saved through the existing /client vault endpoint) instead of only a raw toast.
+    // Only providers that cannot work without an owner-created OAuth app (client secret) show
+    // this form. It is a one-time app setup, not an API connection.
     var fid = 'oauthClient_' + oc.id;
+    var setupLinks = {
+      'gemini-cli': 'https://console.cloud.google.com/apis/credentials',
+      iflow: 'https://iflow.cn'
+    };
+    var setupUrl = setupLinks[oc.id] || '';
     var clientFormHtml = needsClient
       ? '<div class="oauth-client-form">' +
-          '<div class="oauth-client-hint">Kredensial client OAuth untuk provider ini belum tersimpan di vault Core, jadi Login OAuth belum bisa dimulai. Isi Client ID dan Client Secret milikmu di bawah; keduanya disimpan terenkripsi lewat vault DPAPI dan tidak pernah ditampilkan kembali.</div>' +
-          '<label class="oauth-client-label" for="' + fid + '_id">Client ID</label>' +
-          '<input type="text" class="input-field" id="' + fid + '_id" autocomplete="off" spellcheck="false" placeholder="Client ID dari penyedia OAuth" />' +
-          '<label class="oauth-client-label" for="' + fid + '_secret">Client Secret (kosongkan bila provider tidak memakai secret)</label>' +
-          '<input type="password" class="input-field" id="' + fid + '_secret" autocomplete="new-password" placeholder="Client Secret (disimpan terenkripsi)" />' +
+          '<div class="oauth-client-hint">Provider ini memakai <strong>client secret aplikasi OAuth milikmu</strong> (bukan API key, dan bukan koneksi API manual). Buat aplikasi OAuth sekali di penyedia, lalu tempel Client ID dan Client Secret di bawah.' +
+            (setupUrl ? ' Halaman pembuatan aplikasi: <a href="' + escapeHtml(setupUrl) + '" target="_blank" rel="noopener">' + escapeHtml(setupUrl) + '</a>' : '') +
+          '</div>' +
+          '<label class="oauth-client-label" for="' + fid + '_id">Client ID aplikasi OAuth</label>' +
+          '<input type="text" class="input-field" id="' + fid + '_id" autocomplete="off" spellcheck="false" placeholder="Client ID aplikasi OAuth milikmu" />' +
+          '<label class="oauth-client-label" for="' + fid + '_secret">Client Secret aplikasi OAuth</label>' +
+          '<input type="password" class="input-field" id="' + fid + '_secret" autocomplete="new-password" placeholder="Client Secret aplikasi OAuth" />' +
           '<div class="oauth-client-form-actions">' +
-            '<span>Vault DPAPI · tersimpan terenkripsi, tidak bisa dibaca balik dari Control</span>' +
-            btn('Simpan kredensial', 'data-oauth-client-save="' + escapeHtml(oc.id) + '"', 'btn-secondary') +
+            '<span>Setup sekali · disimpan terenkripsi di vault DPAPI, tidak ditampilkan lagi</span>' +
+            btn('Simpan', 'data-oauth-client-save="' + escapeHtml(oc.id) + '"', 'btn-secondary') +
           '</div>' +
         '</div>'
       : '';
@@ -1805,12 +1814,12 @@
         '<div class="provider-card-ident">' + ppTile(oc.id, oc.label) +
         '<div style="flex:1;min-width:0;">' +
           '<div class="provider-card-title">' + escapeHtml(oc.label) + '</div>' +
-          '<div class="provider-card-url">' + escapeHtml(extraInfo.join(' · ') || ('OAuth subscription · ' + oc.id)) + '</div>' +
+          '<div class="provider-card-url">' + escapeHtml(extraInfo.join(' · ') || (oneClick ? 'Login satu klik lewat browser' : 'OAuth subscription · ' + oc.id)) + '</div>' +
         '</div></div>' +
         badge +
       '</div>' +
       '<div class="provider-card-meta">' + metaPills + '</div>' +
-      '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">' + (needsClient ? 'Client belum terkonfigurasi' : 'Vault DPAPI') + '</span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div></div>' +
+      '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">' + (needsClient ? 'Butuh aplikasi OAuth sendiri' : 'Token di vault DPAPI') + '</span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div></div>' +
       clientFormHtml +
       '</article>';
   }
@@ -2982,7 +2991,7 @@
         if (!r || r.ok === false || !r.data) {
           // A missing OAuth client credential is not a raw error: point the owner straight at the inline form.
           if (r && String(r.error || '') === 'OAUTH_CLIENT_NOT_CONFIGURED') {
-            state.picker.groupMsg.oauth = pid + ': kredensial client OAuth belum diisi. Buka kartu provider ini, isi Client ID (dan Client Secret bila diminta), tekan Simpan kredensial, lalu tombol Login OAuth aktif.';
+            state.picker.groupMsg.oauth = pid + ': provider ini butuh aplikasi OAuth milikmu sekali. Buka kartu provider, isi Client ID dan Client Secret aplikasi OAuth, tekan Simpan, lalu Hubungkan.';
             state.formDirty = false;
             renderAll();
             return;
@@ -2991,6 +3000,31 @@
           return;
         }
         var d = r.data;
+        if (d.autoCallback && d.authorizeUrl) {
+          // Public-client PKCE with a managed loopback listener: the browser redirect finishes
+          // the exchange by itself, so the owner never pastes a callback URL.
+          window.open(d.authorizeUrl, '_blank');
+          showToast('Browser dibuka. Setujui login, lalu kembali ke DAMAR. Login selesai otomatis.');
+          if (state.picker.oauthPollTimer) clearTimeout(state.picker.oauthPollTimer);
+          var pollUntil = Date.now() + 5 * 60 * 1000;
+          var pollAuto = function () {
+            core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/check', {}).then(function (cr) {
+              var conns = (cr && cr.data && cr.data.connections) || [];
+              var me = conns.filter(function (c) { return c.id === pid; })[0];
+              if (me && me.status === 'connected') {
+                state.picker.groupMsg.oauth = pid + ': terhubung lewat login satu klik.';
+                showToast('Terhubung ke ' + pid + '.');
+                refresh().then(renderAll);
+                return;
+              }
+              if (Date.now() < pollUntil) state.picker.oauthPollTimer = setTimeout(pollAuto, 3000);
+            }).catch(function () {
+              if (Date.now() < pollUntil) state.picker.oauthPollTimer = setTimeout(pollAuto, 3000);
+            });
+          };
+          state.picker.oauthPollTimer = setTimeout(pollAuto, 2500);
+          return;
+        }
         if (d.flow === 'device-code') {
           var url = d.verificationUriComplete || d.verificationUri || '';
           if (url) window.open(url, '_blank');
@@ -3052,7 +3086,7 @@
       var clientId = idEl ? idEl.value.trim() : '';
       var clientSecret = secEl ? secEl.value.trim() : '';
       if (!clientId) {
-        state.picker.groupMsg.oauth = pid + ': Client ID wajib diisi sebelum kredensial bisa disimpan.';
+        state.picker.groupMsg.oauth = pid + ': Client ID aplikasi OAuth wajib diisi sebelum kredensial bisa disimpan.';
         renderAll();
         return;
       }
@@ -3064,7 +3098,7 @@
         if (idEl) idEl.value = '';
         if (secEl) secEl.value = '';
         state.formDirty = false;
-        state.picker.groupMsg.oauth = pid + ': kredensial client tersimpan di vault DPAPI. Tombol Login OAuth sekarang aktif.';
+        state.picker.groupMsg.oauth = pid + ': kredensial aplikasi OAuth tersimpan di vault DPAPI. Tombol Hubungkan sekarang aktif.';
         refresh().then(renderAll);
       });
     },
