@@ -1181,6 +1181,11 @@
     // One narrow bridge: renderer -> authenticated Electron main process -> canonical /api/ui.
     // It has no local store, no retry loop, and no authority/grant logic.
     const presenceTruth = { status: 'NOT_CONNECTED', reason: 'Canonical DAMAR runtime is not connected.', timeoutMs: 8000, conversationId: null, approvals: null, missions: null, missionsLive: null, notifications: null, providers: null, presence: null, matadewa: null, cyber: null, host: null };
+    // COREFIX2: canonicalAdapter is Object.freeze()'d, so storing the retry handle on the adapter object
+    // silently failed in sloppy mode and spawned an unbounded pile of parallel 5s retry chains (1300+ IPC/s,
+    // 80 MB presence-bridge.log, 100% Renderer CPU, thundering herd on reconnect). Keep timer + in-flight in closure.
+    let _canonicalRetryTimer = null;
+    let _canonicalRefreshInFlight = null;
     const canonicalAdapter = Object.freeze({
       async request(path, method = 'GET', body) {
         if (!window.damarDesktop?.runtimeRequest) return { ok: false, error: { kind: 'NOT_CONNECTED', message: 'Secure desktop bridge unavailable.' } };
@@ -1189,12 +1194,15 @@
         return result;
       },
       async refresh() {
+        if (_canonicalRefreshInFlight) return _canonicalRefreshInFlight;
+        _canonicalRefreshInFlight = (async () => {
         const __t0 = performance.now();
         const [presence, approvals, missions, notifications] = await Promise.all([
           this.request('/api/ui/presence/state'), this.request('/api/ui/approvals'), this.request('/api/ui/missions'), this.request('/api/ui/notifications')
         ]);
         const failed = [presence, approvals, missions, notifications].find(r => !r.ok);
-        if (failed) { const hb = window.__coreHeartbeat || (window.__coreHeartbeat = []); hb.push({ t: Date.now(), ok: false, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: null, ram: null }); if (hb.length > 48) hb.shift(); presenceTruth.reason = failed.error?.message || 'Canonical DAMAR runtime is unavailable.'; if (!this._retry) this._retry = setTimeout(() => { this._retry = null; this.refresh(); }, 5000); return false; }
+        if (failed) { const hb = window.__coreHeartbeat || (window.__coreHeartbeat = []); hb.push({ t: Date.now(), ok: false, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: null, ram: null }); if (hb.length > 48) hb.shift(); presenceTruth.reason = failed.error?.message || 'Canonical DAMAR runtime is unavailable.'; if (!_canonicalRetryTimer) _canonicalRetryTimer = setTimeout(() => { _canonicalRetryTimer = null; canonicalAdapter.refresh(); }, 5000); return false; }
+        if (_canonicalRetryTimer) { clearTimeout(_canonicalRetryTimer); _canonicalRetryTimer = null; }
         presenceTruth.status = presence.data?.data?.simulated === true ? 'SIMULATED' : 'CONNECTED'; presenceTruth.reason = '';
         presenceTruth.presence = presence.data?.data || null;
         const prov = await this.request('/api/ui/presence/providers');
@@ -1236,6 +1244,8 @@
           }
         }
         return true;
+        })().finally(() => { _canonicalRefreshInFlight = null; });
+        return _canonicalRefreshInFlight;
       },
       async history(sessionId) {
         if (typeof sessionId !== 'string' || !sessionId.startsWith('dsc_')) return null;

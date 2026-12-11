@@ -9,6 +9,10 @@ const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeI
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+try {
+  const normal = os.constants?.priority?.PRIORITY_NORMAL ?? 0;
+  if (os.getPriority(0) > normal) os.setPriority(0, normal);
+} catch {}
 const { coreEndpoint } = require('../cli/core-endpoint.cjs');
 const { spawn } = require('node:child_process');
 const files = require('./renderer-files.cjs');
@@ -104,7 +108,7 @@ function fitToDisplay() {
 // NEW session directory with rotated credentials. While unbound, or while the bound Core stays unreachable,
 // the session directory is re-resolved with backoff (2 s doubling to 60 s); a live, reachable binding is never
 // replaced. An explicit --session is honoured as given (resolveSessionDirectory returns it unchanged).
-let rebind = { timer: null, delayMs: 2000, unreachableSince: null }, raiseWatch = null;
+let rebind = { timer: null, delayMs: 2000, unreachableSince: null, lastAuthRebindAt: 0 }, raiseWatch = null;
 function scheduleRebind() {
   if (rebind.timer) return;
   rebind.timer = setTimeout(() => { rebind.timer = null; bindCore(); }, rebind.delayMs);
@@ -201,17 +205,26 @@ function bindCore(force = false) {
   watcher = watchCore(core, {
     onState: s => {
       const wasReachable = Boolean(coreState?.reachable);
-      // COREFIX: rebind on auth failure even though the state string keeps comparing equal across
-      // polls (watchCore only calls onState on change): a 401/403 means this binding's credentials
-      // are stale (the supervisor restarted Core into a new session with rotated credentials), so
-      // re-resolve the session directory and rebuild the binding immediately.
+      // COREFIX / COREFIX2: rebind on auth failure (stale credentials after session rotation), but enforce
+      // a minimum cooldown so a transiently-mismatched last-core.json never causes a tight 401->bindCore(true)
+      // storm, and return early without firing owner reads on an unreachable binding.
       if (!s.reachable && (s.status === 401 || s.status === 403)) {
-        rebind.unreachableSince = null;
-        rebind.delayMs = 2000;
-        bindCore(true);
+        coreState = s; projection = project(s, config);
+        push();
+        const nowMs = Date.now();
+        if (nowMs - rebind.lastAuthRebindAt >= 2000) {
+          rebind.lastAuthRebindAt = nowMs;
+          rebind.unreachableSince = null;
+          rebind.delayMs = 2000;
+          bindCore(true);
+        } else {
+          if (rebind.unreachableSince === null) rebind.unreachableSince = nowMs;
+          scheduleRebind();
+        }
+        return;
       }
       // Unreachable for 10 s: look for a newer Core session (bounded backoff) and ask supervisor to ensure Core is up.
-      else if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
+      else if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; rebind.lastAuthRebindAt = 0; }
       else if (rebind.unreachableSince === null) { rebind.unreachableSince = Date.now(); scheduleRebind(); }
       else if (Date.now() - rebind.unreachableSince > 10000) { scheduleRebind(); ensureCoreRunning('watcher-unreachable').catch(() => {}); }
       coreState = s; projection = project(s, config);
@@ -221,6 +234,7 @@ function bindCore(force = false) {
         requestRendererWindowStateSync();
         hideDropWin();
       }
+      if (!s.reachable) return;
       // Approval history (owner read, cached): the Authority surface's record.
       if (core && Date.now() - histCache.at > 10000) { histCache.at = Date.now(); core.approvalHistory().then(rows => { if (Array.isArray(rows)) { histCache.rows = rows; push(); } }).catch(() => {}); }
       // Notch worker rows (Coucou agent parity): Pandawa runs come from the

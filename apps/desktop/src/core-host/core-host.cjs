@@ -10,9 +10,26 @@
 // policy (web tools, Mata Dewa feeds, remote providers); DAMAR_EGRESS=loopback restores the loopback-only
 // guard (see child()). The HTTP listener itself binds loopback. No other canonical route is reachable.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+
+// COREFIX2: Windows Task Scheduler (/RL LIMITED) launches processes at Priority=7 (BelowNormal,
+// BasePriority 6). Under host CPU load from Normal-priority processes, a BelowNormal Core child
+// starves in ThreadState=Ready for 60-110s during boot and misses every watchdog health check.
+// Promote only from lower priority up to Normal (never downgrade AboveNormal/High).
+function ensureNormalPriority(osMod = os) {
+  try {
+    const normal = osMod.constants?.priority?.PRIORITY_NORMAL ?? 0;
+    const current = osMod.getPriority(0);
+    if (typeof current === 'number' && current > normal) {
+      osMod.setPriority(0, normal);
+      return true;
+    }
+  } catch {}
+  return false;
+}
 
 // Installed product: DAMAR_DATA_ROOT (absolute, e.g. %LOCALAPPDATA%\DAMAR) replaces the development scratch root.
 const DATA_ROOT = process.env.DAMAR_DATA_ROOT && path.isAbsolute(process.env.DAMAR_DATA_ROOT) ? path.resolve(process.env.DAMAR_DATA_ROOT) : null;
@@ -201,6 +218,7 @@ function installEgressGuard(allow = []) {
 
 // Parent mode: refuse unsafe inputs, then run the child with a clean, redirected environment.
 function parent(directory, resume, recoverFrom) {
+  ensureNormalPriority();
   if (!directory || !path.isAbsolute(directory) || !insideScratch(directory) || directory.split(/[\\/]/).includes('..')) throw Error('EXPLICIT_NEW_SCRATCH_SESSION_REQUIRED');
   if (resume ? !fs.existsSync(path.join(directory, 'FINISHED.json')) : fs.existsSync(directory)) throw Error(resume ? 'FINISHED_SESSION_REQUIRED_FOR_RESUME' : 'SESSION_DIRECTORY_EXISTS');
   if (process.env.NODE_OPTIONS) throw Error('NODE_OPTIONS_REFUSED');
@@ -286,6 +304,7 @@ function parent(directory, resume, recoverFrom) {
 }
 
 async function child(directory, resume, recovered = false) {
+  ensureNormalPriority();
   if (!insideScratch(process.env.USERPROFILE || '') || process.env.DAMAR_TOKEN) throw Error('UNISOLATED_ENVIRONMENT_REFUSED');
   if (process.env.DAMAR_REQUIRE_TRACE) {
     const Module = require('node:module'), seen = new Set(), resolve = Module._resolveFilename;
@@ -1104,4 +1123,4 @@ if (require.main === module) {
   const run = process.env.DAMAR_CORE_HOST_CHILD === '1' ? child(directory, resume, process.argv.includes('--recovered')) : Promise.resolve().then(() => parent(directory, resume, recoverFrom));
   run.catch(error => { console.error(error.code === 'EADDRINUSE' ? 'CORE_ENDPOINT_IN_USE_NOT_TOUCHED' : (error.code || error.message)); process.exitCode = 1; if (process.connected) process.disconnect(); }); // startup failure: release the IPC channel so the process exits
 }
-module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard, selectRestoreFallbackCandidate, FALLBACK_TRIGGER_ERRORS, memoryEntriesGate };
+module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard, selectRestoreFallbackCandidate, FALLBACK_TRIGGER_ERRORS, memoryEntriesGate, ensureNormalPriority };

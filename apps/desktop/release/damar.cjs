@@ -49,7 +49,20 @@ function portFree(port) {
 
 // Long-lived supervisor (hidden): owns one Core host with self-healing watchdog (tiered backoff,
 // 5-in-5m circuit breaker, 15s health probe, port-conflict safety, and intentional-stop guard).
+function ensureNormalPriority(osMod = os) {
+  try {
+    const normal = osMod.constants?.priority?.PRIORITY_NORMAL ?? 0;
+    const current = osMod.getPriority(0);
+    if (typeof current === 'number' && current > normal) {
+      osMod.setPriority(0, normal);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 async function coreRun() {
+  ensureNormalPriority();
   if (running()) return;
   if (isFixturesBlockedOnProdRoot(process.env)) {
     console.error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
@@ -313,4 +326,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => fail(e?.message || String(e)));
-module.exports = { verifyUpdate, newer, pruneSessions };
+module.exports = { verifyUpdate, newer, pruneSessions, ensureNormalPriority };

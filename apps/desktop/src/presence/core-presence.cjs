@@ -159,6 +159,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
   let lastCoreSettings = null;
+  let lastReachable = false;
   let extrasCache = { at: 0, value: null };
   let projectsLiveCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
@@ -228,8 +229,19 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     endpoint,
     async snapshot() {
       try {
-        const [life, sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
-        if (!life.ok || life.body?.success !== true) return { reachable: false, status: life.status };
+        // COREFIX2: when Core was previously unreachable (starting/restarting/auth-stale), probe only
+        // /api/r9/lifecycle first instead of fanning out 6 parallel requests every tick and saturating
+        // Core's loopback TCP listen backlog with CloseWait sockets.
+        let life, sessions, runs, activity, media, provider;
+        if (!lastReachable) {
+          life = await get('/api/r9/lifecycle');
+          if (!life.ok || life.body?.success !== true) { lastReachable = false; return { reachable: false, status: life.status }; }
+          [sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
+        } else {
+          [life, sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
+          if (!life.ok || life.body?.success !== true) { lastReachable = false; return { reachable: false, status: life.status }; }
+        }
+        lastReachable = true;
         const fresh = activity.ok && activity.body?.success === true ? activity.body.data : null;
         if (fresh) {
           for (const e of fresh.events || []) activityLog.set(e.seq, e);
@@ -248,7 +260,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           activity: [...activityLog.values()], activityAvailable: !!fresh,
           activityActiveTurns: Number.isSafeInteger(fresh?.activeTurns) ? fresh.activeTurns : 0,
           activityPendingPermissions: Number.isSafeInteger(fresh?.pendingPermissions) ? fresh.pendingPermissions : 0 };
-      } catch { return { reachable: false, status: 0 }; }
+      } catch { lastReachable = false; return { reachable: false, status: 0 }; }
     },
     // UI language: Core's shared CLI appearance key cli.language ('en'|'id'); unset -> Core's CLI default; unavailable -> Indonesian (product default).
     async language() {
@@ -1137,10 +1149,30 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
 }
 
 // Polls Core: state every stateMs, settings every settingsMs (live apply, no restart). Calls back only on change.
+// COREFIX2: overlap guards prevent slow Core ticks from stacking dozens of concurrent poll waves into Core's TCP backlog.
 function watchCore(core, { onState, onSettings, stateMs = 2000, settingsMs = 5000, setTimer = setInterval, clearTimer = clearInterval } = {}) {
-  let lastState = '', lastSettings = '', stopped = false;
-  const pollState = async () => { const s = await core.snapshot(); if (stopped) return; const { asOf, ...cmp } = s; const k = JSON.stringify(cmp); if (k !== lastState) { lastState = k; onState?.(s); } };
-  const pollSettings = async () => { const s = await core.settings(); if (stopped) return; const k = JSON.stringify(s); if (k !== lastSettings) { lastSettings = k; onSettings?.(s); } };
+  let lastState = '', lastSettings = '', stopped = false, stateInFlight = false, settingsInFlight = false;
+  const pollState = async () => {
+    if (stopped || stateInFlight) return;
+    stateInFlight = true;
+    try {
+      const s = await core.snapshot();
+      if (stopped) return;
+      const { asOf, ...cmp } = s;
+      const k = JSON.stringify(cmp);
+      if (k !== lastState) { lastState = k; onState?.(s); }
+    } finally { stateInFlight = false; }
+  };
+  const pollSettings = async () => {
+    if (stopped || settingsInFlight) return;
+    settingsInFlight = true;
+    try {
+      const s = await core.settings();
+      if (stopped) return;
+      const k = JSON.stringify(s);
+      if (k !== lastSettings) { lastSettings = k; onSettings?.(s); }
+    } finally { settingsInFlight = false; }
+  };
   const a = setTimer(pollState, stateMs), b = setTimer(pollSettings, settingsMs);
   const ready = Promise.all([pollState(), pollSettings()]);
   return { ready, pollState, pollSettings, stop() { stopped = true; clearTimer(a); clearTimer(b); } };
