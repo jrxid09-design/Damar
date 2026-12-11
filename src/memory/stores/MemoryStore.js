@@ -232,6 +232,7 @@ class MemoryStore {
         entityId = null,
         since = null,
         until = null,
+        q = null,
         includeSuperseded = false,
         includeExpired = false,
         pinnedOnly = false,
@@ -260,6 +261,14 @@ class MemoryStore {
         if (until) {
             where.push("m.occurred_at <= ?");
             params.push(until);
+        }
+
+        // Penelusuran teks biasa (parameterized LIKE, pola DocumentStore.list)
+        // untuk kotak cari di Control — bukan pencarian relevansi.
+        if (q) {
+            const needle = `%${String(q).toLowerCase()}%`;
+            where.push("(lower(m.content) LIKE ? OR lower(m.summary) LIKE ?)");
+            params.push(needle, needle);
         }
 
         if (!includeSuperseded) {

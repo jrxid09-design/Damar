@@ -98,7 +98,11 @@
       return recovering;
     }
     function call(method, route, body, retried) {
-      var cred = route.indexOf('/api/v1/console/') === 0 ? consoleCred : ownerCred;
+      var isConsole = route.indexOf('/api/v1/console/') === 0;
+      // Memory-entry writes are Owner-gated at the Core front door: they carry
+      // the owner credential even though the route lives under /console.
+      var memoryWrite = isConsole && method !== 'GET' && /^\/api\/v1\/console\/memory\/entries(\/[0-9]+)?$/.test(route.split('?')[0]);
+      var cred = isConsole && !memoryWrite ? consoleCred : ownerCred;
       if (!cred) {
         if (!retried && opts.autoRecover !== false) {
           return recoverCredentials().then(function (ok) {
@@ -159,7 +163,7 @@
         }).then(function () { if (onEnd) onEnd(null); }, function (e) { if (onEnd) onEnd(e); });
       return function () { if (ctl) ctl.abort(); };
     }
-    return { get: function (route) { return call('GET', route); }, post: function (route, body) { return call('POST', route, body || {}); }, stream: stream };
+    return { get: function (route) { return call('GET', route); }, post: function (route, body) { return call('POST', route, body || {}); }, patch: function (route, body) { return call('PATCH', route, body || {}); }, del: function (route) { return call('DELETE', route); }, stream: stream };
   }
 
   // Human text for a failed Core mutation (error code is Core's, never invented).
@@ -250,6 +254,9 @@
     'Agent autonomy profile': 'Profil otonomi agen', 'Live model grant': 'Grant model live', 'Approvals': 'Persetujuan',
     'Memories': 'Memori', 'Entities': 'Entitas', 'Documents': 'Dokumen', 'Embeddings': 'Embedding', 'Note': 'Catatan', 'Added': 'Ditambahkan',
     'Workspace folder (absolute path)': 'Folder ruang kerja (path absolut)', 'No project memory for this workspace.': 'Belum ada memori proyek untuk ruang kerja ini.',
+    'Search': 'Cari', 'Search memory content...': 'Cari isi memori...', 'Type': 'Jenis', 'Content': 'Isi', 'Edit': 'Ubah', 'Delete': 'Hapus',
+    'Add memory…': 'Tambah memori…', 'Edit memory…': 'Ubah memori…', 'Delete memory': 'Hapus memori',
+    'Delete this memory from Core?': 'Hapus memori ini dari Core?', 'No memory entries.': 'Belum ada entri memori.', 'Core memory entries': 'Entri memori Core',
     'No sessions.': 'Tidak ada sesi.', 'held by a CLI window': 'dipegang jendela CLI', 'Attach & list': 'Ambil & daftar', 'Refresh': 'Segarkan', 'Undo…': 'Urungkan…', 'Redo…': 'Ulangi…',
     'Resume a session': 'Lanjutkan sesi', 'Core endpoint': 'Endpoint Core', 'Attached': 'Terhubung', 'Messages': 'Pesan', 'Sub-agent runs': 'Run sub-agen',
     'Read': 'Baca', 'Route': 'Rute', 'Latency': 'Latensi',
@@ -502,7 +509,7 @@
   // ==========================================================================
   var state = {
     activeView: 'overview', sidebarCollapsed: false, mobileDrawerOpen: false, capabilityFilter: 'Tools',
-    core: {}, models: {}, loaded: false, endpoint: '', usage: {}, checkpoints: {}, memory: null, settings: null, diagnostics: null, kapabilitas: null,
+    core: {}, models: {}, loaded: false, endpoint: '', usage: {}, checkpoints: {}, memory: null, memoryEntries: null, memoryQuery: '', memorySearch: '', settings: null, diagnostics: null, kapabilitas: null,
     skillsRegistry: null, skillsQuery: '', skillsSource: 'all', skillsOffset: 0,
     modelQuery: '', modelCapFilter: 'all', logFileFilter: 'all',
     telemetryHistory: [],
@@ -2263,6 +2270,36 @@
     html += panel('Project Memory', '<div style="display:flex;flex-direction:column;gap:10px;"><label for="memoryRootInput" style="font-size:11.5px;color:var(--text-secondary);">Workspace folder (absolute path)</label>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;"><input type="text" class="input-field" id="memoryRootInput" style="flex:1;min-width:200px;font-family:var(--font-mono);" value="' + escapeHtml(state.workspace) + '" />' + btn('List', 'data-memory-list="1"', 'btn-primary') + btn('Add note…', 'data-memory-add="1"') + '</div>' + listing + '</div>', { span: 7 });
     html += '</div>';
+    // Isi memori jangka panjang Core (CRUD Owner). Dimuat dengan loader
+    // khusus saat view dibuka, bukan lewat READS: Core snapshot harness
+    // masih menjalankan rute kanonis lama tanpa /memory/entries.
+    var me = state.memoryEntries;
+    if (!me) ensureMemoryEntries();
+    var entryList;
+    if (!me) entryList = '<div style="padding:14px;color:var(--text-muted);font-size:12px;">' + escapeHtml(L('Loading from Core:')) + ' ' + escapeHtml(L('Core memory entries')) + '</div>';
+    else if (!me.ok) entryList = '<div style="font-size:12px;">' + statusBadgeHtml('ERROR', me.error) + '</div>';
+    else {
+      var entryTotal = Number(me.data && me.data.total || 0);
+      var entryItems = me.data && Array.isArray(me.data.items) ? me.data.items : [];
+      var entryRows = entryItems.map(function (m) {
+        var flags = [L('Source') + ': ' + (m.source || '-')];
+        if (m.pinned) flags.push('pinned');
+        if (m.sensitive) flags.push('sensitive');
+        return [escapeHtml(m.content) + '<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">' + escapeHtml(flags.join(' · ')) + '</div>',
+          escapeHtml(m.type), escapeHtml(when(m.occurredAt || m.createdAt)),
+          btn('Edit', 'data-memory-entry-edit="' + escapeHtml(String(m.id)) + '"') + ' ' + btn('Delete', 'data-memory-entry-delete="' + escapeHtml(String(m.id)) + '"', 'btn-danger')];
+      });
+      entryList = table(['Memory', 'Type', 'Added', ''], entryRows, 'No memory entries.') +
+        (entryTotal > entryItems.length ? '<div style="padding:10px 4px 0;font-size:12px;color:var(--text-secondary);">' + fmtInt(entryItems.length) + ' / ' + fmtInt(entryTotal) + '</div>' : '');
+    }
+    html += panel('Core Memory Store',
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;">'
+      + '<input type="text" class="input-field" id="memorySearchInput" value="' + escapeHtml(state.memoryQuery || '') + '" placeholder="' + escapeHtml(L('Search memory content...')) + '" style="min-width:220px;" />'
+      + btn('Search', 'data-memory-search="1"', 'btn-ghost')
+      + '<span style="flex:1;"></span>'
+      + btn('Add memory…', 'data-memory-entry-add="1"', 'btn-primary')
+      + '</div>' + entryList,
+      { subtitle: 'Core memory entries' });
     var ss = LIVE.d('sessions');
     html += panel('Checkpoints (undo / redo)', ss ? table(['Session', 'State', 'Checkpoints', ''], ss.sessions.map(function (s) {
       var c = state.checkpoints[s.sessionId];
@@ -2704,6 +2741,30 @@
     if (!core || state.skillsRegistry || state.skillsRegistryLoading) return;
     state.skillsRegistryLoading = true;
     loadSkillsRegistry().then(function () { state.skillsRegistryLoading = false; }, function () { state.skillsRegistryLoading = false; });
+  }
+  // Core long-term memory entries (Memory & Continuity): loaded on open with a
+  // dedicated loader (the pinned-snapshot harness Core predates these routes,
+  // so they stay out of READS), searched server-side with q, reloaded after
+  // each mutation.
+  function loadMemoryEntries() {
+    var qs = '?limit=200&q=' + encodeURIComponent(state.memorySearch || '');
+    return core.get('/api/v1/console/memory/entries' + qs)
+      .then(function (r) { state.memoryEntries = r; }, function (r) { state.memoryEntries = r && r.error ? r : { ok: false, error: 'MEMORY_ENTRIES_READ_FAILED' }; }).then(renderAll);
+  }
+  function ensureMemoryEntries() {
+    if (!core || state.memoryEntries || state.memoryEntriesLoading) return;
+    state.memoryEntriesLoading = true;
+    loadMemoryEntries().then(function () { state.memoryEntriesLoading = false; }, function () { state.memoryEntriesLoading = false; });
+  }
+  function memoryEntryById(id) {
+    var items = state.memoryEntries && state.memoryEntries.ok && state.memoryEntries.data && Array.isArray(state.memoryEntries.data.items) ? state.memoryEntries.data.items : [];
+    return items.find(function (x) { return String(x.id) === String(id); }) || {};
+  }
+  function memoryEntryForm(cur) {
+    cur = cur || {};
+    var types = ['episodic', 'semantic', 'preference', 'procedural'];
+    return field('cmeContent', 'Content', '<textarea class="input-field" id="cmeContent" style="width:100%;min-height:80px;">' + escapeHtml(cur.content || '') + '</textarea>') +
+      field('cmeType', 'Type', '<select class="input-field" id="cmeType" style="width:100%;">' + types.map(function (t) { return '<option value="' + t + '"' + (cur.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>');
   }
   function ensureKapabilitas() {
     if (!core || state.kapabilitas || state.kapabilitasLoading) return;
@@ -3314,6 +3375,29 @@
       ownerAction('Forget project memory', '<p style="font-size:12.5px;">Forget note ' + mono(id) + '?</p>', function () {
         return controlSession().then(function (s) { return core.post('/api/r9/memory', { action: 'forget', cliSession: s, client: state.control.client, root: state.workspace, id: id }); })
           .then(function (r) { if (r.ok) ACTIONS['data-memory-list'](); return r; });
+      });
+    },
+    'data-memory-search': function () {
+      state.memoryQuery = val('memorySearchInput');
+      state.memorySearch = state.memoryQuery;
+      loadMemoryEntries();
+    },
+    'data-memory-entry-add': function () {
+      ownerAction('Add memory…', memoryEntryForm(), function () {
+        return core.post('/api/v1/console/memory/entries', { content: val('cmeContent'), type: val('cmeType') })
+          .then(function (r) { if (r.ok) loadMemoryEntries(); return r; });
+      });
+    },
+    'data-memory-entry-edit': function (id) {
+      ownerAction('Edit memory…', memoryEntryForm(memoryEntryById(id)), function () {
+        return core.patch('/api/v1/console/memory/entries/' + encodeURIComponent(id), { content: val('cmeContent'), type: val('cmeType') })
+          .then(function (r) { if (r.ok) loadMemoryEntries(); return r; });
+      });
+    },
+    'data-memory-entry-delete': function (id) {
+      ownerAction('Delete memory', '<p style="font-size:12.5px;">' + escapeHtml(L('Delete this memory from Core?')) + '</p>', function () {
+        return core.del('/api/v1/console/memory/entries/' + encodeURIComponent(id))
+          .then(function (r) { if (r.ok) loadMemoryEntries(); return r; });
       });
     },
     'data-checkpoints': function (id) {

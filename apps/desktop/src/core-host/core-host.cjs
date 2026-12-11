@@ -33,7 +33,7 @@ if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) throw Error('CORE_PO
 // Retired inherited UI surfaces (old control centre, previews, mobile/presence prototypes). DAMAR Control is /control/.
 const LEGACY_UI = /^\/(cc2|uix|__r6|__preview-adapters|s|mobile)(\/|$|\?)/;
 const retired = res => { res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ success: false, error: 'LEGACY_SURFACE_RETIRED' })); };
-const READ_ROUTES = Object.freeze(['/api/v1/console/tools', '/api/v1/console/plugins', '/api/v1/console/mcp/servers', '/api/v1/console/agents', '/api/v1/console/safety', '/api/v1/console/memory/stats', '/api/v1/console/context', '/api/v1/console/mcp/productivity']);
+const READ_ROUTES = Object.freeze(['/api/v1/console/tools', '/api/v1/console/plugins', '/api/v1/console/mcp/servers', '/api/v1/console/agents', '/api/v1/console/safety', '/api/v1/console/memory/stats', '/api/v1/console/memory/entries', '/api/v1/console/context', '/api/v1/console/mcp/productivity']);
 // Parameterized Produktivitas (MCP) mounts. GET entries are reads like READ_ROUTES. Write entries are
 // forwarded untouched: the canonical app applies its own MCP-administration gate (managerOnly legacy
 // boundary in src/routes/api/v1/console.js), so a mounted write still cannot execute from this surface.
@@ -48,7 +48,30 @@ const MOUNT_PATTERNS = Object.freeze([
   { method: 'POST', pattern: /^\/api\/v1\/console\/mcp\/productivity\/blender\/target$/ },
   { method: 'POST', pattern: /^\/api\/v1\/console\/mcp\/productivity\/seed$/ },
   { method: 'GET', pattern: /^\/api\/v1\/console\/mcp\/oauth\/[A-Za-z0-9_-]+\/callback$/, query: true },
+  // Core long-term memory entries (Control memory CRUD). GET entries are
+  // console-credential reads like READ_ROUTES (query: true for ?limit&q);
+  // POST/PATCH/DELETE are forwarded only after the front-door Owner gate
+  // below, because the canonical console router would accept the console
+  // token for them (tokenGuard grants superadmin on that surface).
+  { method: 'GET', pattern: /^\/api\/v1\/console\/memory\/entries$/, query: true },
+  { method: 'POST', pattern: /^\/api\/v1\/console\/memory\/entries$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/console\/memory\/entries\/[0-9]+$/ },
+  { method: 'PATCH', pattern: /^\/api\/v1\/console\/memory\/entries\/[0-9]+$/ },
+  { method: 'DELETE', pattern: /^\/api\/v1\/console\/memory\/entries\/[0-9]+$/ },
 ]);
+
+// Owner gate for memory-entry writes, shared with the desktop tests. The
+// canonical app knows only the console token, so after Owner authority is
+// proven here the Authorization header is translated to it (authentication,
+// not authorization). Comparison is timing-safe like r9-routes tokenEq.
+const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
+function memoryEntriesGate(method, pathname, authorization, ownerToken, consoleToken) {
+  if (!/^\/api\/v1\/console\/memory\/entries(\/[0-9]+)?$/.test(pathname)) return { ok: true };
+  if (method === 'GET') return { ok: true };
+  const h = authorization || '';
+  if (!tokenEq(h.startsWith('Bearer ') ? h.slice(7) : '', ownerToken)) return { ok: false, error: 'OWNER_REQUIRED' };
+  return { ok: true, authorization: 'Bearer ' + consoleToken };
+}
 
 function insideScratch(target) {
   const t = path.resolve(target).toLowerCase();
@@ -980,6 +1003,12 @@ async function child(directory, resume, recovered = false) {
       if ((!READ_ROUTES.includes(url.pathname) && !pathMounts.length) || (url.search && !(patternMount && patternMount.query))) return send(404, 'ROUTE_NOT_MOUNTED_IN_ISOLATED_CORE');
       if (!pathMounts.length && req.method !== 'GET') return send(405, 'READ_ONLY_ROUTE');
       if (pathMounts.length && !patternMount) return send(404, 'ROUTE_NOT_MOUNTED_IN_ISOLATED_CORE');
+      // Memory-entry writes carry Owner authority decided at this front door
+      // (see memoryEntriesGate); the canonical app is then reached with the
+      // console token it knows. Every other route is forwarded untouched.
+      const memGate = memoryEntriesGate(req.method, url.pathname, req.headers.authorization, runtime.credentials.owner, process.env.DAMAR_TOKEN);
+      if (!memGate.ok) return send(403, memGate.error);
+      if (memGate.authorization !== undefined) req.headers.authorization = memGate.authorization;
       app(req, res);
     });
     const info = { address: runtime.address, readRoutes: READ_ROUTES, canonicalFiles: copy.length, snapshotAggregate: snapshotManifest.src.aggregate, providers: Object.keys(providers), pid: process.pid, resumed: resume, recovered };
@@ -1075,4 +1104,4 @@ if (require.main === module) {
   const run = process.env.DAMAR_CORE_HOST_CHILD === '1' ? child(directory, resume, process.argv.includes('--recovered')) : Promise.resolve().then(() => parent(directory, resume, recoverFrom));
   run.catch(error => { console.error(error.code === 'EADDRINUSE' ? 'CORE_ENDPOINT_IN_USE_NOT_TOUCHED' : (error.code || error.message)); process.exitCode = 1; if (process.connected) process.disconnect(); }); // startup failure: release the IPC channel so the process exits
 }
-module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard, selectRestoreFallbackCandidate, FALLBACK_TRIGGER_ERRORS };
+module.exports = { READ_ROUTES, MOUNT_PATTERNS, cleanEnvironment, insideScratch, hashTree, installEgressGuard, selectRestoreFallbackCandidate, FALLBACK_TRIGGER_ERRORS, memoryEntriesGate };

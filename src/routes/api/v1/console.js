@@ -304,6 +304,17 @@ router.post("/memory/proposals/:id/approve", managerOnly);
 router.post("/memory/proposals/:id/reject", managerOnly);
 router.get("/memory/audit", memoryController.audit);
 
+// Isi memori jangka panjang untuk Control (CRUD). Ditaruh sebelum
+// "/memory/:id" agar tidak tertelan rute ber-parameter. Baca lewat
+// kredensial console (READ_ROUTES di core-host.cjs); tulis digerbang
+// Owner di front door core-host karena tokenGuard console menerima
+// token console untuk semua rute /api/v1/console.
+router.get("/memory/entries", memoryController.list);
+router.get("/memory/entries/:id", memoryController.get);
+router.post("/memory/entries", memoryController.remember);
+router.patch("/memory/entries/:id", memoryController.update);
+router.delete("/memory/entries/:id", memoryController.forget);
+
 // Rute ber-parameter ditaruh paling akhir agar tidak menelan
 // "/memory/entities" dan kawan-kawan.
 router.get("/memory/:id", memoryController.get);
