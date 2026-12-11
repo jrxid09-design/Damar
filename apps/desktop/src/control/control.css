@@ -2280,6 +2280,174 @@ body {
   color: var(--status-success);
 }
 
+/* Calm model card: one-line name, one-line plain caps, hover-revealed actions */
+.model-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.model-card-top > svg { flex: none; }
+.model-card-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-ivory);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-card-id {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--gold-champagne);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-caps-line {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-grant-note {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.model-grant-note::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.7;
+}
+.model-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 7px;
+  border-top: 1px solid rgba(229, 193, 101, 0.12);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+.model-meta-card:hover .model-card-actions,
+.model-meta-card:focus-within .model-card-actions { opacity: 1; }
+@media (hover: none) {
+  .model-card-actions { opacity: 1; }
+}
+
+/* Collapsible per-provider model groups */
+.model-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.model-group {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: linear-gradient(165deg, rgba(20, 18, 15, 0.72) 0%, rgba(11, 10, 14, 0.85) 100%);
+  overflow: hidden;
+}
+.model-group.has-active {
+  border-color: rgba(229, 193, 101, 0.30);
+}
+.model-group-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 10px 13px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.model-group-head:hover,
+.model-group-head:focus-visible {
+  background: rgba(229, 193, 101, 0.06);
+  color: var(--text-ivory);
+  outline: none;
+}
+.model-group-chevron {
+  flex: none;
+  color: var(--gold-champagne);
+  transition: transform var(--transition-fast);
+}
+.model-group.is-open .model-group-chevron { transform: rotate(90deg); }
+.model-group-title {
+  font-weight: 600;
+  color: var(--text-ivory);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-group-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+}
+.model-group-head .badge { margin-left: auto; }
+.model-group-head > .model-group-count:last-child { margin-left: auto; }
+.model-group-body {
+  padding: 0 12px 12px;
+}
+.model-group-body .model-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+
+/* Inline OAuth client credential form on provider cards */
+.oauth-client-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid rgba(229, 193, 101, 0.22);
+  border-radius: 8px;
+  background: rgba(5, 5, 8, 0.55);
+}
+.oauth-client-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.oauth-client-label {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+.oauth-client-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.oauth-client-form-actions > span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
 /* Universal Collection Card Grid (Replaces Default List/Table Presentation) */
 .damar-card-grid {
   display: grid;

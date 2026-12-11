@@ -916,33 +916,36 @@
     var iconSvg = isActive
       ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--status-success)" stroke-width="2.4" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
       : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--gold-champagne)" stroke-width="1.9" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"/><circle cx="9" cy="14" r="1.5"/><circle cx="15" cy="14" r="1.5"/><line x1="12" y1="3" x2="12" y2="8"/></svg>';
-    var pills = [];
-    if (meta.contextLabel) pills.push('<span class="model-cap-pill" title="Context window">' + escapeHtml(meta.contextLabel) + '</span>');
-    if (meta.maxOutputLabel) pills.push('<span class="model-cap-pill" title="Max output tokens">' + escapeHtml(meta.maxOutputLabel) + '</span>');
-    if (meta.vision) pills.push('<span class="model-cap-pill cap-vision" title="Supports image input">Vision</span>');
-    if (meta.reasoning) pills.push('<span class="model-cap-pill cap-reasoning" title="Supports reasoning / thinking">Reasoning</span>');
-    if (meta.tools) pills.push('<span class="model-cap-pill cap-tools" title="Supports tool / function calling">Tools</span>');
-    if (meta.pdf) pills.push('<span class="model-cap-pill" title="Supports PDF input">PDF</span>');
-    if (meta.search) pills.push('<span class="model-cap-pill" title="Supports grounded search">Search</span>');
-    pills.push('<span class="model-cap-pill">' + escapeHtml(meta.source) + (meta.target ? ' → ' + escapeHtml(meta.target) : '') + '</span>');
-    if (meta.upstreamMissing) pills.push('<span class="badge badge-blocked">absen di upstream</span>');
+    // Calm card: capabilities as one plain text line instead of stacked colored pills.
+    var capsText = [];
+    if (meta.contextLabel) capsText.push(meta.contextLabel);
+    if (meta.maxOutputLabel) capsText.push(meta.maxOutputLabel);
+    if (meta.vision) capsText.push('Vision');
+    if (meta.reasoning) capsText.push('Reasoning');
+    if (meta.tools) capsText.push('Tools');
+    if (meta.pdf) capsText.push('PDF');
+    if (meta.search) capsText.push('Search');
+    capsText.push(meta.source + (meta.target ? ' → ' + meta.target : ''));
+    if (meta.upstreamMissing) capsText.push('absen di upstream');
+    // Status only stands out when active or ready; "Perlu grant" stays a small neutral marker.
+    var statusHtml;
+    if (isActive) statusHtml = statusBadgeHtml('ACTIVE', 'Aktif');
+    else if (providerObj.executable) statusHtml = statusBadgeHtml('READY', 'Siap');
+    else statusHtml = '<span class="model-grant-note" title="Model bisa diaktifkan setelah Core memberi model grant untuk provider ini.">Perlu grant</span>';
+    // Actions keep the exact same data-* hooks; they just stop dominating the card (revealed on hover/focus).
+    var actions =
+      btn('Salin', 'data-copy-model="' + escapeHtml(meta.fullId) + '"', 'btn-ghost') +
+      (providerObj.kind === 'live' && !providerObj.virtual ? btn('Uji', 'data-quick-model-test="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-ghost') : '') +
+      (isActive ? '' : btn('Aktifkan', 'data-select-model="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-primary'));
     return '<article class="model-meta-card' + (isActive ? ' is-active' : '') + '" data-model-card="' + escapeHtml(meta.fullId) + '">' +
-      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0;">' +
-        '<div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;">' + iconSvg +
-          '<code class="model-code-pill">' + escapeHtml(meta.fullId) + '</code>' +
-        '</div>' +
-        (isActive ? statusBadgeHtml('ACTIVE', 'Aktif') : statusBadgeHtml(providerObj.executable ? 'READY' : 'BLOCKED', providerObj.executable ? 'Siap' : 'Perlu grant')) +
+      '<div class="model-card-top">' + iconSvg +
+        '<span class="model-card-name" title="' + escapeHtml(meta.displayName) + '">' + escapeHtml(meta.displayName) + '</span>' +
+        statusHtml +
       '</div>' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
-        '<span class="model-meta-name">' + escapeHtml(meta.displayName) + '</span>' +
-        '<span style="font-size:10.5px;color:var(--text-muted);">' + escapeHtml(providerObj.label || providerObj.id) + '</span>' +
-      '</div>' +
-      '<div class="model-caps-row">' + pills.join('') + '</div>' +
-      '<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid rgba(229,193,101,0.12);">' +
-        btn('Salin', 'data-copy-model="' + escapeHtml(meta.fullId) + '"', 'btn-ghost') +
-        (providerObj.kind === 'live' && !providerObj.virtual ? btn('Uji', 'data-quick-model-test="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-ghost') : '') +
-        (isActive ? '' : btn('Aktifkan', 'data-select-model="' + escapeHtml(providerObj.id) + '" data-model="' + escapeHtml(modelName) + '"', 'btn-primary')) +
-      '</div></article>';
+      '<code class="model-card-id" title="' + escapeHtml(meta.fullId) + '">' + escapeHtml(meta.fullId) + '</code>' +
+      '<div class="model-caps-line" title="' + escapeHtml(capsText.join(' · ')) + '">' + escapeHtml(capsText.join(' · ')) + '</div>' +
+      '<div class="model-card-actions">' + actions + '</div>' +
+      '</article>';
   }
   // Uniform rendering of a read that is loading, failed, or not served.
   function readState(key, label) {
@@ -1491,11 +1494,53 @@
     return html + panel(tab, body, { flush: true });
   }
 
+  // Collapsible per-provider model groups (9router-style calm sections).
+  var MODEL_GROUP_CHEVRON = '<svg class="model-group-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+  function collectModelGroups(providers, pv, q, capF) {
+    var groups = [];
+    (providers || []).forEach(function (p) {
+      var m = state.models[p.id];
+      var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
+      var entryMap = {};
+      if (m && m.ok && Array.isArray(m.data.entries)) {
+        m.data.entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
+      }
+      var cards = [], hasActive = false;
+      list.forEach(function (name) {
+        var meta = resolveModelMetadata(p.id, name, entryMap[name], p);
+        if (capF === 'vision' && !meta.vision) return;
+        if (capF === 'reasoning' && !meta.reasoning) return;
+        if (capF === 'tools' && !meta.tools) return;
+        if (q && meta.fullId.toLowerCase().indexOf(q) < 0 && meta.displayName.toLowerCase().indexOf(q) < 0 && String(p.label || '').toLowerCase().indexOf(q) < 0) return;
+        if (pv && pv.active === p.id && pv.model === name) hasActive = true;
+        cards.push(renderModelCard(p, name, entryMap[name], pv));
+      });
+      if (cards.length) groups.push({ id: p.id, label: p.label || p.id, cards: cards, hasActive: hasActive });
+    });
+    return groups;
+  }
+  function renderModelGroupSections(groups, openMap, effectiveMap, autoOpen) {
+    return '<div class="model-groups">' + groups.map(function (g) {
+      var open = openMap[g.id];
+      if (typeof open !== 'boolean') open = !!autoOpen || !!g.hasActive;
+      if (effectiveMap) effectiveMap[g.id] = open;
+      var bodyId = 'modelGroupBody_' + g.id;
+      return '<section class="model-group' + (open ? ' is-open' : '') + (g.hasActive ? ' has-active' : '') + '">' +
+        '<button type="button" class="model-group-head" data-model-group-toggle="' + escapeHtml(g.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + bodyId + '">' +
+          MODEL_GROUP_CHEVRON +
+          '<span class="model-group-title">' + escapeHtml(g.label) + '</span>' +
+          '<span class="model-group-count">' + g.cards.length + ' model</span>' +
+          (g.hasActive ? statusBadgeHtml('ACTIVE', 'Aktif') : '') +
+        '</button>' +
+        (open ? '<div class="model-group-body" id="' + bodyId + '"><div class="model-card-grid">' + g.cards.join('') + '</div></div>' : '') +
+        '</section>';
+    }).join('') + '</div>';
+  }
+
   function renderModelsView() {
     var pv = LIVE.d('provider');
     var html = pageHeader('AI INFRASTRUCTURE • MODEL CATALOG', 'Models', 'Katalog model setiap provider lengkap dengan metadata jendela konteks, batas output, dan kapabilitas setara 9router. Aktivasi model divalidasi oleh Core.');
     if (!pv) return html + panel('Models', readState('provider', 'providers'));
-    var allCards = [];
     var totalModels = 0, visionCount = 0, reasoningCount = 0;
     var q = String(state.modelQuery || '').toLowerCase().trim();
     var capF = state.modelCapFilter || 'all';
@@ -1504,22 +1549,13 @@
     pv.providers.forEach(function (p) {
       var m = state.models[p.id];
       var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
-      var entryMap = {};
-      if (m && m.ok && Array.isArray(m.data.entries)) {
-        m.data.entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
-      }
       if (!m) loadingNotes.push(p.label + ': memuat daftar model…');
       else if (!m.ok) loadingNotes.push(p.label + ': ' + m.error);
       list.forEach(function (name) {
-        var meta = resolveModelMetadata(p.id, name, entryMap[name], p);
+        var meta = resolveModelMetadata(p.id, name, null, p);
         totalModels++;
         if (meta.vision) visionCount++;
         if (meta.reasoning) reasoningCount++;
-        if (capF === 'vision' && !meta.vision) return;
-        if (capF === 'reasoning' && !meta.reasoning) return;
-        if (capF === 'tools' && !meta.tools) return;
-        if (q && meta.fullId.toLowerCase().indexOf(q) < 0 && meta.displayName.toLowerCase().indexOf(q) < 0 && String(p.label || '').toLowerCase().indexOf(q) < 0) return;
-        allCards.push(renderModelCard(p, name, entryMap[name], pv));
       });
     });
 
@@ -1533,18 +1569,34 @@
     var capTabs = [['all', 'Semua'], ['vision', 'Vision'], ['reasoning', 'Reasoning'], ['tools', 'Tools']].map(function (pair) {
       return '<button type="button" class="seg-tab' + (capF === pair[0] ? ' active' : '') + '" data-model-cap="' + pair[0] + '">' + escapeHtml(pair[1]) + '</button>';
     }).join('');
+    var visibleCount = pv.providers.reduce(function (acc, p) {
+      var m = state.models[p.id];
+      var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
+      return acc + list.filter(function (name) {
+        var meta = resolveModelMetadata(p.id, name, null, p);
+        if (capF === 'vision' && !meta.vision) return false;
+        if (capF === 'reasoning' && !meta.reasoning) return false;
+        if (capF === 'tools' && !meta.tools) return false;
+        if (q && meta.fullId.toLowerCase().indexOf(q) < 0 && meta.displayName.toLowerCase().indexOf(q) < 0 && String(p.label || '').toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      }).length;
+    }, 0);
     var toolbar = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">' +
       '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">' +
       '<input type="text" class="input-field" id="modelsSearchInput" value="' + escapeHtml(state.modelQuery || '') + '" placeholder="Cari model atau provider (mis. deepseek-v4, flash, claude)..." style="min-width:260px;" />' +
       btn('Cari', 'data-model-search="1"', 'btn-ghost') +
       '<div class="segmented-tabs">' + capTabs + '</div>' +
       '</div>' +
-      '<span style="font-size:12px;color:var(--text-secondary);">Menampilkan <strong>' + fmtInt(allCards.length) + '</strong> dari ' + fmtInt(totalModels) + ' model</span></div>';
+      '<span style="font-size:12px;color:var(--text-secondary);">Menampilkan <strong>' + fmtInt(visibleCount) + '</strong> dari ' + fmtInt(totalModels) + ' model</span></div>';
     var notesHtml = loadingNotes.length ? '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;">' + escapeHtml(loadingNotes.join(' · ')) + '</div>' : '';
-    var gridHtml = allCards.length
-      ? '<div class="model-card-grid">' + allCards.join('') + '</div>'
+    var groups = collectModelGroups(pv.providers, pv, q, capF);
+    var openMap = state.modelGroupOpen || (state.modelGroupOpen = {});
+    var effMap = state.modelGroupEffective || (state.modelGroupEffective = {});
+    // Groups holding the active model open by default; searching or filtering opens every matching group.
+    var groupsHtml = groups.length
+      ? renderModelGroupSections(groups, openMap, effMap, !!(q || capF !== 'all'))
       : '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12.5px;">Tidak ada model yang cocok dengan saringan saat ini.</div>';
-    return html + panel('Catalog', toolbar + notesHtml + gridHtml, { flush: true });
+    return html + panel('Catalog', toolbar + notesHtml + groupsHtml, { flush: true });
   }
 
   // ---- 9router-style Provider surface: Top Custom API card + Provider Card Grids + Model Metadata Grid ----
@@ -1717,18 +1769,37 @@
     var isExp = oc.status === 'expired';
     var isInv = oc.status === 'invalid';
     var flowTag = oc.flow === 'device-code' ? 'Device Code' : (oc.pkce ? 'OAuth PKCE' : 'OAuth');
+    var needsClient = oc.hasClient === false;
     var badge = isConn ? statusBadgeHtml('READY', 'Terhubung') : isExp ? statusBadgeHtml('PENDING', 'Kedaluwarsa') : isInv ? statusBadgeHtml('BLOCKED', 'Login ulang') : statusBadgeHtml('NOT_CONFIGURED', 'Belum login');
-    var acts = isConn || isExp
-      ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"', 'btn-ghost') +
-        (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"', 'btn-secondary') : '') +
-        btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
-      : btn('Login OAuth', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
+    var acts = needsClient
+      ? '<button type="button" class="btn btn-primary btn-sm" disabled title="Isi dan simpan Client ID dulu">' + escapeHtml(L('Login OAuth')) + '</button>'
+      : isConn || isExp
+        ? btn('Uji', 'data-pp-oauth-check="' + escapeHtml(oc.id) + '"', 'btn-ghost') +
+          (oc.hasRefreshToken || oc.id === 'github' ? btn('Segarkan', 'data-oauth-refresh="' + escapeHtml(oc.id) + '"', 'btn-secondary') : '') +
+          btn('Putuskan', 'data-oauth-disconnect="' + escapeHtml(oc.id) + '"', 'btn-danger')
+        : btn('Login OAuth', 'data-oauth-login="' + escapeHtml(oc.id) + '"', 'btn-primary');
     var metaPills = '<code class="model-code-pill">' + escapeHtml(oc.alias || oc.id) + '</code>' +
       '<span class="model-cap-pill">' + escapeHtml(flowTag) + '</span>' +
       (Array.isArray(oc.models) && oc.models.length ? '<span class="model-cap-pill">' + fmtInt(oc.models.length) + ' model</span>' : '');
     var extraInfo = [];
     if (oc.identity && oc.identity.label) extraInfo.push(L('Akun') + ': ' + oc.identity.label);
     if (oc.expiresAt) extraInfo.push((isExp ? 'Kedaluwarsa ' : 'Berlaku s.d. ') + new Date(oc.expiresAt).toLocaleString('id-ID'));
+    // A provider whose OAuth client is not in the vault cannot start login. Show the credential
+    // form inline (saved through the existing /client vault endpoint) instead of only a raw toast.
+    var fid = 'oauthClient_' + oc.id;
+    var clientFormHtml = needsClient
+      ? '<div class="oauth-client-form">' +
+          '<div class="oauth-client-hint">Kredensial client OAuth untuk provider ini belum tersimpan di vault Core, jadi Login OAuth belum bisa dimulai. Isi Client ID dan Client Secret milikmu di bawah; keduanya disimpan terenkripsi lewat vault DPAPI dan tidak pernah ditampilkan kembali.</div>' +
+          '<label class="oauth-client-label" for="' + fid + '_id">Client ID</label>' +
+          '<input type="text" class="input-field" id="' + fid + '_id" autocomplete="off" spellcheck="false" placeholder="Client ID dari penyedia OAuth" />' +
+          '<label class="oauth-client-label" for="' + fid + '_secret">Client Secret (kosongkan bila provider tidak memakai secret)</label>' +
+          '<input type="password" class="input-field" id="' + fid + '_secret" autocomplete="new-password" placeholder="Client Secret (disimpan terenkripsi)" />' +
+          '<div class="oauth-client-form-actions">' +
+            '<span>Vault DPAPI · tersimpan terenkripsi, tidak bisa dibaca balik dari Control</span>' +
+            btn('Simpan kredensial', 'data-oauth-client-save="' + escapeHtml(oc.id) + '"', 'btn-secondary') +
+          '</div>' +
+        '</div>'
+      : '';
     return '<article class="provider-card' + (isConn ? ' is-active' : '') + '" data-oauth-card="' + escapeHtml(oc.id) + '">' +
       '<div class="provider-card-head">' +
         '<div class="provider-card-ident">' + ppTile(oc.id, oc.label) +
@@ -1739,7 +1810,8 @@
         badge +
       '</div>' +
       '<div class="provider-card-meta">' + metaPills + '</div>' +
-      '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">Vault DPAPI</span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div></div>' +
+      '<div class="provider-card-actions"><span style="font-size:11px;color:var(--text-muted);">' + (needsClient ? 'Client belum terkonfigurasi' : 'Vault DPAPI') + '</span><div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts + '</div></div>' +
+      clientFormHtml +
       '</article>';
   }
 
@@ -1757,23 +1829,20 @@
     var localPresets = presets.filter(function (x) { return x.keyRequired === false && !liveIds[x.id]; });
     var errCount = live.filter(function (p) { return !p.executable; }).length;
 
-    var connectedModelCards = [];
-    live.forEach(function (p) {
-      var m = state.models[p.id];
-      var list = m && m.ok ? (m.data.models || []) : (p.model ? [p.model] : []);
-      var entryMap = {};
-      if (m && m.ok && Array.isArray(m.data.entries)) m.data.entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
-      list.forEach(function (name) {
-        connectedModelCards.push(renderModelCard(p, name, entryMap[name], pv));
-      });
-    });
+    var liveGroups = collectModelGroups(live, pv, '', 'all');
+    var connectedModelCount = liveGroups.reduce(function (acc, g) { return acc + g.cards.length; }, 0);
+    var pOpenMap = state.providerModelGroupOpen || (state.providerModelGroupOpen = {});
+    var pEffMap = state.providerModelGroupEffective || (state.providerModelGroupEffective = {});
+    var connectedSection = liveGroups.length
+      ? renderModelGroupSections(liveGroups, pOpenMap, pEffMap, false)
+      : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">Memuat daftar model dari koneksi aktif…</div>';
 
     var bd = LIVE.d('budget');
     var bdLimits = (bd && bd.limits) || {};
     var html = '<div class="grafana-grid">' +
       grafanaStatPanel({ span: 3, title: 'Provider Tersambung', value: fmtInt(live.length), subtitle: (live.length - errCount) + ' siap eksekusi · ' + errCount + ' perlu perhatian', source: 'REGISTRY', tone: live.length > 0 && errCount === 0 ? 'ok' : '' }) +
       grafanaStatPanel({ span: 3, title: 'Model Aktif', value: pv.model || '-', subtitle: 'Provider: ' + (pv.active || '-'), source: 'DISPATCH', tone: pv.liveInference ? 'ok' : 'warn' }) +
-      grafanaStatPanel({ span: 3, title: 'Model Koneksi Aktif', value: fmtInt(connectedModelCards.length), subtitle: 'Siap dipilih atau dibuat combo', source: '9ROUTER CATALOG' }) +
+      grafanaStatPanel({ span: 3, title: 'Model Koneksi Aktif', value: fmtInt(connectedModelCount), subtitle: 'Siap dipilih atau dibuat combo', source: '9ROUTER CATALOG' }) +
       grafanaGaugePanel({ span: 3, title: 'Meter Permintaan Router', value: bd ? bd.attempts : null, max: bdLimits.completions, source: 'ROUTER METER', subtitle: bd ? (fmtInt(bd.totalTokens) + ' total token') : readErr('budget'), unboundedNote: bd ? (fmtInt(bd.totalTokens) + ' tok · Tanpa batas req') : 'Memuat meter Core' }) +
       '</div>';
 
@@ -1802,11 +1871,10 @@
         : '<div style="padding:14px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Belum ada koneksi. Gunakan formulir Sambungan API Kustom di paling atas atau pilih kartu provider di bawah.')) + '</div>'),
       { attrs: 'data-provider-section="connected"' });
 
-    html += panel('Model Tersedia pada Koneksi Aktif (' + connectedModelCards.length + ')',
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><span style="font-size:12px;color:var(--text-secondary);">Kartu metadata model bergaya 9router untuk seluruh koneksi tersambung (kode provider/model, jendela konteks, batas output, dan kapabilitas).</span>' +
+    html += panel('Model Tersedia pada Koneksi Aktif (' + connectedModelCount + ')',
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><span style="font-size:12px;color:var(--text-secondary);">Katalog model dikelompokkan per koneksi (kepala kelompok bisa dilipat); kartu metadata setara 9router (kode provider/model, jendela konteks, batas output, dan kapabilitas).</span>' +
       btn('Buka Katalog Penuh →', 'data-jump-view="models"', 'btn-ghost') + '</div>' +
-      (connectedModelCards.length ? '<div class="model-card-grid">' + connectedModelCards.join('') + '</div>'
-        : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">Memuat daftar model dari koneksi aktif…</div>'),
+      connectedSection,
       { attrs: 'data-provider-section="models"' });
 
     var oa = LIVE.d('oauth'), olist = (oa && Array.isArray(oa.connections) && oa.connections.length) ? oa.connections : [];
@@ -2911,7 +2979,17 @@
     'data-oauth-login': function (providerId) {
       var pid = providerId || 'openrouter';
       return core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/start', {}).then(function (r) {
-        if (!r || r.ok === false || !r.data) { showToast(describeFailure(r) || L('Gagal memulai login OAuth.')); return; }
+        if (!r || r.ok === false || !r.data) {
+          // A missing OAuth client credential is not a raw error: point the owner straight at the inline form.
+          if (r && String(r.error || '') === 'OAUTH_CLIENT_NOT_CONFIGURED') {
+            state.picker.groupMsg.oauth = pid + ': kredensial client OAuth belum diisi. Buka kartu provider ini, isi Client ID (dan Client Secret bila diminta), tekan Simpan kredensial, lalu tombol Login OAuth aktif.';
+            state.formDirty = false;
+            renderAll();
+            return;
+          }
+          showToast(describeFailure(r) || L('Gagal memulai login OAuth.'));
+          return;
+        }
         var d = r.data;
         if (d.flow === 'device-code') {
           var url = d.verificationUriComplete || d.verificationUri || '';
@@ -2964,6 +3042,29 @@
       core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/refresh', {}).then(function (r) {
         state.picker.groupMsg.oauth = r.ok ? (pid + ': token berhasil disegarkan dan disimpan ke vault DPAPI.') : (pid + ': ' + ppHumanError(r.error));
         showToast(state.picker.groupMsg.oauth);
+        refresh().then(renderAll);
+      });
+    },
+    'data-oauth-client-save': function (providerId) {
+      var pid = providerId || 'openrouter';
+      var idEl = document.getElementById('oauthClient_' + pid + '_id');
+      var secEl = document.getElementById('oauthClient_' + pid + '_secret');
+      var clientId = idEl ? idEl.value.trim() : '';
+      var clientSecret = secEl ? secEl.value.trim() : '';
+      if (!clientId) {
+        state.picker.groupMsg.oauth = pid + ': Client ID wajib diisi sebelum kredensial bisa disimpan.';
+        renderAll();
+        return;
+      }
+      core.post('/api/r9/oauth/' + encodeURIComponent(pid) + '/client', { clientId: clientId, clientSecret: clientSecret }).then(function (r) {
+        if (!r || r.ok === false) {
+          showToast(describeFailure(r) || (pid + ': gagal menyimpan kredensial client OAuth.'));
+          return;
+        }
+        if (idEl) idEl.value = '';
+        if (secEl) secEl.value = '';
+        state.formDirty = false;
+        state.picker.groupMsg.oauth = pid + ': kredensial client tersimpan di vault DPAPI. Tombol Login OAuth sekarang aktif.';
         refresh().then(renderAll);
       });
     },
@@ -3093,6 +3194,13 @@
     },
     'data-model-search': function () {
       state.modelQuery = val('modelsSearchInput');
+      renderAll();
+    },
+    'data-model-group-toggle': function (providerId) {
+      if (!state.modelGroupOpen) state.modelGroupOpen = {};
+      if (!state.modelGroupEffective) state.modelGroupEffective = {};
+      var eff = state.modelGroupEffective[providerId];
+      state.modelGroupOpen[providerId] = !(typeof eff === 'boolean' ? eff : false);
       renderAll();
     },
     'data-log-filter': function (f) {
