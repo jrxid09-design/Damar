@@ -1183,14 +1183,27 @@
   }
 
   function renderUsageView() {
-    var ss = LIVE.d('sessions'), bd = LIVE.d('budget'), pa = LIVE.d('padmin');
+    var ss = LIVE.d('sessions'), bd = LIVE.d('budget'), pa = LIVE.d('padmin'), pv = LIVE.d('provider');
     var meter = pa && pa.meter ? pa.meter : null;
     var html = pageHeader('WORKSPACE • TOKEN RECEIPTS & TELEMETRY', 'Usage', 'Token usage from Core durable receipts per session. Cost is shown only when Core has rate provenance.');
     var bdLimits = (bd && bd.limits) || (meter && meter.limits) || {};
     var bdLimit = function (v) { return v == null ? L('Tanpa batas') : fmtInt(v); };
 
-    var sessTotalPts = sessionTokenSeries(ss);
-    var sessInPts = sessionInputSeries(ss);
+    // Time-range selector over the real session ledger (the only Core source with timestamps).
+    var range = state.usageRange || 'all';
+    var rangeCutoff = range === '1h' ? Date.now() - 3600000 : range === '24h' ? Date.now() - 86400000 : range === '7d' ? Date.now() - 604800000 : 0;
+    var allSessions = ss && Array.isArray(ss.sessions) ? ss.sessions : [];
+    var sessions = rangeCutoff ? allSessions.filter(function (s) { var t = Number(s.updatedAt || s.createdAt || 0); return t > 0 && t >= rangeCutoff; }) : allSessions;
+    var rangeName = { all: 'Semua', '1h': '1 jam', '24h': '24 jam', '7d': '7 hari' }[range] || 'Semua';
+    html += '<div class="usage-range-bar"><span class="usage-range-label">Rentang waktu</span><div class="segmented-tabs">' +
+      [['all', 'Semua'], ['1h', '1 jam'], ['24h', '24 jam'], ['7d', '7 hari']].map(function (p) {
+        return '<button type="button" class="seg-tab' + (range === p[0] ? ' active' : '') + '" data-usage-range="' + p[0] + '">' + escapeHtml(p[1]) + '</button>';
+      }).join('') + '</div>' +
+      '<span class="usage-range-note">' + escapeHtml(L('Sesi dalam rentang:')) + ' ' + fmtInt(sessions.length) + ' / ' + fmtInt(allSessions.length) + ' · ' + escapeHtml(rangeName) + '</span></div>';
+
+    var rs = { sessions: sessions };
+    var sessTotalPts = sessionTokenSeries(rs);
+    var sessInPts = sessionInputSeries(rs);
     var logReceiptPts = receiptTokenSeriesFromLogs();
     var tsSeries = [];
     if (sessTotalPts.length >= 2) {
@@ -1202,11 +1215,51 @@
       tsSeries.push({ name: 'Total token sesi', points: sessTotalPts, color: 'var(--gold-bright)' });
     }
 
-    var sessionInSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.input || 0); }, 0) : null;
-    var sessionOutSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.output || 0); }, 0) : null;
-    var sessionTokSum = ss ? ss.sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0) : null;
+    var sessionInSum = ss ? sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.input || 0); }, 0) : null;
+    var sessionOutSum = ss ? sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.output || 0); }, 0) : null;
+    var sessionTokSum = ss ? sessions.reduce(function (n, s) { return n + (s.tokens && s.tokens.total || 0); }, 0) : null;
+    var receipts = (state.logs || []).filter(function (e) { return e && e.file === 'usage-receipts.jsonl' && e.row; }).map(function (e) { return e.row; });
 
+    // Big number cards: requests, input tokens, cache tokens, output tokens, estimated cost.
+    // Cache and money cost are never invented: Core reports no cache field and no rate provenance.
     html += '<div class="grafana-grid">';
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Total Permintaan',
+      value: bd ? fmtInt(bd.attempts) : '-',
+      source: 'BUDGET GUARD',
+      subtitle: bd ? (bdLimits.completions ? fmtInt(bd.attempts) + ' dari ' + fmtInt(bdLimits.completions) + ' batas' : 'Tanpa batas permintaan di Core') : readErr('budget')
+    });
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Token Masuk',
+      value: sessionInSum !== null ? fmtInt(sessionInSum) : '-',
+      unit: sessionInSum !== null ? 'tok' : '',
+      source: 'SESSION LEDGER',
+      subtitle: ss ? (fmtInt(sessions.length) + ' sesi dalam rentang ' + rangeName) : readErr('sessions')
+    });
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Token Cache',
+      value: 'Tidak tersedia',
+      source: 'RECEIPTS',
+      subtitle: 'Core tidak melaporkan token cache pada receipt sesi ini; angka tidak dikarang.'
+    });
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Token Keluar',
+      value: sessionOutSum !== null ? fmtInt(sessionOutSum) : '-',
+      unit: sessionOutSum !== null ? 'tok' : '',
+      source: 'SESSION LEDGER',
+      subtitle: ss ? ('Total ' + fmtInt(sessionTokSum) + ' token sesi dalam rentang') : readErr('sessions')
+    });
+    html += grafanaStatPanel({
+      span: 3,
+      title: 'Perkiraan Biaya',
+      value: 'Tidak tersedia',
+      source: 'COST',
+      subtitle: 'Tanpa rate provenance resmi dari Core; biaya uang tidak diestimasi.'
+    });
     html += grafanaStatPanel({
       span: 3,
       title: 'Total Token Meter Core',
@@ -1214,15 +1267,7 @@
       unit: bd ? 'tok' : '',
       series: sessTotalPts,
       source: 'CORE METER',
-      subtitle: bd ? (fmtInt(bd.attempts) + ' permintaan · ' + (bd.blocked ? 'DIBLOKIR' : 'aktif')) : readErr('budget')
-    });
-    html += grafanaStatPanel({
-      span: 3,
-      title: 'Akumulasi Token Sesi',
-      value: sessionTokSum !== null ? fmtInt(sessionTokSum) : '-',
-      unit: sessionTokSum !== null ? 'tok' : '',
-      source: 'SESSION LEDGER',
-      subtitle: ss ? ('In ' + fmtInt(sessionInSum) + ' · Out ' + fmtInt(sessionOutSum)) : readErr('sessions')
+      subtitle: bd ? (fmtInt(bd.attempts) + ' permintaan kumulatif · ' + (bd.blocked ? 'DIBLOKIR' : 'aktif')) : readErr('budget')
     });
     html += grafanaGaugePanel({
       span: 3,
@@ -1242,7 +1287,22 @@
       subtitle: bdLimits.totalTokens ? (fmtCompact(bd.totalTokens) + ' dari ' + fmtCompact(bdLimits.totalTokens)) : 'Tanpa batas total token',
       unboundedNote: 'Tanpa batas total token di pengaturan Core'
     });
+    html += '</div>';
 
+    // Provider node map (real providers, real status, real key/model counts).
+    var nodeProviders = pv ? (pv.providers || []).filter(function (x) { return x.kind === 'live' && !x.virtual; }) : [];
+    var nodeMapHtml = nodeProviders.length
+      ? '<div class="usage-node-map"><div class="usage-node-core"><span class="usage-node-core-name">DAMAR Core</span><span class="usage-node-core-sub">' + escapeHtml(fmtInt(nodeProviders.length) + ' provider tersambung') + '</span></div>' +
+        '<div class="usage-node-list">' + nodeProviders.map(function (x) {
+          var mm = state.models[x.id], modelCount = mm && mm.ok ? (mm.data.models || []).length : 0;
+          var c = padminConn(x.id), keyCount = c && Array.isArray(c.keys) ? c.keys.length : 0;
+          var st = pv.active === x.id ? 'ACTIVE' : x.executable ? 'READY' : 'BLOCKED';
+          return '<div class="usage-node"><div class="usage-node-head"><span class="usage-node-name">' + escapeHtml(x.label || x.id) + '</span>' +
+            statusBadgeHtml(st, st === 'ACTIVE' ? 'Aktif' : st === 'READY' ? 'Siap' : 'Terblokir') + '</div>' +
+            '<div class="usage-node-meta">' + escapeHtml(fmtInt(modelCount) + ' model · ' + fmtInt(keyCount) + ' kunci') + '</div></div>';
+        }).join('') + '</div></div>'
+      : '<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">Core belum melaporkan provider tersambung.</div>';
+    html += '<div class="grafana-grid">';
     html += grafanaTimeSeriesPanel({
       span: 8,
       title: 'Deret Waktu Pemakaian Token (Stempel Waktu Nyata Core)',
@@ -1251,24 +1311,91 @@
       series: tsSeries,
       emptyText: 'Belum ada riwayat sesi berstempel waktu untuk digambar sebagai deret waktu. Nilai kumulatif asli ditampilkan pada panel Stat di atas tanpa data karangan.'
     });
+    html += '<div class="grafana-panel gf-span-4"><div class="grafana-head"><span class="grafana-title">Peta Simpul Provider</span><span class="grafana-source-tag">REGISTRY</span></div>' +
+      '<div class="grafana-body">' + nodeMapHtml + '</div></div>';
+    html += '</div>';
 
-    var topSessionBars = ss && ss.sessions.length
-      ? ss.sessions.slice().sort(function (a, b) { return ((b.tokens && b.tokens.total) || 0) - ((a.tokens && a.tokens.total) || 0); }).slice(0, 6).map(function (s) {
-          return { label: s.title || s.sessionId.slice(0, 10), value: Number(s.tokens && s.tokens.total || 0), displayValue: fmtInt(s.tokens && s.tokens.total || 0) + ' tok' };
-        })
-      : [];
+    // Latest requests from the durable receipt journal. Receipts carry no timestamp field, so the
+    // list shows tail order and states that plainly instead of inventing times.
+    var latest = receipts.slice(-8).reverse();
+    var receiptRows = latest.map(function (r) {
+      var stt = String(r.status || '');
+      var badge = stt === 'CONFIRMED' ? statusBadgeHtml('CONFIRMED', 'Terkonfirmasi') : stt === 'ESTIMATED' ? statusBadgeHtml('PENDING', 'Estimasi') : statusBadgeHtml('WARN', stt || 'Tanpa status');
+      return '<div class="pd-row"><div class="pd-row-main"><span class="pd-row-title">' + escapeHtml((r.provider || '-') + '/' + (r.model || '-')) + '</span>' +
+        '<code class="pd-row-id">' + escapeHtml(r.receiptId ? String(r.receiptId).slice(0, 28) : '') + '</code></div>' +
+        '<div class="pd-row-meta">' + badge + '<span>' + escapeHtml('in ' + fmtInt(r.inputTokens) + ' · out ' + fmtInt(r.outputTokens)) + '</span></div></div>';
+    }).join('');
+    var receiptListHtml = latest.length
+      ? '<div class="pd-rows">' + receiptRows + '</div><div class="pd-note">Receipt Core tidak membawa stempel waktu; urutan mengikuti tail jurnal (maks. 60 baris terakhir).</div>'
+      : '<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">Belum ada receipt pemakaian pada tail jurnal Core.</div>';
+
+    // Tokens per hour from real session updatedAt values (no synthetic buckets).
+    var hourBuckets = {};
+    sessions.forEach(function (s) {
+      var t = Number(s.updatedAt || s.createdAt || 0);
+      if (!t) return;
+      var d = new Date(t); d.setMinutes(0, 0, 0);
+      var k = d.getTime();
+      hourBuckets[k] = (hourBuckets[k] || 0) + Number(s.tokens && s.tokens.total || 0);
+    });
+    var hourRows = Object.keys(hourBuckets).map(Number).sort(function (a, b) { return a - b; }).map(function (k) {
+      var d = new Date(k);
+      return { label: d.toLocaleString(LANG === 'id' ? 'id-ID' : 'en-US', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }), value: hourBuckets[k], displayValue: fmtInt(hourBuckets[k]) + ' tok' };
+    });
+
+    html += '<div class="grafana-grid">';
+    html += '<div class="grafana-panel gf-span-6"><div class="grafana-head"><span class="grafana-title">Permintaan Terbaru (Receipt Jurnal)</span><span class="grafana-source-tag">USAGE RECEIPTS</span></div>' +
+      '<div class="grafana-body">' + receiptListHtml + '</div></div>';
     html += grafanaBarGaugePanel({
-      span: 4,
-      title: 'Distribusi Token per Sesi',
+      span: 6,
+      title: 'Token Tercatat per Jam',
       source: 'SESSIONS',
-      rows: topSessionBars,
-      emptyText: 'Belum ada sesi dengan pemakaian token.',
-      subtitle: meter ? ('In-flight: ' + fmtInt(meter.inFlight) + ' · Uncertain: ' + fmtInt(meter.uncertain)) : ''
+      rows: hourRows,
+      emptyText: 'Belum ada sesi berstempel waktu pada rentang ini.',
+      subtitle: 'Akumulasi tokens.total sesi pada jam updatedAt; bukan estimasi.'
     });
     html += '</div>';
 
+    // Top provider and model by real session tokens.
+    var aggSessions = function (keyFn) {
+      var map = {};
+      sessions.forEach(function (s) {
+        var k = keyFn(s);
+        if (!k) return;
+        map[k] = (map[k] || 0) + Number(s.tokens && s.tokens.total || 0);
+      });
+      return Object.keys(map).map(function (k) { return { key: k, value: map[k] }; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 6).map(function (r) {
+        return { label: r.key, value: r.value, displayValue: fmtInt(r.value) + ' tok' };
+      });
+    };
+    var providerBars = aggSessions(function (s) { return s.provider || '-'; });
+    var modelBars = aggSessions(function (s) { return (s.provider || '-') + '/' + (s.model || '-'); });
+    html += '<div class="grafana-grid">';
+    html += grafanaBarGaugePanel({ span: 6, title: 'Provider Teratas (Token Sesi)', source: 'SESSIONS', rows: providerBars, emptyText: 'Belum ada token provider pada rentang ini.' });
+    html += grafanaBarGaugePanel({ span: 6, title: 'Model Teratas (Token Sesi)', source: 'SESSIONS', rows: modelBars, emptyText: 'Belum ada token model pada rentang ini.' });
+    html += '</div>';
+
+    // Per-model usage rows from the session ledger (div rows, no table).
+    var perModel = {};
+    sessions.forEach(function (s) {
+      var key = (s.provider || '-') + '/' + (s.model || '-');
+      var b = perModel[key] || (perModel[key] = { sessions: 0, input: 0, output: 0, total: 0, incomplete: 0 });
+      b.sessions++;
+      b.input += Number(s.tokens && s.tokens.input || 0);
+      b.output += Number(s.tokens && s.tokens.output || 0);
+      b.total += Number(s.tokens && s.tokens.total || 0);
+      if (!(s.tokens && s.tokens.complete)) b.incomplete++;
+    });
+    var perModelRows = Object.keys(perModel).sort(function (a, b) { return perModel[b].total - perModel[a].total; }).map(function (k) {
+      var b = perModel[k];
+      return '<div class="pd-row"><div class="pd-row-main"><code class="pd-row-id">' + escapeHtml(k) + '</code></div>' +
+        '<div class="pd-row-meta"><span>' + escapeHtml(fmtInt(b.sessions) + ' sesi') + '</span><span>' + escapeHtml('in ' + fmtInt(b.input)) + '</span><span>' + escapeHtml('out ' + fmtInt(b.output)) + '</span><span class="pd-row-total">' + escapeHtml(fmtInt(b.total) + ' tok') + '</span>' +
+        (b.incomplete ? statusBadgeHtml('PENDING', fmtInt(b.incomplete) + ' belum lengkap') : '') + '</div></div>';
+    }).join('');
+    html += panel('Pemakaian per Model', perModelRows ? '<div class="pd-rows">' + perModelRows + '</div>' : cardGrid([], 'Belum ada pemakaian model pada rentang ini.'), { flush: true, subtitle: 'Dari ledger sesi Core, rentang ' + rangeName });
+
     html += '<div class="workspace-grid-12">';
-    html += panel('Provider Budget', readState('budget', 'budget') || kvList([
+    html += panel('Provider Budget', bd ? kvList([
       kv('Attempts', fmtInt(bd.attempts)),
       kv('Tokens used', fmtInt(bd.totalTokens)),
       kv('Blocked', bd.blocked ? L('Yes') : L('No')),
@@ -1276,9 +1403,9 @@
       kv('Runaway guard, per request', bdLimit(bdLimits.maxTokens)),
       kv('Runaway guard, requests', bdLimit(bdLimits.completions)),
       kv('Usage reporting', bd.usageReporting && Object.keys(bd.usageReporting).length ? L('Recorded by Core') : '-')
-    ]), { span: 4 });
+    ]) : readState('budget', 'budget'), { span: 4 });
 
-    var sessionCards = ss ? ss.sessions.map(function (s) {
+    var sessionCards = sessions.map(function (s) {
       var u = state.usage[s.sessionId];
       var inOut = u ? (u.ok ? (fmtInt(u.data.inputTokens) + ' / ' + fmtInt(u.data.outputTokens)) : statusBadgeHtml('ERROR', u.error)) : (fmtInt(s.tokens.input) + ' / ' + fmtInt(s.tokens.output));
       var badge = u && u.ok ? statusBadgeHtml(u.data.complete ? 'CONFIRMED' : 'PENDING', u.data.complete ? 'complete' : 'incomplete') : statusBadgeHtml(s.tokens && s.tokens.complete ? 'CONFIRMED' : 'IDLE', s.tokens && s.tokens.complete ? 'ledger' : 'ringkasan');
@@ -1294,8 +1421,8 @@
         ],
         footHtml: u && u.ok ? '' : ('<span style="flex:1;"></span>' + btn('Load receipts', 'data-load-usage="' + escapeHtml(s.sessionId) + '"', 'btn-primary'))
       });
-    }) : [];
-    html += panel('Per-session usage', ss ? cardGrid(sessionCards, 'No sessions recorded.') : readState('sessions', 'sessions'), { span: 8, flush: true });
+    });
+    html += panel('Per-session usage', ss ? cardGrid(sessionCards, 'No sessions in this range.') : readState('sessions', 'sessions'), { span: 8, flush: true });
 
     // Confirmed tokens per Pandawa member (Core usage receipts, byMember) for the sessions whose receipts are loaded.
     var members = {};
@@ -1858,7 +1985,7 @@
         '</div></div>';
     }
 
-    html += panel('Tersambung (' + live.length + ')', ppGroupBar('connected', 'Koneksi yang sudah tersimpan di Core. Pilih model dari daftar penemuan, uji /models, atau jadikan aktif.') +
+    html += panel('Provider Tersambung (' + live.length + ')', ppGroupBar('connected', 'Koneksi yang sudah tersimpan di Core. Pilih model dari daftar penemuan, uji /models, atau jadikan aktif.') +
       (live.length ? '<div class="provider-card-grid">' + live.map(function (p) { return ppCardConn(p, pv); }).join('') + '</div>'
         : '<div style="padding:14px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Belum ada koneksi. Gunakan formulir Sambungan API Kustom di paling atas atau pilih kartu provider di bawah.')) + '</div>'),
       { attrs: 'data-provider-section="connected"' });
@@ -1873,16 +2000,16 @@
     var ogrid = olist.length
       ? '<div class="provider-card-grid">' + olist.map(ppCardOAuth).join('') + '</div>'
       : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Memuat daftar provider OAuth dari Core…')) + '</div>';
-    html += panel('Login akun & langganan (OAuth · paritas 9router)', ppGroupBar('oauth', 'Hubungkan akun langganan tanpa menempel API key manual. Token disimpan di vault DPAPI Core dan model otomatis disinkronkan.') +
+    html += panel('Provider OAuth (akun & langganan)', ppGroupBar('oauth', 'Hubungkan akun langganan tanpa menempel API key manual. Token disimpan di vault DPAPI Core dan model otomatis disinkronkan.') +
       '<div style="margin-bottom:12px;padding:9px 11px;border:1px solid var(--border-subtle);border-radius:6px;font-size:12px;color:var(--text-secondary);">' + escapeHtml(L(PP_RISK)) + '</div>' + ogrid,
       { attrs: 'data-provider-section="oauth"' });
 
-    html += panel('Preset Kunci API (' + keyPresets.length + ')', ppGroupBar('apikey', 'Pilih kartu provider untuk menghubungkannya dengan kunci API.') +
+    html += panel('Provider Kunci API (' + keyPresets.length + ')', ppGroupBar('apikey', 'Pilih kartu provider untuk menghubungkannya dengan kunci API.') +
       (keyPresets.length ? '<div class="provider-card-grid">' + keyPresets.map(ppCardPreset).join('') + '</div>'
         : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua preset provider kunci API sudah terhubung.')) + '</div>'),
       { attrs: 'data-provider-section="apikey"' });
 
-    html += panel('Lokal, tanpa kunci (' + localPresets.length + ')', ppGroupBar('local', 'Berjalan di komputermu sendiri, tanpa kunci API.') +
+    html += panel('Tier Gratis & Lokal (' + localPresets.length + ')', ppGroupBar('local', 'Berjalan di komputermu sendiri, tanpa kunci API.') +
       (localPresets.length ? '<div class="provider-card-grid">' + localPresets.map(ppCardPreset).join('') + '</div>'
         : '<div style="padding:12px 0;font-size:12.5px;color:var(--text-muted);">' + escapeHtml(L('Semua provider lokal sudah terhubung.')) + '</div>'),
       { attrs: 'data-provider-section="local"' });
@@ -1920,20 +2047,10 @@
     html += '<div class="panel" style="border-left:3px solid var(--damar-accent);"><div class="panel-body" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;"><div><div style="font-weight:600;color:var(--text-ivory);">Credential &amp; Secret Protection Boundary</div><div style="font-size:12px;color:var(--text-secondary);">Core stores provider keys (DPAPI, current user). Control shows only whether a key exists.</div></div><span class="badge badge-gold">Write-only credentials</span></div></div>';
     if (!pv) return html + panel('Providers', readState('provider', 'providers'));
     html += renderProviderPicker(pv);
+    html += '<div class="provider-detail-stack">';
+    pv.providers.forEach(function (p) { html += providerDetailPanel(p, pv); });
+    html += '</div>';
     html += '<div class="workspace-grid-12">';
-    pv.providers.forEach(function (p) {
-      var isActive = pv.active === p.id;
-      html += panel(p.label, kvList([
-        kv('Provider id', p.id, true), kv('Kind', p.kind === 'live' ? 'OpenAI-compatible' : p.kind), kv('Endpoint', p.baseUrl || 'not configured', true), kv('Configured', p.configured ? 'yes' : 'no'),
-        kv('Model grant', p.grantStatus === 'granted' ? p.grant.model + ' until ' + when(p.grant.expiresAt) : p.grantStatus === 'needs-new-grant' ? 'needs a new grant (endpoint changed or expired)' : p.grantStatus === 'none' ? 'none' : 'not required'),
-        kv('Key stored', p.hasKey ? (p.keyRemembered ? 'yes (remembered)' : 'yes (this session)') : 'no'), kv('Dispatch', p.executable ? 'executable' : (p.reason || 'not executable')),
-        kv('Model', p.model || '-'), kv('Image input', p.capabilities ? p.capabilities.imageInput : '-'), kv('Configuration version', p.configurationVersion, true)
-      ]) + '<div style="display:flex;justify-content:flex-end;gap:8px;padding-top:10px;margin-top:10px;border-top:1px solid var(--border-subtle);flex-wrap:wrap;">' +
-        (isActive ? '' : btn('Activate', 'data-select-provider="' + escapeHtml(p.id) + '"')) + btn('Connect…', 'data-connect-provider="' + escapeHtml(p.id) + '"') +
-        (p.kind === 'live' && p.hasKey ? btn('Forget key', 'data-revoke-provider="' + escapeHtml(p.id) + '"', 'btn-danger') : '') +
-        (p.kind === 'live' && !p.virtual ? btn('Remove', 'data-remove-provider="' + escapeHtml(p.id) + '"', 'btn-danger') : '') + '</div>' + keysBlock(p),
-        { span: 6, badge: statusBadgeHtml(isActive ? 'ACTIVE' : p.executable ? 'READY' : 'BLOCKED', isActive ? 'active' : p.executable ? 'ready' : 'blocked') });
-    });
     var grantCards = gr && Array.isArray(gr.grants) && gr.grants.length ? cardGrid(gr.grants.map(function (g) {
       return gridCard({
         titleHtml: '<code class="model-code-pill">' + escapeHtml(g.provider + ' / ' + g.model) + '</code>',
@@ -1950,25 +2067,105 @@
       '<div style="display:flex;justify-content:flex-end;gap:8px;padding-top:10px;margin-top:10px;border-top:1px solid var(--border-subtle);">' + btn('Grant…', 'data-grant="1"') + ((gr.grants || []).length ? btn('Revoke grant…', 'data-revoke-grant="1"', 'btn-danger') : '') + '</div>'
       : readState('grant', 'model grant'), { span: 6 });
     html += panel('Budget', bd ? kvList(Object.keys(bd).map(function (k) { return kv(k, typeof bd[k] === 'object' ? JSON.stringify(bd[k]) : (typeof bd[k] === 'number' ? fmtInt(bd[k]) : String(bd[k]))); })) : readState('budget', 'budget'), { span: 6 });
-    return html + routerPanels() + '</div>';
+    html += '</div>';
+    return html + routerPanels();
   }
 
   // ---- Router-grade providers: keys + health per connection, combos, routing and the DAMAR /v1 gateway ----
   function padminConn(id) { var a = LIVE.d('padmin'); return a ? a.connections.filter(function (c) { return c.id === id; })[0] : null; }
-  function keysBlock(p) {
-    if (p.kind !== 'live' || p.virtual) return '';
-    var c = padminConn(p.id); if (!c) return '';
-    var id = escapeHtml(p.id), rows = (c.keys || []).map(function (k) {
+  // 9router-style provider detail: wide stacked panels (header, endpoint, connections, models).
+  // Every row and action maps to a real Core endpoint already used by Control.
+  function providerDetailPanel(p, pv) {
+    var id = escapeHtml(p.id);
+    var c = (p.kind === 'live' && !p.virtual) ? padminConn(p.id) : null;
+    var keys = c && Array.isArray(c.keys) ? c.keys : [];
+    var m = state.models[p.id];
+    var entries = (m && m.ok && Array.isArray(m.data.entries)) ? m.data.entries : [];
+    var entryMap = {}; entries.forEach(function (e) { if (e && e.id) entryMap[e.id] = e; });
+    var modelList = (m && m.ok) ? (m.data.models || []) : (p.model ? [p.model] : []);
+    var extras = {}; ((c && c.extraModels) || []).forEach(function (x) { extras[x] = true; });
+    var isActive = pv.active === p.id;
+    var connCount = keys.length || (p.hasKey ? 1 : 0);
+    var extraParts = (c ? (c.extraModels || []).slice() : []).concat(c ? Object.keys(c.aliases || {}).map(function (a) { return a + '→' + c.aliases[a]; }) : []);
+    var extraModelNote = extraParts.join(', ');
+
+    var head = '<div class="pd-head">' + ppTile(p.id, p.label) +
+      '<div class="pd-head-text"><div class="pd-head-name">' + escapeHtml(p.label) + '</div>' +
+      '<div class="pd-head-sub">' + escapeHtml(fmtInt(connCount) + ' koneksi · ' + fmtInt(modelList.length) + ' model') + '</div></div>' +
+      ppConnBadge(p, pv) + '</div>';
+
+    var endpointRows = [
+      kv('Provider id', p.id, true),
+      kv('Endpoint', p.baseUrl || 'belum diatur', true),
+      kv('Protokol', p.protocol || (p.kind === 'live' ? 'OpenAI-compatible' : String(p.kind || '-'))),
+      kv('Kunci', p.hasKey ? (p.keyRemembered ? 'tersimpan (DPAPI)' : 'sesi ini saja') : 'tanpa kunci'),
+      kv('Model grant', p.grantStatus === 'granted' ? ((p.grant && p.grant.model) || '*') + ' s.d. ' + when(p.grant && p.grant.expiresAt) : (p.grantStatus || 'tanpa grant')),
+      kv('Model', p.model || '-'),
+      kv('Versi konfigurasi', p.configurationVersion || '-', true)
+    ];
+    if (p.catalogSync) endpointRows.push(kv('Sinkron katalog', (p.catalogSync.stale ? 'basi' : 'segar') + ' · ' + when(p.catalogSync.syncedAt), true));
+    if (c) endpointRows.push(kv('Rotasi kunci', L(c.strategy)), kv('Maks paralel', fmtInt(c.maxConcurrency)), kv('Jatah token injeksi', fmtInt(c.injectedTokens)), kv('Model tambahan / alias', extraModelNote || '-'));
+    var endpointInfo = kvList(endpointRows);
+
+    var endpointActions = '<div class="pd-actions">' +
+      (isActive ? '' : btn('Jadikan aktif', 'data-select-provider="' + id + '"', 'btn-primary')) +
+      btn('Edit', 'data-connect-provider="' + id + '"', 'btn-ghost') +
+      (c ? btn('Import keys…', 'data-keys-import="' + id + '"', 'btn-ghost') + btn('Uji kunci', 'data-keys-test-all="' + id + '"', 'btn-ghost') +
+        btn('Batas…', 'data-conn-limits="' + id + '"', 'btn-ghost') + btn('Rotasi…', 'data-key-strategy="' + id + '"', 'btn-ghost') +
+        btn('Katalog…', 'data-catalog="' + id + '"', 'btn-ghost') : '') +
+      (p.hasKey ? btn('Lupakan kunci', 'data-revoke-provider="' + id + '"', 'btn-danger') : '') +
+      (p.virtual ? '' : btn('Hapus koneksi', 'data-remove-provider="' + id + '"', 'btn-danger')) +
+      '</div>';
+
+    var endpointSection = '<section class="pd-section" data-provider-detail-section="endpoint">' +
+      '<div class="pd-section-head"><span class="pd-section-title">Endpoint</span><span class="pd-section-note">kredensial hanya ditulis ke Core</span></div>' +
+      '<div class="pd-kv-grid">' + endpointInfo + '</div>' + endpointActions + '</section>';
+
+    var connectionRows = keys.map(function (k) {
       var kid = escapeHtml(k.kid);
-      return [mono(k.suffix), statusBadgeHtml(k.status === 'ok' ? 'COMPLETED' : k.status === 'disabled' ? 'BLOCKED' : k.status === 'untested' ? 'PENDING' : 'FAILED', L(k.status)), escapeHtml(k.lastOk ? when(k.lastOk) : '-'),
-        escapeHtml(k.lastError || '-') + (k.cooldownUntil && k.cooldownUntil > Date.now() ? ' · ' + escapeHtml(L('cooldown until')) + ' ' + escapeHtml(when(k.cooldownUntil)) : ''),
-        btn('Test', 'data-key-test="' + id + '" data-kid="' + kid + '"') + (k.kid === 'primary' ? '' : ' ' + btn(k.enabled ? 'Disable' : 'Enable', 'data-key-toggle="' + id + '" data-kid="' + kid + '" data-enabled="' + (!k.enabled) + '"')) + ' ' + btn('Delete', 'data-key-delete="' + id + '" data-kid="' + kid + '"', 'btn-danger')];
+      var badge = k.status === 'ok' ? statusBadgeHtml('COMPLETED', 'Aktif') : k.status === 'disabled' ? statusBadgeHtml('BLOCKED', 'Dimatikan') : k.status === 'untested' ? statusBadgeHtml('PENDING', 'Belum diuji') : statusBadgeHtml('FAILED', L(k.status || 'Gagal'));
+      var cool = k.cooldownUntil && k.cooldownUntil > Date.now() ? ' · cooldown s.d. ' + when(k.cooldownUntil) : '';
+      return '<div class="pd-row" data-pd-connection="' + kid + '">' +
+        '<div class="pd-row-main"><span class="pd-dot ' + (k.status === 'ok' ? 'ok' : k.status === 'disabled' ? 'off' : 'bad') + '" aria-hidden="true"></span>' +
+        '<span class="pd-row-title">' + escapeHtml(k.kid === 'primary' ? 'Kunci utama' : 'Kunci ' + k.kid) + '</span>' +
+        '<code class="pd-row-id">' + escapeHtml(k.suffix || '') + '</code></div>' +
+        '<div class="pd-row-meta">' + badge + '<span>' + escapeHtml(k.lastOk ? 'OK ' + when(k.lastOk) : 'belum ada hasil uji') + '</span>' +
+        (k.lastError ? '<span class="pd-row-err">' + escapeHtml(String(k.lastError).slice(0, 120) + cool) + '</span>' : '') + '</div>' +
+        '<div class="pd-row-actions">' + btn('Uji', 'data-key-test="' + id + '" data-kid="' + kid + '"', 'btn-ghost') +
+        (k.kid === 'primary' ? '' : btn(k.enabled ? 'Matikan' : 'Aktifkan', 'data-key-toggle="' + id + '" data-kid="' + kid + '" data-enabled="' + (!k.enabled) + '"', 'btn-ghost')) +
+        btn('Hapus', 'data-key-delete="' + id + '" data-kid="' + kid + '"', 'btn-danger') + '</div></div>';
+    }).join('');
+    var connectionsSection = '<section class="pd-section" data-provider-detail-section="connections">' +
+      '<div class="pd-section-head"><span class="pd-section-title">Connections</span><span class="pd-section-note">' + fmtInt(keys.length) + ' kunci</span></div>' +
+      (keys.length ? '<div class="pd-rows">' + connectionRows + '</div>'
+        : '<div class="pd-empty">' + escapeHtml(c ? 'Belum ada kunci tersimpan untuk koneksi ini.' : 'Koneksi ini belum punya pengelola kunci di router Core.') + '</div>') + '</section>';
+
+    var modelRows = modelList.map(function (name) {
+      var meta = resolveModelMetadata(p.id, name, entryMap[name], p);
+      var src = meta.source || 'upstream';
+      var srcLabel = src === 'extra' ? 'tambahan' : src === 'alias' ? 'alias' : src === 'upstream' ? 'upstream' : src;
+      var deletable = !!extras[name] || src === 'extra';
+      var caps = [meta.contextLabel, meta.maxOutputLabel, meta.vision ? 'Vision' : '', meta.reasoning ? 'Reasoning' : '', meta.tools ? 'Tools' : ''].filter(Boolean).join(' · ');
+      return '<div class="pd-row pd-model-row" data-pd-model="' + escapeHtml(meta.fullId) + '">' +
+        '<div class="pd-row-main"><span class="pd-row-title">' + escapeHtml(meta.displayName) + '</span>' +
+        '<code class="pd-row-id">' + escapeHtml(meta.fullId) + '</code></div>' +
+        '<div class="pd-row-meta"><span>' + escapeHtml(caps || 'kapabilitas belum terbaca') + '</span>' +
+        '<span class="pd-src">' + escapeHtml(srcLabel) + (meta.target ? ' → ' + escapeHtml(meta.target) : '') + (meta.upstreamMissing ? ' · absen di upstream' : '') + '</span></div>' +
+        '<div class="pd-row-actions">' + btn('Salin', 'data-copy-model="' + escapeHtml(meta.fullId) + '"', 'btn-ghost') +
+        (p.kind === 'live' && !p.virtual ? btn('Uji', 'data-quick-model-test="' + id + '" data-model="' + escapeHtml(name) + '"', 'btn-ghost') : '') +
+        (deletable ? btn('Hapus', 'data-model-remove="' + id + '" data-model="' + escapeHtml(name) + '"', 'btn-danger') : '') + '</div></div>';
+    }).join('');
+    var modelsSection = '<section class="pd-section" data-provider-detail-section="models">' +
+      '<div class="pd-section-head"><span class="pd-section-title">Available Models</span><span class="pd-section-note">' + fmtInt(modelList.length) + ' model</span>' +
+      (p.kind === 'live' && !p.virtual ? btn('Tambah model…', 'data-catalog="' + id + '"', 'btn-ghost') : '') + '</div>' +
+      (modelList.length ? '<div class="pd-rows">' + modelRows + '</div>'
+        : '<div class="pd-empty">' + escapeHtml(m ? 'Provider ini belum melaporkan model.' : 'Memuat daftar model dari Core…') + '</div>') + '</section>';
+
+    return panel(p.label, head + endpointSection + connectionsSection + modelsSection, {
+      span: 12,
+      attrs: 'data-provider-detail="' + id + '"',
+      badge: statusBadgeHtml(isActive ? 'ACTIVE' : p.executable ? 'READY' : 'BLOCKED', isActive ? 'Aktif' : p.executable ? 'Siap' : 'Terblokir')
     });
-    return '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">' +
-      kvList([kv('Key rotation', L(c.strategy)), kv('Injected-token allowance', fmtInt(c.injectedTokens)), kv('Max parallel requests', fmtInt(c.maxConcurrency)), kv('Models added / aliases', (c.extraModels || []).join(', ') + (Object.keys(c.aliases || {}).length ? ' · ' + Object.keys(c.aliases).map(function (a) { return a + '→' + c.aliases[a]; }).join(', ') : '') || '-')]) +
-      '<div style="margin-top:10px;">' + table(['Key', 'Status', 'Last OK', 'Last error', ''], rows, 'No keys yet.') + '</div>' +
-      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap;">' + btn('Import keys…', 'data-keys-import="' + id + '"') + btn('Test all keys', 'data-keys-test-all="' + id + '"') +
-      btn('Test model… (spends tokens)', 'data-model-test="' + id + '"') + btn('Rotation…', 'data-key-strategy="' + id + '"') + btn('Limits…', 'data-conn-limits="' + id + '"') + btn('Catalog…', 'data-catalog="' + id + '"') + '</div></div>';
   }
   function routerPanels() {
     var a = LIVE.d('padmin');
@@ -3193,6 +3390,15 @@
     'data-model-search': function () {
       state.modelQuery = val('modelsSearchInput');
       renderAll();
+    },
+    'data-usage-range': function (r) {
+      state.usageRange = r || 'all';
+      renderAll();
+    },
+    'data-model-remove': function (providerId, el) {
+      var model = el.getAttribute('data-model') || '';
+      ownerAction('Hapus model tambahan', '<p style="font-size:12.5px;">' + escapeHtml(L('Hapus model')) + ' <strong>' + escapeHtml(providerId + '/' + model) + '</strong> ' + escapeHtml(L('dari katalog koneksi ini? Model upstream tetap tersedia.')) + '</p>',
+        function () { return core.post('/api/r9/provider-admin/catalog', { provider: providerId, removeModel: model }); });
     },
     'data-model-group-toggle': function (providerId) {
       if (!state.modelGroupOpen) state.modelGroupOpen = {};

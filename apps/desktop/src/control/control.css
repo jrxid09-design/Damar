@@ -2414,6 +2414,112 @@ body {
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
 }
 
+/* 9router-style provider detail: wide stacked panels with calm rows (divs, no tables) */
+.provider-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.provider-detail-stack > .panel { width: 100%; }
+.pd-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-bottom: 12px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(229, 193, 101, 0.13);
+  flex-wrap: wrap;
+}
+.pd-head-text { flex: 1 1 180px; min-width: 0; }
+.pd-head-name { font-size: 14.5px; font-weight: 600; color: var(--text-ivory); line-height: 1.25; }
+.pd-head-sub { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.pd-section { padding: 12px 0; border-top: 1px solid rgba(255, 245, 214, 0.06); }
+.pd-section:first-of-type { border-top: 0; }
+.pd-section-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.pd-section-title { font-size: 12.5px; font-weight: 600; color: var(--gold-champagne); letter-spacing: 0.02em; }
+.pd-section-note { font-size: 11px; color: var(--text-muted); margin-right: auto; }
+.pd-kv-grid { font-size: 12px; }
+.pd-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.pd-rows { display: flex; flex-direction: column; gap: 2px; }
+.pd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 4px;
+  border-radius: 7px;
+  border-bottom: 1px solid rgba(255, 245, 214, 0.05);
+}
+.pd-row:last-child { border-bottom: 0; }
+.pd-row:hover { background: rgba(247, 223, 148, 0.035); }
+.pd-row-main { display: flex; align-items: center; gap: 8px; flex: 1 1 230px; min-width: 0; }
+.pd-row-title { font-size: 12.5px; color: var(--text-ivory); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-row-id { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.pd-row-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--text-secondary); }
+.pd-row-err { color: var(--status-critical); overflow-wrap: anywhere; max-width: 260px; }
+.pd-row-total { font-family: var(--font-mono); color: var(--gold-bright); }
+.pd-row-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; opacity: 0.45; transition: opacity var(--transition-fast); }
+.pd-row:hover .pd-row-actions,
+.pd-row:focus-within .pd-row-actions { opacity: 1; }
+.pd-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-muted); }
+.pd-dot.ok { background: var(--status-success); box-shadow: 0 0 6px rgba(83, 214, 143, 0.5); }
+.pd-dot.bad { background: var(--status-critical); }
+.pd-dot.off { background: var(--text-muted); }
+.pd-src { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
+.pd-empty, .pd-note { padding: 10px 2px; font-size: 12px; color: var(--text-muted); }
+.pd-note { font-size: 11px; border-top: 1px solid rgba(255, 245, 214, 0.05); margin-top: 4px; }
+
+/* Usage segment: calm range selector, provider node map */
+.usage-range-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.usage-range-label { font-size: 12px; color: var(--text-secondary); }
+.usage-range-note { font-size: 11.5px; color: var(--text-muted); }
+.usage-node-map { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
+.usage-node-core {
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-gold-active);
+  border-radius: 9px;
+  background: linear-gradient(160deg, rgba(35, 29, 18, 0.9), rgba(12, 11, 14, 0.95));
+}
+.usage-node-core-name { font-size: 12.5px; font-weight: 600; color: var(--gold-bright); }
+.usage-node-core-sub { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
+.usage-node-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  border-left: 1px solid rgba(229, 193, 101, 0.16);
+  padding-left: 12px;
+}
+.usage-node {
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: rgba(14, 13, 16, 0.7);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.usage-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.usage-node-name { font-size: 12px; color: var(--text-ivory); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-node-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+
 /* Universal Collection Card Grid (Replaces Default List/Table Presentation) */
 .damar-card-grid {
   display: grid;
