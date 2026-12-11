@@ -10,11 +10,13 @@
 // CLIENT SECRETS are NEVER stored in this repository: GitHub push protection rejects them and
 // no user may ship someone else's secret. Only PUBLIC OAuth client IDs of official open-source
 // CLIs are listed below (public identifiers, not credentials: Claude Code, Codex CLI, GitHub
-// Copilot extension, Qwen Code). Providers whose flow truly needs a client secret
-// (gemini-cli, antigravity, iflow) keep empty defaults: the owner registers their own OAuth
-// app once, Control stores { clientId, clientSecret } in the DPAPI vault under
-// `oauth-client-<id>` via setClientCredentials(), and getProvider() merges them over the
-// defaults. Until configured, start() refuses with OAUTH_CLIENT_NOT_CONFIGURED.
+// Copilot extension, Qwen Code).
+//
+// Providers that cannot finish a one-click login without a client secret keep empty defaults
+// (gemini-cli, antigravity, iflow). Their Control card shows only a Login button: pressing it
+// returns one honest line (OAUTH_ONE_CLICK_UNAVAILABLE) instead of a form. The DPAPI vault
+// route `oauth-client-<id>` stays supported for owners who already stored credentials, and
+// getProvider() merges those values over the defaults for backward compatibility.
 //
 // Flows that need no form and no owner credential: openrouter (PKCE), kiro (dynamic client
 // registration), glm (CLI-init device flow), github/qwen (device code with the public client
@@ -289,6 +291,18 @@ const LOOPBACK_CALLBACKS = Object.freeze({
   codex: { port: 1455, path: '/auth/callback' },
 });
 
+// One-click login is impossible under the no-secret-in-repo rule for these providers.
+// Google's token endpoint rejected a secret-less exchange for the public Gemini CLI and
+// Antigravity installed-app clients ("client_secret is missing."), and GitHub push
+// protection scans Google OAuth client ID+secret pairs. iFlow's token endpoint rejects
+// unknown clients with 401 invalid_client unless the embedded client secret is sent.
+// The Control card keeps a Login button and shows this one line; no form is rendered.
+const ONE_CLICK_BLOCKED = Object.freeze({
+  'gemini-cli': 'Login satu klik tidak tersedia: exchange token Google menolak request tanpa client_secret, dan secret installed-app Gemini CLI dilarang disimpan di repo (GitHub Push Protection).',
+  antigravity: 'Login satu klik tidak tersedia: exchange token Google menolak request tanpa client_secret, dan secret installed-app Antigravity dilarang disimpan di repo (GitHub Push Protection).',
+  iflow: 'Login satu klik tidak tersedia: endpoint token iFlow menolak klien tanpa client_secret, dan iFlow tidak mempublikasikan nilai itu sebagai client publik.',
+});
+
 function needsOwnerClient(P) {
   if (!P) return false;
   if (P.flow === 'openrouter-pkce' || P.id === 'kiro' || P.id === 'glm') return false;
@@ -539,6 +553,12 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
     const opts = typeof providerIdOrOpts === 'string' ? (maybeOpts || {}) : (providerIdOrOpts || {});
     const { P, st } = getProvider(providerId);
 
+    // Honest refusal for providers that cannot legally complete a one-click login without
+    // a secret we are forbidden to ship. Legacy stored credentials still take the normal path.
+    if (ONE_CLICK_BLOCKED[P.id] && !P.clientId) {
+      throw fail('OAUTH_ONE_CLICK_UNAVAILABLE', 409, { provider: P.id, reason: ONE_CLICK_BLOCKED[P.id] });
+    }
+
     // One-click providers carry a public client ID (or register one dynamically) and start
     // with zero stored credentials. Only providers whose flow truly needs an owner-created
     // OAuth app (client secret) still require vault credentials.
@@ -584,7 +604,9 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
       const u = new URL(P.authUrl);
       u.searchParams.set('response_type', 'code');
       if (P.clientId) u.searchParams.set('client_id', P.clientId);
-      u.searchParams.set('redirect_uri', callbackUrl);
+      // iFlow's authorize endpoint expects `redirect`; every other provider uses `redirect_uri`.
+      if (P.id === 'iflow') u.searchParams.set('redirect', callbackUrl);
+      else u.searchParams.set('redirect_uri', callbackUrl);
       if (Array.isArray(P.scopes) && P.scopes.length) u.searchParams.set('scope', P.scopes.join(' '));
       u.searchParams.set('state', state);
       if (verifier) {
@@ -1056,6 +1078,8 @@ function createOAuthLogin({ keyStore, fetch, now = Date.now, registrySync = null
           hasRefreshToken: st.hasRefreshToken,
           hasClient: !needsOwnerClient(effective),
           requiresClientSecret: needsOwnerClient(effective),
+          oneClickBlocked: !!(ONE_CLICK_BLOCKED[P.id] && !effective.clientId),
+          oneClickBlockedReason: ONE_CLICK_BLOCKED[P.id] && !effective.clientId ? ONE_CLICK_BLOCKED[P.id] : null,
           autoCallback: !!LOOPBACK_CALLBACKS[P.id],
           identity: st.identity,
           sync: st.syncNote,

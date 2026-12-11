@@ -1,8 +1,8 @@
 'use strict';
-// OAUTH1CLICK: proves every provider that can legally log in with one click really does start
-// with zero stored client credentials, that the produced authorize URL / device code has the
-// correct shape, that secret-only providers still refuse cleanly, and that no OAuth client
-// secret (or other high-confidence credential) exists in the Core OAuth source.
+// OAUTH2: proves every provider that can legally log in with one click really does start
+// with zero stored client credentials, that blocked providers return one honest line (never
+// a form and never a broken URL), that legacy vault credentials still produce the correct
+// authorize URL shape, and that no OAuth client secret exists in the Core OAuth source.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,7 +12,7 @@ const { createOAuthLogin, PROVIDERS } = require('../src/core-host/oauth-login.cj
 const SRC = path.join(__dirname, '../src/core-host/oauth-login.cjs');
 
 const ONE_CLICK = ['openrouter', 'claude', 'codex', 'github', 'qwen', 'kiro', 'glm'];
-const SECRET_REQUIRED = ['gemini-cli', 'antigravity', 'iflow'];
+const BLOCKED = ['gemini-cli', 'antigravity', 'iflow'];
 
 function memoryVault() {
   const map = new Map();
@@ -29,16 +29,19 @@ function jsonResponse(body, ok = true, status = 200) {
   return { ok, status, json: async () => body };
 }
 
-test('status: public-client providers are one-click; secret-only providers are flagged', () => {
+test('status: public-client providers are one-click; secret-bound providers are marked blocked', () => {
   const oauth = createOAuthLogin({ keyStore: memoryVault(), fetch: async () => jsonResponse({}) });
   const byId = Object.fromEntries(oauth.status().connections.map((c) => [c.id, c]));
   for (const id of ONE_CLICK) {
     assert.equal(byId[id].hasClient, true, id + ' must start without stored credentials');
     assert.equal(byId[id].requiresClientSecret, false, id + ' must not ask for a client secret');
+    assert.equal(byId[id].oneClickBlocked, false, id + ' is not blocked');
   }
-  for (const id of SECRET_REQUIRED) {
-    assert.equal(byId[id].hasClient, false, id + ' truly needs an owner OAuth app');
-    assert.equal(byId[id].requiresClientSecret, true, id + ' must be marked as secret-requiring');
+  for (const id of BLOCKED) {
+    assert.equal(byId[id].hasClient, false, id + ' has no legal one-click client in the repo');
+    assert.equal(byId[id].requiresClientSecret, true, id + ' is marked as secret-requiring');
+    assert.equal(byId[id].oneClickBlocked, true, id + ' must not offer a form');
+    assert.match(byId[id].oneClickBlockedReason, /Login satu klik tidak tersedia/, id + ' carries the honest reason');
   }
 });
 
@@ -159,18 +162,58 @@ test('glm: CLI-init device flow needs no stored credentials', async () => {
   assert.equal(started.deviceCode, 'gdev');
 });
 
-test('secret-only providers refuse cleanly until the owner saves their OAuth app credentials', async () => {
-  for (const id of SECRET_REQUIRED) {
-    const oauth = createOAuthLogin({ keyStore: memoryVault(), fetch: async () => jsonResponse({}) });
+test('blocked providers answer the Login click with one honest line, never a form or a broken URL', async () => {
+  for (const id of BLOCKED) {
+    const vault = memoryVault();
+    const oauth = createOAuthLogin({ keyStore: vault, fetch: async () => jsonResponse({}) });
     await assert.rejects(
       () => oauth.start(id, { callbackUrl: 'http://127.0.0.1:29623/oauth/' + id + '/callback' }),
-      (e) => e.message === 'OAUTH_CLIENT_NOT_CONFIGURED',
-      id + ' must refuse without credentials',
+      (e) => e.message === 'OAUTH_ONE_CLICK_UNAVAILABLE' &&
+        e.status === 409 &&
+        e.data &&
+        e.data.provider === id &&
+        typeof e.data.reason === 'string' &&
+        e.data.reason.startsWith('Login satu klik tidak tersedia') &&
+        !e.data.reason.includes('\n'),
+      id + ' must refuse with the honest one-line reason',
     );
-    oauth.setClientCredentials(id, { clientId: 'owner-' + id, clientSecret: 'owner-secret' });
-    assert.equal(oauth.status().connections.find((c) => c.id === id).hasClient, true, id + ' becomes usable after setup');
-    const started = await oauth.start(id, { callbackUrl: 'http://127.0.0.1:29623/oauth/' + id + '/callback' });
-    assert.equal(new URL(started.authorizeUrl).searchParams.get('client_id'), 'owner-' + id);
+    assert.equal(vault._map.size, 0, id + ' must not store anything while blocked');
+    const st = oauth.status().connections.find((c) => c.id === id);
+    assert.equal(st.oneClickBlocked, true);
+    assert.equal(st.hasClient, false);
+  }
+});
+
+test('legacy vault credentials still yield the correct authorize URL shape for blocked providers', async () => {
+  const shape = {
+    'gemini-cli': { origin: 'https://accounts.google.com', path: '/o/oauth2/v2/auth', scope: 'cloud-platform' },
+    antigravity: { origin: 'https://accounts.google.com', path: '/o/oauth2/v2/auth', scope: 'cloud-platform' },
+    iflow: { origin: 'https://iflow.cn', path: '/oauth', scope: null },
+  };
+  for (const id of BLOCKED) {
+    const vault = memoryVault();
+    const oauth = createOAuthLogin({ keyStore: vault, fetch: async () => jsonResponse({}) });
+    oauth.setClientCredentials(id, { clientId: 'owner-' + id, clientSecret: 'legacy-client-secret' });
+    const callbackUrl = 'http://127.0.0.1:29623/oauth/' + id + '/callback';
+    const started = await oauth.start(id, { callbackUrl });
+    const u = new URL(started.authorizeUrl);
+    assert.equal(u.origin + u.pathname, shape[id].origin + shape[id].path, id + ' authorize endpoint');
+    assert.equal(u.searchParams.get('client_id'), 'owner-' + id, id + ' client_id');
+    assert.equal(u.searchParams.get('response_type'), 'code', id + ' response_type');
+    assert.equal(u.searchParams.get('state'), started.state, id + ' state');
+    if (id === 'iflow') {
+      assert.equal(u.searchParams.get('redirect'), callbackUrl, 'iflow expects redirect');
+      assert.equal(u.searchParams.get('loginMethod'), 'phone');
+      assert.equal(u.searchParams.get('type'), 'phone');
+      assert.equal(u.searchParams.get('code_challenge'), null, 'iflow flow is not PKCE');
+    } else {
+      assert.equal(u.searchParams.get('redirect_uri'), callbackUrl, id + ' redirect_uri');
+      assert.equal(u.searchParams.get('code_challenge_method'), 'S256', id + ' PKCE');
+      assert.ok(u.searchParams.get('code_challenge').length >= 40);
+      assert.ok(u.searchParams.get('scope').includes(shape[id].scope), id + ' scope');
+    }
+    assert.equal(oauth.status().connections.find((c) => c.id === id).oneClickBlocked, false, id + ' unblocked by legacy credentials');
+    assert.equal(vault.has('oauth-client-' + id), true, id + ' credentials came from the vault');
   }
 });
 
@@ -200,8 +243,8 @@ test('no OAuth client secret or high-confidence credential pattern exists in the
   assert.match(ids[1], /^app_[A-Za-z0-9]{20,}$/);
   assert.match(ids[2], /^Iv1\.[0-9a-f]{16}$/);
   assert.match(ids[3], /^[0-9a-f]{32}$/);
-  // Secret-only providers keep empty code defaults.
-  for (const id of SECRET_REQUIRED) {
+  // Blocked providers keep empty code defaults: no client secret and no client ID.
+  for (const id of BLOCKED) {
     assert.equal(PROVIDERS[id].clientId, '', id + ' must not embed a client ID with a secret');
     assert.equal(PROVIDERS[id].clientSecret, '', id + ' must not embed a client secret');
   }

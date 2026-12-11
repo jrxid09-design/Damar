@@ -68,7 +68,7 @@ function baseState() {
         ms: 4,
         data: {
           connections: [
-            { id: 'gemini-cli', alias: 'gc', label: 'Gemini CLI', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: false, requiresClientSecret: true, models: ['gemini-2.5-pro'] },
+            { id: 'gemini-cli', alias: 'gc', label: 'Gemini CLI', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: false, requiresClientSecret: true, oneClickBlocked: true, oneClickBlockedReason: 'Login satu klik tidak tersedia: exchange token Google menolak request tanpa client_secret, dan secret installed-app tidak boleh disimpan di repo.', models: ['gemini-2.5-pro'] },
             { id: 'openrouter', alias: 'or', label: 'OpenRouter', flow: 'auth-code', pkce: true, status: 'disconnected', hasClient: true, hasRefreshToken: false, models: ['auto'] },
           ],
         },
@@ -162,7 +162,7 @@ test('MODELCAT 3: Pencarian dan filter tetap bekerja, kelompok yang cocok terbuk
   assert.ok(stCount.includes('Menampilkan <strong>2</strong> dari 3 model'), 'hitungan hasil saringan tetap benar');
 });
 
-test('MODELCAT 4: Segmen Provider memakai kelompok model yang sama; kartu OAuth yang client-nya belum terkonfigurasi menampilkan formulir Client ID/Secret inline', () => {
+test('MODELCAT 4: Segmen Provider memakai kelompok model yang sama; kartu OAuth tanpa client tidak merender formulir Client ID/Secret, hanya tombol Login dengan pesan jujur satu baris', () => {
   controlMod.setLanguage('id');
   const st = baseState();
   st.activeView = 'providers';
@@ -172,25 +172,29 @@ test('MODELCAT 4: Segmen Provider memakai kelompok model yang sama; kartu OAuth 
   assert.ok(html.includes('model-group-head'), 'model pada koneksi aktif dikelompokkan per provider');
   assert.ok(html.includes('data-copy-model="deepseek/deepseek-flash"'), 'kartu model tetap memakai kartu metadata 9router');
 
-  assert.ok(html.includes('oauth-client-form'), 'kartu OAuth tanpa client menampilkan formulir setup aplikasi');
-  assert.ok(html.includes('data-oauth-client-save="gemini-cli"'), 'tombol simpan kredensial aplikasi OAuth ada');
-  assert.ok(html.includes('oauthClient_gemini-cli_id'), 'isian Client ID ada di kartu');
-  assert.ok(html.includes('oauthClient_gemini-cli_secret'), 'isian Client Secret ada di kartu');
-  assert.ok(html.includes('aplikasi OAuth milikmu'), 'formulir menjelaskan setup aplikasi OAuth, bukan koneksi API');
-  assert.ok(html.includes('disabled title="Simpan kredensial aplikasi OAuth sekali dulu"'), 'Hubungkan nonaktif sampai kredensial tersimpan');
-  assert.ok(!html.includes('data-oauth-login="gemini-cli"'), 'provider bersecret belum bisa ditekan sebelum setup');
+  assert.ok(!html.includes('oauth-client-form'), 'tidak ada formulir setup aplikasi OAuth');
+  assert.ok(!html.includes('data-oauth-client-save="gemini-cli"'), 'tidak ada tombol simpan kredensial aplikasi OAuth');
+  assert.ok(!html.includes('oauthClient_gemini-cli_id'), 'tidak ada isian Client ID di kartu');
+  assert.ok(!html.includes('oauthClient_gemini-cli_secret'), 'tidak ada isian Client Secret di kartu');
+  assert.ok(html.includes('data-oauth-login="gemini-cli"'), 'provider yang tidak bisa satu klik tetap punya tombol Login');
+  assert.ok(html.includes('Login satu klik tidak tersedia'), 'kartu menyatakan batasan satu baris secara jujur');
+  const gcCardAt = html.indexOf('data-oauth-card="gemini-cli"');
+  const orCardAt = html.indexOf('data-oauth-card="openrouter"');
+  assert.ok(gcCardAt >= 0 && orCardAt > gcCardAt, 'kartu gemini-cli dan openrouter dirender berurutan');
+  assert.ok(!html.slice(gcCardAt, orCardAt).includes('Satu klik'), 'lencana Satu klik tidak muncul untuk provider yang diblokir');
   assert.ok(html.includes('data-oauth-login="openrouter"'), 'Login satu klik tetap aktif untuk provider publik');
-  assert.ok(html.includes('OAUTH_CLIENT_NOT_CONFIGURED') === false || true, 'pesan error mentah bukan satu-satunya petunjuk (formulir inline ada)');
 });
 
-test('MODELCAT 5: Sumber Control dan Core memuat pengait aksi kelompok model, simpan kredensial OAuth via endpoint vault, dan intersepsi OAUTH_CLIENT_NOT_CONFIGURED', () => {
+test('MODELCAT 5: Sumber Control dan Core memuat pengait aksi kelompok model, tidak lagi merender formulir client OAuth, dan memetakan penolakan satu klik ke pesan jujur', () => {
   const controlSrc = fs.readFileSync(path.join(__dirname, '../src/control/control.js'), 'utf8');
   assert.ok(controlSrc.includes("'data-model-group-toggle'"), 'pengait aksi lipat kelompok model terdaftar');
-  assert.ok(controlSrc.includes("'data-oauth-client-save'"), 'pengait aksi simpan kredensial client OAuth terdaftar');
-  assert.ok(controlSrc.includes("'/client'"), 'penyimpanan kredensial memakai endpoint vault /client yang sudah ada');
-  assert.ok(controlSrc.includes('OAUTH_CLIENT_NOT_CONFIGURED'), 'error login OAuth tanpa client diarahkan ke formulir, bukan toast mentah saja');
+  assert.ok(!controlSrc.includes("'data-oauth-client-save'"), 'pengait aksi simpan kredensial client OAuth sudah tidak ada');
+  assert.ok(!controlSrc.includes('oauth-client-form'), 'markup formulir client OAuth sudah tidak ada di Control');
+  assert.ok(controlSrc.includes('OAUTH_ONE_CLICK_UNAVAILABLE'), 'error login OAuth satu klik diarahkan ke pesan jujur, bukan toast mentah saja');
 
   const oauthSrc = fs.readFileSync(path.join(__dirname, '../src/core-host/oauth-login.cjs'), 'utf8');
-  assert.ok(oauthSrc.includes('hasClient'), 'status OAuth Core memaparkan hasClient agar Control tahu kapan menampilkan formulir');
-  assert.ok(oauthSrc.includes("'/api/r9/oauth/$'") || oauthSrc.includes('/client$'), 'route POST /client tersedia di Core');
+  assert.ok(oauthSrc.includes('hasClient'), 'status OAuth Core memaparkan hasClient');
+  assert.ok(oauthSrc.includes('oneClickBlocked'), 'status OAuth Core memaparkan oneClickBlocked');
+  assert.ok(oauthSrc.includes('ONE_CLICK_BLOCKED'), 'Core memuat daftar provider yang tidak bisa satu klik');
+  assert.ok(oauthSrc.includes('/client'), 'route POST /client tetap tersedia di Core untuk kompatibilitas');
 });

@@ -95,9 +95,11 @@ test('WS1: PKCE auth-code flow (claude) + DPAPI vault round-trip + ModelSync + a
   //    while the public-client provider starts one-click with nothing stored.
   await assert.rejects(
     oauth.start('gemini-cli', { callbackUrl: 'http://127.0.0.1:29623/oauth/gemini-cli/callback' }),
-    (e) => e.message === 'OAUTH_CLIENT_NOT_CONFIGURED',
+    (e) => e.message === 'OAUTH_ONE_CLICK_UNAVAILABLE',
   );
-  assert.equal(oauth.status().connections.find((c) => c.id === 'gemini-cli').hasClient, false);
+  const gcStatus = oauth.status().connections.find((c) => c.id === 'gemini-cli');
+  assert.equal(gcStatus.hasClient, false);
+  assert.equal(gcStatus.oneClickBlocked, true);
   assert.equal(oauth.status().connections.find((c) => c.id === 'claude').hasClient, true);
   const oneClick = await oauth.start('claude', { loopback: false });
   assert.equal(new URL(oneClick.authorizeUrl).searchParams.get('client_id'), '9d1c250a-e61b-44d9-88ed-5944d1962f5e');
