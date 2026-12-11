@@ -181,7 +181,11 @@ function bindCore(force = false) {
   if (!directory) { scheduleRebind(); return false; }
   if (!force && core && directory === sessionDirectory) {
     if (rebind.unreachableSince !== null) {
-      if (Date.now() - rebind.unreachableSince > 10000) ensureCoreRunning('rebind-unreachable').catch(() => {});
+      // COREFIX: an unreachable binding must not be kept just because the resolved directory is
+      // unchanged. After >10 s unreachable, force a full rebind (fresh core-presence instance with
+      // re-read session.json/credentials.json) instead of only rescheduling: this is what previously
+      // left the bridge stuck on 503 while the restarted Core answered on the same endpoint.
+      if (Date.now() - rebind.unreachableSince > 10000) return bindCore(true);
       scheduleRebind();
     }
     return true;
@@ -197,8 +201,17 @@ function bindCore(force = false) {
   watcher = watchCore(core, {
     onState: s => {
       const wasReachable = Boolean(coreState?.reachable);
+      // COREFIX: rebind on auth failure even though the state string keeps comparing equal across
+      // polls (watchCore only calls onState on change): a 401/403 means this binding's credentials
+      // are stale (the supervisor restarted Core into a new session with rotated credentials), so
+      // re-resolve the session directory and rebuild the binding immediately.
+      if (!s.reachable && (s.status === 401 || s.status === 403)) {
+        rebind.unreachableSince = null;
+        rebind.delayMs = 2000;
+        bindCore(true);
+      }
       // Unreachable for 10 s: look for a newer Core session (bounded backoff) and ask supervisor to ensure Core is up.
-      if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
+      else if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; }
       else if (rebind.unreachableSince === null) { rebind.unreachableSince = Date.now(); scheduleRebind(); }
       else if (Date.now() - rebind.unreachableSince > 10000) { scheduleRebind(); ensureCoreRunning('watcher-unreachable').catch(() => {}); }
       coreState = s; projection = project(s, config);

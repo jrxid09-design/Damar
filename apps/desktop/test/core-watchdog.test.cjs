@@ -194,9 +194,10 @@ test('core-watchdog: intentional shutdown or stop.request does NOT restart Core'
   wd2.stop();
 });
 
-test('core-watchdog: 3 consecutive health-check misses kill ONLY owned PIDs and restart', async () => {
+test('core-watchdog: 5 consecutive health-check misses kill ONLY owned PIDs after a failed kill-confirmation probe', async () => {
   const clock = createFakeClock();
   let probeOk = true;
+  let confirmOk = false;
   let spawns = 0;
   const killedBatches = [];
   const wd = createCoreWatchdog({
@@ -208,6 +209,7 @@ test('core-watchdog: 3 consecutive health-check misses kill ONLY owned PIDs and 
     setIntervalFn: clock.setIntervalFn,
     clearIntervalFn: clock.clearIntervalFn,
     probePort: async () => (probeOk ? { ok: true, statusCode: 401 } : { ok: false, reason: 'TIMEOUT' }),
+    killConfirmProbe: async () => (confirmOk ? { ok: true, statusCode: 401 } : { ok: false, reason: 'TIMEOUT' }),
     spawnCore: () => ({ pid: 7000 + (++spawns) }),
     killOwnedPids: async pids => { killedBatches.push(pids); },
     onLog: () => {},
@@ -224,16 +226,51 @@ test('core-watchdog: 3 consecutive health-check misses kill ONLY owned PIDs and 
   probeOk = true;
   assert.equal((await wd.runHealthCheck()).status, 'healthy');
 
-  // 3 consecutive failures -> kill ONLY exact owned PIDs [7001, 7999].
+  // HEALTH_MAX_MISSES consecutive failures, then a failed confirmation probe -> kill ONLY exact owned PIDs [7001, 7999].
   probeOk = false;
-  assert.equal((await wd.runHealthCheck()).status, 'unhealthy');
-  assert.equal((await wd.runHealthCheck()).status, 'unhealthy');
+  for (let i = 1; i < HEALTH_MAX_MISSES; i++) {
+    assert.equal((await wd.runHealthCheck()).status, 'unhealthy');
+  }
   assert.equal(killedBatches.length, 0);
-  const third = await wd.runHealthCheck();
-  assert.equal(third.status, 'killed-unresponsive');
+  const last = await wd.runHealthCheck();
+  assert.equal(last.status, 'killed-unresponsive');
   assert.deepEqual(killedBatches, [[7001, 7999]]);
   assert.equal(HEALTH_INTERVAL_MS, 15000);
-  assert.equal(HEALTH_MAX_MISSES, 3);
+  assert.equal(HEALTH_MAX_MISSES, 5);
+  wd.stop();
+});
+
+test('core-watchdog: a slow-but-alive Core answers the kill-confirmation probe and is NOT killed', async () => {
+  const clock = createFakeClock();
+  let probeOk = false;
+  let spawns = 0;
+  let kills = 0;
+  const wd = createCoreWatchdog({
+    port: 29623,
+    env: {},
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    setIntervalFn: clock.setIntervalFn,
+    clearIntervalFn: clock.clearIntervalFn,
+    probePort: async () => (probeOk ? { ok: true, statusCode: 401 } : { ok: false, reason: 'TIMEOUT' }),
+    // The event loop is blocked under load but eventually answers: the confirmation probe succeeds.
+    killConfirmProbe: async () => ({ ok: true, statusCode: 401 }),
+    spawnCore: () => ({ pid: 7200 + (++spawns) }),
+    killOwnedPids: async () => { kills++; },
+    onLog: () => {},
+  });
+  await wd.start();
+  wd.onReady();
+  for (let i = 0; i < HEALTH_MAX_MISSES; i++) {
+    const res = await wd.runHealthCheck();
+    assert.equal(res.status, i < HEALTH_MAX_MISSES - 1 ? 'unhealthy' : 'slow-but-alive');
+  }
+  assert.equal(kills, 0);
+  assert.equal(wd.snapshot().missedHealthChecks, 0); // misses reset after the slow-not-dead verdict
+  // A recovery next interval: the core is still there and healthy.
+  probeOk = true;
+  assert.equal((await wd.runHealthCheck()).status, 'healthy');
   wd.stop();
 });
 

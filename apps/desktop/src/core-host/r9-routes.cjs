@@ -29,6 +29,36 @@ function readJsonl(file) {
   });
   return rows;
 }
+// COREFIX: append-only journals grow for days (activity.jsonl alone reached 3.1 MB); a full
+// readFileSync + JSON.parse of every row per hot poll (Control Logs page every 5 s, presence
+// every 1 s) blocked the Core event loop for 0.4-2 s and read as watchdog ECONNRESET/TIMEOUT
+// misses. Bounded tail read: only the last maxBytes are parsed; the first partial line in the
+// window is skipped (it may be cut mid-JSON), torn final lines are ignored like readJsonl.
+function readJsonlTail(file, maxBytes = 262144) {
+  let st = null;
+  try { st = fs.statSync(file); } catch { return []; }
+  if (!st.isFile() || st.size === 0) return [];
+  const want = Math.min(st.size, maxBytes), start = st.size - want;
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(want);
+    let off = 0;
+    while (off < want) {
+      const n = fs.readSync(fd, buf, off, want - off, start + off);
+      if (!n) break;
+      off += n;
+    }
+    const text = buf.toString('utf8', 0, off).replace(/^\r?\n/, '');
+    const lines = text.split('\n');
+    const last = lines[lines.length - 1] === '' ? lines.length - 2 : lines.length - 1;
+    const rows = [];
+    lines.forEach((line, i) => {
+      if (!line) return;
+      try { rows.push(JSON.parse(line)); } catch { if (i !== last) { /* partial first line at the cut: skip */ } }
+    });
+    return rows;
+  } finally { fs.closeSync(fd); }
+}
 const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
@@ -161,22 +191,46 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
   };
   // Transcript binding for surfaces whose conversation lives in the agent-turn journal (Presence): history rows
   // carry no timestamp of their own, so each message takes the START time of its turn from agent-turns.jsonl.
-  // Cached on file mtimes; a read error yields an empty transcript rather than a failed session view.
-  const turnHistoryCache = { key: '', bySession: new Map() };
+  // Cached incrementally: only newly appended bytes are parsed on poll (COREFIX: the full re-read of both
+  // journals on every mtime change blocked the event loop when Control/presence polled /api/r9/sessions).
+  const turnHistoryCache = { starts: new Map(), bySession: new Map(), parsed: new Map() };
+  const appendParsedRows = (file, reset, apply) => {
+    let st = null;
+    try { st = fs.statSync(file); } catch { return; }
+    if (st.size === 0) return;
+    const state = turnHistoryCache.parsed.get(file) || { size: 0, carry: '' };
+    if (st.size < state.size) { state.size = 0; state.carry = ''; reset(); }
+    if (st.size === state.size) return;
+    const want = st.size - state.size;
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(want);
+      let off = 0;
+      while (off < want) {
+        const n = fs.readSync(fd, buf, off, want - off, state.size + off);
+        if (!n) break;
+        off += n;
+      }
+      state.size += off;
+      const text = state.carry + buf.toString('utf8', 0, off);
+      const nl = text.lastIndexOf('\n');
+      if (nl < 0) { state.carry = text; return; }
+      state.carry = text.slice(nl + 1);
+      for (const line of text.slice(0, nl).split('\n')) {
+        if (!line) continue;
+        try { apply(JSON.parse(line)); } catch { /* torn or corrupt line: skipped */ }
+      }
+    } finally { fs.closeSync(fd); }
+    turnHistoryCache.parsed.set(file, state);
+  };
   const turnHistoryFor = id => {
     try {
       const hf = path.join(directory, 'agent-turn-history.jsonl'), jf = path.join(directory, 'agent-turns.jsonl');
-      const key = [hf, jf].map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join(':');
-      if (turnHistoryCache.key !== key) {
-        const starts = new Map();
-        for (const r of readJsonl(jf)) if (r && r.type === 'START' && r.turnId) starts.set(r.turnId, r.t || null);
-        const bySession = new Map();
-        for (const r of readJsonl(hf)) {
-          if (!r || typeof r.session !== 'string' || !['user', 'assistant'].includes(r.role) || typeof r.content !== 'string') continue;
-          const arr = bySession.get(r.session) || []; arr.push({ t: starts.get(r.turnId) ?? null, role: r.role, text: r.content }); bySession.set(r.session, arr);
-        }
-        turnHistoryCache.key = key; turnHistoryCache.bySession = bySession;
-      }
+      appendParsedRows(jf, () => turnHistoryCache.starts.clear(), r => { if (r && r.type === 'START' && r.turnId) turnHistoryCache.starts.set(r.turnId, r.t || null); });
+      appendParsedRows(hf, () => turnHistoryCache.bySession.clear(), r => {
+        if (!r || typeof r.session !== 'string' || !['user', 'assistant'].includes(r.role) || typeof r.content !== 'string') return;
+        const arr = turnHistoryCache.bySession.get(r.session) || []; arr.push({ t: turnHistoryCache.starts.get(r.turnId) ?? null, role: r.role, text: r.content }); turnHistoryCache.bySession.set(r.session, arr);
+      });
       return turnHistoryCache.bySession.get(id) || [];
     } catch { return []; }
   };
@@ -335,9 +389,11 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
           ['usage-receipts.jsonl', path.join(directory, 'usage-receipts.jsonl')],
           ['cli-sessions.jsonl', path.join(directory, 'cli-sessions.jsonl')],
         ];
+        // COREFIX: bounded tail read per source. This route is polled every 5 s by the
+        // Control Logs page; a full journal parse blocked the event loop (see readJsonlTail).
         for (const [f, fullPath] of logSources) {
           let rows = [];
-          try { rows = readJsonl(fullPath).slice(-60); } catch {}
+          try { rows = readJsonlTail(fullPath, 262144).slice(-60); } catch {}
           for (const r of rows) {
             const ts = typeof r.t === 'number' ? r.t : (r.t ? Date.parse(r.t) || 0 : 0);
             // A bounded structured projection rides along so Control can render a human line per record
@@ -813,4 +869,4 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
   handle.pandawa = { start: startRun, view: id => (runs.has(id) ? view(runs.get(id)) : null), cancel: cancelRun, workers: WORKERS };
   return handle;
 }
-module.exports = { createR9Routes, readJsonl, appendDurable, WORKERS };
+module.exports = { createR9Routes, readJsonl, readJsonlTail, appendDurable, WORKERS };

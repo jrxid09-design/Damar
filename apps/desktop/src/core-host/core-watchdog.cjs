@@ -3,7 +3,10 @@
 // Pure Node (no extra dependencies). Enforces:
 // - Tiered restart backoff: 1s, 3s, 10s, max 30s; resets after 60s of stable READY uptime.
 // - Circuit breaker: 5 consecutive failures within 5 minutes pauses rapid retries and retries once every 5 minutes.
-// - Periodic health check: every 15s on 127.0.0.1:<port>; 3 consecutive misses kills ONLY supervisor-owned PIDs.
+// - Periodic health check: every 15s on 127.0.0.1:<port>; 5 consecutive misses (8s probe
+//   timeout each, plus a fresh confirmation probe before any kill) kills ONLY supervisor-owned
+//   PIDs. A Core that is merely slow under load (event loop blocked 0.4-2s per poll) answers
+//   within the 8s timeout and is never killed; only a truly dead Core is recovered.
 // - Port conflict safety: if another Core already answers HTTP on the port, treat as healthy and never spawn/kill.
 // - Shutdown & AUDIT5-001 fixture isolation guards: never restart during intentional shutdown or unsafe fixture mode.
 const http = require('node:http');
@@ -16,8 +19,14 @@ const CIRCUIT_MAX_FAILURES = 5;
 const CIRCUIT_WINDOW_MS = 5 * 60 * 1000;
 const CIRCUIT_RETRY_MS = 5 * 60 * 1000;
 const HEALTH_INTERVAL_MS = 15 * 1000;
-const HEALTH_TIMEOUT_MS = 3 * 1000;
-const HEALTH_MAX_MISSES = 3;
+// COREFIX: 3s timeout + 3 misses killed a live-but-slow Core (the journal full-parse blocked the
+// event loop for 0.4-2s per poll; three ECONNRESET/TIMEOUT misses in 45s triggered kills at
+// 16:23/16:29/16:30 WIB on 2026-12-11). A slow-but-alive Core must survive; only a dead one dies.
+const HEALTH_TIMEOUT_MS = 8 * 1000;
+const HEALTH_MAX_MISSES = 5;
+// Before any kill, one fresh confirmation probe with a longer timeout: a Core that answers it is
+// slow, not dead, and is left running (misses reset; it will be re-checked next interval).
+const KILL_CONFIRM_TIMEOUT_MS = 10 * 1000;
 const STARTUP_GRACE_MS = 45 * 1000;
 
 function prodDataRoot(env = process.env) {
@@ -78,6 +87,8 @@ function createCoreWatchdog({
   healthIntervalMs = HEALTH_INTERVAL_MS,
   healthMaxMisses = HEALTH_MAX_MISSES,
   startupGraceMs = STARTUP_GRACE_MS,
+  killConfirmTimeoutMs = KILL_CONFIRM_TIMEOUT_MS,
+  killConfirmProbe = () => probeCorePort({ port, timeoutMs: killConfirmTimeoutMs }),
   now = () => Date.now(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -281,10 +292,20 @@ function createCoreWatchdog({
     missedHealthChecks += 1;
     log('WARN', `Core health check missed (${missedHealthChecks}/${healthMaxMisses}, reason=${probe?.reason || 'no-response'}, pid=${activeChild.pid ?? 'unknown'}).`);
     if (missedHealthChecks >= healthMaxMisses) {
+      // Double confirmation before any kill: one fresh probe with a longer timeout. A Core that
+      // answers it is slow under load, not dead; killing it would rotate the session and strand
+      // the presence bridge (the exact incident this policy now prevents).
+      const confirm = await killConfirmProbe();
+      if (shuttingDown || stopped || !activeChild) return { status: 'changed' };
+      if (confirm && confirm.ok) {
+        missedHealthChecks = 0;
+        log('WARN', `Core answered the kill-confirmation probe (HTTP ${confirm.statusCode}) after ${healthMaxMisses} slow checks; treated as slow-not-dead, leaving it running.`);
+        return { status: 'slow-but-alive', statusCode: confirm.statusCode };
+      }
       const pids = [...ownedPids];
       const targetChild = activeChild;
       missedHealthChecks = 0;
-      log('ERROR', `Core unresponsive for ${healthMaxMisses} consecutive health checks; terminating owned PID(s) [${pids.join(', ')}] for restart.`);
+      log('ERROR', `Core unresponsive for ${healthMaxMisses} consecutive health checks and the kill-confirmation probe also failed (reason=${confirm?.reason || 'no-response'}); terminating owned PID(s) [${pids.join(', ')}] for restart.`);
       if (typeof killOwnedPids === 'function') {
         try { await killOwnedPids(pids, targetChild); } catch {}
       }
@@ -355,6 +376,7 @@ module.exports = {
   HEALTH_INTERVAL_MS,
   HEALTH_TIMEOUT_MS,
   HEALTH_MAX_MISSES,
+  KILL_CONFIRM_TIMEOUT_MS,
   STARTUP_GRACE_MS,
   prodDataRoot,
   isFixturesBlockedOnProdRoot,

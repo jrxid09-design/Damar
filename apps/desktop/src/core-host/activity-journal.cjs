@@ -26,15 +26,36 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
     throw Error('ACTIVITY_JOURNAL_DEPS_REQUIRED');
   }
   let cachedSize = -1;
-  let cachedMtimeMs = -1;
   let cachedTail = [];
+  let carry = '';
+  // COREFIX: incremental tail read. The journal is append-only and was fully re-parsed on every
+  // mtime change (readJsonl(file).slice(-1000)); on a multi-MB file that blocked the Core event
+  // loop. Read only the bytes appended since the last poll; reset on truncation/rotation. A
+  // partial trailing line is carried to the next read so a row is never parsed half-written.
   function refreshCache() {
     let st = null;
-    try { st = require('node:fs').statSync(file); } catch { cachedSize = 0; cachedMtimeMs = 0; cachedTail = []; return; }
-    if (st.size === cachedSize && st.mtimeMs === cachedMtimeMs) return;
-    cachedTail = readJsonl(file).slice(-1000);
-    cachedSize = st.size;
-    cachedMtimeMs = st.mtimeMs;
+    try { st = require('node:fs').statSync(file); } catch { cachedSize = 0; cachedTail = []; carry = ''; return; }
+    if (st.size === cachedSize) return;
+    if (st.size < cachedSize) { cachedSize = 0; cachedTail = []; carry = ''; }
+    let fd;
+    try {
+      fd = require('node:fs').openSync(file, 'r');
+      const want = st.size - cachedSize;
+      const buf = Buffer.alloc(want);
+      let off = 0;
+      while (off < want) { const n = require('node:fs').readSync(fd, buf, off, want - off, cachedSize + off); if (!n) break; off += n; }
+      cachedSize += off;
+      const text = carry + buf.toString('utf8', 0, off);
+      const nl = text.lastIndexOf('\n');
+      if (nl < 0) { carry = text; return; }
+      carry = text.slice(nl + 1);
+      for (const line of text.slice(0, nl).split('\n')) {
+        if (!line) continue;
+        try { cachedTail.push(JSON.parse(line)); } catch { /* torn or corrupt line: skipped */ }
+      }
+      if (cachedTail.length > 2000) cachedTail = cachedTail.slice(-1000);
+    } catch { /* transient read error: keep last good snapshot */ }
+    finally { if (fd !== undefined) try { require('node:fs').closeSync(fd); } catch {} }
   }
   function record(row) {
     try {
@@ -51,15 +72,8 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
         out[k] = typeof v === 'string' && TEXT_FIELDS.includes(k) ? v.slice(0, MAX_TEXT) : v;
       }
       appendDurable(file, out);
-      try {
-        const st = require('node:fs').statSync(file);
-        if (cachedSize >= 0) {
-          cachedTail.push(out);
-          if (cachedTail.length > 1000) cachedTail = cachedTail.slice(-1000);
-          cachedSize = st.size;
-          cachedMtimeMs = st.mtimeMs;
-        }
-      } catch {}
+      // The next recent() picks this row up through the incremental read; do not mutate the
+      // cache here or the row would be counted twice.
     } catch {}
   }
   function recent(limit = 100) {
