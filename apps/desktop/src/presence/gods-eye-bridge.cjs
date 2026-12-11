@@ -392,6 +392,88 @@ function loadIdCatalog() {
   return idCatalogCache;
 }
 
+// 14 lapisan snapshot statis (GeoJSON FeatureCollection) + pengayaan fakta kabel laut.
+const GEV_LAYER_FILES = Object.freeze({
+  airports: 'gev-airports.geojson',
+  power: 'gev-power.geojson',
+  ports: 'gev-ports.geojson',
+  energy: 'gev-energy.geojson',
+  resources: 'gev-resources.geojson',
+  nuclear: 'gev-nuclear.geojson',
+  darkvessels: 'gev-darkvessels.geojson',
+  sanctions: 'gev-sanctions.geojson',
+  straits: 'gev-straits.geojson',
+  navarea: 'gev-navarea.geojson',
+  conflict: 'gev-conflict.geojson',
+  markets: 'gev-markets.geojson',
+  cyber: 'gev-cyber.geojson',
+  hazard: 'gev-hazard.geojson',
+});
+const GEV_FEED_LABELS = Object.freeze({
+  airports: 'Bandara', power: 'Pembangkit Listrik', ports: 'Pelabuhan',
+  energy: 'Energi dan Pipa', resources: 'Sumber Daya Strategis', nuclear: 'Nuklir',
+  darkvessels: 'Kapal Gelap', sanctions: 'Sanksi', straits: 'Selat Strategis',
+  navarea: 'NAVAREA', conflict: 'Konflik dan OSINT', markets: 'Pasar dan VIP',
+  cyber: 'Intelijen Siber', hazard: 'Radiasi dan Wabah',
+});
+const gevLayerCache = Object.create(null);
+function loadGevLayer(name) {
+  if (!GEV_LAYER_FILES[name]) return null;
+  if (name in gevLayerCache) return gevLayerCache[name];
+  try { gevLayerCache[name] = fs.readFileSync(path.join(__dirname, GEV_LAYER_FILES[name])); }
+  catch { gevLayerCache[name] = null; }
+  return gevLayerCache[name];
+}
+let gevStaticFeedCache = null;
+function loadGevStaticFeeds() {
+  if (gevStaticFeedCache) return gevStaticFeedCache;
+  const feeds = [];
+  for (const name of Object.keys(GEV_LAYER_FILES)) {
+    let count = 0, mtime = 0, state = 'dead';
+    try {
+      const file = path.join(__dirname, GEV_LAYER_FILES[name]);
+      mtime = fs.statSync(file).mtimeMs;
+      const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+      count = Array.isArray(json.features) ? json.features.length : 0;
+      state = 'static';
+    } catch { state = 'dead'; }
+    feeds.push({
+      id: 'gev-' + name, label: GEV_FEED_LABELS[name] || name, count, state, mode: 'static',
+      endpointLabel: '/damar-data/layers/' + name + '.geojson', cadenceLabel: 'snapshot',
+      observedAtMs: Math.round(mtime), detail: 'Snapshot statis',
+    });
+  }
+  gevStaticFeedCache = feeds;
+  return feeds;
+}
+let cableFactsCache;
+function loadCableFacts() {
+  if (cableFactsCache !== undefined) return cableFactsCache;
+  try { cableFactsCache = JSON.parse(fs.readFileSync(path.join(__dirname, 'gev-cable-facts.json'), 'utf8')); }
+  catch { cableFactsCache = null; }
+  return cableFactsCache;
+}
+function enrichCableGeoJson(text) {
+  const facts = loadCableFacts();
+  if (!facts) return text;
+  let json;
+  try { json = JSON.parse(text); } catch { return text; }
+  const list = Array.isArray(json) ? json : (json && Array.isArray(json.features) ? json.features : null);
+  if (!list) return text;
+  let injected = 0;
+  for (const f of list) {
+    const p = f && f.properties;
+    if (!p || p.id == null) continue;
+    const rec = facts[p.id];
+    if (!rec) continue;
+    if (p.facts) continue; // dedup ketat: jangan timpa fakta yang sudah ada
+    p.facts = { len: rec.len, own: rec.own, sup: rec.sup, rfs: rec.rfs, lp: rec.lp };
+    injected += 1;
+  }
+  if (!injected) return text;
+  return JSON.stringify(json);
+}
+
 function rewriteBodyText(text) {
   let out = applyBrand(text);
   for (const [from, to] of NAME_REPLACEMENTS) {
@@ -480,8 +562,9 @@ setInterval(align,2000);
 // dan kartu rincian metadata bersama (#damar-detail-card).
 const DAMAR_UNIFY_SCRIPT = `<script id="damar-unify">(function(){
 var STORE_KEY='damar:layers:v1';
-var LAYER_ORDER=['damar-feed-status','damar-flood','damar-rail','damar-bus','damar-lightning','damar-watch'];
-var PREFIXES=['damar-flood-','damar-rail-','damar-bus-','damar-lightning-','damar-train-','damar-watch-'];
+var LAYER_ORDER=['damar-feed-status','damar-flood','damar-rail','damar-bus','damar-lightning','damar-watch','gev-airports','gev-power','gev-ports','gev-energy','gev-resources','gev-nuclear','gev-darkvessels','gev-sanctions','gev-straits','gev-navarea','gev-conflict','gev-markets','gev-cyber','gev-hazard'];
+var GLOBAL_START=6;
+var PREFIXES=['damar-flood-','damar-rail-','damar-bus-','damar-lightning-','damar-train-','damar-watch-','gev-airports-','gev-power-','gev-ports-','gev-energy-','gev-resources-','gev-nuclear-','gev-darkvessels-','gev-sanctions-','gev-straits-','gev-navarea-','gev-conflict-','gev-markets-','gev-cyber-','gev-hazard-'];
 var resolvers={};
 var rows={};
 var hookedViewer=null;
@@ -526,9 +609,9 @@ function readStore(){
     return (parsed&&typeof parsed==='object')?parsed:{};
   }catch(e){return {};}
 }
-function getStored(key){
+function getStored(key,def){
   var s=readStore();
-  return (key in s) ? Boolean(s[key]) : true;
+  return (key in s) ? Boolean(s[key]) : !(def===false);
 }
 function setStored(key,val){
   try{
@@ -591,6 +674,13 @@ function ensureGroup(){
     h3.textContent='Favorit';
     grp.appendChild(h3);
     for(var i=0;i<LAYER_ORDER.length;i++){
+      if(i===GLOBAL_START){
+        var h3g=document.createElement('h3');
+        h3g.className='data-layer-group-heading';
+        h3g.setAttribute('data-group','group:Data Global');
+        h3g.textContent='Data Global';
+        grp.appendChild(h3g);
+      }
       var slot=document.createElement('div');
       slot.setAttribute('data-damar-slot',LAYER_ORDER[i]);
       grp.appendChild(slot);
@@ -765,7 +855,9 @@ window.__damarUnify={
   hideCard:hideCard,
   flyTo:flyTo,
   esc:esc,
-  num:num
+  num:num,
+  resolveEntity:resolveEntity,
+  extractDamarId:extractDamarId
 };
 function boot(){
   injectStyle();
@@ -3358,6 +3450,200 @@ function boot(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
+const DAMAR_GEVLAYERS_SCRIPT = `<script id="damar-gev-layers">
+(function(){
+var GEV=[
+ {id:'gev-airports',label:'Bandara',color:'#38bdf8',store:'gev-airports',url:'/damar-data/layers/airports.geojson',prefix:'gev-airports-',size:5,icon:'<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>'},
+ {id:'gev-power',label:'Pembangkit Listrik',color:'#f59e0b',store:'gev-power',url:'/damar-data/layers/power.geojson',prefix:'gev-power-',size:5,icon:'<path d="M13 2L3 14h7l-1 8 10-12h-7z"/>'},
+ {id:'gev-ports',label:'Pelabuhan',color:'#22d3ee',store:'gev-ports',url:'/damar-data/layers/ports.geojson',prefix:'gev-ports-',size:6,icon:'<circle cx="12" cy="5" r="2"/><path d="M12 7v14"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/>'},
+ {id:'gev-energy',label:'Energi dan Pipa',color:'#a855f7',store:'gev-energy',url:'/damar-data/layers/energy.geojson',prefix:'gev-energy-',size:5,icon:'<path d="M4 18h4l3-8 3 5 2-3h4"/>'},
+ {id:'gev-resources',label:'Sumber Daya Strategis',color:'#eab308',store:'gev-resources',url:'/damar-data/layers/resources.geojson',prefix:'gev-resources-',size:5,icon:'<path d="M6 3h12l4 6-10 12L2 9z"/>'},
+ {id:'gev-nuclear',label:'Nuklir',color:'#84cc16',store:'gev-nuclear',url:'/damar-data/layers/nuclear.geojson',prefix:'gev-nuclear-',size:5,icon:'<circle cx="12" cy="12" r="2"/><path d="M12 10a7 7 0 0 1 6 3M12 14a7 7 0 0 1-6 3M9 13a7 7 0 0 1 0-6"/>'},
+ {id:'gev-darkvessels',label:'Kapal Gelap',color:'#64748b',store:'gev-darkvessels',url:'/damar-data/layers/darkvessels.geojson',prefix:'gev-darkvessels-',size:6,icon:'<path d="M3 17h18l-2 4H5z"/><path d="M4 17l2-8h12l2 8"/><path d="M9 9V4h6v5"/>'},
+ {id:'gev-sanctions',label:'Sanksi',color:'#ef4444',store:'gev-sanctions',url:'/damar-data/layers/sanctions.geojson',prefix:'gev-sanctions-',size:6,icon:'<path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/>'},
+ {id:'gev-straits',label:'Selat Strategis',color:'#f97316',store:'gev-straits',url:'/damar-data/layers/straits.geojson',prefix:'gev-straits-',size:5,icon:'<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h8"/>'},
+ {id:'gev-navarea',label:'NAVAREA',color:'#0ea5e9',store:'gev-navarea',url:'/damar-data/layers/navarea.geojson',prefix:'gev-navarea-',size:4,icon:'<path d="M12 2a10 10 0 0 0 0 20"/><path d="M2 12h20"/><path d="M12 12l6 6"/>'},
+ {id:'gev-conflict',label:'Konflik dan OSINT',color:'#dc2626',store:'gev-conflict',url:'/damar-data/layers/conflict.geojson',prefix:'gev-conflict-',size:5,icon:'<circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'},
+ {id:'gev-markets',label:'Pasar dan VIP',color:'#14b8a6',store:'gev-markets',url:'/damar-data/layers/markets.geojson',prefix:'gev-markets-',size:4,icon:'<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'},
+ {id:'gev-cyber',label:'Intelijen Siber',color:'#8b5cf6',store:'gev-cyber',url:'/damar-data/layers/cyber.geojson',prefix:'gev-cyber-',size:5,icon:'<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/><path d="M7 9l3 2-3 2M13 13h4"/>'},
+ {id:'gev-hazard',label:'Radiasi dan Wabah',color:'#e11d48',store:'gev-hazard',url:'/damar-data/layers/hazard.geojson',prefix:'gev-hazard-',size:5,icon:'<path d="M12 3a9 9 0 0 0 0 18"/><circle cx="12" cy="12" r="2"/><path d="M12 10V3M10 13l-6 4M14 13l6 4"/>'}
+];
+var state={};
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function fmtInt(v){var n=Number(v);if(!Number.isFinite(n))return '-';var s=String(Math.round(n));var out='';var c=0;for(var i=s.length-1;i>=0;i--){out=s.charAt(i)+out;c++;if(c%3===0&&i>0)out='.'+out;}return out;}
+function fmtCoord(lat,lng){var la=num(lat),lo=num(lng);if(la===null||lo===null)return '-';return la.toFixed(5)+', '+lo.toFixed(5);}
+function pickName(p){if(!p)return null;var ks=['name','nombre','nama','title','titulo','head_en','head_es','a','n','id','qid','mmsi','reg','iso2'];for(var i=0;i<ks.length;i++){var v=p[ks[i]];if(v!=null&&v!=='')return String(v);}return null;}
+function fmtVal(v){if(v==null)return '';if(typeof v==='boolean')return v?'Ya':'Tidak';if(typeof v==='object'){try{return JSON.stringify(v);}catch(e){return String(v);}}return String(v);}
+function getViewer(){try{return window.__godsEyeView&&window.__godsEyeView.viewer||null;}catch(e){return null;}}
+function reqRender(v){try{if(window.__godsEyeView&&typeof window.__godsEyeView.requestRender==='function')window.__godsEyeView.requestRender();if(v&&v.scene&&typeof v.scene.requestRender==='function')v.scene.requestRender();}catch(e){}}
+function toCartesian(v,lng,lat,h){var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;if(ell&&typeof ell.cartographicToCartesian==='function'){return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});}return null;}
+function toColor(v,hex,alpha){var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);if(Col&&typeof Col.fromCssColorString==='function'){var c=Col.fromCssColorString(hex);if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);return c;}var s=String(hex||'#ffffff').replace('#','');return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};}
+function anchor(c0){return {lng:num(c0&&c0[0]),lat:num(c0&&c0[1])};}
+function addLine(v,L,meta,coords,suffix,color,props){
+  if(!coords||coords.length<2)return;
+  var pos=[];
+  for(var i=0;i<coords.length;i++){var c=toCartesian(v,coords[i][0],coords[i][1],0);if(c)pos.push(c);}
+  if(pos.length<2)return;
+  var a=anchor(coords[0]);
+  var eid=L.prefix+suffix;
+  meta[eid]={props:props,lat:a.lat,lng:a.lng,flyHeight:20000};
+  v.entities.add({id:eid,polyline:{positions:pos,width:1.6,clampToGround:true,material:color}});
+}
+function addPoly(v,L,meta,ring,suffix,color,outline,props){
+  if(!ring||ring.length<3)return;
+  var pos=[];
+  for(var i=0;i<ring.length;i++){var c=toCartesian(v,ring[i][0],ring[i][1],0);if(c)pos.push(c);}
+  if(pos.length<3)return;
+  var a=anchor(ring[0]);
+  var eid=L.prefix+suffix;
+  meta[eid]={props:props,lat:a.lat,lng:a.lng,flyHeight:25000};
+  v.entities.add({id:eid,polygon:{hierarchy:pos,material:toColor(v,L.color,0.22),outline:true,outlineColor:outline,outlineWidth:1}});
+}
+function addFeature(v,L,meta,feat,idx){
+  var g=feat&&feat.geometry;if(!g)return;
+  var p=feat.properties||{};
+  var color=toColor(v,L.color,0.92);
+  var outline=toColor(v,'#0a0703',0.85);
+  var t=g.type;
+  if(t==='Point'){
+    var lon=num(g.coordinates[0]),lat=num(g.coordinates[1]);
+    if(lon===null||lat===null)return;
+    var pos=toCartesian(v,lon,lat,0);if(!pos)return;
+    var eid=L.prefix+idx;
+    meta[eid]={props:p,lat:lat,lng:lon,flyHeight:9000};
+    v.entities.add({id:eid,position:pos,point:{pixelSize:L.size||5,color:color,outlineColor:outline,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+  }else if(t==='LineString'){
+    addLine(v,L,meta,g.coordinates,idx+'',color,p);
+  }else if(t==='MultiLineString'){
+    for(var i=0;i<g.coordinates.length;i++)addLine(v,L,meta,g.coordinates[i],idx+'-'+i,color,p);
+  }else if(t==='Polygon'){
+    addPoly(v,L,meta,g.coordinates[0],idx+'',color,outline,p);
+  }else if(t==='MultiPolygon'){
+    for(var j=0;j<g.coordinates.length;j++)addPoly(v,L,meta,g.coordinates[j][0],idx+'-'+j,color,outline,p);
+  }
+}
+function clearLayer(L){
+  var st=state[L.id];if(!st)return;st.meta={};
+  var v=getViewer();if(!v||!v.entities)return;
+  try{
+    v.entities.suspendEvents();
+    var vals=v.entities.values||[];var ids=[];
+    for(var i=0;i<vals.length;i++){var id=vals[i]&&vals[i].id;if(typeof id==='string'&&id.indexOf(L.prefix)===0)ids.push(id);}
+    for(var j=0;j<ids.length;j++)v.entities.removeById(ids[j]);
+  }catch(e){}finally{try{v.entities.resumeEvents();}catch(e){}reqRender(v);}
+}
+function syncLayer(L){
+  var v=getViewer();
+  if(!v||!v.entities){setTimeout(function(){syncLayer(L);},900);return;}
+  clearLayer(L);
+  var st=state[L.id];
+  if(!st.data||!st.data.features)return;
+  try{
+    v.entities.suspendEvents();
+    for(var i=0;i<st.data.features.length;i++)addFeature(v,L,st.meta,st.data.features[i],i);
+  }catch(e){}finally{try{v.entities.resumeEvents();}catch(e){}reqRender(v);}
+}
+function loadLayer(L){
+  var st=state[L.id];
+  if(st.loading)return;
+  st.loading=true;syncRow(L);
+  fetch(L.url,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP_'+r.status);return r.json();})
+    .then(function(g){st.data=g;st.err=false;st.loading=false;st.count=(g&&g.features?g.features.length:0);syncRow(L);if(st.on)syncLayer(L);})
+    .catch(function(){st.err=true;st.loading=false;syncRow(L);});
+}
+function toggleLayer(L){
+  var st=state[L.id];
+  st.on=!st.on;
+  if(window.__damarUnify)window.__damarUnify.setStored(L.store,st.on);
+  if(st.on){if(st.data)syncLayer(L);else loadLayer(L);}
+  else clearLayer(L);
+  syncRow(L);
+}
+function syncRow(L){
+  var st=state[L.id];if(!st||!st.rowEl)return;
+  var cnt=st.rowEl.querySelector('.data-count');
+  var tog=st.rowEl.querySelector('.data-toggle-btn');
+  var meta=st.rowEl.querySelector('.data-toggle-meta');
+  if(cnt){if(st.data){cnt.textContent=fmtInt(st.count);cnt.classList.remove('data-count-empty');}else{cnt.textContent='\u2014';cnt.classList.add('data-count-empty');}}
+  if(tog){
+    tog.className='data-toggle-btn';
+    tog.setAttribute('aria-pressed',st.on?'true':'false');
+    if(!st.on){tog.setAttribute('data-feed-state','off');tog.textContent='NONAKTIF';}
+    else if(st.loading&&!st.data){tog.classList.add('active','feed-loading');tog.setAttribute('data-feed-state','loading');tog.textContent='MEMUAT';}
+    else if(st.err&&!st.data){tog.classList.add('active','feed-unavailable');tog.setAttribute('data-feed-state','unavailable');tog.textContent='TIDAK TERSEDIA';}
+    else{tog.classList.add('active','feed-static');tog.setAttribute('data-feed-state','static');tog.textContent='STATIS';}
+  }
+  if(meta){meta.textContent=st.data?('Snapshot statis \u00B7 '+fmtInt(st.count)+' fitur'):('Snapshot statis \u00B7 belum dimuat');}
+}
+function ensureRow(L){
+  var st=state[L.id];if(!st)return null;
+  if(st.rowEl){if(window.__damarUnify)window.__damarUnify.mountRow(L.id,st.rowEl);return st.rowEl;}
+  var el=document.createElement('div');
+  el.className='data-toggle-row damar-layer-row';
+  el.setAttribute('data-layer-id',L.id);
+  el.setAttribute('data-layer-name',L.label);
+  el.innerHTML=''
+    +'<div class="data-toggle-top">'
+    +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="false">'
+    +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+L.icon+'</svg></span></span>'
+    +'<span class="data-name">'+esc(L.label)+'</span>'
+    +'</div>'
+    +'<div class="data-toggle-right">'
+    +'<span class="data-count data-count-empty">\u2014</span>'
+    +'<button type="button" class="data-toggle-btn" data-feed-state="off" aria-pressed="false" title="Aktifkan lapisan '+esc(L.label)+'">NONAKTIF</button>'
+    +'</div>'
+    +'</div>'
+    +'<div class="data-toggle-meta damar-row-trigger">Snapshot statis \u00B7 belum dimuat</div>';
+  var triggers=el.querySelectorAll('.damar-row-trigger');
+  function toggleOpen(){toggleLayer(L);}
+  for(var i=0;i<triggers.length;i++){
+    triggers[i].addEventListener('click',toggleOpen);
+    triggers[i].addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}});
+  }
+  el.querySelector('.data-toggle-btn').addEventListener('click',function(ev){ev.stopPropagation();toggleLayer(L);});
+  st.rowEl=el;
+  if(window.__damarUnify)window.__damarUnify.mountRow(L.id,el);
+  return el;
+}
+function resolveEntity(entId){
+  if(typeof entId!=='string')return null;
+  for(var i=0;i<GEV.length;i++){
+    var L=GEV[i];
+    if(entId.indexOf(L.prefix)===0){
+      var st=state[L.id];if(!st)return null;
+      var rec=st.meta[entId];if(!rec)return null;
+      var p=rec.props||{};
+      var rows=[];
+      for(var k in p){
+        if(k==='kategori')continue;
+        var v=fmtVal(p[k]);if(v==='')continue;
+        if(v.length>320)v=v.slice(0,320)+'\u2026';
+        rows.push({k:k,v:v,sans:v.length>34});
+      }
+      return {badge:L.label,badgeColor:L.color,title:(pickName(p)||L.label),subtitle:(p.kategori||''),lat:rec.lat,lng:rec.lng,flyHeight:rec.flyHeight,rows:rows};
+    }
+  }
+  return null;
+}
+function boot(){
+  for(var i=0;i<GEV.length;i++){
+    var L=GEV[i];
+    state[L.id]={on:false,data:null,err:false,loading:false,count:0,meta:{},rowEl:null};
+    if(window.__damarUnify){
+      state[L.id].on=window.__damarUnify.getStored(L.store,false);
+      window.__damarUnify.registerResolver(L.prefix,resolveEntity);
+    }
+    ensureRow(L);
+    syncRow(L);
+    if(state[L.id].on)loadLayer(L);
+  }
+}
+if(typeof window!=='undefined')window.__gevLayers={state:state,GEV:GEV,resolveEntity:resolveEntity};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+</script>`;
+
 // Panel Status Feed Polling Jujur (Segar / Basi / Mati) untuk 4 feed snapshot
 // yang diperbarui secara berkala ke endpoint publik resmi (Penerbangan, Kapal
 // AIS, Kebakaran Aktif FIRMS, dan Gempa Bumi USGS + BMKG).
@@ -3368,7 +3654,8 @@ var state={open:true,data:null,err:false,loading:false,rowEl:null,timer:null};
 var TONE_META={
   fresh:{label:'SEGAR',color:'#22c55e'},
   stale:{label:'BASI',color:'#f59e0b'},
-  dead:{label:'MATI',color:'#ef4444'}
+  dead:{label:'MATI',color:'#ef4444'},
+  static:{label:'STATIS',color:'#60a5fa'}
 };
 function esc(s){
   return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -3422,7 +3709,7 @@ function ensureRow(){
       +'<span class="damar-exp-chev" aria-hidden="true">\u25BC</span>'
       +'</div>'
       +'<div class="data-toggle-right">'
-      +'<span class="data-count">4</span>'
+      +'<span class="data-count">18</span>'
       +'<button type="button" class="data-toggle-btn active" data-feed-state="nominal" aria-pressed="true" title="Segarkan status feed polling">PANTAU</button>'
       +'</div>'
       +'</div>'
@@ -3474,7 +3761,7 @@ function renderPanel(){
     return;
   }
   var feeds=Array.isArray(state.data.feeds)?state.data.feeds:[];
-  var freshCnt=0,staleCnt=0,deadCnt=0;
+  var freshCnt=0,staleCnt=0,deadCnt=0,staticCnt=0;
   var html='';
   for(var i=0;i<feeds.length;i++){
     var f=feeds[i]||{};
@@ -3482,8 +3769,9 @@ function renderPanel(){
     var meta=TONE_META[stKey]||TONE_META.dead;
     if(stKey==='fresh')freshCnt++;
     else if(stKey==='stale')staleCnt++;
+    else if(stKey==='static')staticCnt++;
     else deadCnt++;
-    var modeTxt=f.mode==='live'?'Polling langsung':(f.mode==='seed'?'Titik awal (seed usang)':'Tidak tersedia');
+    var modeTxt=f.mode==='live'?'Polling langsung':(f.mode==='seed'?'Titik awal (seed usang)':(f.mode==='static'?'Snapshot statis (bukan live)':'Tidak tersedia'));
     html+='<div class="dfs-card" data-feed-id="'+esc(f.id||'')+'" data-feed-honest="'+esc(stKey)+'">'
       +'<div class="dfs-top">'
       +'<span class="dfs-title">'+esc(f.label||f.id||'Feed')+'</span>'
@@ -3494,11 +3782,18 @@ function renderPanel(){
       +'</div>';
   }
   list.innerHTML=html;
-  stamp.textContent=freshCnt+' segar \u00B7 '+staleCnt+' basi \u00B7 '+deadCnt+' mati';
+  var parts=[];
+  if(freshCnt)parts.push(freshCnt+' segar');
+  if(staleCnt)parts.push(staleCnt+' basi');
+  if(deadCnt)parts.push(deadCnt+' mati');
+  if(staticCnt)parts.push(staticCnt+' statis');
+  stamp.textContent=parts.length?parts.join(' \u00B7 '):'tidak ada feed';
   if(tog){
     tog.className='data-toggle-btn active';
     if(deadCnt>0){tog.classList.add('feed-unavailable');tog.textContent=freshCnt+'/'+feeds.length+' SEGAR';}
     else if(staleCnt>0){tog.classList.add('feed-stale');tog.textContent=freshCnt+' SEGAR \u00B7 '+staleCnt+' BASI';}
+    else if(staticCnt>0&&freshCnt===0){tog.classList.add('feed-static');tog.textContent='SEMUA STATIS';}
+    else if(staticCnt>0){tog.classList.add('feed-live');tog.textContent=freshCnt+' SEGAR \u00B7 '+staticCnt+' STATIS';}
     else{tog.classList.add('feed-live');tog.textContent='SEMUA SEGAR';}
   }
 }
@@ -4459,6 +4754,11 @@ const COUNTRY_CENTROIDS = Object.freeze({
   TN: [33.9, 9.5], NG: [9.1, 8.7], KE: [-0.0, 37.9], GH: [7.9, -1.0],
   ET: [9.1, 40.5], TZ: [-6.4, 34.9], AO: [-11.2, 17.9], CM: [7.4, 12.4],
   SN: [14.5, -14.5], CI: [7.5, -5.5], UG: [1.4, 32.3],
+  // 14 tambahan sentroid negara untuk penempatan level-negara (grup APT, IODA)
+  KP: [40.0, 127.0], AF: [33.94, 67.71], TJ: [38.86, 71.28], TD: [15.45, 18.73],
+  NE: [17.6, 8.1], ML: [17.57, -4.0], MW: [-13.25, 34.3], BW: [-22.3, 24.68],
+  SS: [7.3, 30.25], GQ: [1.65, 10.27], MP: [15.2, 145.75], PF: [-17.7, -149.4],
+  NF: [-29.03, 167.95], GL: [71.7, -42.6],
 });
 
 function loadVaultKey(keyId) {
@@ -6860,6 +7160,21 @@ function createGodsEyeBridge(opts = {}) {
           return;
         }
       }
+      // Kabel laut: suntikkan fakta pemilik/panjang/RFS/landing-points ke kabel
+      // yang sudah ada di paket cable-geo upstream (deterministik, dedup ketat).
+      if (req.method === 'GET' && /^\/assets\/cable-geo-[^/]+\.json$/.test(reqPath) && proxyTargetPort) {
+        fetch('http://127.0.0.1:' + proxyTargetPort + reqPath)
+          .then(async up => {
+            if (!up.ok) throw new Error('CABLE_UPSTREAM_' + up.status);
+            const text = await up.text();
+            const enriched = enrichCableGeoJson(text);
+            const body = Buffer.from(enriched, 'utf8');
+            res.writeHead(200, { 'content-type': up.headers.get('content-type') || 'application/json; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-cache', 'x-damar-cable-facts': 'enriched' });
+            res.end(body);
+          })
+          .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
+        return;
+      }
       // 4 Feed Snapshot Polling Berkala dengan Penanda Status Jujur
       if (req.method === 'GET' && reqPath === '/api/flights') {
         flightsFeed.getFlights()
@@ -6908,6 +7223,19 @@ function createGodsEyeBridge(opts = {}) {
           .catch(() => { try { res.writeHead(502); res.end(); } catch {} });
         return;
       }
+      const layerMatch = req.method === 'GET' ? /^\/damar-data\/layers\/([a-z]+)\.geojson$/.exec(reqPath) : null;
+      if (layerMatch && GEV_LAYER_FILES[layerMatch[1]]) {
+        const buf = loadGevLayer(layerMatch[1]);
+        if (buf) {
+          res.writeHead(200, { 'content-type': 'application/geo+json; charset=utf-8', 'content-length': buf.length, 'cache-control': 'no-cache', 'x-damar-layer': 'snapshot-static' });
+          res.end(buf);
+          return;
+        }
+        const nf = Buffer.from(JSON.stringify({ ok: false, error: 'LAYER_NOT_FOUND' }), 'utf8');
+        res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'content-length': nf.length });
+        res.end(nf);
+        return;
+      }
       if (req.method === 'GET' && reqPath === '/damar-data/feed-status.json') {
         const statusPayload = {
           at: new Date().toISOString(),
@@ -6916,6 +7244,7 @@ function createGodsEyeBridge(opts = {}) {
             vesselsFeed.getStatus(),
             firmsFeed.getStatus(),
             quakesFeed.getStatus(),
+            ...loadGevStaticFeeds(),
           ],
         };
         const buf = Buffer.from(JSON.stringify(statusPayload), 'utf8');
@@ -7067,7 +7396,7 @@ function createGodsEyeBridge(opts = {}) {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FEED_STATUS_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FEED_STATUS_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT + DAMAR_GEVLAYERS_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
@@ -7237,6 +7566,12 @@ module.exports = {
   createBusDataFetcher,
   loadDamsIdn,
   loadDatacentersIdn,
+  loadGevLayer,
+  loadGevStaticFeeds,
+  loadCableFacts,
+  enrichCableGeoJson,
+  GEV_LAYER_FILES,
+  GEV_FEED_LABELS,
   enrichCctvSourcesPayload,
   applyDamarPatches,
   createFlightsFeedPoller,

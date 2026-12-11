@@ -378,7 +378,8 @@ test('ARGOSWIRE 7: bridge proxy serves datacenters enrichment, dams enrichment, 
     assert.equal(statusRes.status, 200);
     const statusJson = await statusRes.json();
     assert.equal(Array.isArray(statusJson.feeds), true);
-    assert.equal(statusJson.feeds.length, 4);
+    // 4 polling + 14 static snapshot layers (ARGOSLAYERS)
+    assert.equal(statusJson.feeds.length, 18);
 
     const htmlRes = await fetch(`http://127.0.0.1:${testProxyPort}/`);
     const htmlText = await htmlRes.text();
