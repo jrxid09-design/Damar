@@ -35,13 +35,20 @@ const telemetry = require("../../services/telemetryService");
  *
  * @returns {boolean} true bila tool ini destruktif
  */
+function scopeOf(exec) {
+    if (!exec || typeof exec !== "object") return "global";
+    const sessionId = exec.sessionId ?? exec.principalId ?? "global";
+    const workspace = exec.workspace ?? exec.root ?? exec.cwd ?? null;
+    return loopGuard.formatScope({ sessionId, workspace });
+}
+
 function before(id, args = {}, tool = null, exec = null) {
 
     let destructive = null;
 
-    // Scope rem kebuntuan = identitas eksekusi (H11): sesi/principal
-    // berbeda tidak saling memengaruhi.
-    const scope = exec?.sessionId ?? exec?.principalId ?? "global";
+    // Scope rem kebuntuan = identitas eksekusi + workspace (H11 / P1-5):
+    // sesi atau workspace berbeda tidak saling memengaruhi.
+    const scope = scopeOf(exec);
 
     try {
 
@@ -82,7 +89,7 @@ function before(id, args = {}, tool = null, exec = null) {
 /** Kegagalan berulang menandakan percobaan ulang tak menyentuh akarnya (§140). */
 function failed(id, error, exec = null) {
 
-    const scope = exec?.sessionId ?? exec?.principalId ?? "global";
+    const scope = scopeOf(exec);
 
     loopGuard.recordFailure(id, error, scope);
 

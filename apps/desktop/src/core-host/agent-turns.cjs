@@ -185,11 +185,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (activityLog.length > 1000) activityLog.shift();
   }
   function push(turn, event) {
-    if (turn.events.length >= MAX_EVENTS) return;
+    if (turn.events.length >= MAX_EVENTS && event.type !== 'final') return;
     if (event.type === 'tool' || event.type === 'diff' || event.type === 'run')
       note({ type: 'STEP', turnId: turn.id, step: event.type === 'diff' ? `${event.badge} ${event.path}` : event.type === 'run' ? `ran ${event.target} (exit ${event.exitCode})` : `${event.badge} ${event.target}` });
     const e = { seq: turn.events.length, t: Date.now(), ...event };
     turn.events.push(e);
+    if (event.type === 'final' && event.status) turn.status = event.status;
     noteActivity(turn, e);
     for (const l of turn.listeners) l(e);
   }
@@ -252,7 +253,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
   const broker = {
     context(sessionKey) {
       const turn = turns.get(bySession.get(sessionKey));
-      if (!turn || turn.status !== 'RUNNING' || turn.abort.signal.aborted) return null;   // nothing runs after a cancel or a lost lease
+      if (!turn || turn.status !== 'RUNNING' || turn.finalizing || turn.abort.signal.aborted) return null;   // nothing runs after a cancel, lost lease, or start of finalization
       return {
         root: turn.root, cliSession: turn.cliSession, turnId: turn.id, signal: turn.abort.signal, sessionEndsAt: turn.sessionEndsAt,
         emit: event => push(turn, event),
@@ -324,9 +325,9 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // Session fencing: work runs only while the starting CLI holds the session lease. When the lease expires (the CLI
     // stopped heartbeating) or another client attached, the turn is interrupted (LEASE_LOST): no further model call,
     // tool or permission card for the stale client.
-    const fence = setInterval(() => { if (turn.status === 'RUNNING' && !turn.abort.signal.aborted && !holds(turn.cliSession, turn.client)) { turn.interruptReason = 'LEASE_LOST'; push(turn, { type: 'cancel_requested', reason: 'LEASE_LOST' }); turn.abort.abort(); } }, 1000);
+    const fence = setInterval(() => { if (turn.status === 'RUNNING' && !turn.finalizing && !turn.abort.signal.aborted && !holds(turn.cliSession, turn.client)) { turn.interruptReason = 'LEASE_LOST'; push(turn, { type: 'cancel_requested', reason: 'LEASE_LOST' }); turn.abort.abort(Object.assign(Error('LEASE_LOST'), { name: 'AbortError', code: 'LEASE_LOST' })); } }, 1000);
     fence.unref?.();
-    const execution = setTimeout(() => { if (turn.status === 'RUNNING' && !turn.abort.signal.aborted) { turn.executionExpired = true; turn.abort.abort(); } }, deadlines?.view().executionMs ?? 1800000);
+    const execution = setTimeout(() => { if (turn.status === 'RUNNING' && !turn.finalizing && !turn.abort.signal.aborted) { turn.executionExpired = true; turn.abort.abort(Object.assign(Error('TURN_EXECUTION_DEADLINE'), { name: 'AbortError', code: 'ABORT_ERR' })); } }, deadlines?.view().executionMs ?? 1800000);
     execution.unref?.();
     const flushIdentityGuard = force => {
       if (identityChecked || identityReplaced) return;
@@ -357,13 +358,14 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // One provider stream pass, with a fresh reasoning splitter per pass.
     const pump = async (streamMsgs, opts = {}) => {
       const split = createReasoningSplitter();
+      const turnScope = { id: turn.id, signal: turn.abort.signal, cliSession: turn.cliSession, sessionKey: turn.key, root: turn.root };
       // Explicit candidates (Core's G1 path): still filtered by Core's disclosure/authorization gate, never a bypass.
-      const stream = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: opts.noTools ? [] : offeredTools(), ...(opts.model ? { model: opts.model } : {}),
-        exec: { role: turn.role, channelType: 'cli', channelId: turn.cliSession.slice(0, 64), sessionId: turn.key } }));
+      const stream = turnContext.run(turnScope, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: opts.noTools ? [] : offeredTools(), ...(opts.model ? { model: opts.model } : {}),
+        exec: { role: turn.role, channelType: 'cli', channelId: turn.cliSession.slice(0, 64), sessionId: turn.key, workspace: turn.root } }));
       // A cancel or a lost lease ends the wait at once, even while the provider is silent (the request is aborted too).
       const it = stream[Symbol.asyncIterator](), stopped = new Promise(r => { if (turn.abort.signal.aborted) r({ stop: true }); turn.abort.signal.addEventListener('abort', () => r({ stop: true }), { once: true }); });
       for (;;) {
-        const next = turnContext.run({ id: turn.id, signal: turn.abort.signal }, () => it.next()); next.catch(() => {});
+        const next = turnContext.run(turnScope, () => it.next()); next.catch(() => {});
         const step = await Promise.race([next, stopped]);
         if (step.stop || step.done || turn.abort.signal.aborted) { if (!step.done) it.return?.().catch?.(() => {}); break; }
         const chunk = step.value;
@@ -442,26 +444,34 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       }
       if (!turn.error) await escalateIfEmpty();
     }
+    // Mark finalizing immediately so fence/execution/broker/cancel cannot race with persistence, while keeping
+    // turn.status === 'RUNNING' until text, history, memory consolidation, END journal, and final event are ALL written.
+    // Callers polling GET /api/r9/turns/<id> will NEVER observe status COMPLETED with final: null.
+    turn.finalizing = true;
+    clearInterval(fence);
+    clearTimeout(execution);
+    for (const settle of turn.pending.values()) settle('deny', 'turn-ended');
+    turn.pending.clear();
     // An aborted provider request settles in the ledger (CLIENT_ABORTED) a moment after the abort.
     if (turn.abort.signal.aborted) await new Promise(r => setTimeout(r, 250));
     if (turn.executionExpired) turn.error = 'Turn execution deadline exceeded';
     if (!turn.abort.signal.aborted && !turn.error && !sawModelEvent) turn.error = 'EMPTY_PROVIDER_STREAM';
-    turn.status = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
-    if (turn.status !== 'FAILED') turn.error = null;
+    let finalStatus = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
+    if (finalStatus !== 'FAILED') turn.error = null;
     // PRE-02 artifact post-condition: a turn whose request demands artifacts (declared by the caller, or output files the
     // prompt names explicitly) cannot close COMPLETED unless every one of them exists in the workspace, new or changed
     // during this turn. Otherwise it closes COMPLETED_NO_ARTIFACT, journaled and carried on the final event.
     let artifactCheck = null;
-    if (turn.status === 'COMPLETED' && turn.artifacts.expected.length) {
+    if (finalStatus === 'COMPLETED' && turn.artifacts.expected.length) {
       try { artifactCheck = harness.checkArtifacts(turn.root, turn.artifacts.expected, turn.artifacts.pre); }
       catch { artifactCheck = { results: turn.artifacts.expected.map(p => ({ path: p, state: 'check_failed', size: null })), missing: [...turn.artifacts.expected] }; }
-      if (artifactCheck.missing.length) turn.status = 'COMPLETED_NO_ARTIFACT';
+      if (artifactCheck.missing.length) finalStatus = 'COMPLETED_NO_ARTIFACT';
     }
-    const completedLike = turn.status === 'COMPLETED' || turn.status === 'COMPLETED_NO_ARTIFACT';
+    const completedLike = finalStatus === 'COMPLETED' || finalStatus === 'COMPLETED_NO_ARTIFACT';
     // Werkudara verdict: every turn closes under a recorded quality verdict,
     // computed before the factual closing below rewrites an empty text.
     const emptyClose = completedLike && !text.trim();
-    const verdict = turn.status === 'COMPLETED_NO_ARTIFACT' ? 'NO_ARTIFACT' : turn.status !== 'COMPLETED' ? turn.status
+    const verdict = finalStatus === 'COMPLETED_NO_ARTIFACT' ? 'NO_ARTIFACT' : finalStatus !== 'COMPLETED' ? finalStatus
       : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : redispatches > 0 ? 'RECOVERED_BY_REDISPATCH' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
       : (toolNames.length > 0 ? 'EMPTY_AFTER_WORK' : 'EMPTY_NO_WORK');
     // A completed turn must never close with a void: when the model ends after
@@ -475,7 +485,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       push(turn, { type: 'delta', text });
     }
     // The Core's own finding rides on the answer, so a surface that shows only the text still shows the missing artifacts.
-    if (turn.status === 'COMPLETED_NO_ARTIFACT') {
+    if (finalStatus === 'COMPLETED_NO_ARTIFACT') {
       const notice = '\n\n[Pemeriksaan Core] Status COMPLETED_NO_ARTIFACT: artefak yang diminta tidak ada di workspace sesudah turn selesai: '
         + artifactCheck.results.filter(r => r.state !== 'present').map(r => r.path + ' (' + r.state + ')').join(', ') + '.';
       text += notice; push(turn, { type: 'delta', text: notice });
@@ -502,18 +512,16 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
         if (committedIds.length) noteActivity(turn, { type: 'memory_write', memoryIds: committedIds, t: Date.now() });
       }
     }
-    clearInterval(fence);
-    clearTimeout(execution);
-    for (const settle of turn.pending.values()) settle('deny', 'turn-ended');
-    turn.pending.clear();
     const metrics = metricsOf(turn), lastDenial = turn.denials.at(-1) || null;
     const artifacts = turn.artifacts.expected.length ? { source: turn.artifacts.source, expected: turn.artifacts.expected, results: artifactCheck?.results || null, missing: artifactCheck?.missing || null } : null;
     note({ type: 'WERKUDARA', turnId: turn.id, verdict, continuations, escalatedTo, escalationError, redispatches });
-    note({ type: 'END', turnId: turn.id, status: turn.status, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null,
+    note({ type: 'END', turnId: turn.id, status: finalStatus, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null,
       ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category, deniedTool: lastDenial.tool } : {}), metrics, artifacts });
-    push(turn, { type: 'final', status: turn.status, text, error: turn.error || null, errorKind: turn.status === 'FAILED' ? providerErrorKind(turn.error) : null,
+    // Atomic synchronous publication: final event (carrying complete text) lands BEFORE turn.status flips from RUNNING.
+    push(turn, { type: 'final', status: finalStatus, text, error: turn.error || null, errorKind: finalStatus === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length }, metrics, artifacts,
       ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category } : {}) });
+    turn.status = finalStatus;
     bySession.delete(turn.key);
   }
 
@@ -542,7 +550,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       const root = fs.realpathSync.native(cwd);
       const expected = declared ?? harness.expectedArtifacts(text);
       const turn = { id: 'turn-' + crypto.randomUUID(), cliSession, client, key, text, root, role: owner ? 'superadmin' : 'user',
-        status: 'RUNNING', events: [], listeners: new Set(), pending: new Map(), cardModes: new Map(), abort: new AbortController(), sessionEndsAt: Date.now() + 12 * 3600 * 1000, error: null,
+        status: 'RUNNING', finalizing: false, events: [], listeners: new Set(), pending: new Map(), cardModes: new Map(), abort: new AbortController(), sessionEndsAt: Date.now() + 12 * 3600 * 1000, error: null,
         metrics: { startedAt: Date.now(), toolCalls: 0, toolCallsFailed: 0, modelCalls: 0, modelLatencyMs: 0, subagentToolCalls: 0, subagentModelCalls: 0, subagentModelLatencyMs: 0 }, denials: [],
         artifacts: { expected, source: declared ? 'declared' : expected.length ? 'prompt' : null, pre: harness.snapshotArtifacts(root, expected) } };
       turns.set(turn.id, turn); bySession.set(key, turn.id);
@@ -560,7 +568,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // Core is stopping: running turns end INTERRUPTED (CORE_STOPPED) and are journaled before the providers close.
     async shutdown() {
       const live = [...turns.values()].filter(t => t.status === 'RUNNING');
-      for (const t of live) { t.interruptReason = 'CORE_STOPPED'; push(t, { type: 'cancel_requested', reason: 'CORE_STOPPED' }); t.abort.abort(); }
+      for (const t of live) { t.interruptReason = 'CORE_STOPPED'; push(t, { type: 'cancel_requested', reason: 'CORE_STOPPED' }); t.abort.abort(Object.assign(Error('CORE_STOPPED'), { name: 'AbortError', code: 'ABORT_ERR' })); }
       for (let i = 0; i < 40 && live.some(t => t.status === 'RUNNING' || !t.events.some(e => e.type === 'final')); i++) await new Promise(r => setTimeout(r, 50));
     },
     // The latest unresolved interrupted turn of a session (for /continue after resume), with its completed steps.
@@ -590,7 +598,11 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     },
     cancel(id, reason = null) {
       const turn = turns.get(id); if (!turn) throw Object.assign(Error('TURN_NOT_FOUND'), { status: 404 });
-      if (turn.status === 'RUNNING') { if (reason === 'CLI_EXITED' || reason === 'CLIENT_DISCONNECTED') turn.interruptReason = reason; push(turn, { type: 'cancel_requested' }); turn.abort.abort(); }
+      if (turn.status === 'RUNNING' && !turn.finalizing) {
+        if (reason === 'CLI_EXITED' || reason === 'CLIENT_DISCONNECTED') turn.interruptReason = reason;
+        push(turn, { type: 'cancel_requested' });
+        turn.abort.abort(Object.assign(Error(reason || 'TURN_CANCELLED'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      }
       return { status: turn.status };
     },
     // Status for reconciliation after a lost stream: the live turn, or (after a Core restart) the durable journal.

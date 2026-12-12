@@ -313,16 +313,51 @@ const NODE_NO_REALPATH = ['--preserve-symlinks', '--preserve-symlinks-main'];
 const sandbox = { python: null, ledger: null, scratch: null };
 function configureSandbox({ python, ledger, scratch }) { sandbox.python = python || null; sandbox.ledger = ledger || null; sandbox.scratch = scratch || null; }
 // job-run.py arguments: Modify on the workspace only; Read+Execute on the interpreter's folder (and extra read dirs).
-const sandboxArgs = (workspace, exe, read = []) => ['-I', JOB_RUN, '--ledger', sandbox.ledger, '--grant-rw', workspace,
-  ...[path.dirname(exe), ...read].flatMap(dir => ['--grant-rx', dir]), '--'];
+const sandboxArgs = (workspace, exe, read = [], { allowJobFallback = false, modeFile = null } = {}) => [
+  '-I', JOB_RUN, '--ledger', sandbox.ledger, '--grant-rw', workspace,
+  ...[path.dirname(exe), ...read].flatMap(dir => ['--grant-rx', dir]),
+  ...(allowJobFallback ? ['--allow-job-fallback'] : []),
+  ...(modeFile ? ['--mode-file', modeFile] : []),
+  '--',
+];
+function makeModeFile() {
+  const base = sandbox.scratch || (sandbox.ledger ? path.dirname(sandbox.ledger) : null);
+  if (!base) return null;
+  return path.join(base, 'sandbox-mode-' + process.pid + '-' + crypto.randomBytes(6).toString('hex') + '.json');
+}
+function readAndRemoveModeFile(file) {
+  if (!file) return null;
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    fs.unlinkSync(file);
+    return JSON.parse(raw);
+  } catch {
+    try { fs.unlinkSync(file); } catch {}
+    return null;
+  }
+}
+function containmentFields(modeInfo) {
+  if (!modeInfo || typeof modeInfo.mode !== 'string') return {};
+  if (modeInfo.mode === 'job-object-fallback') {
+    return {
+      containment: 'job-object-fallback',
+      containmentReason: modeInfo.reason || 'SANDBOX_GRANT_DENIED',
+      containmentNote: 'AppContainer ACL grant unavailable at medium integrity (no WRITE_DAC); executed in Windows Job Object with UI restrictions and strict allowlist/path confinement.',
+    };
+  }
+  return { containment: modeInfo.mode };
+}
 // Allowlisted command inside the Job Object AND the no-capability AppContainer (job-run.py); without it nothing runs.
-function runProcess(exe, args, cwd, env, signal, python = sandbox.python, { readDirs = [], stdinData = '' } = {}) {
+function runProcess(exe, args, cwd, env, signal, python = sandbox.python, { readDirs = [], stdinData = '', requireAppContainer = false } = {}) {
   return new Promise(resolve => {
     const started = Date.now(); let stdout = '', stderr = '', timedOut = false;
     if (!python || !sandbox.ledger) return resolve({ ok: false, error: 'CONTAINMENT_UNAVAILABLE', exitCode: null, stdout, stderr, durationMs: 0, timedOut });
     // Node programs in the container: skip the main-module realpath walk over unreadable ancestors (see NODE_NO_REALPATH).
     const childEnv = { ...env, NODE_OPTIONS: [env?.NODE_OPTIONS, ...NODE_NO_REALPATH].filter(Boolean).join(' ') };
-    const child = spawn(python, [...sandboxArgs(cwd, exe, readDirs), exe, ...args], { cwd, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const allowJobFallback = !requireAppContainer && process.env.DAMAR_SANDBOX_REQUIRE_APPCONTAINER !== '1';
+    const modeFile = makeModeFile();
+    const child = spawn(python, [...sandboxArgs(cwd, exe, readDirs, { allowJobFallback, modeFile }), exe, ...args], { cwd, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const cap = (s, d) => (s.length >= MAX_OUT ? s : (s + d.toString('utf8')).slice(0, MAX_OUT));
     child.stdout.on('data', d => { stdout = cap(stdout, d); });
     child.stderr.on('data', d => { stderr = cap(stderr, d); });
@@ -330,9 +365,10 @@ function runProcess(exe, args, cwd, env, signal, python = sandbox.python, { read
     const kill = () => { try { child.kill(); } catch {} };
     const timer = setTimeout(() => { timedOut = true; kill(); }, RUN_MS);
     signal?.addEventListener?.('abort', kill, { once: true });
-    child.on('error', e => { clearTimeout(timer); resolve({ ok: false, error: 'SPAWN_FAILED_' + (e.code || 'UNKNOWN'), exitCode: null, stdout, stderr, durationMs: Date.now() - started, timedOut }); });
-    child.on('close', code => { clearTimeout(timer); if (code === 125) return resolve({ ok: false, error: 'CONTAINMENT_UNAVAILABLE', exitCode: null, stdout, stderr, durationMs: Date.now() - started, timedOut });
-      resolve({ ok: !timedOut && !signal?.aborted, exitCode: code, stdout, stderr, durationMs: Date.now() - started, timedOut, cancelled: !!signal?.aborted }); });
+    child.on('error', e => { clearTimeout(timer); readAndRemoveModeFile(modeFile); resolve({ ok: false, error: 'SPAWN_FAILED_' + (e.code || 'UNKNOWN'), exitCode: null, stdout, stderr, durationMs: Date.now() - started, timedOut }); });
+    child.on('close', code => { clearTimeout(timer); const cFields = containmentFields(readAndRemoveModeFile(modeFile));
+      if (code === 125) return resolve({ ok: false, error: 'CONTAINMENT_UNAVAILABLE', exitCode: null, stdout, stderr, durationMs: Date.now() - started, timedOut, ...cFields });
+      resolve({ ok: !timedOut && !signal?.aborted, exitCode: code, stdout, stderr, durationMs: Date.now() - started, timedOut, cancelled: !!signal?.aborted, ...cFields }); });
   });
 }
 
@@ -360,14 +396,31 @@ function runShell(line, cwd, signal, timeoutMs) {
 // One approved file write through the separate writer process (see workspace-writer.cjs). before: 'absent' | sha256.
 // The writer runs inside the same AppContainer: even a junction swapped into the workspace at the last instant cannot
 // make it write outside, because the kernel refuses it (the sandbox SID has no write right anywhere else).
-function writeFile({ node, root, rel, content, before, protectedRoots, remove = false }) {
+function writeFile({ node, root, rel, content, before, protectedRoots, remove = false, requireAppContainer = false }) {
   return new Promise((resolve, reject) => {
     if (!sandbox.python || !sandbox.ledger) return reject(Error('CONTAINMENT_UNAVAILABLE'));
-    const child = spawn(sandbox.python, [...sandboxArgs(root, node, [path.dirname(WRITER)]), node, ...NODE_NO_REALPATH, WRITER], { cwd: root, env: { SystemRoot: process.env.SystemRoot }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    let out = ''; const timer = setTimeout(() => child.kill(), 15000);
+    const allowJobFallback = !requireAppContainer && process.env.DAMAR_SANDBOX_REQUIRE_APPCONTAINER !== '1';
+    const modeFile = makeModeFile();
+    const child = spawn(sandbox.python, [...sandboxArgs(root, node, [path.dirname(WRITER)], { allowJobFallback, modeFile }), node, ...NODE_NO_REALPATH, WRITER], { cwd: root, env: { SystemRoot: process.env.SystemRoot }, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = ''; const timer = setTimeout(() => child.kill(), 15000);
     child.stdout.on('data', d => { out = (out + d).slice(0, 4096); });
-    child.on('error', () => { clearTimeout(timer); reject(Error('WRITER_UNAVAILABLE')); });
-    child.on('close', () => { clearTimeout(timer); let r; try { r = JSON.parse(out.trim().split('\n').pop()); } catch { return reject(Error('WRITER_NO_RESULT')); } if (r.ok) resolve(r); else reject(Error(String(r.error || 'WRITE_FAILED').slice(0, 60))); });
+    child.stderr.on('data', d => { err = (err + d).slice(0, 1024); });
+    child.on('error', () => { clearTimeout(timer); readAndRemoveModeFile(modeFile); reject(Error('WRITER_UNAVAILABLE')); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      const cFields = containmentFields(readAndRemoveModeFile(modeFile));
+      if (code === 125) {
+        const detail = err.trim().replace(/\s+/g, ' ').slice(0, 80);
+        return reject(Error(detail ? 'CONTAINMENT_UNAVAILABLE: ' + detail : 'CONTAINMENT_UNAVAILABLE'));
+      }
+      let r;
+      try { r = JSON.parse(out.trim().split('\n').pop()); }
+      catch {
+        const detail = err.trim().replace(/\s+/g, ' ').slice(0, 80);
+        return reject(Error(detail ? 'WRITER_NO_RESULT: ' + detail : 'WRITER_NO_RESULT'));
+      }
+      if (r.ok) resolve({ ...r, ...cFields }); else reject(Error(String(r.error || 'WRITE_FAILED').slice(0, 60)));
+    });
     child.stdin.end(JSON.stringify({ root, rel, contentB64: Buffer.from(content || '', 'utf8').toString('base64'), before, protectedRoots, remove }));
   });
 }
@@ -443,7 +496,7 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
           const fresh = settings.pluginSnapshot(ctx.root, plugin.key);
           if (fresh.plugin.digest !== plugin.digest) throw Error('PLUGIN_TAMPERED_OR_CHANGED');
           result = await runProcess(exe, argv, work, childEnv, ctx.signal, sandbox.python,
-            { readDirs: [stage], stdinData: argsText });
+            { readDirs: [stage], stdinData: argsText, requireAppContainer: true });
           return { exitCode: result.exitCode, timedOut: result.timedOut };
         },
         verify: async () => ({ checks: [
@@ -526,12 +579,12 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         const r = await consequential(scoped, { op: 'write', scopeToken: 'path:' + path.relative(root, file).replace(/\\/g, '/'),
           card: { tool: 'workspace_write', run: args.path, change: before === null ? 'create a file in the workspace' : 'overwrite a file in the workspace', scope: 'Current workspace', risk: before === null ? 'Creates a file' : 'Replaces file content', diff },
           parameters: { path: args.path, sha256: crypto.createHash('sha256').update(args.content).digest('hex') },
-          driver: async () => { await writeFile({ node: exes.node, root, rel: path.relative(root, file), content: args.content, before: before === null ? 'absent' : crypto.createHash('sha256').update(before).digest('hex'), protectedRoots }); return { written: true }; },
+          driver: async () => { const w = await writeFile({ node: exes.node, root, rel: path.relative(root, file), content: args.content, before: before === null ? 'absent' : crypto.createHash('sha256').update(before).digest('hex'), protectedRoots }); return { written: true, containment: w.containment || null, containmentNote: w.containmentNote || null }; },
           verify: async p => ({ checks: [{ name: 'content hash', passed: fs.existsSync(file) && crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') === p.sha256 }] }) });
         if (r.ok === false) return out(r);
         const ok = r.outcome === 'EXECUTED_VERIFIED';
         if (ok) { checkpoints?.record({ session: ctx.cliSession, turnId: ctx.turnId, root, rel: path.relative(root, file), before, after: args.content }); ctx.emit({ type: 'diff', badge: before === null ? 'CREATE' : 'EDIT', path: args.path, diff }); }
-        return out({ ok, created: before === null, path: args.path, outcome: r.outcome, reason: r.reason, diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
+        return out({ ok, created: before === null, path: args.path, outcome: r.outcome, reason: r.reason, ...(r.driverResult?.containment ? { containment: r.driverResult.containment } : {}), ...(r.driverResult?.containmentNote ? { containmentNote: r.driverResult.containmentNote } : {}), diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'workspace_edit', description: 'Replace one exact occurrence of text in a workspace file (asks the Owner).',
       parameters: { type: 'object', properties: { path: { type: 'string' }, old: { type: 'string' }, new: { type: 'string' } }, required: ['path', 'old', 'new'] },
@@ -542,12 +595,12 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         const r = await consequential(scoped, { op: 'edit', scopeToken: 'path:' + path.relative(root, file).replace(/\\/g, '/'),
           card: { tool: 'workspace_edit', run: args.path, change: 'edit a file in the workspace', scope: 'Current workspace', risk: 'Changes file content', diff },
           parameters: { path: args.path, before: crypto.createHash('sha256').update(before).digest('hex'), after: crypto.createHash('sha256').update(after).digest('hex') },
-          driver: async () => { await writeFile({ node: exes.node, root, rel: path.relative(root, file), content: after, before: crypto.createHash('sha256').update(before).digest('hex'), protectedRoots }); return { edited: true }; },
+          driver: async () => { const w = await writeFile({ node: exes.node, root, rel: path.relative(root, file), content: after, before: crypto.createHash('sha256').update(before).digest('hex'), protectedRoots }); return { edited: true, containment: w.containment || null, containmentNote: w.containmentNote || null }; },
           verify: async p => ({ checks: [{ name: 'content hash', passed: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') === p.after }] }) });
         if (r.ok === false) return out(r);
         const ok = r.outcome === 'EXECUTED_VERIFIED';
         if (ok) { checkpoints?.record({ session: ctx.cliSession, turnId: ctx.turnId, root, rel: path.relative(root, file), before, after }); ctx.emit({ type: 'diff', badge: 'EDIT', path: args.path, diff }); }
-        return out({ ok, path: args.path, outcome: r.outcome, reason: r.reason, diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
+        return out({ ok, path: args.path, outcome: r.outcome, reason: r.reason, ...(r.driverResult?.containment ? { containment: r.driverResult.containment } : {}), ...(r.driverResult?.containmentNote ? { containmentNote: r.driverResult.containmentNote } : {}), diff: { added: diff.added, removed: diff.removed } }); } catch (e) { return fail(e); } } },
       { canonicalAuthority: true, sideEffects: true, readOnly: false }),
     tool({ name: 'workspace_run', description: 'Run an allowlisted command in the network-isolated workspace sandbox: node --test [files], node --check <file>, node <file.js> [args], node -e|-p <code>, python -m pytest|py_compile|unittest, python <file.py> [args], python -c <code>, node|python --version. Time limit ' + (RUN_MS / 1000) + ' s. Anything else (npm, npx, pip, git, cmd, pwsh) goes through workspace_shell. Goes through the Authority Gate; whether the Owner sees a card depends on the Gate mode.',
       parameters: { type: 'object', properties: { command: { type: 'string', enum: ['python', 'node'] }, args: { type: 'array', items: { type: 'string' } } }, required: ['command'] },

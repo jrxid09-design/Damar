@@ -117,7 +117,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
     const ws = workspaces.get(runId);
     const ctxKey = ws ? `${run.pandawaSession}>worker:${run.worker}` : null;
     const exec = ws && toolContexts && Array.isArray(subagentTools) && subagentTools.length
-      ? { role: 'superadmin', sessionId: run.pandawaSession, capabilitySet: [...subagentTools] }
+      ? { role: 'superadmin', sessionId: run.pandawaSession, workspace: ws.root, capabilitySet: [...subagentTools] }
       : { role: 'user', sessionId: run.pandawaSession, capabilitySet: ['__none__'] };
     const task = exec.role === 'superadmin' ? run.task + SUBAGENT_NOTE(ws.root) : run.task;
     if (exec.role === 'superadmin') {
@@ -133,7 +133,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
     try {
       const go = () => require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, task, { exec, signal: ws?.ctxSignal || null }));
       result = exec.role === 'superadmin' && turnContext
-        ? await turnContext.run({ id: ws.parentTurnId, signal: ws.ctxSignal, subagent: { worker: run.worker, runId } }, go)
+        ? await turnContext.run({ id: ws.parentTurnId, signal: ws.ctxSignal, cliSession: ws.cliSession, sessionKey: ctxKey, root: ws.root, subagent: { worker: run.worker, runId } }, go)
         : await go();
     }
     catch { result = { ok: false, error: 'WORKER_EXCEPTION' }; }

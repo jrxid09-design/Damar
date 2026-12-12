@@ -261,6 +261,7 @@ function parent(directory, resume, recoverFrom) {
       if (message?.type === 'R7R3_READY') { mark('READY'); if (process.send) process.send({ type: 'R7R3_READY' }); return; }
       if (message?.type === 'R7R3_RESTART_RESERVE' && typeof message.requestId === 'string') {
         const now = Date.now(); restartTimes = restartTimes.filter(t => now - t < lifecycle.RESTART_WINDOW_MS);
+        if (reserved && reserved.expiresAt <= now) reserved = null;
         const allowed = !shutdownRequested && !restartRequested && !reserved && restartTimes.length < lifecycle.MAX_RESTARTS_PER_WINDOW;
         if (allowed) reserved = { requestId: message.requestId, expiresAt: now + 5000 };
         if (child.connected) child.send({ type: allowed ? 'R7R3_RESTART_RESERVED' : 'R7R3_RESTART_RESERVATION_FAILED', requestId: message.requestId });
@@ -744,6 +745,13 @@ async function child(directory, resume, recovered = false) {
       TurnController: require(path.join(copyRoot, 'src/ai/tools/TurnController.js')).TurnController,
       ArgumentValidator: require(path.join(copyRoot, 'src/ai/tools/ArgumentValidator.js')),
     });
+    harness.installLoopGuardScopePatch({
+      ToolExecutor: require(path.join(copyRoot, 'src/ai/tools/ToolExecutor.js')),
+      toolGuard: require(path.join(copyRoot, 'src/core/safety/toolGuard.js')),
+      loopGuard: require(path.join(copyRoot, 'src/core/safety/loopGuard.js')),
+      turnContext: require('./agent-turns.cjs').turnContext,
+      broker: sharedBroker,
+    });
     harness.installSubagentDelegationPatch({
       hub,
       aiRuntime,
@@ -980,9 +988,10 @@ async function child(directory, resume, recovered = false) {
       sandbox: () => ({ workspace: 'the directory DAMAR was launched from', protectedRoots: PROTECTED.length + ' protected locations + the Owner profile, Windows and Program Files',
         writes: 'one file per approved request, through the separate writer process (no links, no junctions, no hard links)',
         commands: ['node --test [files] | --check <file> | <file.js> [args] | -e|-p <code> | --version', 'python -m pytest|py_compile|unittest | <file.py> [args] | -c <code> | --version', 'time limit ' + (require('./workspace-tools.cjs').RUN_MS / 1000) + ' s; npm/npx/pip/git/cmd/pwsh go through workspace_shell'],
-        containment: python ? 'No-capability Windows AppContainer inside a Job Object (32 processes, 1 GiB); unavailable means refusal' : 'UNAVAILABLE: commands refused (python not found)',
+        containment: python ? 'No-capability Windows AppContainer inside a Job Object (32 processes, 1 GiB); on medium-integrity workspaces/interpreters without WRITE_DAC, honest fallback to Windows Job Object + UI restrictions + allowlist/anti-reparse writer (reported via containment: job-object-fallback)' : 'UNAVAILABLE: commands refused (python not found)',
         computerUse: python ? 'Core-owned desktop broker (screen capture, input, browser automation): every target asks the Owner, operations are serialized and instantly stoppable via computer_use_stop; agent subprocesses keep zero desktop access' : 'UNAVAILABLE (python not found)',
-        network: 'DENIED by AppContainer for agent commands and file writer', approvals: 'every write, edit, command and delegation asks the Owner (once / this session / deny)' }),
+        network: 'DENIED by AppContainer for agent commands and file writer (job-object-fallback enforces Job Object + UI restrictions + allowlist)',
+        approvals: 'Authority Gate mode (' + require('./agent-turns.cjs').gateMode(coreSettings.autonomy()) + '): Mandat asks only for credentials/deletions/outbound/payments/computer-use; Tanya asks every consequential call; Nonaktif logs automatically without card' }),
       canonicalUsageToday: () => { try { return usageService.today(); } catch { return null; } },
     });
     const server = runtime.server;

@@ -15,12 +15,32 @@ const MAX_ATTEMPTS = 6;
 const statusOf = error => { const m = /^(\d{3})\b/.exec(String(error?.message || '')); return m ? Number(m[1]) : null; };
 const metaStatus = code => code === 'PROVIDER_AUTH_REQUIRED' ? 401 : /^PROVIDER_METADATA_HTTP_(\d{3})$/.test(code) ? Number(code.slice(-3)) : 'network';
 const isCompletionUrl = u => /\/(?:chat\/)?completions(?:\?|$)/.test(String(u || ''));
-const isCancelledError = (error, signal = null) => Boolean(
-  signal?.aborted ||
-  error?.name === 'AbortError' ||
-  error?.code === 'ABORT_ERR' ||
-  /\b(?:ABORT_ERR|operation was aborted|request aborted|LEASE_LOST)\b/i.test(String(error?.message || error || ''))
-);
+const isTimeoutError = (error, signal = null) => {
+  const check = e => Boolean(
+    e && (
+      e.name === 'TimeoutError' ||
+      e.code === 'PROVIDER_REQUEST_TIMEOUT' ||
+      e.code === 'PROVIDER_INACTIVITY_TIMEOUT' ||
+      /\bPROVIDER_(?:REQUEST|INACTIVITY)_TIMEOUT\b/i.test(String(e.message || e))
+    )
+  );
+  return check(error) || check(error?.cause) || Boolean(signal?.aborted && check(signal.reason));
+};
+const isCancelledError = (error, signal = null) => {
+  if (isTimeoutError(error, signal)) return false;
+  if (signal?.aborted) return true;
+  const check = e => Boolean(
+    e && (
+      e.name === 'AbortError' ||
+      e.code === 'ABORT_ERR' ||
+      e.code === 'LEASE_LOST' ||
+      e.code === 'TURN_CANCELLED' ||
+      e.code === 'CLIENT_ABORTED' ||
+      /\b(?:ABORT_ERR|operation was aborted|request aborted|user aborted|LEASE_LOST|TURN_CANCELLED|CLIENT_ABORTED|CORE_STOPPED|CLI_EXITED|CLIENT_DISCONNECTED)\b/i.test(String(e.message || e))
+    )
+  );
+  return check(error) || check(error?.cause);
+};
 
 // Parse a non-stream chat/completions body. Some routers append an SSE terminator ("{...}data: [DONE]"),
 // and some routers/models answer with full SSE frames ("data: {...}\n\n...data: [DONE]") even for non-stream
@@ -197,12 +217,22 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
         const o = routeOverride(), suffix = String(url).slice(base.length), targets = o ? registry.targets(o.connection, o.model) : registry.targets(a.id, a.model);
         if (!targets.length) throw Object.assign(Error('LIVE_INFERENCE_NOT_AUTHORIZED'), { code: 'LIVE_INFERENCE_NOT_AUTHORIZED' });
         const effSignal = options.signal || signalOf() || null;
+        if (effSignal?.aborted && !isTimeoutError(effSignal.reason, effSignal)) {
+          const abortErr = effSignal.reason instanceof Error ? effSignal.reason : Object.assign(Error(String(effSignal.reason || 'TURN_CANCELLED')), { name: 'AbortError', code: 'ABORT_ERR' });
+          if (kind === 'stream') throw abortErr;
+          return { success: false, cancelled: true, error: abortErr.message };
+        }
         const r = await attempt(targets, async (t, key) => {
           const u = t.baseUrl.replace(/\/$/, '') + suffix, opt = withTarget(options, t, key);
           if (kind === 'post') {
-            const res = transport ? { statusText: '', headers: {}, ...await sendJson(effSignal)(u, opt) } : await original.call(this, u, opt);
-            const cancelled = !!res?.cancelled || (!res?.success && isCancelledError(res?.error, effSignal));
-            return { ok: !!res?.success, cancelled, status: res?.status ?? 'network', value: res };
+            try {
+              const res = transport ? { statusText: '', headers: {}, ...await sendJson(effSignal)(u, opt) } : await original.call(this, u, opt);
+              const cancelled = !!res?.cancelled || (!res?.success && isCancelledError(res?.error, effSignal));
+              return { ok: !!res?.success, cancelled, status: res?.status ?? 'network', value: res };
+            } catch (error) {
+              if (isCancelledError(error, effSignal)) return { ok: false, cancelled: true, error };
+              return { ok: false, status: statusOf(error) ?? 'network', error };
+            }
           }
           try { return { ok: true, value: await original.call(this, u, opt) }; }
           catch (error) {
@@ -241,6 +271,10 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
   async function dispatch({ targets, path = '/chat/completions', body, stream = false, extra = {}, signal, fixedKey = null }) {
     if (!budget) throw Object.assign(Error('PROVIDER_USAGE_METER_UNAVAILABLE'), { status: 503 });
     if (!targets.length) throw Object.assign(Error('LIVE_MODEL_NOT_AUTHORIZED'), { status: 403 });
+    if (signal?.aborted && !isTimeoutError(signal.reason, signal)) {
+      const abortErr = signal.reason instanceof Error ? signal.reason : Object.assign(Error(String(signal.reason || 'TURN_CANCELLED')), { name: 'AbortError', code: 'ABORT_ERR' });
+      return { ok: false, cancelled: true, error: abortErr, attempts: 0 };
+    }
     const perform = async (t, key) => {
       const k = fixedKey || key;
       const p = { id: t.id, baseUrl: t.baseUrl, model: t.model, executable: true, limits: t.auth?.limits, injectedTokens: t.injectedTokens };
@@ -297,4 +331,4 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
   const useBudget = b => { budget = b; };
   return { attempt, installCanonical, dispatch, testKey, testKeys, testModel, useBudget, concurrency, MAX_ATTEMPTS };
 }
-module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, MAX_ATTEMPTS };
+module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, isTimeoutError, MAX_ATTEMPTS };

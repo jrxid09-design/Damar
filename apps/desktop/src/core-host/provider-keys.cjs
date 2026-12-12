@@ -47,8 +47,9 @@ function createKeyPool({ now = Date.now, routing = ROUTING_DEFAULTS, health = {}
       return { kid: k.kid, secret: k.secret };
     },
     done(id, kid) { const k = pool(id).keys.find(x => x.kid === kid); if (k && k.inFlight > 0) k.inFlight--; },
-    // outcome: 'ok' | HTTP status | 'network'. Returns whether the caller should fail over.
+    // outcome: 'ok' | 'cancelled' | HTTP status | 'network'. Returns whether the caller should fail over.
     report(id, kid, outcome) {
+      if (outcome === 'cancelled' || outcome === 'aborted') return false;
       const k = pool(id).keys.find(x => x.kid === kid); const t = now();
       if (!k) return retryable(outcome);
       if (outcome === 'ok') { Object.assign(k.health, { lastOk: t, failures: 0, cooldownUntil: 0 }); return false; }

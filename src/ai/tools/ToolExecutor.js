@@ -63,10 +63,15 @@ class ToolExecutor {
         }
 
         // 3. ToolGuard untuk yang tak terbukti dijaga registry intinya.
+        // Ikat rem kebuntuan ke sesi + workspace (bukan default "global").
         const bridged = Authorization.proveBridgedGuarded(tool);
+        const guardExec = {
+            ...identity,
+            workspace: exec?.workspace ?? exec?.root ?? exec?.cwd ?? null
+        };
 
         if (!bridged) {
-            toolGuard.before(call.name, call.arguments ?? {}, tool);
+            toolGuard.before(call.name, call.arguments ?? {}, tool, guardExec);
         }
 
         let result;
@@ -84,7 +89,7 @@ class ToolExecutor {
         catch (error) {
 
             if (!bridged) {
-                toolGuard.failed(call.name, error, identity);
+                toolGuard.failed(call.name, error, guardExec);
             }
 
             throw error;

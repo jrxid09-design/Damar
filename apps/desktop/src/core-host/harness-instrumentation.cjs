@@ -13,7 +13,7 @@
 //  - createSabotage: the test-hook state machine behind POST /api/r9/test/sabotage (PRE-04): arm / release / expiry,
 //    every transition journaled.
 //  - expectedArtifacts / snapshotArtifacts / checkArtifacts: verifiable artifact post-condition markers (PRE-02).
-const fs = require('node:fs'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
 
 // ---------------------------------------------------------------- redaction
@@ -351,6 +351,150 @@ function installSubagentDelegationPatch({ hub, aiRuntime, Authorization, Pipelin
   return true;
 }
 
+// ---------------------------------------------------------------- loopGuard session+workspace scope patch (V2FIXP1 #5)
+// Fixes two bugs in snapshot ToolExecutor / toolGuard / loopGuard without modifying the hash-pinned core-snapshot/:
+//  1) Snapshot ToolExecutor.execute called `toolGuard.before(call.name, call.arguments, tool)` without passing `exec`,
+//     so `toolGuard.before` ALWAYS defaulted to scope `"global"`, leaking LOOP_BRAKE across sessions & workspaces.
+//  2) Even when `sessionId` is present, two workspaces (or two sessions) must never share the same loopGuard bucket.
+// This host patch binds every toolGuard/loopGuard check to `{ sessionId, workspace }` resolved from exec, ToolExecutor
+// call scope, turnContext, and broker, and ensures `loopGuard.reset(sessionId)` clears only that session's buckets.
+const toolExecScopeStore = new AsyncLocalStorage();
+function formatLoopGuardScope({ sessionId = null, principalId = null, workspace = null } = {}) {
+  const base = String(sessionId || principalId || 'global').trim() || 'global';
+  if (typeof workspace === 'string' && workspace.trim()) {
+    const norm = path.resolve(workspace.trim()).toLowerCase();
+    const wsHash = crypto.createHash('sha1').update(norm).digest('hex').slice(0, 12);
+    return `${base}|ws:${wsHash}`;
+  }
+  return base;
+}
+function installLoopGuardScopePatch({ ToolExecutor = null, toolGuard = null, loopGuard = null, turnContext = null, broker = null } = {}) {
+  if (!loopGuard || typeof loopGuard.assertNotLooping !== 'function' || loopGuard.__damarScopedPatch) return false;
+  const knownBySession = new Map(); // baseSession -> Set<compositeScope>
+  const trackScope = (base, full) => {
+    if (!base || base === 'global' || full === base) return;
+    let set = knownBySession.get(base);
+    if (!set) { set = new Set(); knownBySession.set(base, set); }
+    set.add(full);
+  };
+  const resolveContext = (explicitExec = null, explicitScope = null) => {
+    const tExec = toolExecScopeStore.getStore();
+    const turn = turnContext?.getStore?.() || null;
+    const rawSession =
+      (typeof explicitScope === 'string' && explicitScope && explicitScope !== 'global' ? explicitScope : null) ||
+      explicitExec?.sessionId ||
+      tExec?.sessionId ||
+      turn?.sessionKey ||
+      turn?.cliSession ||
+      (turn?.id ? `turn:${turn.id}` : null) ||
+      explicitExec?.principalId ||
+      tExec?.principalId ||
+      null;
+    const cleanSession = rawSession && rawSession !== 'anon' ? String(rawSession).trim() : null;
+    const wsFromBroker = cleanSession && typeof broker?.context === 'function' ? (() => { try { return broker.context(cleanSession)?.root || null; } catch { return null; } })() : null;
+    const workspace =
+      explicitExec?.workspace || explicitExec?.root || explicitExec?.cwd ||
+      tExec?.workspace || tExec?.root || tExec?.cwd ||
+      turn?.root ||
+      wsFromBroker ||
+      null;
+    const base = cleanSession || 'global';
+    const full = formatLoopGuardScope({ sessionId: base, workspace });
+    trackScope(base, full);
+    return { base, full, workspace };
+  };
+
+  if (ToolExecutor?.prototype && typeof ToolExecutor.prototype.execute === 'function' && !ToolExecutor.prototype.__damarLoopScoped) {
+    const origExec = ToolExecutor.prototype.execute;
+    ToolExecutor.prototype.execute = function (call, exec = null, opts) {
+      return toolExecScopeStore.run(exec && typeof exec === 'object' ? exec : null, () => origExec.call(this, call, exec, opts));
+    };
+    ToolExecutor.prototype.__damarLoopScoped = true;
+  }
+
+  const origAssert = loopGuard.assertNotLooping;
+  const origRecord = loopGuard.recordFailure;
+  const origReset = loopGuard.reset;
+  const origResetAll = loopGuard.resetAll;
+
+  loopGuard.assertNotLooping = function (toolId, args, scope = 'global') {
+    const isComposite = typeof scope === 'string' && scope.includes('|ws:');
+    let effScope = scope;
+    if (!isComposite) {
+      if (scope && typeof scope === 'object') {
+        const base = String(scope.sessionId || scope.principalId || 'global').trim() || 'global';
+        effScope = formatLoopGuardScope({ sessionId: base, workspace: scope.workspace || scope.root || scope.cwd || null });
+        trackScope(base, effScope);
+      } else if (!scope || scope === 'global') {
+        effScope = resolveContext(null, null).full;
+      } else {
+        effScope = resolveContext(null, scope).full;
+      }
+    }
+    return origAssert.call(this, toolId, args, effScope);
+  };
+
+  loopGuard.recordFailure = function (toolId, error, scope = 'global') {
+    const isComposite = typeof scope === 'string' && scope.includes('|ws:');
+    let effScope = scope;
+    if (!isComposite) {
+      if (scope && typeof scope === 'object') {
+        const base = String(scope.sessionId || scope.principalId || 'global').trim() || 'global';
+        effScope = formatLoopGuardScope({ sessionId: base, workspace: scope.workspace || scope.root || scope.cwd || null });
+        trackScope(base, effScope);
+      } else if (!scope || scope === 'global') {
+        effScope = resolveContext(null, null).full;
+      } else {
+        effScope = resolveContext(null, scope).full;
+      }
+    }
+    return origRecord.call(this, toolId, error, effScope);
+  };
+
+  loopGuard.reset = function (scope) {
+    const res = origReset.call(this, scope);
+    if (typeof scope === 'string' && scope.trim()) {
+      const base = scope.trim();
+      const set = knownBySession.get(base);
+      if (set) {
+        for (const full of [...set]) {
+          try { origReset.call(this, full); } catch {}
+        }
+        knownBySession.delete(base);
+      }
+    }
+    return res;
+  };
+
+  if (typeof origResetAll === 'function') {
+    loopGuard.resetAll = function () {
+      knownBySession.clear();
+      return origResetAll.call(this);
+    };
+  }
+
+  if (toolGuard && typeof toolGuard.before === 'function' && !toolGuard.__damarScopedPatch) {
+    const origBefore = toolGuard.before;
+    const origFailed = toolGuard.failed;
+    toolGuard.before = function (id, args = {}, tool = null, exec = null) {
+      const resolved = resolveContext(exec, null);
+      const effExec = exec && typeof exec === 'object' ? { ...exec, sessionId: resolved.full } : { sessionId: resolved.full };
+      return origBefore.call(this, id, args, tool, effExec);
+    };
+    if (typeof origFailed === 'function') {
+      toolGuard.failed = function (id, error, exec = null) {
+        const resolved = resolveContext(exec, null);
+        const effExec = exec && typeof exec === 'object' ? { ...exec, sessionId: resolved.full } : { sessionId: resolved.full };
+        return origFailed.call(this, id, error, effExec);
+      };
+    }
+    toolGuard.__damarScopedPatch = true;
+  }
+
+  loopGuard.__damarScopedPatch = true;
+  return true;
+}
+
 // ---------------------------------------------------------------- provider transport (latency + faults)
 function faultStream(kind) {
   const enc = new TextEncoder();
@@ -514,12 +658,16 @@ function overlayRegistry(registry, sabotage, turnContext) {
 const ARTIFACT_EXT = 'txt|md|markdown|json|jsonl|ndjson|csv|tsv|js|cjs|mjs|ts|tsx|jsx|py|html|htm|css|scss|xml|yaml|yml|toml|ini|cfg|sh|ps1|bat|cmd|pdf|docx|xlsx|pptx|odt|png|jpg|jpeg|svg|gif|webp|log|sql|java|kt|c|cc|cpp|h|hpp|cs|go|rs|rb|php|lua|zip|tar|gz|wav|mp3|mp4';
 const FILE_TOKEN_RE = new RegExp(String.raw`(?:^|[\s"'\x60(\[{<])((?:[A-Za-z]:[\\/])?(?:[\w.\-]+[\\/])*[\w\-][\w.\-]*\.(?:${ARTIFACT_EXT}))(?=$|[\s"'\x60)\]}>,.;:!?])`, 'gi');
 const FRAMEWORK_NAMES = new Set(['node.js', 'next.js', 'nuxt.js', 'vue.js', 'react.js', 'express.js', 'three.js', 'd3.js', 'chart.js', 'p5.js', 'deno.js', 'bun.js', 'angular.js', 'ember.js', 'backbone.js', 'socket.io']);
-const VERB_RE = /\b(buat(?:lah|kan)?|membuat|dibuat|tulis(?:lah|kan)?|menulis(?:kan)?|ditulis|simpan(?:lah|kan)?|menyimpan|disimpan|hasilkan|menghasilkan|keluarkan|ekspor(?:kan)?|mengekspor|create[sd]?|write|writes|written|save[sd]?|generate[sd]?|produce[sd]?|export|output|bernama|named|called|baca(?:lah)?|membaca|dibaca|read|reads|reading|buka|membuka|open|opens|lihat|melihat|periksa|memeriksa|cek|analisis|menganalisis|ringkas|meringkas|dari|from|berisi|containing|input|masukan|pakai|memakai|gunakan|menggunakan|use|uses|using|load|loads|parse|import|impor|mengimpor|diimpor|jalankan|menjalankan|pastikan|memastikan|hapus|menghapus)\b/gi;
+const VERB_RE = /\b(buat(?:lah|kan)?|membuat|dibuat|tulis(?:lah|kan)?|menulis(?:kan)?|ditulis|simpan(?:lah|kan)?|menyimpan|disimpan|hasilkan|menghasilkan|keluarkan|ekspor(?:kan)?|mengekspor|create[sd]?|write|writes|written|save[sd]?|generate[sd]?|produce[sd]?|export|output|bernama|named|called|baca(?:lah)?|membaca|dibaca|read|reads|reading|buka|membuka|open|opens|lihat|melihat|periksa|memeriksa|cek|analisis|menganalisis|ringkas|meringkas|dari|from|berisi|containing|input|masukan|berdasarkan|berdasar|dasar|mengacu|merujuk|sumber|source|referensi|reference|isi|konten|contents?|tentang|mengenai|terhadap|atas|menurut|sesuai|melalui|lewat|via|based\s+on|according\s+to|about|regarding|given|referring\s+to|referencing|of|for|untuk|pakai|memakai|gunakan|menggunakan|use|uses|using|load|loads|parse|import|impor|mengimpor|diimpor|jalankan|menjalankan|pastikan|memastikan|hapus|menghapus)\b/gi;
 const OUTPUT_VERB_RE = /^(buat(?:lah|kan)?|membuat|dibuat|tulis(?:lah|kan)?|menulis(?:kan)?|ditulis|simpan(?:lah|kan)?|menyimpan|disimpan|hasilkan|menghasilkan|keluarkan|ekspor(?:kan)?|mengekspor|create[sd]?|write|writes|written|save[sd]?|generate[sd]?|produce[sd]?|export|output|bernama|named|called)$/i;
+const DEST_PREPOSITION_RE = /(?:^|\s)(?:ke(?:\s+dalam)?|menuju|sebagai|bernama|into|to|as|named|called)(?:\s+(?:file|berkas|skrip|script|dokumen|document|path|the|a|an|new|baru)){0,3}\s*$/i;
+const NON_FILE_CREATE_IN_RE = /\b(?:buat(?:lah|kan)?|membuat|hasilkan|menghasilkan|create[sd]?|generate[sd]?|produce[sd]?)\b[^.!?\n;]*\b(?:daftar|poin|rekomendasi|ringkasan|jawaban|penjelasan|ulasan|analisis|pertanyaan|komentar|list|summary|recommendations?|points?|bullets?|answers?|explanation|review|analysis|questions?)\b[^.!?\n;]*\b(?:di|dalam|pada|in|inside|on)\s+(?:file|berkas|dokumen|document|the|a)?\s*$/i;
 const NEGATION_RE = /\b(jangan|tidak\s+perlu|tak\s+perlu|tanpa|don'?t|do\s+not|never|no\s+need)\b/i;
-// Output files a prompt names explicitly: a file name (known extension) whose nearest preceding verb in the same
-// sentence is an output verb (make/write/save/name...), not an input verb (read/open/from...), and not negated.
-// Deliberately conservative: a file merely mentioned, read, or used is never an expected artifact.
+// Output files a prompt names explicitly: a file name (known extension) whose nearest preceding cue in the same
+// sentence is an output verb (make/write/save/name...) — OR an earlier unnegated output verb paired with an explicit
+// destination preposition (ke/into/to/sebagai/as/bernama/named) directly before the filename — never an input/reference
+// file ("berdasarkan isi data1.txt", "based on notes.md", "summary of report.txt", "pertanyaan di soal.jsonl").
+// Deliberately conservative: a file merely mentioned, read, referenced, or used as input is never an expected artifact.
 function expectedArtifacts(text) {
   const s = String(text || '');
   const out = [];
@@ -527,12 +675,24 @@ function expectedArtifacts(text) {
   for (let m; (m = FILE_TOKEN_RE.exec(s));) {
     const token = m[1].trim(), at = m.index + m[0].indexOf(m[1]);
     if (/^https?:/i.test(token) || FRAMEWORK_NAMES.has(token.toLowerCase())) continue;
-    const before = s.slice(Math.max(0, at - 160), at);
+    const before = s.slice(Math.max(0, at - 200), at);
     const sentence = before.split(/[.!?\n;](?=\s|$)/).pop();
-    let last = null; VERB_RE.lastIndex = 0;
-    for (let v; (v = VERB_RE.exec(sentence));) last = { verb: v[1], index: v.index };
-    if (!last || !OUTPUT_VERB_RE.test(last.verb)) continue;
-    if (NEGATION_RE.test(sentence.slice(Math.max(0, last.index - 30), last.index + last.verb.length))) continue;
+    if (NON_FILE_CREATE_IN_RE.test(sentence)) continue;
+    let last = null, lastOutput = null;
+    VERB_RE.lastIndex = 0;
+    for (let v; (v = VERB_RE.exec(sentence));) {
+      const hit = { verb: v[1], index: v.index };
+      last = hit;
+      if (OUTPUT_VERB_RE.test(hit.verb)) lastOutput = hit;
+    }
+    let anchor = null;
+    if (last && OUTPUT_VERB_RE.test(last.verb)) {
+      anchor = last;
+    } else if (lastOutput && DEST_PREPOSITION_RE.test(sentence)) {
+      anchor = lastOutput;
+    }
+    if (!anchor) continue;
+    if (NEGATION_RE.test(sentence.slice(Math.max(0, anchor.index - 30), anchor.index + anchor.verb.length))) continue;
     const norm = token.replace(/\\/g, '/');
     if (!out.includes(norm)) out.push(norm);
     if (out.length >= 20) break;
@@ -564,7 +724,7 @@ function checkArtifacts(root, list, pre = {}) {
 
 module.exports = {
   redactArgs, redactString, parseArgs, classifyCoreDenial, classifyHostRefusal, HOST_DENIALS,
-  installExecutorInstrumentation, installTurnControllerPatch, installSubagentDelegationPatch, stableToolFingerprint, DEFAULT_MAX_TOOL_CALLS_PER_TURN,
+  installExecutorInstrumentation, installTurnControllerPatch, installSubagentDelegationPatch, installLoopGuardScopePatch, formatLoopGuardScope, stableToolFingerprint, DEFAULT_MAX_TOOL_CALLS_PER_TURN,
   callSignal, installProviderTransport, createSabotage, overlayRegistry, effectiveTokenCap,
   expectedArtifacts, normalizeDeclared, snapshotArtifacts, checkArtifacts,
 };
