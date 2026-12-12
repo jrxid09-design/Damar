@@ -131,7 +131,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
       record(runId, { workspaceRoot: ws.root, parentTurnId: ws.parentTurnId, capabilitySet: [...subagentTools] });
     }
     try {
-      const go = () => require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, task, { exec }));
+      const go = () => require('./cognitive.cjs').runScope.run(scope, () => hub.run(run.worker, task, { exec, signal: ws?.ctxSignal || null }));
       result = exec.role === 'superadmin' && turnContext
         ? await turnContext.run({ id: ws.parentTurnId, signal: ws.ctxSignal, subagent: { worker: run.worker, runId } }, go)
         : await go();
@@ -151,7 +151,11 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
     // Cancelled while running: the provider call could not be aborted (canonical agentHub takes no signal), so its result
     // is discarded and the run ends CANCELLED; the tokens it used are still receipted above.
     if (runs.get(runId).cancelRequested) record(runId, { state: 'CANCELLED', reason: 'CANCELLED_WHILE_RUNNING_RESULT_DISCARDED', attempts });
-    else if (result.ok) record(runId, { state: 'COMPLETED', outputPreview: clean(result.output, 240), output: cleanMultiline(result.output, 16000), attempts });
+    else if (result.ok) {
+      const fullOutput = cleanMultiline(result.output, 16000);
+      if (!fullOutput) record(runId, { state: 'FAILED', error: 'EMPTY_SUBAGENT_OUTPUT', attempts });
+      else record(runId, { state: 'COMPLETED', outputPreview: clean(result.output, 240), output: fullOutput, attempts });
+    }
     else record(runId, { state: 'FAILED', error: clean(result.error, 120), attempts });
   }
 

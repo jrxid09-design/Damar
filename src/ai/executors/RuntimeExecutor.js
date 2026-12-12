@@ -478,10 +478,11 @@ class RuntimeExecutor {
         // Batas waktu per tool: bawaan global, atau tool sendiri
         // menyatakan batasnya (mis. shell dengan timeoutSeconds).
         let toolTimeoutMs = null;
+        let turnToken = null;
 
         try {
 
-            if (controller) controller.beginTool(call.name, call.arguments);
+            if (controller) turnToken = controller.beginTool(call.name, call.arguments);
 
             // 1. Tool harus ada (lookup di registry penuh, bukan
             // hanya di daftar schema yang terlihat model).
@@ -492,7 +493,7 @@ class RuntimeExecutor {
                     ArgumentValidator.make(
                         ArgumentValidator.CODES.TOOL_NOT_FOUND,
                         `Tool '${call.name}' tidak terdaftar. Gunakan tool_search untuk menemukan nama yang benar.`
-                    ), started);
+                    ), started, { turnToken });
             }
 
             // 2. OTORISASI SEBELUM VALIDASI ARGUMEN (L1/CLOSURE):
@@ -507,14 +508,14 @@ class RuntimeExecutor {
                     .assertExecution(tool, exec ?? {});
             }
             catch (authError) {
-                return this.failOne(step, call, controller, authError, started);
+                return this.failOne(step, call, controller, authError, started, { turnToken });
             }
 
             // 3. Argumen divalidasi SEBELUM menyentuh apa pun.
             const verdict = ArgumentValidator.validate(tool, call.arguments ?? {});
 
             if (!verdict.ok) {
-                return this.failOne(step, call, controller, verdict.error, started);
+                return this.failOne(step, call, controller, verdict.error, started, { turnToken });
             }
 
             call.arguments = verdict.args;
@@ -532,7 +533,7 @@ class RuntimeExecutor {
 
             // Penolakan anggaran (MAX_TOOL_CALLS / wall clock / cancel).
             return this.failOne(step, call, controller, error, started,
-                { stopRequested: true });
+                { stopRequested: true, turnToken, beginFailed: !turnToken });
 
         }
 
@@ -558,7 +559,7 @@ class RuntimeExecutor {
 
             this.trackDone(plan, step, result);
 
-            controller?.endTool(call.name, null);
+            controller?.endTool(call.name, null, turnToken);
 
             if (!executorShadowGuards.get(this)) {
                 toolStats.record(call.name, true, Date.now() - started);
@@ -577,7 +578,7 @@ class RuntimeExecutor {
 
             this.trackFailed(plan, step, error);
 
-            return this.failOne(step, call, controller, error, started);
+            return this.failOne(step, call, controller, error, started, { turnToken });
 
         }
 
@@ -648,7 +649,9 @@ class RuntimeExecutor {
 
         const countsAgainstReliability = !AUTHZ_NOISE.has(code);
 
-        controller?.endTool(call.name, code);
+        if (!opts.beginFailed) {
+            controller?.endTool(call.name, code, opts.turnToken ?? null);
+        }
 
         if (opts.stopRequested && controller) {
             controller.stopRequested = true;

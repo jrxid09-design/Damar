@@ -14,6 +14,99 @@ const { byteInputBound } = require('./provider-budget.cjs');
 const MAX_ATTEMPTS = 6;
 const statusOf = error => { const m = /^(\d{3})\b/.exec(String(error?.message || '')); return m ? Number(m[1]) : null; };
 const metaStatus = code => code === 'PROVIDER_AUTH_REQUIRED' ? 401 : /^PROVIDER_METADATA_HTTP_(\d{3})$/.test(code) ? Number(code.slice(-3)) : 'network';
+const isCompletionUrl = u => /\/(?:chat\/)?completions(?:\?|$)/.test(String(u || ''));
+const isCancelledError = (error, signal = null) => Boolean(
+  signal?.aborted ||
+  error?.name === 'AbortError' ||
+  error?.code === 'ABORT_ERR' ||
+  /\b(?:ABORT_ERR|operation was aborted|request aborted|LEASE_LOST)\b/i.test(String(error?.message || error || ''))
+);
+
+// Parse a non-stream chat/completions body. Some routers append an SSE terminator ("{...}data: [DONE]"),
+// and some routers/models answer with full SSE frames ("data: {...}\n\n...data: [DONE]") even for non-stream
+// POSTs. Reassemble SSE delta frames (content, reasoning, tool_calls, usage) into a standard JSON completion
+// object so non-stream callers (Pandawa sub-agents, testModel, Council) never receive a raw string as `data`.
+function parseJsonOrSse(text, contentType = '') {
+  if (typeof text !== 'string') return text;
+  const trimmed = text.replace(/\s*data:\s*\[DONE\]\s*$/, '').trim();
+  try { return JSON.parse(trimmed); } catch {}
+  if (!/text\/event-stream/i.test(String(contentType || '')) && !/^\s*data:\s*\{/m.test(text)) return text;
+  let id = null, model = null, created = null, usage = null, parsedChunks = 0;
+  const choiceMap = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const raw = line.slice(5).trim();
+    if (!raw || raw === '[DONE]') continue;
+    let chunk;
+    try { chunk = JSON.parse(raw); } catch { continue; }
+    if (!chunk || typeof chunk !== 'object') continue;
+    parsedChunks++;
+    if (chunk.id) id = chunk.id;
+    if (chunk.model) model = chunk.model;
+    if (chunk.created !== undefined) created = chunk.created;
+    if (chunk.usage && typeof chunk.usage === 'object') usage = chunk.usage;
+    if (Array.isArray(chunk.choices)) {
+      for (let ci = 0; ci < chunk.choices.length; ci++) {
+        const c = chunk.choices[ci];
+        const idx = Number.isInteger(c?.index) ? c.index : ci;
+        let acc = choiceMap.get(idx);
+        if (!acc) {
+          acc = { index: idx, role: null, content: '', reasoning: '', toolCalls: new Map(), finish_reason: null };
+          choiceMap.set(idx, acc);
+        }
+        const delta = c?.delta || c?.message || {};
+        if (delta.role && !acc.role) acc.role = delta.role;
+        if (typeof delta.content === 'string') acc.content += delta.content;
+        const rText = typeof delta.reasoning === 'string' ? delta.reasoning : (typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '');
+        if (rText) acc.reasoning += rText;
+        if (Array.isArray(delta.tool_calls)) {
+          for (let ti = 0; ti < delta.tool_calls.length; ti++) {
+            const tc = delta.tool_calls[ti];
+            let tidx;
+            if (Number.isInteger(tc?.index)) {
+              tidx = tc.index;
+            } else if (tc?.id) {
+              const found = [...acc.toolCalls.entries()].find(([, v]) => v.id === tc.id);
+              tidx = found ? found[0] : acc.toolCalls.size;
+            } else {
+              tidx = ti;
+            }
+            let tAcc = acc.toolCalls.get(tidx);
+            if (!tAcc) {
+              tAcc = { id: tc?.id || `call_${tidx}`, type: tc?.type || 'function', function: { name: '', arguments: '' } };
+              acc.toolCalls.set(tidx, tAcc);
+            }
+            if (tc?.id) tAcc.id = tc.id;
+            if (tc?.type) tAcc.type = tc.type;
+            if (typeof tc?.function?.name === 'string') tAcc.function.name += tc.function.name;
+            if (typeof tc?.function?.arguments === 'string') tAcc.function.arguments += tc.function.arguments;
+            else if (tc?.function?.arguments && typeof tc.function.arguments === 'object') tAcc.function.arguments += JSON.stringify(tc.function.arguments);
+          }
+        }
+        if (c?.finish_reason != null) acc.finish_reason = c.finish_reason;
+      }
+    }
+  }
+  if (!parsedChunks) return text;
+  const choices = [...choiceMap.values()].sort((a, b) => a.index - b.index).map(acc => {
+    const tool_calls = [...acc.toolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    const message = {
+      role: acc.role || 'assistant',
+      content: acc.content,
+      ...(acc.reasoning ? { reasoning: acc.reasoning } : {}),
+      ...(tool_calls.length ? { tool_calls } : {}),
+    };
+    return { index: acc.index, message, finish_reason: acc.finish_reason };
+  });
+  return {
+    id,
+    object: 'chat.completion',
+    ...(created !== null ? { created } : {}),
+    model,
+    choices,
+    ...(usage ? { usage } : {}),
+  };
+}
 
 function withTarget(options, target, key) {
   const headers = Object.fromEntries(Object.entries(options.headers || {}).filter(([k]) => k.toLowerCase() !== 'authorization'));
@@ -51,7 +144,7 @@ function holdUntilDone(stream, done) {
 
 // routeOverride(): { connection, model } of a Pandawa member's assigned model for the current request (pandawa-team routeFor
 // via cognitive.runScope), or null; the targets then come from that connection + model, still grant-checked.
-function createProviderRouter({ registry, budget = null, timeouts = () => ({ providerRequestMs: 600000, inactivityMs: 600000 }), now = Date.now, routeOverride = () => null }) {
+function createProviderRouter({ registry, budget = null, timeouts = () => ({ providerRequestMs: 600000, inactivityMs: 600000 }), now = Date.now, routeOverride = () => null, signalOf = () => null }) {
   const pool = registry.pool;
   // Per-connection concurrency: a FIFO of waiters; no request is refused for being concurrent.
   const slots = new Map();
@@ -78,6 +171,8 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
         try { r = await perform(t, key); } catch (error) { done(); throw error; }
         // A stream holds its connection slot (and key) until it ends.
         if (r.ok && r.value instanceof ReadableStream) r.value = holdUntilDone(r.value, done); else done();
+        // Turn cancellation / lease loss is a client abort, never a provider failure: do not poison key cooldown or failover.
+        if (r.cancelled) return { ...r, target: t, kid: key?.kid || null, attempts: n };
         const outcome = r.ok ? 'ok' : r.status ?? 'network';
         const failover = key ? pool.report(t.id, key.kid, outcome) : !r.ok && retryable(outcome);
         if (!r.ok) registry.persistHealth?.();
@@ -101,10 +196,19 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
         if (a.kind !== 'live' || !base || !String(url).startsWith(base + '/')) return original.call(this, url, options);
         const o = routeOverride(), suffix = String(url).slice(base.length), targets = o ? registry.targets(o.connection, o.model) : registry.targets(a.id, a.model);
         if (!targets.length) throw Object.assign(Error('LIVE_INFERENCE_NOT_AUTHORIZED'), { code: 'LIVE_INFERENCE_NOT_AUTHORIZED' });
+        const effSignal = options.signal || signalOf() || null;
         const r = await attempt(targets, async (t, key) => {
-          const u = t.baseUrl.replace(/\/$/, '') + suffix, o = withTarget(options, t, key);
-          if (kind === 'post') { const res = transport ? { statusText: '', headers: {}, ...await sendJson(null)(u, o) } : await original.call(this, u, o); return { ok: !!res?.success, status: res?.status ?? 'network', value: res }; }
-          try { return { ok: true, value: await original.call(this, u, o) }; } catch (error) { return { ok: false, status: statusOf(error) ?? 'network', error }; }
+          const u = t.baseUrl.replace(/\/$/, '') + suffix, opt = withTarget(options, t, key);
+          if (kind === 'post') {
+            const res = transport ? { statusText: '', headers: {}, ...await sendJson(effSignal)(u, opt) } : await original.call(this, u, opt);
+            const cancelled = !!res?.cancelled || (!res?.success && isCancelledError(res?.error, effSignal));
+            return { ok: !!res?.success, cancelled, status: res?.status ?? 'network', value: res };
+          }
+          try { return { ok: true, value: await original.call(this, u, opt) }; }
+          catch (error) {
+            if (isCancelledError(error, effSignal)) return { ok: false, cancelled: true, error };
+            return { ok: false, status: statusOf(error) ?? 'network', error };
+          }
         });
         if (kind === 'stream' && !r.ok) throw r.error || Error(`${r.status} UPSTREAM_UNAVAILABLE`);
         return r.value ?? { success: false, status: r.status === 'network' ? 502 : r.status, error: r.error?.message || 'NO_UPSTREAM_AVAILABLE' };
@@ -115,11 +219,16 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
 
   const clocks = () => { const t = timeouts(); return { headerMs: t.providerRequestMs, idleMs: t.inactivityMs }; };
   const sendJson = signal => async (url, options) => {
-    let res;
-    try { res = await upstreamRequest(url, { headers: options.headers, body: options.body, signal }, clocks()); }
-    catch (error) { return { success: false, error: error.message }; }
-    // Some routers append an SSE terminator to a non-stream JSON body ("{...}data: [DONE]"): tolerate it.
-    const text = await readAll(res); let data = text; try { data = JSON.parse(text.replace(/\s*data:\s*\[DONE\]\s*$/, '')); } catch {}
+    let res, text;
+    const reqBody = options.body && typeof options.body === 'object' && options.body.stream === undefined && isCompletionUrl(url)
+      ? { ...options.body, stream: false }
+      : options.body;
+    try {
+      res = await upstreamRequest(url, { headers: options.headers, body: reqBody, signal }, clocks());
+      text = await readAll(res);
+    }
+    catch (error) { return { success: false, ...(isCancelledError(error, signal) ? { cancelled: true } : {}), error: error.message }; }
+    const data = parseJsonOrSse(text, res.headers['content-type']);
     return { success: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, data, contentType: res.headers['content-type'] };
   };
   const sendStream = signal => async (url, options) => {
@@ -135,20 +244,22 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
     const perform = async (t, key) => {
       const k = fixedKey || key;
       const p = { id: t.id, baseUrl: t.baseUrl, model: t.model, executable: true, limits: t.auth?.limits, injectedTokens: t.injectedTokens };
-      const options = { body: { ...body, model: t.model, ...(stream ? { stream: true } : {}) }, headers: k ? { authorization: 'Bearer ' + k.secret } : {} };
+      const streamField = stream ? { stream: true } : (body?.stream === undefined && isCompletionUrl(path) ? { stream: false } : {});
+      const options = { body: { ...body, model: t.model, ...streamField }, headers: k ? { authorization: 'Bearer ' + k.secret } : {} };
       const url = t.baseUrl.replace(/\/$/, '') + path;
       try {
         if (stream) return { ok: true, value: await budget.run({ p, url, options, stream: true, send: sendStream(signal), extra }) };
         const r = await budget.run({ p, url, options, send: sendJson(signal), extra });
-        return { ok: !!r.success, status: r.status ?? 'network', value: r };
+        return { ok: !!r.success, cancelled: !!r.cancelled, status: r.status ?? 'network', value: r };
       } catch (error) {
         if (controlErrors.test(error.message)) throw error;
+        if (isCancelledError(error, signal)) return { ok: false, cancelled: true, error };
         return { ok: false, status: statusOf(error) ?? 'network', error };
       }
     };
     if (fixedKey) {
       const t = targets[0], release = await acquire(t.id);
-      try { const r = await perform(t, null); pool.report(t.id, fixedKey.kid, r.ok ? 'ok' : r.status ?? 'network'); registry.persistHealth?.(); return { ...r, target: t, kid: fixedKey.kid, attempts: 1 }; }
+      try { const r = await perform(t, null); if (!r.cancelled) { pool.report(t.id, fixedKey.kid, r.ok ? 'ok' : r.status ?? 'network'); registry.persistHealth?.(); } return { ...r, target: t, kid: fixedKey.kid, attempts: 1 }; }
       finally { release(); }
     }
     return attempt(targets, perform);
@@ -186,4 +297,4 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
   const useBudget = b => { budget = b; };
   return { attempt, installCanonical, dispatch, testKey, testKeys, testModel, useBudget, concurrency, MAX_ATTEMPTS };
 }
-module.exports = { createProviderRouter, withTarget, upstreamRequest, MAX_ATTEMPTS };
+module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, MAX_ATTEMPTS };

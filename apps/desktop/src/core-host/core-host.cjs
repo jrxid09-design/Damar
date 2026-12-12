@@ -422,7 +422,7 @@ async function child(directory, resume, recovered = false) {
     harness.overlayRegistry(registry, sabotage, require('./agent-turns.cjs').turnContext);
     // Provider router (key rotation, cooldown/failover, combos) sits inside the usage meter: install it first.
     const routeOverride = () => require('./cognitive.cjs').runScope.getStore()?.route || null;
-    const providerRouter = require('./provider-router.cjs').createProviderRouter({ registry, routeOverride, timeouts: () => deadlines.view() });
+    const providerRouter = require('./provider-router.cjs').createProviderRouter({ registry, routeOverride, timeouts: () => deadlines.view(), signalOf: () => require('./agent-turns.cjs').turnContext.getStore()?.signal || null });
     if (providerRuntime) providerRouter.installCanonical(require(path.join(copyRoot, 'src/plugins/http/services/HttpClient.js')), { transport: true });
     const usageLedgerFile = process.env.DAMAR_KEY_STORE && insideScratch(keyStoreDir)
       ? path.join(keyStoreDir, 'live-inference-usage.jsonl')
@@ -737,8 +737,21 @@ async function child(directory, resume, recovered = false) {
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
     aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools, ...skillTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();
-    // PRE-01 / PRE-03 / FIX-06: observe every tool call of Core's executor (failed-call count, policy-denial journal) and
-    // apply each tool's own declared time limit instead of the snapshot's single 120 s limit.
+    // PRE-01 / PRE-03 / FIX-06 / JANAKATURN: observe every tool call of Core's executor (failed-call count, policy-denial journal),
+    // apply each tool's own declared time limit instead of the snapshot's single 120 s limit, fix the parallel lastFingerprint
+    // race in TurnController (and raise untouched default tool cap to 64), and harden Pandawa sub-agent delegation.
+    harness.installTurnControllerPatch({
+      TurnController: require(path.join(copyRoot, 'src/ai/tools/TurnController.js')).TurnController,
+      ArgumentValidator: require(path.join(copyRoot, 'src/ai/tools/ArgumentValidator.js')),
+    });
+    harness.installSubagentDelegationPatch({
+      hub,
+      aiRuntime,
+      Authorization: require(path.join(copyRoot, 'src/ai/tools/Authorization.js')),
+      Pipeline: require(path.join(copyRoot, 'src/ai/tools/Pipeline.js')),
+      agentTools: require(path.join(copyRoot, 'src/agent/agentTools.js')),
+      turnContext: require('./agent-turns.cjs').turnContext,
+    });
     harness.installExecutorInstrumentation({ RuntimeExecutor: require(path.join(copyRoot, 'src/ai/executors/RuntimeExecutor.js')), turnContext: require('./agent-turns.cjs').turnContext,
       onToolResult: o => harnessRefs.turns?.noteToolResult(o),
       timeoutFor: (name, args) => { const t = [...tools, ...cuTools, ...skillTools].find(x => x.name === name); return typeof t?.timeoutMs === 'function' ? t.timeoutMs(args || {}) : null; } });

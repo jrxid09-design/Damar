@@ -8,7 +8,7 @@ const { make, CODES } = require("./ArgumentValidator");
  * Yang ditambahkan di sini hanyalah anggaran PER GILIRAN yang belum
  * ada sebelumnya:
  *
- *   maxToolCallsPerTurn   total panggilan tool (default 12)
+ *   maxToolCallsPerTurn   total panggilan tool (default 64)
  *   maxRetriesPerTool     percobaan ulang tool yang sama dgn error sama
  *   maxWallClockMs        langit-langit waktu seluruh giliran
  *   cancellation          AbortSignal dari kanal (pengguna batal)
@@ -19,6 +19,23 @@ function envInt(name, fallback) {
     return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function stableFingerprint(name, args) {
+    let serialized = "{}";
+    try {
+        serialized = JSON.stringify(args ?? {}, (_, v) => {
+            if (v && typeof v === "object" && !Array.isArray(v)) {
+                const out = {};
+                for (const k of Object.keys(v).sort()) out[k] = v[k];
+                return out;
+            }
+            return v;
+        });
+    } catch {
+        serialized = String(args ?? "");
+    }
+    return `${name}:${serialized}`;
+}
+
 class TurnController {
 
     constructor({ signal = null } = {}) {
@@ -27,7 +44,7 @@ class TurnController {
 
         this.startedAt = Date.now();
 
-        this.maxToolCalls = envInt("DAMAR_MAX_TOOL_CALLS_PER_TURN", 12);
+        this.maxToolCalls = envInt("DAMAR_MAX_TOOL_CALLS_PER_TURN", 64);
 
         this.maxRetriesPerTool = envInt("DAMAR_MAX_RETRIES_PER_TOOL", 2);
 
@@ -65,7 +82,7 @@ class TurnController {
 
     }
 
-    /** Catat awal panggilan; lempar bila anggaran habis. */
+    /** Catat awal panggilan; lempar bila anggaran habis. Kembalikan token per-invokasi (aman paralel). */
     beginTool(name, args = null) {
 
         this.assertCanContinue();
@@ -79,27 +96,56 @@ class TurnController {
 
         this.totalCalls += 1;
 
-        const fingerprint = `${name}:${JSON.stringify(args ?? {})}`;
+        const fingerprint = stableFingerprint(name, args);
 
         const m = this.perTool.get(name) ??
-            { calls: 0, sameError: 0, lastError: null, lastFingerprint: null };
+            { calls: 0, sameError: 0, lastError: null, lastFingerprint: null, pending: [] };
+        if (!Array.isArray(m.pending)) m.pending = [];
 
+        const token = { name, fingerprint, ended: false };
         m.calls += 1;
         m.lastFingerprint = fingerprint;
+        m.pending.push(token);
 
         this.perTool.set(name, m);
+
+        return token;
 
     }
 
     /** Catat akhir panggilan (error = kategori machine-readable). */
-    endTool(name, errorCode = null) {
+    endTool(nameOrToken, errorCode = null, explicitToken = null) {
+
+        let token = null;
+        let name = nameOrToken;
+
+        if (explicitToken && typeof explicitToken === "object") {
+            token = explicitToken;
+            name = token.name || nameOrToken;
+        } else if (nameOrToken && typeof nameOrToken === "object") {
+            token = nameOrToken;
+            name = token.name;
+        }
 
         const m = this.perTool.get(name);
 
-        // Rekam urutan untuk deteksi siklus (fingerprint = nama + argumen
-        // disimpan beginTool; error sequence terpisah).
-        if (m && m.lastFingerprint) {
-            this.sequence.push(m.lastFingerprint);
+        if (token) {
+            if (token.ended) return;
+            token.ended = true;
+            if (Array.isArray(m?.pending)) {
+                const idx = m.pending.indexOf(token);
+                if (idx >= 0) m.pending.splice(idx, 1);
+            }
+        } else if (Array.isArray(m?.pending) && m.pending.length) {
+            token = m.pending.shift();
+            token.ended = true;
+        }
+
+        // Rekam urutan untuk deteksi siklus memakai fingerprint per-invokasi
+        // (bukan m.lastFingerprint tunggal yang ter-overwrite saat paralel).
+        const fingerprint = token?.fingerprint ?? m?.lastFingerprint ?? null;
+        if (fingerprint) {
+            this.sequence.push(fingerprint);
             if (this.sequence.length > this.MAX_SEQUENCE) this.sequence.shift();
             this._assertNoCycle(this.sequence, "panggilan");
         }

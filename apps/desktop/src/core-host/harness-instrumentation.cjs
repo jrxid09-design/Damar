@@ -75,7 +75,7 @@ function classifyCoreDenial(err) {
   const msg = String(err.message || '');
   const d = err.details && typeof err.details === 'object' ? err.details : {};
   const code2 = d.code2 || (/\[(MAX_TOOL_CALLS|MAX_SAME_ERROR|LOOP_CYCLE|TURN_WALLCLOCK)\]/.exec(msg) || [])[1] || null;
-  if (code2 === 'MAX_TOOL_CALLS') return { category: 'TURN_BUDGET_MAX_TOOL_CALLS', rule: 'TurnController: DAMAR_MAX_TOOL_CALLS_PER_TURN (default 12) tool calls per executor pass' };
+  if (code2 === 'MAX_TOOL_CALLS') return { category: 'TURN_BUDGET_MAX_TOOL_CALLS', rule: 'TurnController: DAMAR_MAX_TOOL_CALLS_PER_TURN (default 64) tool calls per executor pass' };
   if (code2 === 'MAX_SAME_ERROR') return { category: 'TURN_BUDGET_MAX_SAME_ERROR', rule: 'TurnController: same tool, same error, DAMAR_MAX_RETRIES_PER_TOOL (default 2) times' };
   if (code2 === 'LOOP_CYCLE') return { category: 'TURN_LOOP_CYCLE', rule: 'TurnController._assertNoCycle: a period 2-4 call pattern repeated twice' + (Array.isArray(d.seq) ? ' (' + d.seq.slice(-8).map(s => String(s).slice(0, 40)).join(' > ') + ')' : '') };
   if (code2 === 'TURN_WALLCLOCK' || /TURN_WALLCLOCK/.test(msg)) return { category: 'TURN_WALLCLOCK', rule: 'TurnController: DAMAR_TURN_WALLCLOCK_MS' };
@@ -123,7 +123,7 @@ function installExecutorInstrumentation({ RuntimeExecutor, turnContext, onToolRe
   proto.runOne = async function (call, ...rest) {
     let result;
     const callAbort = new AbortController();
-    try { result = await callStore.run({ call, abort: callAbort }, () => origRunOne.call(this, call, ...rest)); }
+    try { result = await callStore.run({ call, abort: callAbort, turnToken: null, beginFailed: false }, () => origRunOne.call(this, call, ...rest)); }
     catch (error) {
       // A throw out of runOne ends the whole executor pass (the agent turn records it as the turn error).
       report(call, { failed: true, escaped: true, layer: 'core-executor', code: error?.code || null, error: { code: error?.code, message: error?.message, details: error?.details } });
@@ -164,6 +164,190 @@ function installExecutorInstrumentation({ RuntimeExecutor, turnContext, onToolRe
     });
   };
   proto.__damarInstrumented = true;
+  return true;
+}
+
+// ---------------------------------------------------------------- TurnController parallel race fix & budget (JANAKATURN)
+// Fixes the shared `m.lastFingerprint` race in snapshot TurnController when RuntimeExecutor runs read-only tools in
+// parallel (Promise.all): each invocation gets its own token (bound to callStore in runOne and queued in m.pending
+// for direct callers), so concurrent calls to the same tool with different arguments never overwrite each other's
+// fingerprint and never produce false TURN_LOOP_CYCLE denials. Also guards against double-endTool on failure and
+// upgrades the untouched default 12-call cap to 64 while honoring DAMAR_MAX_TOOL_CALLS_PER_TURN and explicit overrides.
+const DEFAULT_MAX_TOOL_CALLS_PER_TURN = 64;
+function stableToolFingerprint(name, args) {
+  let serialized = '{}';
+  try {
+    serialized = JSON.stringify(args ?? {}, (_, v) => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const out = {};
+        for (const k of Object.keys(v).sort()) out[k] = v[k];
+        return out;
+      }
+      return v;
+    });
+  } catch {
+    serialized = String(args ?? '');
+  }
+  return `${name}:${serialized}`;
+}
+function installTurnControllerPatch({ TurnController, ArgumentValidator, defaultMaxToolCalls = DEFAULT_MAX_TOOL_CALLS_PER_TURN } = {}) {
+  const proto = TurnController?.prototype;
+  if (!proto || proto.__damarParallelSafe) return false;
+  const make = ArgumentValidator?.make;
+  const CODES = ArgumentValidator?.CODES;
+  const upgraded = new WeakSet();
+  proto.beginTool = function (name, args = null) {
+    if (!upgraded.has(this)) {
+      upgraded.add(this);
+      if (!process.env.DAMAR_MAX_TOOL_CALLS_PER_TURN && this.maxToolCalls === 12) {
+        this.maxToolCalls = defaultMaxToolCalls;
+      }
+    }
+    const slot = callStore.getStore();
+    try {
+      this.assertCanContinue();
+      if (this.totalCalls >= this.maxToolCalls) {
+        const msg = `[MAX_TOOL_CALLS] Batas ${this.maxToolCalls} panggilan tool per giliran tercapai. Sampaikan hasil sejauh ini atau tanya pengguna.`;
+        throw make && CODES ? make(CODES.POLICY_DENIED, msg, { code2: 'MAX_TOOL_CALLS' }) : Object.assign(Error(msg), { code: 'POLICY_DENIED', toolError: true, details: { code2: 'MAX_TOOL_CALLS' } });
+      }
+    } catch (err) {
+      if (slot) { slot.controller = this; slot.beginFailed = true; }
+      throw err;
+    }
+    this.totalCalls += 1;
+    const fingerprint = stableToolFingerprint(name, args);
+    const m = this.perTool.get(name) ?? { calls: 0, sameError: 0, lastError: null, lastFingerprint: null, pending: [] };
+    if (!Array.isArray(m.pending)) m.pending = [];
+    const token = { name, fingerprint, ended: false };
+    m.calls += 1;
+    m.lastFingerprint = fingerprint;
+    m.pending.push(token);
+    this.perTool.set(name, m);
+    if (slot) { slot.controller = this; slot.turnToken = token; slot.beginFailed = false; }
+    return token;
+  };
+  proto.endTool = function (nameOrToken, errorCode = null, explicitToken = null) {
+    const slot = callStore.getStore();
+    if (!explicitToken && !(nameOrToken && typeof nameOrToken === 'object') && slot?.controller === this && slot?.beginFailed) return;
+    let token = null;
+    let name = nameOrToken;
+    if (explicitToken && typeof explicitToken === 'object') {
+      token = explicitToken;
+      name = token.name || nameOrToken;
+    } else if (nameOrToken && typeof nameOrToken === 'object') {
+      token = nameOrToken;
+      name = token.name;
+    } else if (slot?.controller === this && slot?.turnToken && slot.turnToken.name === nameOrToken) {
+      token = slot.turnToken;
+    }
+    const m = this.perTool.get(name);
+    if (token) {
+      if (token.ended) return;
+      token.ended = true;
+      if (Array.isArray(m?.pending)) {
+        const idx = m.pending.indexOf(token);
+        if (idx >= 0) m.pending.splice(idx, 1);
+      }
+    } else if (Array.isArray(m?.pending) && m.pending.length) {
+      token = m.pending.shift();
+      token.ended = true;
+    }
+    const fingerprint = token?.fingerprint ?? m?.lastFingerprint ?? null;
+    if (fingerprint) {
+      this.sequence.push(fingerprint);
+      if (this.sequence.length > this.MAX_SEQUENCE) this.sequence.shift();
+      this._assertNoCycle(this.sequence, 'panggilan');
+    }
+    if (errorCode) {
+      this.errorSequence.push(`${name}:${errorCode}`);
+      if (this.errorSequence.length > this.MAX_SEQUENCE) this.errorSequence.shift();
+      this._assertNoCycle(this.errorSequence, 'error');
+    }
+    if (!m) return;
+    if (errorCode && errorCode === m.lastError) m.sameError += 1;
+    else m.sameError = 0;
+    m.lastError = errorCode;
+    if (m.sameError >= this.maxRetriesPerTool) {
+      this.perTool.delete(name);
+      const msg = `[MAX_SAME_ERROR] Tool "${name}" gagal ${m.sameError}× dengan error "${errorCode}" dalam giliran ini. Coba pendekatan lain atau laporkan ke pengguna.`;
+      throw make && CODES ? make(CODES.POLICY_DENIED, msg, { code2: 'MAX_SAME_ERROR' }) : Object.assign(Error(msg), { code: 'POLICY_DENIED', toolError: true, details: { code2: 'MAX_SAME_ERROR' } });
+    }
+  };
+  proto.__damarParallelSafe = true;
+  return true;
+}
+
+// ---------------------------------------------------------------- Pandawa sub-agent delegation patch (JANAKATURN)
+// Ensures delegated Pandawa workers (especially Janaka):
+//  1) do not receive the contradictory "WAJIB delegasikan ke opencode lewat opencode_run" prompt when opencode_run
+//     is not in the delegated capability set;
+//  2) keep all explicitly delegated narrow workspace tools (<=16) after Authorization.disclosureFilter without
+//     keyword retrieval silently dropping workspace_write/workspace_edit;
+//  3) receive the delegating turn's AbortSignal through aiRuntime.chat.
+function installSubagentDelegationPatch({ hub, aiRuntime, Authorization, Pipeline = null, agentTools = null, turnContext = null } = {}) {
+  if (!hub || typeof hub.runWorker !== 'function' || hub.__damarDelegationPatched) return false;
+  const origRun = typeof hub.run === 'function' ? hub.run.bind(hub) : null;
+  hub.runWorker = async function (agent, task, { signal = null, contextRefs = [], exec = null } = {}) {
+    const workerRole = this.delegatedRoleOf(exec);
+    let universe = aiRuntime.tools();
+    const filterSet = Authorization.toCapabilitySet(exec?.capabilitySet);
+    if (Array.isArray(filterSet)) {
+      universe = filterSet.length ? universe.filter(t => Authorization.capSetWithin(t.name, filterSet)) : [];
+    }
+    let tools = [];
+    try {
+      if (Array.isArray(filterSet) && filterSet.length === 0) {
+        tools = [];
+      } else if (filterSet && filterSet.length && universe.length > 0 && universe.length <= 16) {
+        tools = Authorization.disclosureFilter(universe, { role: workerRole, capabilitySet: filterSet });
+      } else if (Pipeline && agentTools) {
+        tools = Pipeline.select({
+          tools: universe,
+          message: String(task),
+          role: workerRole,
+          capabilitySet: filterSet,
+          workerId: agent.id,
+          boost: agentTools.profileFor(agent.id),
+        }).tools;
+      }
+    } catch { tools = []; }
+    const hasOpencode = tools.some(t => t?.name === 'opencode_run');
+    const instruksi = agent.id === 'janaka' && hasOpencode
+      ? `[Peran: ${agent.label}]\n${agent.role}\n\n` +
+        'Untuk mengubah/menulis kode, WAJIB delegasikan ke opencode lewat tool ' +
+        '`opencode_run` — jangan tulis patch manual lewat filesystem.\n\n' +
+        `Tugas: ${String(task)}`
+      : `[Peran: ${agent.label}]\n${agent.role}\n\nTugas: ${String(task)}`;
+    const effSignal = signal || turnContext?.getStore?.()?.signal || null;
+    const request = {
+      messages: [{ role: 'user', content: instruksi }],
+      tools,
+      contextRefs,
+      role: workerRole,
+      ...(effSignal ? { signal: effSignal } : {}),
+      sessionId: exec?.sessionId ? `${exec.sessionId}>worker:${agent.id}` : `worker:${agent.id}`,
+    };
+    const workerSet = Authorization.toCapabilitySet(exec?.capabilitySet);
+    if (workerSet) request.capabilitySet = workerSet;
+    this.assertRestrictionsPreserved(exec, request);
+    const response = await aiRuntime.chat(request);
+    return response?.content ?? '';
+  };
+  if (origRun) {
+    hub.run = async function (rawAgentId, task, opts = {}) {
+      const { signal = null, contextRefs = [], exec = null } = opts || {};
+      const agentId = this.resolveAgentId(rawAgentId);
+      if (agentId !== 'damar') {
+        const worker = this.get(agentId);
+        if (worker?.kind === 'worker') {
+          try { return { ok: true, agent: agentId, output: await this.runWorker(worker, task, { signal, contextRefs, exec }) }; }
+          catch (error) { return { ok: false, agent: agentId, output: null, error: error?.message || 'WORKER_ERROR' }; }
+        }
+      }
+      return origRun(rawAgentId, task, opts);
+    };
+  }
+  hub.__damarDelegationPatched = true;
   return true;
 }
 
@@ -380,6 +564,7 @@ function checkArtifacts(root, list, pre = {}) {
 
 module.exports = {
   redactArgs, redactString, parseArgs, classifyCoreDenial, classifyHostRefusal, HOST_DENIALS,
-  installExecutorInstrumentation, callSignal, installProviderTransport, createSabotage, overlayRegistry, effectiveTokenCap,
+  installExecutorInstrumentation, installTurnControllerPatch, installSubagentDelegationPatch, stableToolFingerprint, DEFAULT_MAX_TOOL_CALLS_PER_TURN,
+  callSignal, installProviderTransport, createSabotage, overlayRegistry, effectiveTokenCap,
   expectedArtifacts, normalizeDeclared, snapshotArtifacts, checkArtifacts,
 };
