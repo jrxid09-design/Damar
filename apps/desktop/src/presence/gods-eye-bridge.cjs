@@ -5714,8 +5714,8 @@ const FIRMS_OPEN_24H_SOURCES = Object.freeze([
   },
 ]);
 const USGS_ALL_DAY_URL = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
-const BMKG_TERKINI_URL = 'https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json';
-const BMKG_DIRASAKAN_URL = 'https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json';
+const BMKG_TERKINI_URL = 'https://www.bmkg.go.id/publik/gempa/m5'; // BMKG moved open-data JSON 2026-12, same Infogempa shape
+const BMKG_DIRASAKAN_URL = 'https://www.bmkg.go.id/publik/gempa/dirasakan';
 
 function fetchHttpsIpv4Text(url, timeoutMs = 20000, headers = {}) {
   return new Promise((resolve, reject) => {

@@ -16,7 +16,7 @@ const HOSTS = Object.freeze([
   // Xweather (Vaisala) API for the keyed lightning layer, and the verified
   // official Indonesian public-camera publishers (BPJT portal + Jasa Marga
   // stream host, Dishub Kota Bandung ATCS, Pemerintah Kota Yogyakarta).
-  'data.bmkg.go.id', 'api.bmkg.go.id', 'data.api.xweather.com',
+  'data.bmkg.go.id', 'api.bmkg.go.id', 'www.bmkg.go.id', 'data.api.xweather.com',
   'bpjt.pu.go.id', 'jmlive.jasamarga.com', 'atcs-dishub.bandung.go.id', 'cctv.jogjakota.go.id', 'cctvjss.jogjakota.go.id',
 ]);
 // Shared hosts are narrowed to the publisher's own path.

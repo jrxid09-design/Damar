@@ -5,7 +5,7 @@
 // on the 'cli' channel (Owner-approved, documented deviation). Role 'superadmin' is used only for owner-token requests.
 // Permission requests from consequential workspace tools pause the turn until the Owner answers (or the turn is cancelled).
 const crypto = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
-const { createReasoningSplitter } = require('./reasoning-split.cjs');
+const { createReasoningSplitter, stripLeakedReasoning } = require('./reasoning-split.cjs');
 const harness = require('./harness-instrumentation.cjs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 // The running turn of the current async call chain ({ id, signal }). Core's provider calls made inside a turn run in it,
@@ -490,6 +490,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     if (turn.abort.signal.aborted) await new Promise(r => setTimeout(r, 250));
     if (turn.executionExpired) turn.error = 'Turn execution deadline exceeded';
     if (!turn.abort.signal.aborted && !turn.error && !sawModelEvent) turn.error = 'EMPTY_PROVIDER_STREAM';
+    text = stripLeakedReasoning(text); // lone </think> leak: reasoning before it is never the final answer
     let finalStatus = turn.executionExpired ? 'FAILED' : turn.abort.signal.aborted ? (turn.interruptReason ? 'INTERRUPTED' : 'CANCELLED') : turn.error ? 'FAILED' : 'COMPLETED';
     if (finalStatus !== 'FAILED') turn.error = null;
     // PRE-02 artifact post-condition: a turn whose request demands artifacts (declared by the caller, or output files the

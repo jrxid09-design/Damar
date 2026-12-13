@@ -582,7 +582,12 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
     const n = d.members.length;
     const hasToolsAvailable = Boolean(toolExecutor && typeof toolExecutor.list === 'function' && toolExecutor.list().length > 0);
     const priorRounds = d.events.filter(e => e.type === 'round').length;
-    const maxCycles = priorRounds + Math.max(1, d.maxRounds || 25);
+    // Absolute safety ceiling: maxRounds bounds the discussion's whole life.
+    // Only an explicit Owner extend ('continued') grants another maxRounds
+    // block; an autonomous case reopen never does (that reset let one
+    // discussion run to round 117 against a 25 ceiling, 2026-12-14).
+    const ownerGrants = d.events.filter(e => e.type === 'continued').length;
+    const maxCycles = Math.max(1, d.maxRounds || 25) * (1 + ownerGrants);
     const spentBeforeRun = spent(d);
     let turn = d.events.filter(e => e.type === 'message' || e.type === 'interjection' || e.type === 'member_error').length;
     let firstTurn = true;

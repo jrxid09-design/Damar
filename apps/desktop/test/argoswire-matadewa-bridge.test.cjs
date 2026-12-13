@@ -284,8 +284,8 @@ test('ARGOSWIRE 6: earthquakes polling aggregator merges USGS (60s) + BMKG TEWS 
     fetchText: async (url) => {
       if (!online) throw new Error('OFFLINE');
       if (url.includes('earthquake.usgs.gov')) return { ok: true, status: 200, text: JSON.stringify(usgsPayload) };
-      if (url.includes('gempaterkini.json')) return { ok: true, status: 200, text: JSON.stringify(bmkgPayload) };
-      if (url.includes('gempadirasakan.json')) return { ok: true, status: 200, text: JSON.stringify({ Infogempa: { gempa: [] } }) };
+      if (url.includes('/publik/gempa/m5')) return { ok: true, status: 200, text: JSON.stringify(bmkgPayload) };
+      if (url.includes('/publik/gempa/dirasakan')) return { ok: true, status: 200, text: JSON.stringify({ Infogempa: { gempa: [] } }) };
       throw new Error('UNEXPECTED_' + url);
     },
   });

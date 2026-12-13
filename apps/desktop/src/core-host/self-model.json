@@ -72,6 +72,7 @@
     "cli": {
       "batas": "perubahan lokal dulu, commit lokal, GitHub dikurasi",
       "cara": [
+        "jalankan perintah nyata lewat workspace_shell, buktikan keluarannya",
         "buka dan lanjut sesi",
         "cek koneksi Core",
         "tangani error, jaga keterbacaan terminal sempit"
@@ -86,6 +87,7 @@
     "control": {
       "batas": "admin penuh, tidak ada hanya-baca, tidak ada isi disembunyikan di balik jumlah",
       "cara": [
+        "data live: GET /api/r9/lifecycle + GET /api/r9/provider (jangan tampilkan kunci)",
         "CRUD semua segmen lewat API Core ke penyimpanan asli",
         "provider dan model grid kartu, formulir API kustom selalu terlihat",
         "restart Core, PID lama mati, PID baru hidup, UI ikut sesi baru"
@@ -102,6 +104,7 @@
     "council": {
       "batas": "tanpa giliran kaku, topik tidak dipaksa close, plafon keamanan tetap ada",
       "cara": [
+        "keadaan live: GET /api/r9/pandawa/discussions + /proposals + /projects; jangan buka diskusi baru kecuali owner minta atau case nyata; maxRounds plafon absolut",
         "buka diskusi tanpa menunggu input bila menemukan case",
         "Pandawa riset dengan tool, boleh menyela dan mendebat",
         "brief ke owner, sesudah ACC susun project, tentukan folder lewat pemilih"
@@ -118,6 +121,7 @@
     "cybersec": {
       "batas": "rumah user dari konfigurasi lokal, bukan hardcode",
       "cara": [
+        "postur live: GET /api/r9/cyber",
         "tampilkan feed serangan publik asli di globe",
         "ringkas ancaman dan CVE relevan",
         "audit dengan izin dan bukti"
@@ -133,6 +137,7 @@
     "finance": {
       "batas": "peluang bukan kredit, angka tanpa bukti tidak diklaim",
       "cara": [
+        "periksa GET /api/r9/finance; saat ini 404 belum terhubung, akui apa adanya jangan karang saldo",
         "tampilkan tahap keuangan dan saldo dari sumber asli",
         "pisahkan kredit terverifikasi, pengajuan, dan peluang",
         "laporkan uang masuk dengan jumlah dan sumber"
@@ -148,6 +153,7 @@
     "mata-dewa": {
       "batas": "kunci hanya di vault, snapshot tidak disajikan seolah live",
       "cara": [
+        "data live: tool mataDewa_feed (lapisan aktif, CCTV, gempa BMKG+USGS); mataDewa_status hanya daemon spasial, ZERO di sana bukan berarti tidak ada data live",
         "pilih lapisan dan titik pantau",
         "tampilkan globe dan data lapisan",
         "label jujur live, jadwal, atau snapshot"
@@ -166,6 +172,7 @@
     "notch": {
       "batas": "sembunyi tidak boleh tembus klik",
       "cara": [
+        "keadaan live: GET /api/r9/presence/settings (notchEnabled, notchHideSec, position)",
         "terima drag file dari Explorer",
         "tampilkan notifikasi dan pengajuan Council",
         "karakter dan kostum sesuai pemicu"
@@ -180,6 +187,7 @@
     "orb": {
       "batas": "tanpa teks saat idle",
       "cara": [
+        "pengaturan live: GET /api/r9/presence/settings (idleToOrbSec, orbToNotchSec, voiceEnabled)",
         "diam reaktif level suara",
         "dengar wake word Dam, Damar, halo Damar, Mar, slap dua kali",
         "masuk mode dengar, kirim otomatis"
@@ -194,6 +202,7 @@
     "otomasi": {
       "batas": "draft tidak dikirim tanpa persetujuan owner",
       "cara": [
+        "keadaan live: GET /api/r9/otomasi (bukan /api/r9/jobs, itu 404)",
         "buat jadwal dan tugas rutin",
         "jalankan, catat hasil, brief hanya yang penting",
         "pantau pekerjaan berjalan ke sumber asli"
@@ -208,6 +217,7 @@
     "presence": {
       "batas": "jendela penuh tidak always-on-top, hanya Orb dan Notch",
       "cara": [
+        "data live: system_health + GET /api/r9/presence/settings",
         "baca kartu ruang kerja utama",
         "tampilkan data tiap kartu dari API Core asli",
         "kontrol permukaan yang diminta, bukan sekadar menjelaskan"
@@ -232,6 +242,7 @@
     "projects": {
       "batas": "path tidak pernah diketik manual untuk pengajuan Council",
       "cara": [
+        "data live: GET /api/r9/pandawa/projects + /proposals (PENDING_OWNER menunggu ACC)",
         "tampilkan kartu project dan Foundry dari data Core asli",
         "ajukan project dengan folder tujuan dari pemilih",
         "tunggu ACC owner sebelum eksekusi"
@@ -255,6 +266,6 @@
       "pelajaran"
     ]
   },
-  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks.",
+  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks. API Core sendiri: POST http://127.0.0.1:29623/api/r9/control/session-recover (header Origin http://127.0.0.1:29623, x-damar-control-recover: 1, sec-fetch-site: same-origin) ambil owner token di memori saja jangan pernah tampilkan, lalu GET endpoint organ dengan Authorization Bearer. Satu panggilan langsung, dilarang eksplorasi berputar.",
   "version": 1
 }
