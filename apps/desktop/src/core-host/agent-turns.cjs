@@ -360,7 +360,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       const split = createReasoningSplitter();
       const turnScope = { id: turn.id, signal: turn.abort.signal, cliSession: turn.cliSession, sessionKey: turn.key, root: turn.root };
       // Explicit candidates (Core's G1 path): still filtered by Core's disclosure/authorization gate, never a bypass.
-      const stream = turnContext.run(turnScope, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: opts.noTools ? [] : offeredTools(), ...(opts.model ? { model: opts.model } : {}),
+      const stream = turnContext.run(turnScope, () => aiRuntime.stream({ messages: streamMsgs, role: turn.role, sessionId: turn.key, signal: turn.abort.signal, tools: opts.noTools ? [] : offeredTools(turn.text), ...(opts.model ? { model: opts.model } : {}),
         exec: { role: turn.role, channelType: 'cli', channelId: turn.cliSession.slice(0, 64), sessionId: turn.key, workspace: turn.root } }));
       // A cancel or a lost lease ends the wait at once, even while the provider is silent (the request is aborted too).
       const it = stream[Symbol.asyncIterator](), stopped = new Promise(r => { if (turn.abort.signal.aborted) r({ stop: true }); turn.abort.signal.addEventListener('abort', () => r({ stop: true }), { once: true }); });
@@ -390,7 +390,12 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // router honors), never through the request body. An escalation failure
     // never fails the turn; the factual closing below remains the floor.
     const escalateIfEmpty = async () => {
-      if (turn.error || turn.abort.signal.aborted || text.trim() || toolNames.length === 0 || escalatedTo !== null) return;
+      // Also after a provider death (503 etc.): the compressed same-model
+      // retry already failed inside the router, so the model is truly dead
+      // for this request and a write-only pass on another model may still
+      // produce the final answer instead of an empty FAILED turn.
+      const providerDead = turn.error && /503|502|429|401|403|UPSTREAM|NO_UPSTREAM|Service Unavailable|network/i.test(turn.error);
+      if ((turn.error && !providerDead) || turn.abort.signal.aborted || text.trim() || (toolNames.length === 0 && !turn.artifacts.expected.length) || escalatedTo !== null) return;
       let route = null;
       try { route = escalationModel() || null; } catch { route = null; }
       escalatedTo = route ? route.connection + '/' + route.model : 'same-model';
@@ -401,6 +406,33 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
           await runScope.run({ ...(runScope.getStore() || {}), route }, writeOnly);
         } else await writeOnly();
       } catch (err) { escalationError = String(err?.code || err?.message || err).slice(0, 160); }
+      if (text.trim() && turn.error) turn.error = null;
+    };
+    // Final-answer salvage: upstream died after real tool work and every
+    // model pass failed. The turn still closes with evidence, never void:
+    // expected artifacts that exist on disk are quoted (bounded) and the
+    // provider death is stated plainly. No artifact and no tool work means
+    // no salvage; the turn stays FAILED with a factual answer below.
+    let salvaged = false;
+    const salvageFinal = () => {
+      if (!turn.error || turn.abort.signal.aborted || text.trim()) return;
+      let present = [];
+      try {
+        const check = harness.checkArtifacts(turn.root, turn.artifacts.expected, turn.artifacts.pre);
+        present = (check.results || []).filter(r => r.state === 'present');
+      } catch {}
+      if (!present.length && toolNames.length === 0) return;
+      const parts = [`Model upstream mati (${turn.error}) sesudah pekerjaan alat berjalan, jadi jawaban akhir ini disusun Core dari bukti artefak, bukan dari model.`];
+      if (toolNames.length) parts.push('Alat yang dijalankan: ' + [...new Set(toolNames)].slice(0, 12).join(', ') + '.');
+      for (const r of present.slice(0, 3)) {
+        let head = '';
+        try { head = fs.readFileSync(path.join(turn.root, r.path), 'utf8').slice(0, 2000); } catch {}
+        parts.push(`Artefak ${r.path} (${r.size} byte) terbukti ada di workspace.` + (head ? '\n' + head : ''));
+      }
+      text = parts.join('\n\n');
+      push(turn, { type: 'delta', text });
+      salvaged = true;
+      turn.error = null;
     };
     const noteEscapedDenial = (error, beforeCount) => {
       if (turn.denials.length > beforeCount) return;
@@ -423,6 +455,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     } catch (error) {
       noteEscapedDenial(error, denialsBeforeFirstPass);
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
+      await escalateIfEmpty();
+      salvageFinal();
     }
     // Werkudara redispatch: a policy denial against one tool must not kill a
     // turn that was otherwise working. When a pass dies on POLICY_DENIED, the
@@ -472,11 +506,15 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // computed before the factual closing below rewrites an empty text.
     const emptyClose = completedLike && !text.trim();
     const verdict = finalStatus === 'COMPLETED_NO_ARTIFACT' ? 'NO_ARTIFACT' : finalStatus !== 'COMPLETED' ? finalStatus
-      : !emptyClose ? (escalatedTo ? 'RECOVERED_BY_ESCALATION' : redispatches > 0 ? 'RECOVERED_BY_REDISPATCH' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
+      : !emptyClose ? (salvaged ? 'RECOVERED_FINAL_SALVAGE' : escalatedTo ? 'RECOVERED_BY_ESCALATION' : redispatches > 0 ? 'RECOVERED_BY_REDISPATCH' : continuations > 0 ? 'RECOVERED_BY_CONTINUATION' : 'OK')
       : (toolNames.length > 0 ? 'EMPTY_AFTER_WORK' : 'EMPTY_NO_WORK');
     // A completed turn must never close with a void: when the model ends after
     // tool work without any closing text, record an honest factual closing so
     // every surface shows what the turn actually did instead of an empty box.
+    if (finalStatus === 'FAILED' && !text.trim()) {
+      text = 'Turn gagal sebelum jawaban akhir: ' + (turn.error || 'provider tidak tersedia') + '. Tidak ada artefak atau pekerjaan alat yang bisa dijadikan bukti hasil.';
+      push(turn, { type: 'delta', text });
+    }
     if (completedLike && !text.trim()) {
       const names = [...new Set(toolNames)].slice(0, 8);
       text = names.length

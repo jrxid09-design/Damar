@@ -128,6 +128,78 @@ function parseJsonOrSse(text, contentType = '') {
   };
 }
 
+
+// Session-window compression: before any fallback to another model, the SAME model is retried once with a
+// compressed window (system blocks kept, newest turns kept, long contents head+tail truncated, middle dropped).
+// Fallback to another target happens only after that compressed retry also fails (model truly dead for this
+// request), or immediately on auth death (401/403), where compression cannot help.
+const COMPRESSED_CHARS = 16000;
+const truncContent = (content, cap) => {
+  if (typeof content !== 'string' || content.length <= cap) return content;
+  const head = Math.floor(cap * 0.6), tail = cap - head;
+  return content.slice(0, head) + '\n[…kompresi session window…]\n' + content.slice(-tail);
+};
+function compressMessages(messages, budget = COMPRESSED_CHARS) {
+  if (!Array.isArray(messages)) return messages;
+  const system = messages.filter(m => m && m.role === 'system')
+    .map(m => ({ ...m, content: truncContent(m.content, 4000) }));
+  const rest = messages.filter(m => m && m.role !== 'system')
+    .map(m => (typeof m.content === 'string' ? { ...m, content: truncContent(m.content, 6000) } : m));
+  let total = system.reduce((n, m) => n + String(m.content || '').length, 0);
+  const kept = [];
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const len = String(rest[i].content || '').length;
+    if (kept.length && total + len > budget) break;
+    kept.unshift(rest[i]); total += len;
+  }
+  // Never start mid-exchange: drop leading assistant/tool rows orphaned by the cut.
+  while (kept.length > 1 && kept[0].role !== 'user') kept.shift();
+  return [...system, ...kept];
+}
+function compressBody(body, budget = COMPRESSED_CHARS) {
+  if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return body;
+  return { ...body, messages: compressMessages(body.messages, budget) };
+}
+// Proactive window bound: a long tool loop re-sends the whole history plus
+// every tool schema on each model call, so one demo turn burned 615k input
+// tokens over 19 calls. When the serialized body grows past the bound, the
+// SAME model keeps working with a compressed window (system + newest turns,
+// tool descriptions slimmed) instead of waiting for an upstream 503.
+const PROACTIVE_BODY_CHARS = 72000, PROACTIVE_BUDGET_CHARS = 40000;
+function slimBodyTools(tools) {
+  if (!Array.isArray(tools)) return tools;
+  const cap = (v, n) => (typeof v === 'string' && v.length > n ? v.slice(0, n) + '…' : v);
+  const walk = (v, d = 0) => {
+    if (!v || typeof v !== 'object' || d > 6) return v;
+    if (Array.isArray(v)) return v.map(x => walk(x, d + 1));
+    const out = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (k === 'examples' || k === 'example') continue;
+      out[k] = k === 'description' ? cap(val, 200) : walk(val, d + 1);
+    }
+    return out;
+  };
+  return tools.map(t => walk(t));
+}
+function maybeCompressBody(body) {
+  if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return body;
+  let chars = 0;
+  try { chars = JSON.stringify(body).length; } catch { return body; }
+  if (chars <= PROACTIVE_BODY_CHARS) return body;
+  const out = compressBody(body, PROACTIVE_BUDGET_CHARS);
+  if (Array.isArray(out.tools)) out.tools = slimBodyTools(out.tools);
+  return out;
+}
+const errorDetail = r => String(r?.value?.data?.error?.message || r?.error?.detail || r?.error?.message || r?.value?.error || '');
+const compressWorthy = r => {
+  const status = r?.status;
+  if (status === 401 || status === 403) return false;            // auth death: truly dead, fallback now
+  if (status === 413 || status === 429 || status === 'network') return true;
+  if (Number.isInteger(status) && status >= 500) return true;
+  if (status === 400 && /context|too (?:large|long|many)|max.*token|payload/i.test(errorDetail(r))) return true;
+  return false;
+};
+
 function withTarget(options, target, key) {
   const headers = Object.fromEntries(Object.entries(options.headers || {}).filter(([k]) => k.toLowerCase() !== 'authorization'));
   if (key) headers.authorization = 'Bearer ' + key.secret;
@@ -181,23 +253,28 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
     let last = null, n = 0;
     for (const t of targets) {
       const tried = new Set();
+      let compressed = false;
       while (n < MAX_ATTEMPTS) {
         const pooled = pool.size(t.id) > 0, key = pooled ? pool.pick(t.id, tried) : null;
-        if (pooled && !key) break;                       // every key of this target is disabled or cooling down
+        if (pooled && !key) break;                       // every key of this target is disabled or already tried
         n++;
         const release = await acquire(t.id);
         const done = () => { release(); if (key) pool.done?.(t.id, key.kid); };
         let r;
-        try { r = await perform(t, key); } catch (error) { done(); throw error; }
+        try { r = await perform(t, key, compressed); } catch (error) { done(); throw error; }
         // A stream holds its connection slot (and key) until it ends.
         if (r.ok && r.value instanceof ReadableStream) r.value = holdUntilDone(r.value, done); else done();
-        // Turn cancellation / lease loss is a client abort, never a provider failure: do not poison key cooldown or failover.
+        // Turn cancellation / lease loss is a client abort, never a provider failure: do not fail over.
         if (r.cancelled) return { ...r, target: t, kid: key?.kid || null, attempts: n };
         const outcome = r.ok ? 'ok' : r.status ?? 'network';
         const failover = key ? pool.report(t.id, key.kid, outcome) : !r.ok && retryable(outcome);
         if (!r.ok) registry.persistHealth?.();
-        if (r.ok || !failover) return { ...r, target: t, kid: key?.kid || null, attempts: n };
-        last = { ...r, target: t, kid: key?.kid || null, attempts: n };
+        if (r.ok) return { ...r, target: t, kid: key?.kid || null, attempts: n, compressed };
+        last = { ...r, target: t, kid: key?.kid || null, attempts: n, compressed };
+        // Preserve this model first: one compressed-window retry on the SAME target before any fallback.
+        // Fallback (next key, then next target) only when the compressed retry also fails, or on auth death.
+        if (!compressed && compressWorthy(r) && n < MAX_ATTEMPTS) { compressed = true; tried.clear(); continue; }
+        if (!failover) return last;
         if (!key) break;
         tried.add(key.kid);
       }
@@ -222,8 +299,9 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
           if (kind === 'stream') throw abortErr;
           return { success: false, cancelled: true, error: abortErr.message };
         }
-        const r = await attempt(targets, async (t, key) => {
+        const r = await attempt(targets, async (t, key, compressed) => {
           const u = t.baseUrl.replace(/\/$/, '') + suffix, opt = withTarget(options, t, key);
+          opt.body = compressed ? compressBody(opt.body) : maybeCompressBody(opt.body);
           if (kind === 'post') {
             try {
               const res = transport ? { statusText: '', headers: {}, ...await sendJson(effSignal)(u, opt) } : await original.call(this, u, opt);
@@ -275,11 +353,11 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
       const abortErr = signal.reason instanceof Error ? signal.reason : Object.assign(Error(String(signal.reason || 'TURN_CANCELLED')), { name: 'AbortError', code: 'ABORT_ERR' });
       return { ok: false, cancelled: true, error: abortErr, attempts: 0 };
     }
-    const perform = async (t, key) => {
+    const perform = async (t, key, compressed = false) => {
       const k = fixedKey || key;
       const p = { id: t.id, baseUrl: t.baseUrl, model: t.model, executable: true, limits: t.auth?.limits, injectedTokens: t.injectedTokens };
       const streamField = stream ? { stream: true } : (body?.stream === undefined && isCompletionUrl(path) ? { stream: false } : {});
-      const options = { body: { ...body, model: t.model, ...streamField }, headers: k ? { authorization: 'Bearer ' + k.secret } : {} };
+      const options = { body: compressed ? compressBody({ ...body, model: t.model, ...streamField }) : maybeCompressBody({ ...body, model: t.model, ...streamField }), headers: k ? { authorization: 'Bearer ' + k.secret } : {} };
       const url = t.baseUrl.replace(/\/$/, '') + path;
       try {
         if (stream) return { ok: true, value: await budget.run({ p, url, options, stream: true, send: sendStream(signal), extra }) };
@@ -331,4 +409,4 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
   const useBudget = b => { budget = b; };
   return { attempt, installCanonical, dispatch, testKey, testKeys, testModel, useBudget, concurrency, MAX_ATTEMPTS };
 }
-module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, isTimeoutError, MAX_ATTEMPTS };
+module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, isTimeoutError, compressBody, compressMessages, compressWorthy, maybeCompressBody, slimBodyTools, MAX_ATTEMPTS };
