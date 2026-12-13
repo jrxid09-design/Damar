@@ -543,6 +543,47 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
   }
 
   const list = [
+    // One direct call to operate/read any of Damar's own organs from Core's
+    // own API (loopback, owner token recovered in memory only, never
+    // returned). Summarized server-side so a demo/status answer costs one
+    // tool call and few tokens instead of wandering exploration.
+    tool({ name: 'organ_status', description: 'Baca keadaan live organ Damar sendiri dalam satu panggilan: presence, orb, notch, cli, control, mata-dewa (lapisan aktif, CCTV, gempa BMKG+USGS), council (diskusi, ronde, proposal), cybersec, otomasi, finance, projects. Pakai ini dulu untuk demo/status organ apa pun.',
+      parameters: { type: 'object', properties: { organ: { type: 'string', enum: ['presence', 'orb', 'notch', 'cli', 'control', 'mata-dewa', 'council', 'cybersec', 'otomasi', 'finance', 'projects'] } }, required: ['organ'] },
+      execute: async (args) => { try {
+        const organ = String(args?.organ || '');
+        const base = 'http://127.0.0.1:29623';
+        const rec = await fetch(base + '/api/r9/control/session-recover', { method: 'POST', headers: { Origin: base, 'x-damar-control-recover': '1', 'sec-fetch-site': 'same-origin' } });
+        const token = (await rec.json().catch(() => null))?.data?.owner;
+        if (!token) return fail(Error('CORE_SESSION_RECOVER_FAILED_' + rec.status));
+        const get = async p => { const r = await fetch(base + p, { headers: { Authorization: 'Bearer ' + token } }); const j = await r.json().catch(() => null); return { http: r.status, data: j?.data ?? null, error: j?.error ?? null }; };
+        const feedView = f => { const r = f.data?.results?.[0] || {}; return { http: f.http, state: r.state || null, error: r.error || f.error || null, fetchedAt: r.fetchedAt || null, ageSec: r.ageSec ?? null, count: r.count ?? 0, items: (r.items || []).slice(0, 5) }; };
+        let result;
+        if (organ === 'mata-dewa') {
+          const [st, bmkg, usgs] = await Promise.all([get('/api/r9/mata-dewa/status'), get('/api/r9/mata-dewa/feeds/bmkgEarthquakes'), get('/api/r9/mata-dewa/feeds/earthquakes')]);
+          result = { consent: st.data?.consent ?? null, lapisanAktif: (st.data?.feeds || []).filter(f => f.enabled).map(f => f.id), cctvSources: st.data?.cctv?.sources || [], areas: (st.data?.areas || []).length, watchPoints: (st.data?.watchPoints || []).length, gempaBMKG: feedView(bmkg), gempaUSGS: feedView(usgs) };
+        } else if (organ === 'council' || organ === 'projects') {
+          const [disc, prop, proj] = await Promise.all([get('/api/r9/pandawa/discussions'), get('/api/r9/pandawa/proposals'), get('/api/r9/pandawa/projects')]);
+          const list = disc.data?.discussions || [], props = prop.data?.proposals || [];
+          result = { diskusiTotal: list.length, diskusiBerjalan: list.filter(d => d.state === 'RUNNING').map(d => ({ topic: String(d.topic || '').slice(0, 100), round: d.round, maxRounds: d.maxRounds })), proposalTotal: props.length, proposalMenungguACC: props.filter(p => (p.state || p.status) === 'PENDING_OWNER').length, projects: proj.data?.projects || [] };
+        } else if (organ === 'control' || organ === 'cli' || organ === 'presence') {
+          const [life, prov, pres] = await Promise.all([get('/api/r9/lifecycle'), get('/api/r9/provider'), get('/api/r9/presence/settings')]);
+          result = { lifecycle: life.data?.state || null, outstanding: life.data?.outstanding || null, providerAktif: prov.data?.active || null, providers: (prov.data?.providers || []).map(p => ({ id: p.id, model: p.model, executable: p.executable })), presence: pres.data?.presence || null };
+        } else if (organ === 'orb' || organ === 'notch') {
+          const pres = await get('/api/r9/presence/settings');
+          result = { presence: pres.data?.presence || null, http: pres.http, error: pres.error };
+        } else if (organ === 'cybersec') {
+          const c = await get('/api/r9/cyber');
+          result = { http: c.http, posture: c.data?.dcd || null, modePatroli: c.data?.modePatroli || null, patroliTerbaru: c.data?.patroliTerbaru || null };
+        } else if (organ === 'otomasi') {
+          const o = await get('/api/r9/otomasi');
+          result = { http: o.http, ...(o.data || {}), error: o.error };
+        } else if (organ === 'finance') {
+          const f = await get('/api/r9/finance');
+          result = { http: f.http, terhubung: f.http === 200, error: f.error, data: f.data };
+        } else return fail(Error('ORGAN_UNKNOWN'));
+        return out({ ok: true, organ, ...result });
+      } catch (e) { return fail(e); } } },
+      { readOnly: true }),
     // The agent's live plan (shown in the CLI sidebar as Plan x/N). Read-only: it changes nothing but the display.
     tool({ name: 'plan_update', description: 'Show your current step-by-step plan to the Owner (labels with state done | active | pending | stopped).',
       parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, state: { type: 'string', enum: ['done', 'active', 'pending', 'stopped'] } }, required: ['label', 'state'] } } }, required: ['steps'] },

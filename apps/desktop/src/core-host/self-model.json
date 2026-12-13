@@ -72,6 +72,7 @@
     "cli": {
       "batas": "perubahan lokal dulu, commit lokal, GitHub dikurasi",
       "cara": [
+        "keadaan live satu panggilan: organ_status('cli')",
         "jalankan perintah nyata lewat workspace_shell, buktikan keluarannya",
         "buka dan lanjut sesi",
         "cek koneksi Core",
@@ -87,6 +88,7 @@
     "control": {
       "batas": "admin penuh, tidak ada hanya-baca, tidak ada isi disembunyikan di balik jumlah",
       "cara": [
+        "keadaan live satu panggilan: organ_status('control')",
         "data live: GET /api/r9/lifecycle + GET /api/r9/provider (jangan tampilkan kunci)",
         "CRUD semua segmen lewat API Core ke penyimpanan asli",
         "provider dan model grid kartu, formulir API kustom selalu terlihat",
@@ -104,6 +106,7 @@
     "council": {
       "batas": "tanpa giliran kaku, topik tidak dipaksa close, plafon keamanan tetap ada",
       "cara": [
+        "keadaan live satu panggilan: organ_status('council')",
         "keadaan live: GET /api/r9/pandawa/discussions + /proposals + /projects; jangan buka diskusi baru kecuali owner minta atau case nyata; maxRounds plafon absolut",
         "buka diskusi tanpa menunggu input bila menemukan case",
         "Pandawa riset dengan tool, boleh menyela dan mendebat",
@@ -121,6 +124,7 @@
     "cybersec": {
       "batas": "rumah user dari konfigurasi lokal, bukan hardcode",
       "cara": [
+        "keadaan live satu panggilan: organ_status('cybersec')",
         "postur live: GET /api/r9/cyber",
         "tampilkan feed serangan publik asli di globe",
         "ringkas ancaman dan CVE relevan",
@@ -137,6 +141,7 @@
     "finance": {
       "batas": "peluang bukan kredit, angka tanpa bukti tidak diklaim",
       "cara": [
+        "keadaan live satu panggilan: organ_status('finance')",
         "periksa GET /api/r9/finance; saat ini 404 belum terhubung, akui apa adanya jangan karang saldo",
         "tampilkan tahap keuangan dan saldo dari sumber asli",
         "pisahkan kredit terverifikasi, pengajuan, dan peluang",
@@ -153,6 +158,7 @@
     "mata-dewa": {
       "batas": "kunci hanya di vault, snapshot tidak disajikan seolah live",
       "cara": [
+        "keadaan live satu panggilan: organ_status('mata-dewa')",
         "data live: tool mataDewa_feed (lapisan aktif, CCTV, gempa BMKG+USGS); mataDewa_status hanya daemon spasial, ZERO di sana bukan berarti tidak ada data live",
         "pilih lapisan dan titik pantau",
         "tampilkan globe dan data lapisan",
@@ -172,6 +178,7 @@
     "notch": {
       "batas": "sembunyi tidak boleh tembus klik",
       "cara": [
+        "keadaan live satu panggilan: organ_status('notch')",
         "keadaan live: GET /api/r9/presence/settings (notchEnabled, notchHideSec, position)",
         "terima drag file dari Explorer",
         "tampilkan notifikasi dan pengajuan Council",
@@ -187,6 +194,7 @@
     "orb": {
       "batas": "tanpa teks saat idle",
       "cara": [
+        "keadaan live satu panggilan: organ_status('orb')",
         "pengaturan live: GET /api/r9/presence/settings (idleToOrbSec, orbToNotchSec, voiceEnabled)",
         "diam reaktif level suara",
         "dengar wake word Dam, Damar, halo Damar, Mar, slap dua kali",
@@ -202,6 +210,7 @@
     "otomasi": {
       "batas": "draft tidak dikirim tanpa persetujuan owner",
       "cara": [
+        "keadaan live satu panggilan: organ_status('otomasi')",
         "keadaan live: GET /api/r9/otomasi (bukan /api/r9/jobs, itu 404)",
         "buat jadwal dan tugas rutin",
         "jalankan, catat hasil, brief hanya yang penting",
@@ -217,6 +226,7 @@
     "presence": {
       "batas": "jendela penuh tidak always-on-top, hanya Orb dan Notch",
       "cara": [
+        "keadaan live satu panggilan: organ_status('presence')",
         "data live: system_health + GET /api/r9/presence/settings",
         "baca kartu ruang kerja utama",
         "tampilkan data tiap kartu dari API Core asli",
@@ -242,6 +252,7 @@
     "projects": {
       "batas": "path tidak pernah diketik manual untuk pengajuan Council",
       "cara": [
+        "keadaan live satu panggilan: organ_status('projects')",
         "data live: GET /api/r9/pandawa/projects + /proposals (PENDING_OWNER menunggu ACC)",
         "tampilkan kartu project dan Foundry dari data Core asli",
         "ajukan project dengan folder tujuan dari pemilih",
