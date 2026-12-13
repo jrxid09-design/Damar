@@ -13,7 +13,7 @@ test('selectTools caps the offered set and keeps core tools', () => {
   const tools = [mk('workspace_read'), mk('workspace_write'), mk('skill_search'), mk('mata_dewa_cctv', 'cctv kamera mata dewa'), mk('finance_balance', 'saldo finance')];
   for (let i = 0; i < 80; i++) tools.push(mk('plugin_tool_' + i, 'unrelated capability ' + i));
   const picked = selectTools(tools, 'demo mata dewa cctv');
-  assert.ok(picked.length <= 28, `picked ${picked.length}`);
+  assert.ok(picked.length <= 16, `picked ${picked.length}`);
   const names = picked.map(t => t.name);
   assert.ok(names.includes('workspace_read') && names.includes('skill_search'));
   assert.ok(names.includes('mata_dewa_cctv'), 'organ-relevant tool offered');
@@ -31,6 +31,6 @@ test('maybeCompressBody bounds a bloated tool-loop body, leaves small bodies alo
   const out = maybeCompressBody({ model: 'm', messages, tools });
   assert.equal(out.messages.at(-1).content, 'PERTANYAAN TERAKHIR');
   const total = JSON.stringify(out).length;
-  assert.ok(total < 72000, `bounded body ${total}`);
+  assert.ok(total < 48000, `bounded body ${total}`);
   assert.ok(out.tools[0].function.description.length <= 201);
 });

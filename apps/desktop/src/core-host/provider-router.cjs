@@ -165,7 +165,7 @@ function compressBody(body, budget = COMPRESSED_CHARS) {
 // tokens over 19 calls. When the serialized body grows past the bound, the
 // SAME model keeps working with a compressed window (system + newest turns,
 // tool descriptions slimmed) instead of waiting for an upstream 503.
-const PROACTIVE_BODY_CHARS = 72000, PROACTIVE_BUDGET_CHARS = 40000;
+const PROACTIVE_BODY_CHARS = 48000, PROACTIVE_BUDGET_CHARS = 28000;
 function slimBodyTools(tools) {
   if (!Array.isArray(tools)) return tools;
   const cap = (v, n) => (typeof v === 'string' && v.length > n ? v.slice(0, n) + '…' : v);

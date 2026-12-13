@@ -43,7 +43,7 @@ function slimTool(tool) {
   if (tool.parameters) clone.parameters = slimParams(tool.parameters);
   return clone;
 }
-function selectTools(tools, text, { max = 28 } = {}) {
+function selectTools(tools, text, { max = 16 } = {}) {
   const all = Array.isArray(tools) ? tools.filter(t => t && t.name) : [];
   if (all.length <= max) return all.map(slimTool);
   const want = tokens(text);
@@ -61,7 +61,7 @@ function selectTools(tools, text, { max = 28 } = {}) {
   const picked = [...core];
   for (const { t, score } of scored) {
     if (picked.length >= max) break;
-    if (score > 0 || picked.length < Math.min(max, core.length + 6)) picked.push(t);
+    if (score > 0 || picked.length < Math.min(max, core.length + 4)) picked.push(t);
   }
   return picked.slice(0, max).map(slimTool);
 }
