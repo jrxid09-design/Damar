@@ -10,7 +10,7 @@
 //    runtime's privacy guard: labelled/prefixed secrets only, never a universal secret detector).
 const selfModel = require('./self-model.cjs');
 
-const DEFAULTS = () => ({ memoryEnabled: true, memoryConsent: 'always', memoryRetentionDays: 0, memoryContextChars: 6000, historyTurns: 20, historyChars: 48000, mind: 'on' });
+const DEFAULTS = () => ({ memoryEnabled: true, memoryConsent: 'always', memoryRetentionDays: 0, memoryContextChars: 6000, historyTurns: 20, historyChars: 48000, mind: 'on', v5: true });
 const int = (lo, hi) => v => Number.isSafeInteger(v) && v >= lo && v <= hi;
 const RULES = {
   memoryEnabled: v => typeof v === 'boolean',          // project memory given to the model and the memory tool offered
@@ -20,6 +20,7 @@ const RULES = {
   historyTurns: int(0, 50),                              // completed turns of the session replayed to the model
   historyChars: int(2000, 400000),                       // replayed history budget per turn (oldest dropped first)
   mind: v => ['on', 'off'].includes(v),                  // Core's affect/attention block in the prompt
+  v5: v => typeof v === 'boolean',                       // COG-V5: kognisi V5 (self-model + guard klaim afek) aktif
 };
 const sanitize = v => ({ ...DEFAULTS(), ...Object.fromEntries(Object.entries(v && typeof v === 'object' ? v : {}).filter(([k, x]) => RULES[k]?.(x))) });
 function validate(input) {
@@ -59,7 +60,28 @@ function ownerProfileBlock(settings) {
     + '\n</owner-profile>';
 }
 
-function contextFor({ settings, projectMemory, persistentMemory = null, root, text, history = [], skills = [] }) {
+// COG-V5 default instance, created lazily inside this clean host module so no call-site change is needed in
+// core-host/agent-turns. Data root follows the persistent-memory pattern (env override, then the per-user
+// local app data profile); the env override also lets tests point it at a temp root. Fail-open throughout.
+let defaultCognitionV5 = null, defaultCognitionV5Root = null;
+function cognitionV5DataRoot() {
+  const path = require('node:path');
+  if (process.env.DAMAR_COGNITION_V5_ROOT) return process.env.DAMAR_COGNITION_V5_ROOT;
+  const localApp = process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local');
+  return path.join(localApp, 'DAMAR', 'profile');
+}
+function defaultCognition() {
+  try {
+    const root = cognitionV5DataRoot();
+    if (!defaultCognitionV5 || defaultCognitionV5Root !== root) {
+      defaultCognitionV5 = require('./cognition-v5/index.cjs').createCognitionV5({ dataRoot: root });
+      defaultCognitionV5Root = root;
+    }
+    return defaultCognitionV5;
+  } catch { return null; }
+}
+
+function contextFor({ settings, projectMemory, persistentMemory = null, root, text, history = [], skills = [], cognitionV5 = null }) {
   const c = sanitize(settings?.cognitive?.());
   const ownerProfile = ownerProfileBlock(settings);
   const self = selfModel.composeContext(text);
@@ -68,6 +90,19 @@ function contextFor({ settings, projectMemory, persistentMemory = null, root, te
   const memoryNote = memory?.text || null;
   const persistentNote = c.memoryEnabled && persistentMemory?.text ? persistentMemory.text : null;
   const skillNote = skills.length ? skills.map(s => `Skill ${s.name}: ${s.body}`).join('\n\n').slice(0, 8000) : null;
+  // COG-V5: compact self-model/Norma block, only while the Owner switch is on. Fail-open: a broken
+  // v5 module contributes nothing and never blocks the turn.
+  const cogV5 = cognitionV5 || (c.v5 !== false ? defaultCognition() : null);
+  const v5On = c.v5 !== false && cogV5 && typeof cogV5.contextBlock === 'function';
+  let v5Note = null;
+  if (v5On) {
+    // Post-turn epistemic check of the previous assistant message, once per identical text (hash dedup in state).
+    try {
+      const lastAssistant = [...history].reverse().find(m => m && m.role === 'assistant' && typeof m.content === 'string' && m.content);
+      if (lastAssistant && typeof cogV5.recordTurn === 'function') cogV5.recordTurn({ assistantText: lastAssistant.content });
+    } catch {}
+    try { v5Note = cogV5.contextBlock({ root, enabled: true }) || null; } catch { v5Note = null; }
+  }
   const h = boundHistory(history, { turns: c.historyTurns, chars: c.historyChars });
   const messages = [
     { role: 'system', content: self.text },
@@ -75,13 +110,24 @@ function contextFor({ settings, projectMemory, persistentMemory = null, root, te
     ...(persistentNote ? [{ role: 'system', content: persistentNote }] : []),
     ...(memoryNote ? [{ role: 'system', content: memoryNote }] : []),
     ...(skillNote ? [{ role: 'system', content: skillNote }] : []),
+    ...(v5Note ? [{ role: 'system', content: v5Note }] : []),
     ...h.rows,
     { role: 'user', content: text },
   ];
   return { messages, trace: { type: 'cognitive', selfModel: { cards: self.cardsTaken, chars: self.chars }, ownerProfile: !!ownerProfile,
     persistentMemory: c.memoryEnabled ? { used: persistentMemory?.used ?? 0, chars: persistentNote?.length ?? 0 } : 'off',
     memory: c.memoryEnabled ? { notes: memory?.used ?? 0, of: memory?.of ?? 0, chars: memoryNote?.length ?? 0 } : 'off',
-    skills: skills.map(s => s.name), history: { messages: h.rows.length, chars: h.chars, dropped: h.dropped }, mind: c.mind } };
+    skills: skills.map(s => s.name), history: { messages: h.rows.length, chars: h.chars, dropped: h.dropped }, mind: c.mind,
+    cognitionV5: c.v5 === false ? 'off' : (v5Note ? 'on' : 'unavailable') } };
+}
+
+// COG-V5: post-turn epistemic check of the assistant's own affect/drive claims (journal-only signal for
+// Werkudara, never a permission gate). Fail-open: any module error resolves to a skipped check.
+function recordTurnV5({ cognitionV5 = null, userText = '', assistantText = '' } = {}) {
+  const cogV5 = cognitionV5 || defaultCognition();
+  if (!cogV5 || typeof cogV5.recordTurn !== 'function') return { ok: false, skipped: true };
+  try { return cogV5.recordTurn({ userText, assistantText }); }
+  catch (error) { return { ok: false, skipped: true, error: String((error && error.message) || error).slice(0, 120) }; }
 }
 
 // Core's consciousness module is one process-wide singleton. A new CLI session (sessionOf() changes) starts with an
@@ -271,4 +317,4 @@ function installMemoryBridge({ memoryService, projectMemory, settings }) {
   return true;
 }
 
-module.exports = { detectLanguage, isIdentityQuestion, identityDirective, agentIdentityDirective, resolveAgentIdentity, PANDAWA_IDENTITY_CATALOG, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge };
+module.exports = { detectLanguage, isIdentityQuestion, identityDirective, agentIdentityDirective, resolveAgentIdentity, PANDAWA_IDENTITY_CATALOG, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge, recordTurnV5 };
