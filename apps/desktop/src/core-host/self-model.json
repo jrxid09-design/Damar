@@ -277,6 +277,6 @@
       "pelajaran"
     ]
   },
-  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks. API Core sendiri: POST http://127.0.0.1:29623/api/r9/control/session-recover (header Origin http://127.0.0.1:29623, x-damar-control-recover: 1, sec-fetch-site: same-origin) ambil owner token di memori saja jangan pernah tampilkan, lalu GET endpoint organ dengan Authorization Bearer. Satu panggilan langsung, dilarang eksplorasi berputar.",
+  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks. Keadaan live organ dibaca satu panggilan organ_status('<organ>'); jangan coba API manual, jangan eksplorasi berputar.",
   "version": 1
 }

@@ -564,10 +564,12 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         } else if (organ === 'council' || organ === 'projects') {
           const [disc, prop, proj] = await Promise.all([get('/api/r9/pandawa/discussions'), get('/api/r9/pandawa/proposals'), get('/api/r9/pandawa/projects')]);
           const list = disc.data?.discussions || [], props = prop.data?.proposals || [];
-          result = { diskusiTotal: list.length, diskusiBerjalan: list.filter(d => d.state === 'RUNNING').map(d => ({ topic: String(d.topic || '').slice(0, 100), round: d.round, maxRounds: d.maxRounds })), proposalTotal: props.length, proposalMenungguACC: props.filter(p => (p.state || p.status) === 'PENDING_OWNER').length, projects: proj.data?.projects || [] };
+          const last = [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
+          result = { diskusiTotal: list.length, diskusiBerjalan: list.filter(d => d.state === 'RUNNING').map(d => ({ topic: String(d.topic || '').slice(0, 100), round: d.round, maxRounds: d.maxRounds })), diskusiTerakhir: last ? { state: last.state, round: last.round, maxRounds: last.maxRounds } : null, proposalTotal: props.length, proposalMenungguACC: props.filter(p => (p.state || p.status) === 'PENDING_OWNER').length, projects: proj.data?.projects || [] };
         } else if (organ === 'control' || organ === 'cli' || organ === 'presence') {
-          const [life, prov, pres] = await Promise.all([get('/api/r9/lifecycle'), get('/api/r9/provider'), get('/api/r9/presence/settings')]);
-          result = { lifecycle: life.data?.state || null, outstanding: life.data?.outstanding || null, providerAktif: prov.data?.active || null, providers: (prov.data?.providers || []).map(p => ({ id: p.id, model: p.model, executable: p.executable })), presence: pres.data?.presence || null };
+          const [life, prov, pres, kap] = await Promise.all([get('/api/r9/lifecycle'), get('/api/r9/provider'), get('/api/r9/presence/settings'), get('/api/r9/kapabilitas')]);
+          const plugins = kap.data?.plugins?.items || [];
+          result = { lifecycle: life.data?.state || null, outstanding: life.data?.outstanding || null, providerAktif: prov.data?.active || null, providers: (prov.data?.providers || []).map(p => ({ id: p.id, model: p.model, executable: p.executable })), presence: pres.data?.presence || null, pluginTerdaftar: plugins.length, toolPluginTotal: plugins.reduce((n, x) => n + (x.toolCount || 0), 0) };
         } else if (organ === 'orb' || organ === 'notch') {
           const pres = await get('/api/r9/presence/settings');
           result = { presence: pres.data?.presence || null, http: pres.http, error: pres.error };
