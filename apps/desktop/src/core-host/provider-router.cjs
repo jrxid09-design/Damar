@@ -175,11 +175,11 @@ function slimBodyTools(tools) {
     const out = {};
     for (const [k, val] of Object.entries(v)) {
       if (k === 'examples' || k === 'example') continue;
-      out[k] = k === 'description' ? cap(val, 200) : walk(val, d + 1);
+      out[k] = k === 'description' ? cap(val, 120) : walk(val, d + 1);
     }
     return out;
   };
-  return tools.map(t => walk(t));
+  return tools.slice(0, 24).map(t => walk(t));
 }
 function maybeCompressBody(body) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return body;

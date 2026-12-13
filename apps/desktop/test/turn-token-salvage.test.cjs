@@ -32,5 +32,5 @@ test('maybeCompressBody bounds a bloated tool-loop body, leaves small bodies alo
   assert.equal(out.messages.at(-1).content, 'PERTANYAAN TERAKHIR');
   const total = JSON.stringify(out).length;
   assert.ok(total < 48000, `bounded body ${total}`);
-  assert.ok(out.tools[0].function.description.length <= 201);
+  assert.ok(out.tools[0].function.description.length <= 121);
 });
