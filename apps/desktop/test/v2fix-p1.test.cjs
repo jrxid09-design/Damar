@@ -153,7 +153,7 @@ test('V2FIXP1 #3: 5 consecutive turn cancellations & LEASE_LOST (ala FIX-08) nev
   assert.equal(followUp.ok, true);
   assert.equal(followUp.value.data.choices[0].message.content, 'PULIH_SEHAT');
 
-  // Contrast check: a real upstream 429 STILL triggers cooldown normally
+  // Contrast check: a real upstream 429 is recorded but never parks the key (no cooldown gate)
   const err429Http = {
     post: async () => ({ success: true }),
     stream: async () => { throw Error('429 Too Many Requests'); },
@@ -161,9 +161,9 @@ test('V2FIXP1 #3: 5 consecutive turn cancellations & LEASE_LOST (ala FIX-08) nev
   router.installCanonical(err429Http, { transport: true });
   await assert.rejects(() => err429Http.stream(baseUrl + '/chat/completions', { body: { model: 'm', messages: [{ role: 'user', content: 'rate' }] } }), /429/);
   const kAfter429 = pool.view('p1').keys[0];
-  assert.equal(kAfter429.status, 'cooldown', 'real 429 must still trigger cooldown');
-  assert.equal(kAfter429.health.failures, 1);
-  assert.ok(kAfter429.health.cooldownUntil > Date.now());
+  assert.equal(kAfter429.status, 'ok', 'real 429 must not park the key');
+  assert.equal(kAfter429.health.failures, 2, 'original 429 plus compressed-window retry, both recorded, neither parks the key');
+  assert.equal(kAfter429.health.cooldownUntil, 0);
 });
 
 // ------------------------------------------------------------------ Item 4: Sandbox medium-integrity ACL & honest safe fallback
