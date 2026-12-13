@@ -1010,6 +1010,12 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
       const d = discussions.get(id);
       if (!d) throw Object.assign(Error('DISCUSSION_NOT_FOUND'), { status: 404 });
       const incoming = (Array.isArray(occurrences) ? occurrences : []).filter(o => o && typeof o === 'object');
+      // Ceiling guard: an autonomous reopen must never resurrect a
+      // discussion that already burned past its round ceiling (observed
+      // 2026-12-14: cancelled at round 117/25, reopened to 118 minutes
+      // later). Only an Owner extend grants more rounds.
+      const ceiling = Math.max(1, d.maxRounds || 25) * (1 + d.events.filter(e => e.type === 'continued').length);
+      if (d.events.filter(e => e.type === 'round').length >= ceiling) throw Object.assign(Error('DISCUSSION_CEILING_REACHED'), { status: 409 });
       const alreadyRunning = d.state === 'RUNNING' && d.abort && !d.abort.signal.aborted;
       if (!alreadyRunning) {
         const running = [...discussions.values()].filter(x => x.state === 'RUNNING' && x.id !== d.id);
