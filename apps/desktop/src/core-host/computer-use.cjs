@@ -46,7 +46,22 @@ const HELPER = path.join(__dirname, 'desktop-broker.py');
 const MAX_WINDOWS = 60, MAX_INK = 1296, HELPER_MS = 15000, BROWSER_WAIT_MS = 20000, ACTION_MS = 30000;
 const CAPTURES = 12, MAX_TEXT = 4000;
 
-const state = { python: null, scratch: null, browserExe: null, appmodel: null, stopped: false, chain: Promise.resolve(), generation: 0, busy: null, activeAbort: null, log: [], browser: null, ws: null, wsId: 0, wsPending: new Map() };
+const state = { python: null, scratch: null, browserExe: null, appmodel: null, stopped: false, stoppedSessions: new Set(), chain: Promise.resolve(), generation: 0, busy: null, activeAbort: null, log: [], browser: null, ws: null, wsId: 0, wsPending: new Map() };
+
+function isDesktopStopped(sessionKey = null) {
+  if (state.stopped) return true;
+  return Boolean(sessionKey && state.stoppedSessions.has(String(sessionKey)));
+}
+
+function rearmDesktop({ sessionKey = null } = {}) {
+  if (sessionKey) {
+    state.stoppedSessions.delete(String(sessionKey));
+  } else {
+    state.stopped = false;
+    state.stoppedSessions.clear();
+  }
+  return { stopped: state.stopped, stoppedSessions: state.stoppedSessions.size };
+}
 
 function configureComputerUse({ python, scratch, browserExe = null } = {}) {
   state.python = python && path.isAbsolute(python) ? python : null;
@@ -69,11 +84,11 @@ function browserAvailable() {
 // queued work the moment the Owner (or the agent) trips the emergency stop. Every run is
 // logged with monotonic timestamps so serialization is observable (and testable), never
 // assumed: intervals in state.log must never overlap.
-function enqueue(signal, reason, fn) {
-  if (state.stopped) return Promise.reject(Error('DESKTOP_STOPPED'));
+function enqueue(signal, reason, fn, sessionKey = null) {
+  if (isDesktopStopped(sessionKey)) return Promise.reject(Error('DESKTOP_STOPPED'));
   const generation = state.generation;
   const run = state.chain.then(() => {
-    if (state.stopped || state.generation !== generation) throw Error('DESKTOP_STOPPED');
+    if (isDesktopStopped(sessionKey) || state.generation !== generation) throw Error('DESKTOP_STOPPED');
     if (signal?.aborted) throw Error('DESKTOP_CANCELLED');
     const entry = { reason, start: performance.now(), end: null };
     state.log.push(entry); if (state.log.length > 32) state.log.shift();
@@ -669,13 +684,14 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
     const sessionId = execution?.ingress?.sessionId ?? execution?.exec?.sessionId ?? null;
     const ctx = sessionId ? broker.context(sessionId) : null;
     if (!ctx) throw Error('NO_ACTIVE_TURN');
+    const sessionKey = ctx.cliSession || sessionId || null;
     const signal = anySignal([ctx.signal, execution?.signal]);
-    return signal === ctx.signal ? ctx : { ...ctx, signal, requestPermission: (card, s = signal) => ctx.requestPermission(card, s) };
+    return { ...ctx, sessionKey, signal, requestPermission: (card, s = signal) => ctx.requestPermission(card, s) };
   };
 
   // Owner authorization identical to the workspace tools: real grants through Core's bridge.
   async function authorize(ctx, { op, scopeToken, card, parameters, driver, verify }) {
-    if (state.stopped) return { ok: false, error: 'DESKTOP_STOPPED' };
+    if (isDesktopStopped(ctx.sessionKey)) return { ok: false, error: 'DESKTOP_STOPPED' };
     if (settings?.autonomy() === 'read-only' && op !== 'cu-observe') return { ok: false, error: 'READ_ONLY_PROFILE' };
     const scope = [scopeToken, 'root:' + crypto.createHash('sha256').update(String(ctx.root || '')).digest('hex').slice(0, 16)];
     let mode = null;
@@ -696,15 +712,18 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
   const vision = () => { try { return visionCapable ? visionCapable() === true : false; } catch { return false; } };
 
   const list = [
-    tool({ name: 'computer_use_stop', description: 'EMERGENCY STOP: immediately halt all Computer-Use desktop and browser control for the rest of this Core session (serialization queue drained, automation browser killed). No re-approval re-enables it.',
+    tool({ name: 'computer_use_stop', description: 'EMERGENCY STOP: ONLY call this when the Owner explicitly commands an emergency halt of desktop/browser automation. Do NOT call it after normal task completion or retryable UI errors/pop-ups. Immediately halts active Computer-Use control and disables Computer-Use for the rest of this CLI session (no re-approval re-enables it in this session).',
       parameters: { type: 'object', properties: {} },
        execute: async (args, execution) => { try {
          const ctx = ctxOf(execution);
          const pending = state.chain;
-         state.generation++; state.stopped = true; state.activeAbort?.abort(); closeBrowser(); killHelper(); appmodelChannel.stopBridge(state.appmodel);
+         state.generation++;
+         if (ctx.sessionKey) state.stoppedSessions.add(String(ctx.sessionKey));
+         else state.stopped = true;
+         state.activeAbort?.abort(); closeBrowser(); killHelper(); appmodelChannel.stopBridge(state.appmodel);
          await pending;
          ctx.emit({ type: 'tool', badge: 'STOP', target: 'computer-use emergency stop engaged' });
-        return out({ ok: true, stopped: true, note: 'desktop control disabled until the Core host restarts' });
+        return out({ ok: true, stopped: true, scope: ctx.sessionKey ? 'session' : 'host', note: ctx.sessionKey ? 'desktop control disabled for the rest of this session; new sessions start clean' : 'desktop control disabled until the Core host restarts' });
       } catch (e) { return fail(e); } } },
       { readOnly: true }),
     tool({ name: 'computer_use_observe', description: 'Observe the desktop: list windows, optionally capture the screen or one window, and report what the active model can actually perceive. Capture asks the Owner to approve each exact target (one window, or the whole screen) unless the Owner set Gate Nonaktif; analysis is deterministic, never raw pixels. For a window target, regionX/regionY/regionW/regionH capture a tight window-relative region at native resolution (use it to READ small values such as dialog fields), and maxDim downscales the delivered image for fast loops (the result reports the scale; window coordinates stay authoritative).',
@@ -712,7 +731,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         regionX: { type: 'integer' }, regionY: { type: 'integer' }, regionW: { type: 'integer' }, regionH: { type: 'integer' }, maxDim: { type: 'integer' } } },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const target = args?.target === 'window' ? 'window' : 'screen';
         const wantCapture = args?.capture !== false;
         const fingerprint = target === 'window'
@@ -779,7 +798,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       // window before a composite operation failed.
       execute: async (args, execution) => { let applied = null, modalSeen = null, partial = null; try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
         let before = null, after = null, focusBefore = null, focusAfter = null;
         // Deferred verification (guarded chunks in computer_use_plan): no before/after shots; the
@@ -893,7 +912,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         required: ['title', 'action'] },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const fingerprint = windowFingerprint({ title: String(args?.title || ''), pid: args?.pid ?? null });
         let applied = null, modalSeen = null;
         const r = await authorize(ctx, { op: 'cu-uia', scopeToken: 'cu-uia:' + fingerprint,
@@ -937,7 +956,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       parameters: { type: 'object', properties: { open: { type: 'string' }, command: { type: 'object' } } },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         if (typeof args?.open === 'string' && args.open) {
           const doc = path.resolve(args.open);
           if (!path.isAbsolute(args.open) || !appmodelChannel.DOC_EXT.test(doc)) return out({ ok: false, error: 'APPMODEL_DOC_INVALID' });
@@ -993,7 +1012,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       parameters: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const port = Number(process.env.DAMAR_CU_DOM_PORT || 0);
         if (!port) return out({ ok: false, error: 'DOM_NOT_CONFIGURED', note: 'no CDP port configured for this session' });
         const expr = String(args?.expression || '');
@@ -1034,7 +1053,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
         required: ['op'] },
       execute: async (args, execution) => { try {
         const ctx = ctxOf(execution);
-        if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+        if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
         const op = String(args?.op || '');
         if (op === 'close') { const wasOpen = !!state.browser; closeBrowser(); return out({ ok: true, closed: true, wasOpen: wasOpen }); }
         if (!['open', 'navigate', 'click', 'type', 'read'].includes(op)) throw Error('BROWSER_OP_UNKNOWN');
@@ -1094,7 +1113,7 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       format: { type: 'string', enum: [...CONVERT_FORMATS] } }, required: ['title', 'input', 'output', 'format'] },
     execute: async (args, execution) => { try {
       const ctx = ctxOf(execution);
-      if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+      if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
       const format = String(args?.format || '').toLowerCase();
       const input = String(args?.input || ''), output = String(args?.output || '');
       if (!CONVERT_FORMATS.has(format)) return out({ ok: false, error: 'CONVERT_FORMAT_INVALID', dispatched: false });
@@ -1130,14 +1149,14 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
       steps: { type: 'array', maxItems: 160, items: { type: 'object' } }, post: { type: 'array', minItems: 1, items: { type: 'object' } } }, required: ['title', 'steps', 'post'] },
     execute: async (args, execution) => { try {
       const ctx = ctxOf(execution);
-      if (state.stopped) return out({ ok: false, error: 'DESKTOP_STOPPED' });
+      if (isDesktopStopped(ctx.sessionKey)) return out({ ok: false, error: 'DESKTOP_STOPPED' });
       const title = String(args?.title || ''), pid = Number.isSafeInteger(args?.pid) ? args.pid : null;
       const steps = Array.isArray(args?.steps) ? args.steps : [], post = Array.isArray(args?.post) ? args.post : [];
       const tools = byName();
       const call = async (name, a) => { const t = tools.get(name); if (!t || name === 'computer_use_plan') return { ok: false, error: 'TOOL_UNKNOWN' }; return JSON.parse(await t.execute(a, execution)); };
       const trace = [];
       const runner = createPlanRunner({ call, model: planModel, visionCapable: vision, appmodelConfigured: winTitle => appmodelAvailable() && state.appmodel.names.some(n => String(winTitle || '').toLowerCase().includes(n)),
-        stopped: () => state.stopped, log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
+        stopped: () => isDesktopStopped(ctx.sessionKey), log: e => { trace.push(e); try { planLog?.(e); } catch {} } });
       let res = null;
       // The plan verdict goes through Core's authority bridge like every other result point: the
       // driver runs the plan (each step is itself a gated, verified tool call), the verifier's
@@ -1179,5 +1198,5 @@ function createComputerUseTools({ AITool, authority, broker, settings = null, vi
   return list;
 }
 
-module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper,
+module.exports = { configureComputerUse, createComputerUseTools, closeBrowser, state, browserAvailable, helperStats, shutdownHelper: killHelper, isDesktopStopped, rearmDesktop,
   resultContract: { verdict, checksOf, dispatchFailure, inkSummary } };
