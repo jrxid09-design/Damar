@@ -110,7 +110,7 @@ async function coreRun() {
       const isRecovery = args.includes('--recover-from');
       // Retention runs before READY is published, so a returning `damar core start` sees the pruned state.
       child.on('message', m => {
-        if (m?.type === 'R7R3_CHILD_PID' && Number.isInteger(m.pid)) { watchdog.registerOwnedPid(m.pid); return; }
+        if (m?.type === 'R7R3_CHILD_PID' && Number.isInteger(m.pid)) { watchdog.registerOwnedPid(m.pid); state.supervisorPid = child.pid; state.corePid = m.pid; writeJson(P.run, state); return; }
         if (m?.type === 'R7R3_READY') {
           console.log('READY ' + session);
           pruneSessions(session, isRecovery ? last : null);
@@ -310,7 +310,8 @@ async function main(argv) {
     const s = await coreStart({ quiet: true });
     if (presencePids().length) { console.log('DAMAR Presence is already running.'); return; }
     const e = env(); delete e.ELECTRON_RUN_AS_NODE;
-    spawn(P.electron, [path.join(HOME, 'src', 'presence'), '--profile', P.profile, '--session', s.session], { cwd: HOME, env: e, detached: true, stdio: 'ignore' }).unref();
+    // never pin --session: Presence resolves last-core.json and rebinds across Core generations
+    spawn(P.electron, [path.join(HOME, 'src', 'presence'), '--profile', P.profile], { cwd: HOME, env: e, detached: true, stdio: 'ignore' }).unref();
     console.log('DAMAR Presence started.'); return;
   }
   if (cmd === 'shutdown') {

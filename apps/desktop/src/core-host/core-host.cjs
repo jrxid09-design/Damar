@@ -231,7 +231,7 @@ function parent(directory, resume, recoverFrom) {
   }
   const lifecycle = require('./core-lifecycle.cjs'), statusFile = path.join(directory, 'core-lifecycle.json');
   let currentResume = resume, activeChild = null, shutdownRequested = false, restartRequested = false, stopTimedOut = false;
-  let reserved = null, restartTimes = [], stopTimer = null;
+  let reserved = null, restartTimes = [], stopTimer = null, previousChildPid = null, forceKilledForRestart = false;
   const childEnv = cleanEnvironment(directory);
   // AUDIT5-001: refuse fixture mode against the production data root here in
   // the supervisor too, before any child is spawned. The child re-checks with
@@ -242,7 +242,7 @@ function parent(directory, resume, recoverFrom) {
     const effectiveRoot = childEnv.DAMAR_DATA_ROOT ? path.resolve(childEnv.DAMAR_DATA_ROOT).toLowerCase() : null;
     if (!effectiveRoot || effectiveRoot === supervisorProdRoot) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
   }
-  const mark = (state, reason = null) => { try { lifecycle.writeStatus(statusFile, { state, reason, attempt: restartTimes.length }); } catch {} };
+  const mark = (state, reason = null) => { try { lifecycle.writeStatus(statusFile, { state, reason, attempt: restartTimes.length, pid: activeChild?.pid ?? null, previousPid: previousChildPid }); } catch {} };
   const finishParent = code => { process.exitCode = code ?? 1; if (process.connected) process.disconnect(); };
   function requestStop() {
     if (shutdownRequested) return;
@@ -255,7 +255,7 @@ function parent(directory, resume, recoverFrom) {
     const args = [__filename, directory, ...(currentResume ? ['--resume'] : recoverFrom ? ['--recovered'] : [])];
     mark(currentResume ? 'RESUMING' : 'STARTING');
     const child = spawn(process.execPath, args, { env: childEnv, cwd: CANDIDATE, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
-    activeChild = child; restartRequested = false; reserved = null; stopTimedOut = false;
+    if (activeChild?.pid) previousChildPid = activeChild.pid; activeChild = child; restartRequested = false; reserved = null; stopTimedOut = false; mark(currentResume ? 'RESUMING' : 'STARTING');
     if (process.send && Number.isInteger(child.pid)) { try { process.send({ type: 'R7R3_CHILD_PID', pid: child.pid }); } catch {} }
     child.on('message', message => {
       if (message?.type === 'R7R3_READY') { mark('READY'); if (process.send) process.send({ type: 'R7R3_READY' }); return; }
@@ -269,9 +269,9 @@ function parent(directory, resume, recoverFrom) {
       }
       if (message?.type === 'R7R3_RESTART_CANCEL' && reserved?.requestId === message.requestId) { reserved = null; return; }
       if (message?.type === 'R7R3_RESTART_COMMIT' && reserved?.requestId === message.requestId && reserved.expiresAt > Date.now()) {
-        reserved = null; restartTimes.push(Date.now()); restartRequested = true; currentResume = true; mark('STOPPING_FOR_RESTART');
+        reserved = null; restartTimes.push(Date.now()); restartRequested = true; currentResume = true; previousChildPid = child.pid; mark('STOPPING_FOR_RESTART');
         if (child.connected) child.send({ type: 'R7R3_STOP' });
-        stopTimer = setTimeout(() => { if (activeChild === child && child.exitCode === null) { stopTimedOut = true; mark('STOP_TIMEOUT', 'RESTART_GRACEFUL_SHUTDOWN_TIMEOUT'); console.error('CORE_RESTART_TIMEOUT: existing session and Core process preserved; no force termination was attempted.'); } }, lifecycle.STOP_TIMEOUT_MS);
+        stopTimer = setTimeout(() => { if (activeChild === child && child.exitCode === null) { stopTimedOut = true; forceKilledForRestart = true; mark('STOP_TIMEOUT', 'RESTART_GRACEFUL_SHUTDOWN_TIMEOUT_FORCE_KILL_OWNED_PID'); console.error('CORE_RESTART_TIMEOUT: graceful stop timed out; terminating owned Core PID ' + child.pid + ' so restart completes with old PID dead before new PID starts.'); try { process.kill(child.pid, 'SIGKILL'); } catch {} } }, lifecycle.STOP_TIMEOUT_MS);
         stopTimer.unref?.(); return;
       }
       if (message?.type === 'R7R3_STOP') { requestStop(); return; }
@@ -284,6 +284,10 @@ function parent(directory, resume, recoverFrom) {
       if (shutdownRequested) { mark(code === 0 ? 'STOPPED' : 'STOP_FAILED', code === 0 ? null : 'CORE_EXIT_NONZERO'); finishParent(code === 0 ? 0 : code); return; }
       if (restartRequested) {
         const finished = fs.existsSync(path.join(directory, 'FINISHED.json'));
+        // Owner restart contract: old PID must be dead before new PID lives. A force-killed hung child
+        // cannot write FINISHED.json; resume the same session anyway (ledgers are append-only, work was
+        // refused admission while outstanding) instead of leaving Core dead.
+        if (forceKilledForRestart) { forceKilledForRestart = false; stopTimedOut = false; mark('RESTARTING', 'OLD_PID_FORCE_KILLED'); setTimeout(startChild, 100); return; }
         if (code !== 0 || !finished || stopTimedOut) {
           mark('RESTART_FAILED', !finished ? 'FINISHED_MARKER_MISSING' : code !== 0 ? 'CORE_EXIT_NONZERO' : 'SHUTDOWN_TIMEOUT');
           console.error('CORE_RESTART_FAILED: durable finish was not confirmed; session was preserved and no process was force-killed.');

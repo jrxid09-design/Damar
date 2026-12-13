@@ -19,6 +19,7 @@ const files = require('./renderer-files.cjs');
 const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = policy;
 const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, writeProjectsUiState, DEFAULTS } = require('./core-presence.cjs');
 const { probeCorePort, isFixturesBlockedOnProdRoot } = require('../core-host/core-watchdog.cjs');
+const werkudaraUi = require('./werkudara-ui-recovery.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
 const { createFoundryScreenCapturer } = require('./foundry-screen-capture.cjs');
@@ -226,7 +227,25 @@ function bindCore(force = false) {
       // Unreachable for 10 s: look for a newer Core session (bounded backoff) and ask supervisor to ensure Core is up.
       else if (s.reachable) { rebind.unreachableSince = null; rebind.delayMs = 2000; rebind.lastAuthRebindAt = 0; }
       else if (rebind.unreachableSince === null) { rebind.unreachableSince = Date.now(); scheduleRebind(); }
-      else if (Date.now() - rebind.unreachableSince > 10000) { scheduleRebind(); ensureCoreRunning('watcher-unreachable').catch(() => {}); }
+      else if (Date.now() - rebind.unreachableSince > 10000) {
+        scheduleRebind();
+        // Werkudara special access: Core alive but this UI stuck on a dead generation -> rebind to
+        // last-core.json now; relaunch the surface once per cooldown only if rebind cannot heal it.
+        const stuckMs = Date.now() - rebind.unreachableSince;
+        let port = 29623; try { port = Number(new URL(coreEndpoint()).port) || port; } catch {}
+        probeCorePort({ port }).then(probe => {
+          const decision = werkudaraUi.decideRecovery({ unreachableMs: stuckMs, corePortHealthy: Boolean(probe?.ok), lastRelaunchAt: rebind.lastWerkudaraRelaunchAt || 0 });
+          if (decision.action === 'rebind') {
+            werkudaraUi.journalRecovery(dataRoot(), { kind: 'ui-rebind', surface: 'presence', stuckMs, status: s.status || null, sessionDirectory });
+            bindCore(true);
+          } else if (decision.action === 'relaunch-ui' && !appQuitting && !SELFTEST) {
+            rebind.lastWerkudaraRelaunchAt = Date.now();
+            werkudaraUi.journalRecovery(dataRoot(), { kind: 'ui-relaunch', surface: 'presence', stuckMs, status: s.status || null, sessionDirectory });
+            app.relaunch({ args: werkudaraUi.relaunchArgs(process.argv.slice(1)) });
+            app.exit(0);
+          } else if (decision.action === 'ensure-core') ensureCoreRunning('watcher-unreachable').catch(() => {});
+        }).catch(() => ensureCoreRunning('watcher-unreachable').catch(() => {}));
+      }
       coreState = s; projection = project(s, config);
       if (activityBaseline === null && s.reachable) activityBaseline = (s.activity || []).reduce((m, a) => Math.max(m, a.seq + 1), 0);
       push();

@@ -92,10 +92,20 @@ function writeProjectsUiState(patch = {}, env = process.env) {
 // while the real Core was healthy (Owner report 2026-11-27). A candidate wins only if its session.json exists
 // and names this endpoint; if none matches the endpoint, the first candidate that exists at all is used.
 function resolveSessionDirectory({ session, profile, env = process.env } = {}) {
-  if (session) return session;
   const root = dataRoot(env);
   const candidates = [];
   try { const s = JSON.parse(fs.readFileSync(path.join(root, 'state', 'last-core.json'), 'utf8')).session; if (typeof s === 'string' && path.isAbsolute(s)) candidates.push(s); } catch {}
+  // Werkudara UI recovery (Owner 2026-12-13): an explicit --session must never pin Presence to a dead
+  // Core generation. When last-core.json names a different validated session in the same sessions root,
+  // that newer Core wins; the explicit session stays a fallback for isolated fixtures elsewhere.
+  if (session) {
+    const newer = candidates[0];
+    const read0 = dir => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); } catch { return null; } };
+    let ep = null; try { ep = coreEndpoint(env); } catch {}
+    if (newer && newer !== session && path.dirname(newer) === path.dirname(session) && read0(newer) && (!ep || read0(newer).address === ep)) return newer;
+    if (read0(session)) return session;
+    if (!newer) return session;
+  }
   try { const { UISettings } = require('../cli/ui-settings.cjs'); const s = new UISettings(profile || path.join(root, 'profile')).load().core_session; if (s) candidates.push(s); } catch {}
   const read = dir => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')); } catch { return null; } };
   let endpoint = null; try { endpoint = coreEndpoint(env); } catch {}
