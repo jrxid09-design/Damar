@@ -8,6 +8,8 @@
 //    user) never carries one CLI session's content into another session's prompt, and so the Owner can turn it off.
 //  - hasCredential(): refuses recognisable credentials in persistent memory (same finite approach as the cognitive
 //    runtime's privacy guard: labelled/prefixed secrets only, never a universal secret detector).
+const selfModel = require('./self-model.cjs');
+
 const DEFAULTS = () => ({ memoryEnabled: true, memoryConsent: 'always', memoryRetentionDays: 0, memoryContextChars: 6000, historyTurns: 20, historyChars: 48000, mind: 'on' });
 const int = (lo, hi) => v => Number.isSafeInteger(v) && v >= lo && v <= hi;
 const RULES = {
@@ -60,6 +62,7 @@ function ownerProfileBlock(settings) {
 function contextFor({ settings, projectMemory, persistentMemory = null, root, text, history = [], skills = [] }) {
   const c = sanitize(settings?.cognitive?.());
   const ownerProfile = ownerProfileBlock(settings);
+  const self = selfModel.composeContext(text);
   const memory = !c.memoryEnabled || !projectMemory ? null : projectMemory.select ? projectMemory.select(root, text, { maxChars: c.memoryContextChars, retentionDays: c.memoryRetentionDays })
     : { text: projectMemory.context(root), used: null, of: null };
   const memoryNote = memory?.text || null;
@@ -67,6 +70,7 @@ function contextFor({ settings, projectMemory, persistentMemory = null, root, te
   const skillNote = skills.length ? skills.map(s => `Skill ${s.name}: ${s.body}`).join('\n\n').slice(0, 8000) : null;
   const h = boundHistory(history, { turns: c.historyTurns, chars: c.historyChars });
   const messages = [
+    { role: 'system', content: self.text },
     ...(ownerProfile ? [{ role: 'system', content: ownerProfile }] : []),
     ...(persistentNote ? [{ role: 'system', content: persistentNote }] : []),
     ...(memoryNote ? [{ role: 'system', content: memoryNote }] : []),
@@ -74,7 +78,7 @@ function contextFor({ settings, projectMemory, persistentMemory = null, root, te
     ...h.rows,
     { role: 'user', content: text },
   ];
-  return { messages, trace: { type: 'cognitive', ownerProfile: !!ownerProfile,
+  return { messages, trace: { type: 'cognitive', selfModel: { cards: self.cardsTaken, chars: self.chars }, ownerProfile: !!ownerProfile,
     persistentMemory: c.memoryEnabled ? { used: persistentMemory?.used ?? 0, chars: persistentNote?.length ?? 0 } : 'off',
     memory: c.memoryEnabled ? { notes: memory?.used ?? 0, of: memory?.of ?? 0, chars: memoryNote?.length ?? 0 } : 'off',
     skills: skills.map(s => s.name), history: { messages: h.rows.length, chars: h.chars, dropped: h.dropped }, mind: c.mind } };
@@ -200,7 +204,9 @@ function installAssemble({ aiRuntime, settings }) {
     const idRule = identityDirective();
     const hasOwnerProfile = extra.some(s => s.includes('<owner-profile>'));
     const ownerProfile = hasOwnerProfile ? null : ownerProfileBlock(settings);
-    const add = [...(ownerProfile ? [ownerProfile] : []), ...extra, ...(idRule ? [idRule] : []), languageDirective(settings)].join('\n\n');
+    const lastUser = [...all].reverse().find(m => m.role === 'user' && typeof m.content === 'string');
+    const selfBlock = selfModel.hasSelfModel(all) ? null : selfModel.composeContext(lastUser?.content || '').text;
+    const add = [...(selfBlock ? [selfBlock] : []), ...(ownerProfile ? [ownerProfile] : []), ...extra, ...(idRule ? [idRule] : []), languageDirective(settings)].join('\n\n');
     const i = r.messages.findIndex(m => m.role === 'system');
     let messages = i < 0 ? [{ role: 'system', content: add }, ...r.messages] : r.messages.map((m, j) => (j === i ? { ...m, content: `${m.content}\n\n${add}` } : m));
     if (idRule) {
