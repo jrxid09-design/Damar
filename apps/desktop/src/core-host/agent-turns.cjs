@@ -459,7 +459,8 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       noteEscapedDenial(error, denialsBeforeFirstPass);
       turn.error = String(error?.code || error?.message || error).slice(0, 200);
       await escalateIfEmpty();
-      salvageFinal();
+      // A policy refusal is not a provider outage. Keep the failure and its journal entry.
+      if (!harness.classifyCoreDenial(error)) salvageFinal();
     }
     // Werkudara redispatch: a policy denial against one tool must not kill a
     // turn that was otherwise working. When a pass dies on POLICY_DENIED, the
@@ -467,7 +468,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // as off-limits, so the model finishes with the tools that remain. A
     // second denial fails the turn as before.
     let redispatches = 0;
-    if (turn.error === 'POLICY_DENIED' && !turn.abort.signal.aborted && !turn.executionExpired) {
+    if (turn.error === 'POLICY_DENIED' && !turn.denials.some(d => d.category === 'KILL_SWITCH') && !turn.abort.signal.aborted && !turn.executionExpired) {
       redispatches = 1;
       turn.error = null;
       const lastD = turn.denials.at(-1);

@@ -59,13 +59,16 @@ test('PRE-01: five refusal categories land in the journal with category, tool, r
   }
   // Defense-in-depth: a POLICY_DENIED thrown directly out of aiRuntime.stream (outside runOne) is still journaled.
   const dirStream = tmpdir(t, 'pre01stream');
+  let attempts = 0;
   const turnsStream = makeTurns(dirStream, { stream: async function* () {
+    attempts++;
     yield { toolCalls: [{ name: 'workspace_write' }] };
     throw Object.assign(Error('Kill switch engaged'), { code: 'POLICY_DENIED' });
   } }, { settings: { autonomy: () => 'nonaktif', route: () => [] } });
   const ts = turnsStream.start({ cliSession: SESSION, client: CLIENT, text: 'uji stream throw', cwd: ws, owner: true });
   const fsFinal = await waitFinal(turnsStream, ts.turnId);
   assert.equal(fsFinal.status, 'FAILED');
+  assert.equal(attempts, 1, 'a kill switch must prevent redispatch');
   const streamDenied = readJsonl(path.join(dirStream, 'agent-turns.jsonl')).find(r => r.type === 'POLICY_DENIED');
   assert.ok(streamDenied, 'stream-level POLICY_DENIED must be journaled');
   assert.equal(streamDenied.category, 'KILL_SWITCH');
