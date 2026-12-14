@@ -886,7 +886,7 @@
 
 
     .mode-detail-panel {
-      position: static; flex: 0 1 auto; width: 100%; max-height: min(34vh, 300px);
+      position: static; flex: 0 1 auto; width: 100%; max-height: min(24vh, 230px);
       overflow: auto; padding: 10px 12px; margin-top: 6px; border-radius: 12px;
       background: rgba(9, 10, 13, 0.92); border: 1px solid rgba(var(--border-rgb),0.42);
       box-shadow: 0 10px 28px rgba(0,0,0,0.55); backdrop-filter: blur(14px);
@@ -1992,6 +1992,7 @@
           <div style="display:flex;gap:4px;margin-top:6px;">
             <button class="ember-btn" id="btnGlobeReset" style="flex:1;padding:2px 4px;font-size:9.5px;">Reset</button>
             <button class="ember-btn" id="btnGlobePause" style="flex:1;padding:2px 4px;font-size:9.5px;">Jeda</button>
+            <button class="ember-btn active" id="btnSatellites" style="flex:1;padding:2px 4px;font-size:9.5px;" title="Satelit live CelesTrak SGP4">Satelit</button>
           </div>
         </aside>
 
@@ -2166,6 +2167,7 @@
   <!-- Optional Natural Earth 1:110m Vector Atlas (Graceful Offline Fallback Built In) -->
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js" defer></script>
 
   <script>
     (function () {
@@ -2416,6 +2418,10 @@
         quality: "high",
         globeMode: "global",
         globePaused: false,
+        satellitesOn: true,
+        satellites: [],
+        satelliteStatus: "Memuat satelit CelesTrak...",
+        satelliteUpdatedAt: null,
         globeZoom: 1.0,
         globeRotLon: 155 * Math.PI / 180,
         globeRotLat: -4 * Math.PI / 180,
@@ -3538,7 +3544,7 @@
             el.innerHTML =
               '<span class="gfl-swatch" title="Banjir trafik yang menyerang jaringan atau server"><span class="gfl-line" style="background:${themePalette().network};"></span>Serangan jaringan</span>' +
               '<span class="gfl-swatch" title="Permintaan web berbahaya ke situs atau aplikasi yang diblokir"><span class="gfl-line" style="background:${themePalette().web};"></span>Serangan aplikasi web</span>' +
-              `<span>Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar (${pairsCount} pasangan)</span>`;
+              `<span>Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar (${pairsCount} pasangan)</span><span>${escHtml(state.satellitesOn ? state.satelliteStatus : "Satelit dimatikan")}</span>`;
           } else {
             const detail = flows.reason || flows.error || "tidak tersedia";
             el.textContent = `Aliran serangan antarnegara (Cloudflare Radar): ${detail}`;
@@ -4112,6 +4118,80 @@
         return { x: x1, y: y2, z: z2 };
       }
 
+
+      async function loadSatellites() {
+        const groups = ["stations", "weather", "science"];
+        try {
+          if (!window.satellite?.twoline2satrec) throw new Error("mesin SGP4 belum termuat");
+          const texts = await Promise.all(groups.map(async group => {
+            const res = await fetch(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${group}&FORMAT=tle`);
+            if (!res.ok) throw new Error("CelesTrak " + res.status);
+            return res.text();
+          }));
+          const sats = [];
+          const seen = new Set();
+          for (const text of texts) {
+            const lines = text.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+            for (let i = 0; i + 2 < lines.length && sats.length < 140; i += 3) {
+              const name = lines[i].replace(/^0\s+/, "");
+              const line1 = lines[i + 1];
+              const line2 = lines[i + 2];
+              if (!line1.startsWith("1 ") || !line2.startsWith("2 ") || seen.has(name)) continue;
+              seen.add(name);
+              try { sats.push({ name, satrec: window.satellite.twoline2satrec(line1, line2) }); } catch {}
+            }
+          }
+          if (!sats.length) throw new Error("data satelit kosong");
+          state.satellites = sats;
+          state.satelliteUpdatedAt = new Date();
+          state.satelliteStatus = `${sats.length} satelit CelesTrak SGP4, elemen dimuat ${state.satelliteUpdatedAt.toLocaleTimeString("id-ID")}`;
+        } catch (e) {
+          state.satellites = [];
+          state.satelliteStatus = "Satelit live tidak tersedia: " + e.message;
+        }
+        syncGlobeFlowLegend();
+      }
+      function renderSatellites(cx, cy, baseR, rotY, rotX) {
+        if (!state.satellitesOn || !state.satellites.length || !window.satellite?.propagate) return;
+        const now = new Date();
+        const gmst = window.satellite.gstime(now);
+        const palette = themePalette();
+        let drawn = 0;
+        for (const sat of state.satellites) {
+          try {
+            const pv = window.satellite.propagate(sat.satrec, now);
+            if (!pv?.position) continue;
+            const geo = window.satellite.eciToGeodetic(pv.position, gmst);
+            const lat = window.satellite.degreesLat(geo.latitude);
+            const lon = window.satellite.degreesLong(geo.longitude);
+            const altKm = Math.max(0, geo.height || 0);
+            const radius = 1.06 + Math.min(0.30, altKm / 30000);
+            const v = latLonToVec3(lat, lon);
+            const r = rotateVec3({ x: v.x * radius, y: v.y * radius, z: v.z * radius }, rotY, rotX);
+            const sx = cx + r.x * baseR;
+            const sy = cy - r.y * baseR;
+            const alpha = r.z >= 0 ? 0.95 : 0.28;
+            gCtx.save();
+            gCtx.globalAlpha = alpha;
+            gCtx.strokeStyle = palette.accent2;
+            gCtx.fillStyle = palette.pale;
+            gCtx.lineWidth = 1;
+            gCtx.beginPath();
+            gCtx.moveTo(sx - 4, sy); gCtx.lineTo(sx + 4, sy);
+            gCtx.moveTo(sx, sy - 3); gCtx.lineTo(sx, sy + 3);
+            gCtx.stroke();
+            gCtx.beginPath(); gCtx.arc(sx, sy, 1.7, 0, Math.PI * 2); gCtx.fill();
+            if (drawn < 8 && r.z > 0.25) {
+              gCtx.font = "8px Segoe UI";
+              gCtx.fillText(sat.name.slice(0, 18), sx + 5, sy - 4);
+            }
+            gCtx.restore();
+            drawn++;
+          } catch {}
+        }
+        state.satelliteDrawn = drawn;
+      }
+
       function renderGlobe(nowSec) {
         const dim = resizeCanvasHiDPI(globeCanvas);
         if (!dim) return;
@@ -4132,15 +4212,23 @@
         state.globeRotLat += (state.globeTargetLat - state.globeRotLat) * 0.08;
 
         // 1. Atmospheric outer Fresnel glow
-        const outerGrad = gCtx.createRadialGradient(cx, cy, baseR * 0.72, cx, cy, baseR * 1.32);
-        outerGrad.addColorStop(0, themeRgba(themePalette().accent, 0));
-        outerGrad.addColorStop(0.68, themeRgba(themePalette().accent, 0.14));
-        outerGrad.addColorStop(0.84, themeRgba(themePalette().accent2, 0.22));
-        outerGrad.addColorStop(1, "rgba(6, 7, 8, 0)");
+        const haloR = baseR * 1.46;
+        const outerGrad = gCtx.createRadialGradient(cx, cy, baseR * 0.86, cx, cy, haloR);
+        const haloStops = [
+          [0, 0], [0.18, 0.012], [0.30, 0.035], [0.40, 0.075], [0.48, 0.13],
+          [0.56, 0.19], [0.63, 0.22], [0.70, 0.20], [0.78, 0.145], [0.86, 0.085],
+          [0.92, 0.045], [0.97, 0.016], [1, 0],
+        ];
+        for (const [stop, alpha] of haloStops) {
+          outerGrad.addColorStop(stop, themeRgba(stop < 0.63 ? themePalette().accent : themePalette().accent2, alpha));
+        }
+        gCtx.save();
+        gCtx.globalCompositeOperation = "lighter";
         gCtx.fillStyle = outerGrad;
         gCtx.beginPath();
-        gCtx.arc(cx, cy, baseR * 1.32, 0, Math.PI * 2);
+        gCtx.arc(cx, cy, haloR, 0, Math.PI * 2);
         gCtx.fill();
+        gCtx.restore();
 
         // 2. Back Orbital Ring
         if (q !== "minimal") drawOrbitalRing(cx, cy, baseR * 1.24, 0.34, nowSec * 0.18, true);
@@ -4163,11 +4251,16 @@
         }
 
         // 5. Crisp Rim & Subtle Scanline Sweep
-        gCtx.strokeStyle = themeRgba(themePalette().accent2, 0.58);
-        gCtx.lineWidth = 1.4;
+        gCtx.save();
+        gCtx.strokeStyle = themeRgba(themePalette().accent2, 0.42);
+        gCtx.lineWidth = 1.1;
+        gCtx.shadowColor = themePalette().accent2;
+        gCtx.shadowBlur = 18;
         gCtx.beginPath();
         gCtx.arc(cx, cy, baseR, 0, Math.PI * 2);
         gCtx.stroke();
+        gCtx.restore();
+        renderSatellites(cx, cy, baseR, state.globeRotLon, state.globeRotLat);
 
         if (q === "ultra" || q === "high") {
           const scanY = cy - baseR + ((nowSec * 34) % (baseR * 2));
@@ -5934,6 +6027,13 @@
         });
         document.getElementById("btnTheme").addEventListener("click", () => openAppWindow("theme"));
         document.getElementById("btnOpenAi").addEventListener("click", () => openAppWindow("ai"));
+        document.getElementById("btnSatellites").addEventListener("click", (e) => {
+          state.satellitesOn = !state.satellitesOn;
+          e.currentTarget.classList.toggle("active", state.satellitesOn);
+          if (state.satellitesOn && !state.satellites.length) loadSatellites();
+          syncGlobeFlowLegend();
+          showToast(state.satellitesOn ? state.satelliteStatus : "Satelit dimatikan.");
+        });
         document.getElementById("btnGlobeReset").addEventListener("click", () => { resetGlobeCamera(); renderModeDetail(); showToast("Kamera globe direset ke posisi awal."); });
         document.getElementById("btnGlobePause").addEventListener("click", (e) => {
           state.globePaused = !state.globePaused;
@@ -6130,6 +6230,8 @@
 
         // Live data polling: threat-intel on load + every 60s; Core via parent postMessage on load + every 30s
         fetchThreatIntel();
+        setTimeout(loadSatellites, 1200);
+        setInterval(loadSatellites, 2 * 60 * 60 * 1000);
         requestCoreData();
         setInterval(fetchThreatIntel, 60000);
         setInterval(requestCoreData, 30000);
