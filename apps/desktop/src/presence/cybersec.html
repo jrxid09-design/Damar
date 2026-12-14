@@ -3352,7 +3352,7 @@
         let title = "", sub = "", body = "";
         if (mode === "global") {
           title = "Global Network: aliran serangan antarnegara";
-          sub = "Hanya busur Cloudflare Radar 24 jam. Titik indikator tidak dicampur di mode ini.";
+          sub = "Busur Cloudflare Radar 24 jam dan titik indikator ancaman padat seperti tampilan sebelumnya.";
           const rows = flows.slice(0, 12).map(f => `<tr><td>${escHtml(f.originCountryName || f.originCountry || f.originCc || f.origin || "-")}</td><td>${escHtml(f.targetCountryName || f.targetCountry || f.targetCc || f.target || "-")}</td><td>${escHtml(f.layer === "L7" ? "Serangan aplikasi web" : "Serangan jaringan")}</td><td>${escHtml(f.valuePct != null ? Number(f.valuePct).toFixed(2) + "%" : "-")}</td></tr>`);
           body = `<table class="mode-table"><thead><tr><th>Asal</th><th>Tujuan</th><th>Jenis</th><th>Porsi</th></tr></thead><tbody>${modeRows(rows, "Aliran global belum tersedia dari Cloudflare Radar.")}</tbody></table>`;
         } else if (mode === "local") {

@@ -187,9 +187,12 @@ $rawListeners=@(Get-NetTCPConnection -State Listen | Select-Object -First 300)
 $rawUdp=@(Get-NetUDPEndpoint | Select-Object -First 100)
 $pids=@($rawConns.OwningProcess + $rawListeners.OwningProcess + $rawUdp.OwningProcess | Sort-Object -Unique)
 $procs=@{}
-foreach ($pidValue in $pids) {
-  $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue
-  if ($proc) { $procs[[int]$proc.ProcessId]=[pscustomobject]@{pid=[int]$proc.ProcessId;name=$proc.Name;path=$proc.ExecutablePath;commandLine=$proc.CommandLine;parentPid=[int]$proc.ParentProcessId;sessionId=[int]$proc.SessionId;startedAt=if($proc.CreationDate){$proc.CreationDate.ToUniversalTime().ToString('o')}else{$null}} }
+foreach ($proc in @(Get-Process -Id $pids -ErrorAction SilentlyContinue)) {
+  $name=[string]$proc.ProcessName
+  if ($name -and $name -notmatch '\.') { $name="$name.exe" }
+  $path=$null; try { $path=$proc.Path } catch {}
+  $started=$null; try { $started=$proc.StartTime.ToUniversalTime().ToString('o') } catch {}
+  $procs[[int]$proc.Id]=[pscustomobject]@{pid=[int]$proc.Id;name=$name;path=$path;commandLine=$null;parentPid=$null;sessionId=[int]$proc.SessionId;startedAt=$started}
 }
 $conns=@($rawConns | ForEach-Object {
   $p=$procs[[int]$_.OwningProcess]
@@ -284,6 +287,13 @@ $rules=@(Get-NetFirewallRule -DisplayName 'DAMAR-BLOCK-*' | ForEach-Object {
     return result;
   }
 
+  async function processCommandLine(pid) {
+    if (platform !== 'win32') return null;
+    try {
+      const raw = await runPowerShell(`$p=Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction SilentlyContinue; if($p){$p.CommandLine}`, 10000);
+      return raw.trim() || null;
+    } catch { return null; }
+  }
   async function killProcess(input) {
     const pid = Number(input.pid);
     if (!Number.isSafeInteger(pid) || pid <= 4) throw fail('PID_TIDAK_VALID');
