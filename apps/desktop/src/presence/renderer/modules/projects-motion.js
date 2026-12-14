@@ -11,7 +11,7 @@ function restArms(rig, blend, gesture, t) {
     const suffix=side>0?'_L':'_R';
     const upper=rig.bones['UpperArm'+suffix], fore=rig.bones['ForeArm'+suffix], hand=rig.bones['Hand'+suffix];
     const start=rig.root.worldToLocal(upper.getWorldPosition(new V()));
-    const goal=new V(side*.155,1.015+(side<0 ? .025+.16*gesture:0),.305);
+    const goal=new V(side*.155,(rig.lowPoly ? 1.053 : 1.015)+(side<0 ? .025+.16*gesture:0),.305);
     const axis=goal.clone().sub(start), length=Math.min(.561,axis.length());
     axis.normalize();
     const along=(length*length+.2975**2-.2655**2)/(2*length);

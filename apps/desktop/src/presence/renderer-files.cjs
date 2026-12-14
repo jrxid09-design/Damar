@@ -74,6 +74,7 @@ const FILES = Object.freeze({
   '/modules/damar_project_Dashboard.html': 'modules/damar_project_Dashboard.html',
   '/modules/damar_project_3d.html': 'modules/damar_project_3d.html',
   '/modules/projects-tailwind.css': 'modules/projects-tailwind.css',
+  '/modules/assets/foundry-low.js': 'modules/assets/foundry-low.js',
   '/modules/assets/portrait-mesh.js': 'modules/assets/portrait-mesh.js',
   '/modules/projects-motion.js': 'modules/projects-motion.js',
   '/modules/projects-wardrobe.js': 'modules/projects-wardrobe.js',

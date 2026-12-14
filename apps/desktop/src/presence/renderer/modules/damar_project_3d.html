@@ -215,6 +215,7 @@
         <button data-cam="portal" type="button" class="cam-btn pb-0.5 border-b-2 border-transparent text-ember-200/75 hover:text-ember-50 transition">Council Gate</button>
         <button data-cam="monitor" type="button" class="cam-btn pb-0.5 border-b-2 border-transparent text-ember-200/75 hover:text-ember-50 transition">Monitor</button>
         <button data-cam="mcp" type="button" class="cam-btn pb-0.5 border-b-2 border-transparent text-ember-200/75 hover:text-ember-50 transition">Layar MCP</button>
+        <button id="low-poly" type="button" disabled aria-pressed="false" title="Gunakan model karakter ringan" class="pb-0.5 border-b-2 border-transparent text-ember-200/75 hover:text-ember-50 transition">Low poly</button>
       </div>
 
       <!-- Right: Cinema + Export + Manual Input -->
@@ -1951,7 +1952,84 @@
 
     function animateEyeBlink(rig, t, phase = 0) {
       const speaker = state.pandawaStates[rig.root.userData.id]?.speaking === true;
-      expressPortrait(rig, t, phase, speaker);
+      if (!rig.lowPoly) expressPortrait(rig, t, phase, speaker);
+    }
+
+    async function loadLowFigures(rigs) {
+      if (!window.FOUNDRY_LOW_B64) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = './assets/foundry-low.js';
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+      const loader = new THREE.GLTFLoader();
+      // Decode embedded PNGs through img-src blob: without network access.
+      loader.register(parser => {
+        parser.textureLoader = new THREE.TextureLoader();
+        return { name: 'FoundryLocalImages' };
+      });
+      const bytes = base64ToArrayBuffer(window.FOUNDRY_LOW_B64);
+      delete window.FOUNDRY_LOW_B64;
+      const gltf = await loader.parseAsync(bytes, '');
+      const figures = rigs.map(rig => {
+        const id = rig.root.userData.id;
+        const source = gltf.scene.getObjectByName(id);
+        const indices = source.geometry.attributes.skinIndex.array;
+        const remap = source.skeleton.bones.map(bone => {
+          const name = bone.name.slice(id.length + 2);
+          const index = rig.skeleton.bones.indexOf(rig.bones[name]);
+          if (index < 0) throw new Error('Unknown joint ' + bone.name);
+          return index;
+        });
+        for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]];
+        const low = new THREE.SkinnedMesh(source.geometry, source.material);
+        low.bind(rig.skeleton, new THREE.Matrix4());
+        low.castShadow = low.receiveShadow = true;
+        low.frustumCulled = false;
+        low.userData = rig.root.userData;
+        const detailed = [];
+        rig.root.traverseVisible(o => {
+          if (o.isMesh && o !== rig.mandala && !o.material.transparent) detailed.push(o);
+        });
+        return { rig, low, detailed };
+      });
+      for (const {rig, low} of figures) {
+        rig.root.add(low);
+        clickables.push(low);
+      }
+      return figures;
+    }
+
+    function initFigureQuality() {
+      const button = document.getElementById('low-poly');
+      const rigs = [damarRig, ...PANDAWA_DEF.map(p => pandawaActors[p.id].rig)];
+      let figures;
+      button.disabled = false;
+      button.onclick = async () => {
+        const enabled = button.getAttribute('aria-pressed') !== 'true';
+        button.disabled = true;
+        button.textContent = 'Memuat…';
+        try {
+          figures ||= await loadLowFigures(rigs);
+          for (const {rig, low, detailed} of figures) {
+            low.visible = rig.lowPoly = enabled;
+            for (const part of detailed) part.visible = !enabled;
+          }
+          button.setAttribute('aria-pressed', String(enabled));
+          button.classList.toggle('cam-active', enabled);
+          try { localStorage.setItem('foundry-low-poly', String(enabled)); } catch {}
+        } catch (error) {
+          console.warn('Low poly', error);
+          showToast('Model ringan gagal dimuat. Model detail tetap aktif.');
+        } finally {
+          button.textContent = 'Low poly';
+          button.disabled = false;
+        }
+      };
+      try { if (localStorage.getItem('foundry-low-poly') === 'true') button.click(); } catch {}
     }
 
     async function createSculptedCharacter({ id, entityType, isDamar, archetype, accentColor, skinColor, beskapColor = null, velvetColor = null, sampurColor = null, scale = 1.0, broadBuild = false }) {
@@ -2029,7 +2107,7 @@
         root.add(contact);
       }
       root.scale.setScalar(scale);
-      const rig = { root, bones, mandala, portrait };
+      const rig = { root, bones, mandala, portrait, skeleton };
       tailorFigure(rig, skeleton, archetype, {coat:beskapColor,trim:velvetColor,skin:skinColor,weave:realFabricNor}, clickables);
       return rig;
     }
@@ -3594,7 +3672,7 @@
         if (camCtrl.dragging && !camCtrl.moved && !state.cinemaMode) {
           pointer.x = (e.clientX / window.innerWidth) * 2 - 1; pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
           raycaster.setFromCamera(pointer, camera);
-          const hits = raycaster.intersectObjects(clickables, false);
+          const hits = raycaster.intersectObjects(clickables.filter(o => o.visible), false);
           if (hits.length > 0 && hits[0].object.userData.entityType) inspectWorldEntity(hits[0].object.userData.entityType, hits[0].object.userData.id);
         }
         camCtrl.dragging = false;
@@ -3795,6 +3873,7 @@
       moduleBridge = connectModule('developer', applyCoreTruth);
       startTerminalLoop();
       await buildSanctumWorld();
+      initFigureQuality();
       checkNewlyApprovedProjectsTeleport();
       requestAnimationFrame(animate);
     });

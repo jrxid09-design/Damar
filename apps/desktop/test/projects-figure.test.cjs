@@ -65,3 +65,32 @@ test('Stance foot stays planted through two strides even on a rotated and scaled
   }
   assert.ok(peak>.19);
 });
+
+test('Low figures share two baked maps, one material and centered skin coordinates', () => {
+  load('assets/foundry-low.js').runInContext(runtime);
+  const bytes = Buffer.from(runtime.window.FOUNDRY_LOW_B64, 'base64');
+  assert.equal(bytes.readUInt32LE(8), bytes.length);
+  const glb = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  assert.equal(glb.materials.length, 1);
+  assert.equal(glb.images.length, 2);
+  const material = glb.materials[0];
+  assert.ok(material.normalTexture);
+  assert.ok(material.pbrMetallicRoughness.baseColorTexture);
+  assert.equal(material.pbrMetallicRoughness.metallicRoughnessTexture, undefined);
+  const actors = glb.nodes.filter(node => node.mesh !== undefined);
+  assert.deepEqual(actors.map(a => a.name).sort(), ['damar','janaka','nakula','puntadewa','sadewa','werkudara']);
+  for (const actor of actors) {
+    const { primitives } = glb.meshes[actor.mesh];
+    assert.equal(primitives.length, 1);
+    const { attributes, indices, material } = primitives[0];
+    assert.equal(material, 0);
+    assert.ok(glb.accessors[indices].count / 3 <= 12500);
+    const position = glb.accessors[attributes.POSITION];
+    assert.ok(Math.abs(position.min[0] + position.max[0]) < .1);
+    assert.ok(position.max[1] > 1.7 && Math.abs(position.min[1]) < .025);
+    for (const key of ['TEXCOORD_0', 'NORMAL', 'JOINTS_0', 'WEIGHTS_0']) {
+      assert.equal(glb.accessors[attributes[key]].count, position.count);
+    }
+    assert.ok(glb.skins[actor.skin].joints.every(i => glb.nodes[i].name.startsWith(actor.name + '__')));
+  }
+});
