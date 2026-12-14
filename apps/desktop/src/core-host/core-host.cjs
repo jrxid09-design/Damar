@@ -336,6 +336,7 @@ async function child(directory, resume, recovered = false) {
   });
   // Materialize the (empty, valid) durable job state so inherited crash recovery always has a source to copy.
   if (!resume && !recovered) try { fs.writeFileSync(path.join(directory, 'jobs.json'), JSON.stringify({ schemaVersion: 1, sequence: 0, plans: [], events: [] }), { flag: 'wx', mode: 0o600 }); } catch {}
+  let consoleLifecycle;
   let shutdownTurns = async () => {}, shutdownGateway = async () => {}, shutdownCatalogSync = () => {}, sandboxLifecycle = null, activeVoiceEngines = null;
   const fixturesEnabled = process.env.DAMAR_CORE_TEST_FIXTURES === '1';
   const prodDataRoot = path.resolve(process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
@@ -1086,6 +1087,9 @@ async function child(directory, resume, recovered = false) {
       if (memGate.authorization !== undefined) req.headers.authorization = memGate.authorization;
       app(req, res);
     });
+    // The embedded app does not run src/server.js. Own its admission lifecycle here.
+    consoleLifecycle = require(path.join(copyRoot, 'src/serverLifecycle.js'));
+    consoleLifecycle.transitionLifecycle(consoleLifecycle.LIFECYCLE_STATES.RUNNING);
     const info = { address: runtime.address, readRoutes: READ_ROUTES, canonicalFiles: copy.length, snapshotAggregate: snapshotManifest.src.aggregate, providers: Object.keys(providers), pid: process.pid, resumed: resume, recovered };
     fs.writeFileSync(path.join(directory, 'core-host.json'), JSON.stringify(info));
     console.log(JSON.stringify({ status: 'READY', ...info, directory, readRoutes: READ_ROUTES.length, supervisor: 'OFF', liveInference: false }));
@@ -1120,11 +1124,15 @@ async function child(directory, resume, recovered = false) {
   process.on('exit', stopVoice);
   let stopping;
   const closeServerSockets = () => { try { runtime.server?.closeIdleConnections?.(); runtime.server?.closeAllConnections?.(); } catch {} };
-  const stop = () => stopping ||= shutdownTurns().catch(() => {})
+  const stop = () => stopping ||= Promise.resolve().then(() => {
+    consoleLifecycle.transitionLifecycle(consoleLifecycle.LIFECYCLE_STATES.SHUTTING_DOWN);
+    return shutdownTurns().catch(() => {});
+  })
     .then(() => { try { shutdownCatalogSync(); } catch {} })
     .then(() => shutdownGateway().catch(() => {}))
     .then(() => { stopVoice(); releaseGrants(); closeServerSockets(); })
     .then(() => runtime.stop())
+    .then(() => consoleLifecycle.transitionLifecycle(consoleLifecycle.LIFECYCLE_STATES.STOPPED))
     .then(() => Promise.all(Object.values(providers).map(p => p.close())))
     .then(() => { if (process.connected) process.disconnect(); setTimeout(() => process.exit(0), 120); });
   process.once('SIGINT', stop); process.once('SIGTERM', stop);

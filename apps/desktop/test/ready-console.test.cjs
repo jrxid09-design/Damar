@@ -1,0 +1,43 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const { spawn } = require('node:child_process');
+const sleep = require('node:timers/promises').setTimeout;
+const root = path.resolve(__dirname, '..');
+test('READY admits the seven authenticated Control console reads', {
+  skip: !fs.existsSync(path.join(root,'core-snapshot/SNAPSHOT_MANIFEST.json')) && 'build the desktop snapshot first',
+  timeout: 90000
+}, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'damar-console-'));
+  const session = path.join(dir,'session');
+  const socket = require('node:net').createServer();
+  await new Promise(resolve => socket.listen(0,'127.0.0.1',resolve));
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const child = spawn(process.execPath,[path.join(root,'src/core-host/core-host.cjs'),session],{
+    windowsHide:true, stdio:'ignore', env:{...process.env, NODE_ENV:'test', DAMAR_CORE_TEST_FIXTURES:'1',
+      DAMAR_CORE_PORT:String(port), DAMAR_DATA_ROOT:dir, DAMAR_EGRESS:'loopback', DAMAR_CORE_HOST_CHILD:'0',
+      DAMAR_CORE_SNAPSHOT:path.join(root,'core-snapshot')}});
+  t.after(async () => {
+    if(child.exitCode===null && !child.signalCode) child.kill();
+    for(let i=0;i<100 && fs.existsSync(path.join(session,'core-host.json'));i++){
+      try { process.kill(read('core-host').pid,0); } catch { break; }
+      await sleep(100);
+    }
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});
+  });
+  function read(name){return JSON.parse(fs.readFileSync(path.join(session,name+'.json'),'utf8'));}
+  for(let i=0;i<600 && !fs.existsSync(path.join(session,'core-host.json'));i++){
+    assert.equal(child.exitCode,null,'Core exited before READY');await sleep(100);
+  }
+  const { address } = read('core-host');
+  assert.equal(address,'http://127.0.0.1:'+port);
+  const routes = ['tools','plugins','mcp/servers','agents','safety','memory/stats','context'];
+  const statuses = {};
+  for(const route of routes){
+    const response = await fetch(address+'/api/v1/console/'+route,{headers:{authorization:'Bearer '+read('console-credentials').console},signal:AbortSignal.timeout(6000)});
+    statuses[route]=response.status;
+    await response.arrayBuffer();
+  }
+  assert.deepEqual(statuses,Object.fromEntries(routes.map(r=>[r,200])));
+});
