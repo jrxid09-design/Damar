@@ -38,13 +38,26 @@ contextBridge.exposeInMainWorld('damarDesktop', Object.freeze({
   // The body is allowlisted like every other channel: only the conversation
   // fields the main broker accepts may cross (the read-only era forwarded no
   // body at all, which silently starved Presence chat of its text).
-  runtimeRequest: request => ipcRenderer.invoke('damar-runtime-request', {
-    path: String(request?.path || ''), method: String(request?.method || 'GET'),
-    body: request?.body && typeof request.body === 'object' ? {
-      text: typeof request.body.text === 'string' ? request.body.text.slice(0, 8000) : undefined,
-      channel: typeof request.body.channel === 'string' ? request.body.channel.slice(0, 40) : undefined,
-    } : undefined,
-  }),
+  runtimeRequest: request => {
+    const path = String(request?.path || '');
+    let body;
+    if (request?.body && typeof request.body === 'object') {
+      if (path === '/api/ui/presence/cyber-actions') {
+        try {
+          const serialized = JSON.stringify(request.body);
+          body = serialized.length <= 240000 ? JSON.parse(serialized) : undefined;
+        } catch { body = undefined; }
+      } else {
+        body = {
+          text: typeof request.body.text === 'string' ? request.body.text.slice(0, 8000) : undefined,
+          channel: typeof request.body.channel === 'string' ? request.body.channel.slice(0, 40) : undefined,
+        };
+      }
+    }
+    return ipcRenderer.invoke('damar-runtime-request', {
+      path, method: String(request?.method || 'GET'), body,
+    });
+  },
   getPresence: () => ipcRenderer.invoke('damar-presence-get'),
   // Ask main to ensure DAMAR Core is running via the supervisor when Presence cannot reconnect.
   ensureCore: () => ipcRenderer.invoke('damar-ensure-core'),

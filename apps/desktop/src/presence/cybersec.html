@@ -2414,7 +2414,7 @@
       const state = {
         dataMode: "LIVE",
         quality: "high",
-        globeMode: "threat",
+        globeMode: "global",
         globePaused: false,
         globeZoom: 1.0,
         globeRotLon: 155 * Math.PI / 180,
@@ -4147,8 +4147,8 @@
 
         // 3. Transparent Obsidian-Gold Core Sphere
         const sphereGrad = gCtx.createRadialGradient(cx - baseR * 0.25, cy - baseR * 0.25, baseR * 0.1, cx, cy, baseR);
-        sphereGrad.addColorStop(0, "rgba(38, 25, 10, 0.55)");
-        sphereGrad.addColorStop(0.7, "rgba(10, 12, 16, 0.78)");
+        sphereGrad.addColorStop(0, themeRgba(themePalette().accent, 0.20));
+        sphereGrad.addColorStop(0.7, "rgba(8, 8, 10, 0.78)");
         sphereGrad.addColorStop(1, themeRgba(themePalette().accent, 0.28));
         gCtx.fillStyle = sphereGrad;
         gCtx.beginPath();
@@ -4287,11 +4287,11 @@
           if (r.z < -0.05) continue;
           const sx = cx + r.x * R;
           const sy = cy - r.y * R;
-          const alpha = r.z > 0 ? (0.24 + r.z * 0.72) : 0.08;
+          const alpha = r.z > 0 ? (0.42 + r.z * 0.58) : 0.10;
           gCtx.fillStyle = pt.isSea
             ? themeRgba(themePalette().pale, Math.min(1, alpha * 1.15))
             : themeRgba(themePalette().land, alpha);
-          const dotSize = r.z > 0 ? (pt.isSea ? 1.55 : 1.25) : 0.9;
+          const dotSize = r.z > 0 ? (pt.isSea ? 1.9 : 1.65) : 1.0;
           gCtx.fillRect(sx - dotSize * 0.5, sy - dotSize * 0.5, dotSize, dotSize);
         }
 
@@ -4320,14 +4320,15 @@
                 const arcStroke = isL7 ? themePalette().web : themePalette().network;
                 const arcAlpha = Math.min(0.88, 0.28 + (pct / 20) * 0.55);
                 const arcWidth = 0.9 + Math.min(2.4, (pct / 18) * 2.1);
-                const arcPeak = 0.14 + Math.min(0.16, (pct / 25) * 0.14);
+                const angular = Math.acos(Math.max(-1, Math.min(1, va.x * vb.x + va.y * vb.y + va.z * vb.z)));
+                const arcPeak = 0.16 + Math.min(0.34, angular * 0.16) + Math.min(0.10, (pct / 25) * 0.08);
 
                 gCtx.beginPath();
                 let started = false;
-                const steps = q === "low" || q === "minimal" ? 14 : 22;
+                const steps = q === "low" || q === "minimal" ? 28 : 56;
                 const flowSpeed = 0.24 + Math.min(0.45, pct * 0.02);
                 const tFlow = (nowSec * flowSpeed + fi * 0.19) % 1;
-                let pktPos = null;
+                const pktPositions = [];
                 for (let s = 0; s <= steps; s++) {
                   const t = s / steps;
                   const elev = 1 + Math.sin(t * Math.PI) * arcPeak;
@@ -4340,28 +4341,35 @@
                   const sy = cy - p.y * R;
                   if (p.z > -0.06) {
                     if (!started) { gCtx.moveTo(sx, sy); started = true; } else gCtx.lineTo(sx, sy);
-                    if (Math.abs(t - tFlow) < 0.065) pktPos = { sx, sy };
+                    for (const off of [0, 0.33, 0.66]) { if (Math.abs(t - ((tFlow + off) % 1)) < 0.018) pktPositions.push({ sx, sy }); }
                   } else {
                     started = false;
                   }
                 }
+                gCtx.save();
                 gCtx.strokeStyle = arcStroke;
                 gCtx.globalAlpha = arcAlpha;
                 gCtx.lineWidth = arcWidth;
+                gCtx.lineCap = "round";
+                gCtx.shadowColor = arcStroke;
+                gCtx.shadowBlur = q === "minimal" ? 0 : 7;
                 gCtx.stroke();
+                gCtx.restore();
                 gCtx.globalAlpha = 1;
 
-                if (pktPos && !state.globePaused && q !== "minimal") {
-                  gCtx.fillStyle = isL7 ? "#FFE4A3" : "#FFF7D6";
-                  gCtx.beginPath();
-                  gCtx.arc(pktPos.sx, pktPos.sy, 2.2 + Math.min(1.6, pct * 0.08), 0, Math.PI * 2);
-                  gCtx.fill();
+                if (pktPositions.length && !state.globePaused && q !== "minimal") {
+                  gCtx.fillStyle = themePalette().pale;
+                  for (const pktPos of pktPositions) {
+                    gCtx.beginPath();
+                    gCtx.arc(pktPos.sx, pktPos.sy, 2.0 + Math.min(1.5, pct * 0.07), 0, Math.PI * 2);
+                    gCtx.fill();
+                  }
                 }
               }
             }
 
             // 2) Live geolocated threat-intel points: vertical light column + expanding pulse ring + birth flash + staleness fade
-            const pts = state.globeMode === "threat" && Array.isArray(state.live.intel?.points) ? state.live.intel.points : [];
+            const pts = (state.globeMode === "global" || state.globeMode === "threat") && Array.isArray(state.live.intel?.points) ? state.live.intel.points : [];
             for (let i = 0; i < pts.length; i++) {
               const pt = pts[i];
               const vBase = latLonToVec3(pt.lat, pt.lon);
@@ -4514,7 +4522,7 @@
           gCtx.beginPath();
           let started = false;
           const steps = 20;
-          let pktPos = null;
+          const pktPositions = [];
           const tPkt = (nowSec * (lk.speed * 18) + idx * 0.17) % 1;
           for (let s = 0; s <= steps; s++) {
             const t = s / steps;

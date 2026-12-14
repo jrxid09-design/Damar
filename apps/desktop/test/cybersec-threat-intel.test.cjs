@@ -581,7 +581,7 @@ test('cybersec-dock: every mode and dock app has distinct real function, defense
   ]) assert.ok(cyberHtml.includes(title), `mode detail missing: ${title}`);
   assert.equal(cyberHtml.includes('if (state.globeMode === "global") setGlobeMode("threat")'), false, 'Global Network must stay distinct in LIVE');
   assert.ok(cyberHtml.includes('state.globeMode === "global"'), 'globe flows must be global-mode only');
-  assert.ok(cyberHtml.includes('state.globeMode === "threat" && Array.isArray(state.live.intel?.points)'), 'threat points must be threat-mode only');
+  assert.ok(cyberHtml.includes('(state.globeMode === "global" || state.globeMode === "threat") && Array.isArray(state.live.intel?.points)'), 'dense threat points must return in global and threat globe');
   for (const label of [
     'Terminal Cybersec terotorisasi',
     'Packet Lab memeriksa flow koneksi',

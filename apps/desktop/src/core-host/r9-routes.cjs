@@ -429,7 +429,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
             return json(200, { success: true, data: await cyberActions.state() });
           }
           if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
-          const input = await body(req, 16384);
+          const input = await body(req, 262144);
           if (input?.action === 'patrol-set') {
             if (input.confirm !== true) return json(428, { success: false, error: 'KONFIRMASI_OWNER_WAJIB' });
             if (!settings || !cyber?.setPatrolEnabled) return json(503, { success: false, error: 'PATROL_CONTROL_UNAVAILABLE' });
