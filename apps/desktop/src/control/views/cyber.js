@@ -7,7 +7,7 @@
 // (GET /api/r9/cli/settings, cli.language; null -> English).
 (function (root) {
   'use strict';
-  var cy = { data: null, error: null, loading: false, lastLoad: 0, lang: 'en', radar: null, message: '' };
+  var cy = { data: null, error: null, loading: false, lastLoad: 0, lastSuccess: 0, lang: 'en', radar: null, message: '' };
   var H = null;
 
   var STR = {
@@ -69,11 +69,11 @@
   function load() {
     if (!H || cy.loading) return;
     cy.loading = true;
-    H.get('/api/r9/cli/settings').then(function (r) { cy.lang = r.ok && r.data && r.data.cli && r.data.cli.language === 'id' ? 'id' : 'en'; });
+    H.get('/api/r9/cli/settings').then(function (r) { if (r.ok && r.data && r.data.cli) cy.lang = r.data.cli.language === 'id' ? 'id' : 'en'; });
     H.get('/api/r9/cyber/radar-key').then(function (r) { if (r.ok && r.data) { cy.radar = r.data; if (H) H.refresh(); } });
     H.get('/api/r9/cyber').then(function (r) {
       cy.loading = false; cy.lastLoad = Date.now();
-      if (r.ok && r.data) { cy.data = r.data; cy.error = null; } else cy.error = r.error || ('HTTP ' + r.status);
+      if (r.ok && r.data) { cy.lastSuccess = cy.lastLoad; cy.data = r.data; cy.error = null; } else cy.error = r.error || ('HTTP ' + r.status);
       if (H) H.refresh();
     });
   }
@@ -88,6 +88,16 @@
     H = helpers;
     if (Date.now() - cy.lastLoad > 15000) load();
     var head = H.pageHeader('DAMAR INTELLIGENCE • SECURITY POSTURE', 'Damar Cyber', T('subtitle'));
+    var lc = H.state && H.state().core.lifecycle;
+    var issue = lc && !lc.ok ? lc.error : cy.error;
+    if (issue) {
+      var id = cy.lang === 'id';
+      var label = issue === 'CORE_UNREACHABLE' && lc && !lc.ok ? (id ? 'Core tidak terjangkau' : 'Core unreachable')
+        : issue === 'CORE_TIMEOUT' ? (id ? 'Waktu tunggu habis' : 'Request timed out')
+        : (id ? 'Data Cyber tidak tersedia' : 'Cyber data unavailable');
+      var stale = cy.data ? (id ? 'Data kedaluwarsa' : 'Stale data') + ' · ' + when(cy.lastSuccess) + ' · ' : '';
+      return head + H.panel('Damar Cyber', '<div role="alert">' + H.statusBadgeHtml('UNAVAILABLE', stale + label + ' · ' + issue) + '</div>', { span: 12 });
+    }
     if (!cy.data) return head + H.panel('Damar Cyber', cy.error ? H.statusBadgeHtml('UNAVAILABLE', 'Core · ' + cy.error) : '<div style="font-size:12px;color:var(--text-muted);">' + esc(T('loading')) + '</div>', { span: 12 });
     var d = cy.data, wk = d.werkudara || { runs: [], totalRuns: 0, completed: 0, failed: 0, lastRunAt: null }, dcd = d.dcd || { available: false };
     var gfStat = function (title, val, sub, tone) {
