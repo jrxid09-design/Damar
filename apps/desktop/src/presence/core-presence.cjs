@@ -172,7 +172,22 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   let lastReachable = false;
   let extrasCache = { at: 0, value: null };
   let projectsLiveCache = { at: 0, value: null };
-  let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null };
+  let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null,
+    meta: { mataDewa: { state: 'unknown', checkedAt: null, lastOkAt: null, error: null },
+            cyber: { state: 'unknown', checkedAt: null, lastOkAt: null, error: null },
+            otomasi: { state: 'unknown', checkedAt: null, lastOkAt: null, error: null } } };
+  // Status truth (Owner 2026-12-14): a late, empty, or timed-out source read is
+  // UNKNOWN/STALE with its check time, never Offline. Only a direct refusal
+  // from the source itself may read as offline. Last valid data is retained.
+  const reason = e => {
+    const code = e?.cause?.code || e?.code || e?.message;
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'TIMEOUT';
+    if (e instanceof SyntaxError || code === 'ENOENT') return 'SESSION_READ_FAILED';
+    return ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','SESSION_ENDPOINT_MISMATCH','INVALID_PRIVATE_CREDENTIAL'].includes(code) ? code : 'TRANSPORT_ERROR';
+  };
+  const sourceMeta = (prev, ok, error) => { const now = new Date().toISOString();
+    return ok ? { state: 'ok', checkedAt: now, lastOkAt: now, error: null }
+      : { state: prev?.lastOkAt ? 'stale' : 'unknown', checkedAt: now, lastOkAt: prev?.lastOkAt || null, error: error || 'DATA_TELAT' }; };
   let slowPollInFlight = false;
   let councilCache = { at: 0, cases: null, proposals: null, projects: null, discussions: null };
   let councilPollInFlight = false;
@@ -228,12 +243,23 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           }
         }
       } catch {}
-      let cyber = null;
-      try { const cy = await ownerGet('/api/r9/cyber', 25000); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
+      let cyber = null, cyberErr = null;
+      try { const cy = await ownerGet('/api/r9/cyber', 25000);
+        if (cy.ok && cy.body?.success === true && cy.body.data) cyber = cy.body.data;
+        else cyberErr = cy.ok ? 'DATA_KOSONG' : 'HTTP_' + cy.status;
+      } catch (e) { cyberErr = reason(e); }
       if (!cyber && slowPollCache.cyber) cyber = slowPollCache.cyber;
-      let otomasi = null;
-      try { const ot = await ownerGet('/api/r9/otomasi'); if (ot.ok && ot.body?.success === true) otomasi = ot.body.data; } catch {}
-      slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi };
+      let otomasi = null, otomasiErr = null;
+      try { const ot = await ownerGet('/api/r9/otomasi');
+        if (ot.ok && ot.body?.success === true && ot.body.data) otomasi = ot.body.data;
+        else otomasiErr = ot.ok ? 'DATA_KOSONG' : 'HTTP_' + ot.status;
+      } catch (e) { otomasiErr = reason(e); }
+      if (!otomasi && slowPollCache.otomasi) otomasi = slowPollCache.otomasi;
+      const prevMeta = slowPollCache.meta || {};
+      slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi, meta: {
+        mataDewa: sourceMeta(prevMeta.mataDewa, Boolean(mataDewa), mataDewa ? null : 'DATA_TELAT'),
+        cyber: sourceMeta(prevMeta.cyber, !cyberErr, cyberErr),
+        otomasi: sourceMeta(prevMeta.otomasi, !otomasiErr, otomasiErr) } };
     })().catch(() => {}).finally(() => { slowPollInFlight = false; });
   }
   return {
@@ -246,11 +272,11 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         let life, sessions, runs, activity, media, provider;
         if (!lastReachable) {
           life = await get('/api/r9/lifecycle');
-          if (!life.ok || life.body?.success !== true) { lastReachable = false; return { reachable: false, status: life.status }; }
+          if (!life.ok || life.body?.success !== true || !life.body.data) { lastReachable = false; return { reachable: false, coreState: 'unknown', checkedAt: new Date().toISOString(), status: life.status, reason: life.ok ? 'INVALID_RESPONSE' : 'HTTP_' + life.status, sourceMeta: slowPollCache.meta }; }
           [sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
         } else {
           [life, sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
-          if (!life.ok || life.body?.success !== true) { lastReachable = false; return { reachable: false, status: life.status }; }
+          if (!life.ok || life.body?.success !== true || !life.body.data) { lastReachable = false; return { reachable: false, coreState: 'unknown', checkedAt: new Date().toISOString(), status: life.status, reason: life.ok ? 'INVALID_RESPONSE' : 'HTTP_' + life.status, sourceMeta: slowPollCache.meta }; }
         }
         lastReachable = true;
         const fresh = activity.ok && activity.body?.success === true ? activity.body.data : null;
@@ -263,7 +289,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 15000) triggerSlowPoll();
         if (councilCache.at === 0 || nowMs - councilCache.at >= 4000) triggerCouncilPoll();
         const { mataDewa, cyber, otomasi } = slowPollCache;
-        return { reachable: true, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
+        return { reachable: true, coreState: 'online', checkedAt: new Date().toISOString(), sourceMeta: slowPollCache.meta, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
           councilCases: councilCache.cases, councilProposals: councilCache.proposals, councilProjects: councilCache.projects, councilDiscussions: councilCache.discussions,
           sessions: sessions.ok ? sessions.body?.data?.sessions || [] : null, runs: runs.ok ? runs.body?.data?.runs || [] : null,
           media: media.ok && media.body?.success === true ? media.body.data : null,
@@ -271,7 +297,9 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           activity: [...activityLog.values()], activityAvailable: !!fresh,
           activityActiveTurns: Number.isSafeInteger(fresh?.activeTurns) ? fresh.activeTurns : 0,
           activityPendingPermissions: Number.isSafeInteger(fresh?.pendingPermissions) ? fresh.pendingPermissions : 0 };
-      } catch { lastReachable = false; return { reachable: false, status: 0 }; }
+      } catch (e) { lastReachable = false; const r = reason(e);
+        return { reachable: false, coreState: r === 'ECONNREFUSED' ? 'offline' : 'unknown',
+          checkedAt: new Date().toISOString(), status: 0, reason: r, sourceMeta: slowPollCache.meta }; }
     },
     // UI language: Core's shared CLI appearance key cli.language ('en'|'id'); unset -> Core's CLI default; unavailable -> Indonesian (product default).
     async language() {

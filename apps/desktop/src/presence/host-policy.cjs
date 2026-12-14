@@ -91,8 +91,12 @@ function uiResponse(request, projection) {
     if (method === 'POST' && /^\/api\/ui\/notifications\/[A-Za-z0-9_-]+\/dismiss$/.test(route)) return fail('NOT_AVAILABLE', 409, 'Dismiss notifications in DAMAR Control.');
     return fail('NOT_ALLOWED', 403, 'Runtime operation is not allowed.');
   }
-  if (!projection || projection.status !== 'CONNECTED') return fail('UNAVAILABLE', 503, projection?.reason || 'DAMAR Core is not reachable.');
-  return { ok: true, status: 200, data: { success: true, data: projection[UI_READS[route]] } };
+  if (!projection || projection.status === 'NOT_CONNECTED') return fail('UNAVAILABLE', 503, projection?.reason || 'DAMAR Core is not reachable.');
+  // UNKNOWN (data late / not yet checked) is served honestly with null fields;
+  // it must never be flattened into an offline failure.
+  return { ok: true, status: 200, data: { success: true, data: projection[UI_READS[route]] ?? null,
+    coreState: projection.coreState || (projection.status === 'CONNECTED' ? 'online' : 'unknown'),
+    checkedAt: projection.checkedAt || null, sourceMeta: projection.sourceMeta || null } };
 }
 
 // Microphone gate: only the presence window, only 'media' with audio-only types, only when the Owner opted in via

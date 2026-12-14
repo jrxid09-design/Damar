@@ -1183,7 +1183,7 @@
     let micStream = null, micAnalyser = null, micDataArray = null, liveMicActive = false;
     // One narrow bridge: renderer -> authenticated Electron main process -> canonical /api/ui.
     // It has no local store, no retry loop, and no authority/grant logic.
-    const presenceTruth = { status: 'NOT_CONNECTED', reason: 'Canonical DAMAR runtime is not connected.', timeoutMs: 8000, conversationId: null, approvals: null, missions: null, missionsLive: null, notifications: null, providers: null, presence: null, matadewa: null, cyber: null, host: null };
+    const presenceTruth = { status: 'UNKNOWN', reason: 'Status Core belum dicek.', timeoutMs: 8000, conversationId: null, approvals: null, missions: null, missionsLive: null, notifications: null, providers: null, presence: null, matadewa: null, cyber: null, host: null, coreCheckedAt: null, coreLastOkAt: null, sourceMeta: {} };
     // COREFIX2: canonicalAdapter is Object.freeze()'d, so storing the retry handle on the adapter object
     // silently failed in sloppy mode and spawned an unbounded pile of parallel 5s retry chains (1300+ IPC/s,
     // 80 MB presence-bridge.log, 100% Renderer CPU, thundering herd on reconnect). Keep timer + in-flight in closure.
@@ -1192,9 +1192,9 @@
     const canonicalAdapter = Object.freeze({
       async request(path, method = 'GET', body) {
         if (!window.damarDesktop?.runtimeRequest) return { ok: false, error: { kind: 'NOT_CONNECTED', message: 'Secure desktop bridge unavailable.' } };
-        const result = await window.damarDesktop.runtimeRequest({ path, method, body });
-        if (!result.ok) presenceTruth.status = result.error?.kind || 'UNKNOWN';
-        return result;
+        // A failed sub-read (cyber, providers, host...) must never rewrite
+        // Core status. Only the presence/state read in refresh() decides it.
+        return await window.damarDesktop.runtimeRequest({ path, method, body });
       },
       async refresh() {
         if (_canonicalRefreshInFlight) return _canonicalRefreshInFlight;
@@ -1203,30 +1203,51 @@
         const [presence, approvals, missions, notifications] = await Promise.all([
           this.request('/api/ui/presence/state'), this.request('/api/ui/approvals'), this.request('/api/ui/missions'), this.request('/api/ui/notifications')
         ]);
-        const failed = [presence, approvals, missions, notifications].find(r => !r.ok);
-        if (failed) { const hb = window.__coreHeartbeat || (window.__coreHeartbeat = []); hb.push({ t: Date.now(), ok: false, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: null, ram: null }); if (hb.length > 48) hb.shift(); presenceTruth.reason = failed.error?.message || 'Canonical DAMAR runtime is unavailable.'; if (!_canonicalRetryTimer) _canonicalRetryTimer = setTimeout(() => { _canonicalRetryTimer = null; canonicalAdapter.refresh(); }, 5000); return false; }
+        presenceTruth.coreCheckedAt = new Date().toISOString();
+        if (!presence.ok) {
+          const hb = window.__coreHeartbeat || (window.__coreHeartbeat = []); hb.push({ t: Date.now(), ok: false, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: null, ram: null }); if (hb.length > 48) hb.shift();
+          // Proven offline only on an explicit not-connected refusal; every
+          // other failure is UNKNOWN (data late), last valid data retained.
+          const kind = presence.error?.kind || '';
+          presenceTruth.status = kind === 'NOT_CONNECTED' ? 'NOT_CONNECTED' : 'UNKNOWN';
+          presenceTruth.reason = presenceTruth.status === 'NOT_CONNECTED'
+            ? (presence.error?.message || 'DAMAR Core tidak terjangkau.')
+            : 'Status Core belum diketahui, data telat (cek terakhir ' + presenceTruth.coreCheckedAt + ').';
+          if (!_canonicalRetryTimer) _canonicalRetryTimer = setTimeout(() => { _canonicalRetryTimer = null; canonicalAdapter.refresh(); }, 5000);
+          return false;
+        }
         if (_canonicalRetryTimer) { clearTimeout(_canonicalRetryTimer); _canonicalRetryTimer = null; }
-        presenceTruth.status = presence.data?.data?.simulated === true ? 'SIMULATED' : 'CONNECTED'; presenceTruth.reason = '';
-        presenceTruth.presence = presence.data?.data || null;
+        const coreState = presence.data?.coreState || (presence.data?.data ? 'online' : 'unknown');
+        presenceTruth.status = presence.data?.data?.simulated === true ? 'SIMULATED'
+          : coreState === 'online' ? 'CONNECTED' : coreState === 'offline' ? 'NOT_CONNECTED' : 'UNKNOWN';
+        presenceTruth.reason = presenceTruth.status === 'UNKNOWN'
+          ? 'Status Core belum diketahui, data telat (cek terakhir ' + presenceTruth.coreCheckedAt + ').' : '';
+        if (presenceTruth.status === 'CONNECTED') presenceTruth.coreLastOkAt = presenceTruth.coreCheckedAt;
+        if (presence.data?.sourceMeta) presenceTruth.sourceMeta = { ...presenceTruth.sourceMeta, ...presence.data.sourceMeta };
+        if (presence.data?.data) presenceTruth.presence = presence.data.data;
         const prov = await this.request('/api/ui/presence/providers');
-        if (prov.ok) presenceTruth.providers = prov.data?.data || null;
+        if (prov.ok && prov.data?.data) presenceTruth.providers = prov.data.data;
         const mdw = await this.request('/api/ui/presence/matadewa');
-        if (mdw.ok) presenceTruth.matadewa = mdw.data?.data || null;
+        if (mdw.ok && mdw.data?.data) presenceTruth.matadewa = mdw.data.data;
+        if (mdw.data?.sourceMeta) presenceTruth.sourceMeta = { ...presenceTruth.sourceMeta, ...mdw.data.sourceMeta };
         const cyb = await this.request('/api/ui/presence/cyber');
-        if (cyb.ok) presenceTruth.cyber = cyb.data?.data || null;
+        if (cyb.ok && cyb.data?.data) presenceTruth.cyber = cyb.data.data;
+        if (cyb.data?.sourceMeta) presenceTruth.sourceMeta = { ...presenceTruth.sourceMeta, ...cyb.data.sourceMeta };
         const oto = await this.request('/api/ui/presence/otomasi');
-        if (oto.ok) presenceTruth.otomasi = oto.data?.data || null;
+        if (oto.ok && oto.data?.data) presenceTruth.otomasi = oto.data.data;
         const msl = await this.request('/api/ui/presence/missions');
-        if (msl.ok) presenceTruth.missionsLive = msl.data?.data || null;
+        if (msl.ok && msl.data?.data) presenceTruth.missionsLive = msl.data.data;
         const host = await this.request('/api/ui/presence/host');
-        if (host.ok) presenceTruth.host = host.data?.data || null;
+        if (host.ok && host.data?.data) presenceTruth.host = host.data.data;
         const ex = await this.request('/api/ui/presence/extras');
-        if (ex.ok) presenceTruth.extras = ex.data?.data || null;
+        if (ex.ok && ex.data?.data) presenceTruth.extras = ex.data.data;
         const prjLive = await this.request('/api/ui/presence/projects-live');
-        if (prjLive.ok) presenceTruth.projectsLive = prjLive.data?.data || null;
+        if (prjLive.ok && prjLive.data?.data) presenceTruth.projectsLive = prjLive.data.data;
         if (presenceTruth.host?.host) { const hg = window.__hostHist || (window.__hostHist = []); hg.push({ cpu: presenceTruth.host.host.cpuLoadPct ?? null, ram: presenceTruth.host.host.ramUsedPct ?? null }); if (hg.length > 24) hg.shift(); }
         const hbOk = window.__coreHeartbeat || (window.__coreHeartbeat = []); hbOk.push({ t: Date.now(), ok: true, rttMs: Math.max(0, Math.round(performance.now() - __t0)), cpu: presenceTruth.host?.host?.cpuLoadPct ?? null, ram: presenceTruth.host?.host?.ramUsedPct ?? null }); if (hbOk.length > 48) hbOk.shift();
-        presenceTruth.approvals = approvals.data?.data || []; presenceTruth.missions = missions.data?.data || []; presenceTruth.notifications = notifications.data?.data || [];
+        if (approvals.ok && approvals.data?.data) presenceTruth.approvals = approvals.data.data;
+        if (missions.ok && missions.data?.data) presenceTruth.missions = missions.data.data;
+        if (notifications.ok && notifications.data?.data) presenceTruth.notifications = notifications.data.data;
         try { window.dispatchEvent(new CustomEvent('damar-presence-notifications', { detail: presenceTruth.notifications })); } catch {}
         document.getElementById('promptInput').placeholder = 'Ketik pesan untuk DAMAR';
         if (window.__damarReconnectBannerActive && typeof clearReconnectBanner === 'function') clearReconnectBanner();
@@ -1243,7 +1264,7 @@
         if (currentWorkspace === 'dcd') {
           const cybFrame = document.getElementById('cybersecFrame');
           if (cybFrame && cybFrame.contentWindow) {
-            try { cybFrame.contentWindow.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
+            try { cybFrame.contentWindow.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, coreStatus: presenceTruth.status, coreCheckedAt: presenceTruth.coreCheckedAt, sourceMeta: presenceTruth.sourceMeta?.cyber || null, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
           }
         }
         return true;
@@ -3944,6 +3965,9 @@
       return {
         status: presenceTruth.status,
         reason: presenceTruth.reason,
+        coreCheckedAt: presenceTruth.coreCheckedAt,
+        coreLastOkAt: presenceTruth.coreLastOkAt,
+        sourceMeta: presenceTruth.sourceMeta,
         presence: presenceTruth.presence,
         approvals: presenceTruth.approvals,
         missions: presenceTruth.missions,
@@ -4255,7 +4279,7 @@
             if (!ev.data || ev.data.type !== 'damar-cyber-request') return;
             const target = ev.source || document.getElementById('cybersecFrame')?.contentWindow;
             if (target && typeof target.postMessage === 'function') {
-              try { target.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
+              try { target.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, coreStatus: presenceTruth.status, coreCheckedAt: presenceTruth.coreCheckedAt, sourceMeta: presenceTruth.sourceMeta?.cyber || null, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
             }
           });
         }
@@ -4266,11 +4290,11 @@
           const nf = stage.querySelector('#cybersecFrame');
           if (nf) {
             nf.addEventListener('load', () => {
-              try { nf.contentWindow?.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
+              try { nf.contentWindow?.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, coreStatus: presenceTruth.status, coreCheckedAt: presenceTruth.coreCheckedAt, sourceMeta: presenceTruth.sourceMeta?.cyber || null, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
             });
           }
         } else if (__cybFrame.contentWindow) {
-          try { __cybFrame.contentWindow.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
+          try { __cybFrame.contentWindow.postMessage({ type: 'damar-cyber-data', cyber: presenceTruth.cyber, coreStatus: presenceTruth.status, coreCheckedAt: presenceTruth.coreCheckedAt, sourceMeta: presenceTruth.sourceMeta?.cyber || null, sentAt: Date.now() }, 'http://127.0.0.1:5199'); } catch {}
         }
         return;
       }
@@ -4450,7 +4474,7 @@
         diagnostics: { title: 'Diagnostics', detail: 'Data diagnostik belum terbaca dari Core.' }
       };
       const portal = portals[key] || { title: 'DAMAR', detail: presenceTruth.reason };
-      stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>${portal.title}</h2></div></div><div class="mod-content"><div class="sub-panel" style="flex:1;"><div class="sub-panel-title"><span>${connectedNow ? 'Terhubung' : 'Tidak terhubung'}</span><span>${connectedNow ? 'CANONICAL' : 'RUNTIME UNAVAILABLE'}</span></div><p style="font-size:12px;color:var(--text-ivory);">${portal.detail}</p>${connectedNow ? '' : `<p style="font-size:10px;color:var(--text-muted);margin-top:8px;">${presenceTruth.reason}</p>`}</div></div>`;
+      stage.innerHTML = `<div class="mod-header"><div class="mod-title-group"><h2>${portal.title}</h2></div></div><div class="mod-content"><div class="sub-panel" style="flex:1;"><div class="sub-panel-title"><span>${connectedNow ? 'Terhubung' : presenceTruth.status === 'NOT_CONNECTED' ? 'Tidak terhubung' : 'Belum diketahui'}</span><span>${connectedNow ? 'CANONICAL' : presenceTruth.status === 'NOT_CONNECTED' ? 'RUNTIME UNAVAILABLE' : 'DATA TELAT'}</span></div><p style="font-size:12px;color:var(--text-ivory);">${portal.detail}</p>${connectedNow ? '' : `<p style="font-size:10px;color:var(--text-muted);margin-top:8px;">${presenceTruth.reason}</p>`}</div></div>`;
     }
     document.querySelectorAll('.solid-card').forEach(card => {
       card.addEventListener('mousemove', e => {

@@ -14,7 +14,15 @@ const RUN_STATE = { ACCEPTED: 'ACTIVE', RUNNING: 'ACTIVE', COMPLETED: 'COMPLETED
 function project(core, { notificationPrivacy = 'redacted' } = {}) {
   const privacy = PRIVACY.includes(notificationPrivacy) ? notificationPrivacy : 'redacted';
   if (!core || core.reachable !== true) {
-    return { status: 'NOT_CONNECTED', reason: 'DAMAR Core tidak terjangkau.', presence: null, approvals: null, missions: null, missionsLive: null, notifications: null };
+    // Only a direct refusal (coreState 'offline') may read as not connected.
+    // Timeout, empty, or invalid reads are UNKNOWN: data late, never offline.
+    const provenOffline = core?.coreState === 'offline';
+    return { status: provenOffline ? 'NOT_CONNECTED' : 'UNKNOWN',
+      reason: provenOffline ? 'DAMAR Core tidak terjangkau.'
+        : 'Status Core belum diketahui, data telat' + (core?.checkedAt ? ' (cek terakhir ' + core.checkedAt + ')' : '') + '.',
+      coreState: core?.coreState || 'unknown', checkedAt: core?.checkedAt || null,
+      sourceMeta: core?.sourceMeta || null,
+      presence: null, approvals: null, missions: null, missionsLive: null, notifications: null };
   }
   const o = core.lifecycle?.outstanding || {};
   const n = k => (Number.isSafeInteger(o[k]) && o[k] >= 0 ? o[k] : 0);
@@ -62,7 +70,8 @@ function project(core, { notificationPrivacy = 'redacted' } = {}) {
   const sessionPills = projectSessionPills(sessions, privacy);
   const media = projectMedia(core.media);
   return {
-    status: 'CONNECTED', reason: '',
+    status: 'CONNECTED', reason: '', coreState: 'online',
+    checkedAt: core.checkedAt || core.asOf || null, sourceMeta: core.sourceMeta || null,
     providers: projectProviders(core.providers),
     matadewa: projectMataDewa(core.mataDewa),
     cyber: projectCyber(core.cyber),
@@ -509,7 +518,8 @@ function projectMedia(media) {
 
 // One status line for the notch (counts only, no user content).
 function statusLine(p) {
-  if (!p || p.status !== 'CONNECTED') return 'DAMAR Core not connected';
+  if (!p || p.status === 'UNKNOWN') return 'DAMAR Core status belum diketahui, data telat';
+  if (p.status !== 'CONNECTED') return 'DAMAR Core not connected';
   const a = p.presence.activity, parts = ['Core ' + p.presence.lifecycle];
   if (a.pendingPermissions) parts.push(`${a.pendingPermissions} permission waiting · answer in CLI`);
   if (a.activeTurns) parts.push(`${a.activeTurns} turn${a.activeTurns === 1 ? '' : 's'} running`);

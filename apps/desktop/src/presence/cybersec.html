@@ -2587,6 +2587,9 @@
         const wk = core?.werkudara || null;
         const fs = getLiveFeedSummary();
         const coreOk = core != null;
+        const coreProvenOffline = state.live.coreStatus === "NOT_CONNECTED";
+        const unknownLabel = coreProvenOffline ? "Offline" : (state.live.cyberMeta?.state === "stale" ? "Data Telat" : "Belum Diketahui");
+        const unknownStatus = coreProvenOffline ? "offline" : "warning";
         const daemonOk = Boolean(dcd?.daemonReachable || dcd?.available);
         const dcdAvail = Boolean(dcd?.available);
         const openInc = Number(dcd?.openIncidents ?? dcd?.counts?.active ?? 0);
@@ -2599,19 +2602,19 @@
           {
             id: "os",
             name: "Core Damar",
-            status: coreOk ? "secure" : "offline",
-            label: coreOk ? "Terhubung" : "Offline",
+            status: coreOk ? "secure" : unknownStatus,
+            label: coreOk ? "Terhubung" : unknownLabel,
             weight: 16,
             score: coreOk ? 100 : 0,
             detail: coreOk
               ? `Data Core diterima (${formatWibClock(core.generatedAt)} WIB). Sumber: /api/r9/cyber lewat jembatan Presence.`
-              : "Menunggu data Core dari Presence (postMessage damar-cyber-data)."
+              : (coreProvenOffline ? "Core terbukti tidak terjangkau dari cek langsung Presence." : "Data Cybersec belum diterima, status Core belum diketahui" + (state.live.coreCheckedAt ? " (cek terakhir " + state.live.coreCheckedAt + ")" : "") + ".")
           },
           {
             id: "network",
             name: "Daemon DCD",
-            status: !coreOk ? "offline" : (daemonOk ? "secure" : "critical"),
-            label: !coreOk ? "Offline" : (daemonOk ? "Terjangkau" : "Putus"),
+            status: !coreOk ? unknownStatus : (daemonOk ? "secure" : "critical"),
+            label: !coreOk ? unknownLabel : (daemonOk ? "Terjangkau" : "Putus"),
             weight: 16,
             score: !coreOk ? 0 : (daemonOk ? 100 : 20),
             detail: !coreOk
@@ -2621,8 +2624,8 @@
           {
             id: "endpoint",
             name: "Mesin DCD",
-            status: !coreOk ? "offline" : (dcdAvail ? "secure" : "warning"),
-            label: !coreOk ? "Offline" : (dcdAvail ? "Aktif" : "Belum Aktif"),
+            status: !coreOk ? unknownStatus : (dcdAvail ? "secure" : "warning"),
+            label: !coreOk ? unknownLabel : (dcdAvail ? "Aktif" : "Belum Aktif"),
             weight: 14,
             score: !coreOk ? 0 : (dcdAvail ? 100 : 50),
             detail: !coreOk
@@ -2632,8 +2635,8 @@
           {
             id: "apps",
             name: "Patroli",
-            status: !coreOk ? "offline" : (core.modePatroli === "berkala" ? "secure" : "warning"),
-            label: !coreOk ? "Offline" : (core.modePatroli === "berkala" ? "Berkala" : "Manual"),
+            status: !coreOk ? unknownStatus : (core.modePatroli === "berkala" ? "secure" : "warning"),
+            label: !coreOk ? unknownLabel : (core.modePatroli === "berkala" ? "Berkala" : "Manual"),
             weight: 12,
             score: !coreOk ? 0 : (core.modePatroli === "berkala" ? 100 : 85),
             detail: !coreOk
@@ -2645,8 +2648,8 @@
           {
             id: "integrity",
             name: "Werkudara",
-            status: !coreOk ? "offline" : (wkFail > 0 ? "warning" : "secure"),
-            label: !coreOk ? "Offline" : (wkTotal > 0 ? `${wkComp}/${wkTotal}` : "Siaga"),
+            status: !coreOk ? unknownStatus : (wkFail > 0 ? "warning" : "secure"),
+            label: !coreOk ? unknownLabel : (wkTotal > 0 ? `${wkComp}/${wkTotal}` : "Siaga"),
             weight: 10,
             score: !coreOk ? 0 : (wkTotal === 0 ? 95 : Math.round((wkComp / wkTotal) * 100)),
             detail: !coreOk
@@ -2656,8 +2659,8 @@
           {
             id: "access",
             name: "Insiden DCD",
-            status: !coreOk ? "offline" : (openInc === 0 ? "secure" : (openInc <= 2 ? "warning" : "critical")),
-            label: !coreOk ? "Offline" : (openInc === 0 ? "0 Aktif" : `${openInc} Aktif`),
+            status: !coreOk ? unknownStatus : (openInc === 0 ? "secure" : (openInc <= 2 ? "warning" : "critical")),
+            label: !coreOk ? unknownLabel : (openInc === 0 ? "0 Aktif" : `${openInc} Aktif`),
             weight: 14,
             score: !coreOk ? 0 : Math.max(20, 100 - openInc * 18),
             detail: !coreOk
@@ -2667,8 +2670,8 @@
           {
             id: "firewall",
             name: "Feed Intel",
-            status: state.live.intelLoading ? "offline" : (fs.total === 0 || fs.okCount === 0 ? "critical" : (fs.okCount === fs.total ? "secure" : "warning")),
-            label: state.live.intelLoading ? "Memuat" : (fs.total ? `${fs.okCount}/${fs.total} OK` : "Mati"),
+            status: state.live.intelLoading ? "warning" : (fs.total === 0 ? "warning" : (fs.okCount === 0 ? "critical" : (fs.okCount === fs.total ? "secure" : "warning"))),
+            label: state.live.intelLoading ? "Memuat" : (fs.total ? `${fs.okCount}/${fs.total} OK` : "Belum Diketahui"),
             weight: 10,
             score: fs.total ? Math.round((fs.okCount / fs.total) * 100) : 0,
             detail: fs.total
@@ -2678,8 +2681,8 @@
           {
             id: "assets",
             name: "Spamhaus DROP",
-            status: dropCidrs > 0 ? "secure" : "offline",
-            label: dropCidrs > 0 ? `${dropCidrs} CIDR` : "Offline",
+            status: dropCidrs > 0 ? "secure" : "warning",
+            label: dropCidrs > 0 ? `${dropCidrs} CIDR` : "Belum Diketahui",
             weight: 8,
             score: dropCidrs > 0 ? 100 : 0,
             detail: dropCidrs > 0
@@ -3678,8 +3681,12 @@
           return;
         }
         if (!d || d.type !== "damar-cyber-data") return;
-        state.live.core = d.cyber || null;
-        state.live.coreReceivedAt = d.sentAt || Date.now();
+        // Null or late cyber data never erases the last valid posture and
+        // never proves Core offline. Core status arrives separately.
+        if (d.cyber) { state.live.core = d.cyber; state.live.coreReceivedAt = d.sentAt || Date.now(); }
+        state.live.coreStatus = d.coreStatus || state.live.coreStatus || "UNKNOWN";
+        state.live.coreCheckedAt = d.coreCheckedAt || state.live.coreCheckedAt || null;
+        state.live.cyberMeta = d.sourceMeta || state.live.cyberMeta || null;
         if (state.dataMode === "LIVE") { syncLiveView(); refreshActionState(false); }
       });
 
@@ -3874,7 +3881,7 @@
           return { score: null, label: "Data Tidak Cukup", color: "var(--sec-offline)", pill: "offline" };
         }
         if (state.dataMode === "LIVE" && state.live.core == null) {
-          return { score: null, label: "Menunggu Core", color: "var(--sec-offline)", pill: "offline" };
+          return { score: null, label: state.live.coreStatus === "NOT_CONNECTED" ? "Core Offline" : "Belum Diketahui", color: "var(--sec-offline)", pill: "offline" };
         }
         const indicators = getActiveIndicators();
         let totalW = 0;

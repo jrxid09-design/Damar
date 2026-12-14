@@ -280,7 +280,7 @@
 
   function cardSummaryMemory(truth, now = Date.now()) {
     const m = mapMemory(truth, now);
-    if (!m.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!m.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (m.empty) return { primary: '0 memori', trend: '0 baru / 24j', status: m.dbAvailable ? 'Kosong' : 'Store belum siap', tone: 'muted' };
     const trend = m.added24h > 0 ? `+${m.added24h} / 24j` : `${m.stats.entities} entitas`;
     const status = m.stats.embeddings ? 'Store + Embed' : 'Store Aktif';
@@ -412,7 +412,7 @@
 
   function cardSummaryAuthority(truth, now = Date.now()) {
     const a = mapAuthority(truth, now);
-    if (!a.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!a.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (a.pendingCount > 0) {
       return { primary: `${a.pendingCount} menunggu`, trend: a.gateInfo.label, status: 'Perlu keputusan', tone: 'alert' };
     }
@@ -596,7 +596,7 @@
 
   function cardSummaryModels(truth, now = Date.now()) {
     const m = mapModels(truth, now);
-    if (!m.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!m.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (m.empty) return { primary: '0 provider', trend: 'Belum terhubung', status: 'Kosong', tone: 'muted' };
     const modelShort = m.activeModel ? m.activeModel.split('/').pop().slice(0, 18) : 'Belum dipilih';
     const trend = m.staleCount > 0 ? `${m.staleCount} sync stale` : `${m.providers.length} prov · ${m.totalCatalogModels} mdl`;
@@ -809,7 +809,7 @@
 
   function cardSummaryCapabilities(truth, now = Date.now()) {
     const c = mapCapabilities(truth, now);
-    if (!c.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!c.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (c.empty) return { primary: '0 kapabilitas', trend: 'Belum terbaca', status: 'Kosong', tone: 'muted' };
     const primary = c.summary.toolsExposed != null ? `${c.summary.toolsExposed} tool` : `${c.nodes.length} simpul`;
     const trend = c.totalCalls > 0 ? `${c.totalCalls} panggil sesi ini` : `${c.summary.mcpConnected} MCP aktif`;
@@ -933,7 +933,7 @@
 
   function cardSummaryDevices(truth, now = Date.now()) {
     const d = mapDevices(truth, now);
-    if (!d.connected && d.counts.total === 0) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!d.connected && d.counts.total === 0) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     const primary = `${d.counts.total} perangkat`;
     const trend = `${d.counts.live} segar · ${d.counts.shadows} Shadow`;
     const tone = d.counts.live > 0 ? 'ok' : (d.counts.total > 0 ? 'warn' : 'muted');
@@ -1055,7 +1055,7 @@
 
   function cardSummaryDiagnostics(truth, now = Date.now()) {
     const d = mapDiagnostics(truth, now);
-    if (!d.connected) return { primary: 'FLATLINE', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!d.connected) return { primary: 'FLATLINE', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     const cpu = d.host?.cpuLoadPct != null ? `CPU ${d.host.cpuLoadPct}%` : (d.ecg.lastRttMs != null ? `${d.ecg.lastRttMs} ms` : 'READY');
     const warnCnt = d.goldenSignals.filter(g => g.status === 'warn' || g.status === 'crit').length;
     const trend = warnCnt > 0 ? `${warnCnt} gejala` : (d.host?.ramUsedPct != null ? `RAM ${d.host.ramUsedPct}%` : '4 sinyal sehat');
@@ -1129,7 +1129,7 @@
 
   function cardSummaryVoice(truth, now = Date.now()) {
     const v = mapVoice(truth, now);
-    if (!v.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!v.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     const primary = v.config.mode === 'provider' ? (v.config.providerVoice || 'provider') : v.config.preset.replace('supertonic-', '');
     if (v.activeSpeechHeld) return { primary, trend: v.latestEvent?.errorReason || 'Supertonic gagal', status: 'Ucapan ditahan', tone: 'alert' };
     if (v.activeFallback) return { primary, trend: 'Fallback aktif (CASA)', status: 'Suara berubah', tone: 'alert' };
@@ -1571,7 +1571,7 @@
 
   function cardSummaryMissions(truth, now = Date.now()) {
     const m = mapMissions(truth, now);
-    if (!m.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!m.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (m.active.length > 0) {
       return { primary: `${m.active.length} berjalan`, trend: `${m.counts.activeTurns} giliran · ${m.pendingApprovals} izin`, status: 'Aktif', tone: 'ok' };
     }
@@ -1691,7 +1691,7 @@
 
   function cardSummaryAutomation(truth, now = Date.now()) {
     const a = mapAutomation(truth, now);
-    if (!a.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!a.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (!a.available && a.schedules.length === 0) return { primary: 'Belum aktif', trend: 'Daemon belum terbaca', status: 'Luring', tone: 'muted' };
     const primary = `${a.activeSchedules} aktif`;
     const trend = `${a.schedules.length} jadwal · ${a.briefs.length} brief`;
@@ -1727,7 +1727,7 @@
 
   function cardSummaryFinance(truth, now = Date.now()) {
     const f = mapFinance(truth, now);
-    if (!f.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!f.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (!f.hasSource) return { primary: 'Belum terhubung', trend: '0/5 tahap aktif', status: 'Tanpa sumber', tone: 'muted' };
     return { primary: 'Terhubung', trend: 'Data asli aktif', status: 'Segar', tone: 'ok' };
   }
@@ -1781,7 +1781,7 @@
 
   function cardSummaryCode(truth, now = Date.now()) {
     const c = mapCode(truth, now);
-    if (!c.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!c.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (c.empty) return { primary: '0 workspace', trend: 'Belum terhubung', status: 'Kosong', tone: 'muted' };
     const primary = c.workspaces[0]?.branch ? `${c.workspaces[0].branch.slice(0, 14)}` : `${c.workspaces.length} ruang`;
     const trend = c.totalChanged > 0 ? `${c.totalChanged} berkas berubah` : 'Pohon bersih';
@@ -1794,7 +1794,7 @@
   const MATADEWA_LAYERS = ['earthquakes', 'disasters', 'weather', 'cyclones', 'airQuality', 'launches', 'satellites', 'flights', 'imagery', 'alerts'];
 
   function cardSummaryMataDewa(truth, now = Date.now()) {
-    if (truth?.status !== 'CONNECTED') return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (truth?.status !== 'CONNECTED') return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     const mdw = truth?.matadewa || null;
     if (!mdw) return { primary: '0 lapisan', trend: 'Belum terbaca', status: 'Kosong', tone: 'muted' };
     if (mdw.consent !== true) return { primary: 'Izin nonaktif', trend: 'Aktifkan di Control', status: 'Terkunci', tone: 'muted' };
@@ -2363,7 +2363,7 @@
 
   function cardSummaryProjects(truth, now = Date.now()) {
     const m = mapProjects(truth, now);
-    if (!m.connected) return { primary: '—', trend: 'Core offline', status: 'Terputus', tone: 'crit' };
+    if (!m.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (m.kpis.pendingProposals > 0) {
       return {
         primary: `${m.kpis.active} project`,
