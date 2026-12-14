@@ -63,7 +63,7 @@ const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && cryp
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
 
-function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, finance = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
+function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, finance = null, norma = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -519,6 +519,36 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
             if ((action === 'update' && req.method === 'POST') || (!action && (req.method === 'PUT' || req.method === 'PATCH'))) {
               const input = await body(req, 4096);
               return json(200, { success: true, data: { entry: finance.update(id, input), ...finance.status() } });
+            }
+          }
+          return json(404, { success: false, error: 'ROUTE_NOT_FOUND' });
+        } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
+      }
+      // Norma constitution: Owner-adjustable CRUD over the persisted profile
+      // store (norma-store.cjs), seeded from the ratified constitution.
+      // GET status+norms, POST create, POST /norms/:id/update|delete,
+      // POST /reset, plus PUT/PATCH/DELETE on /norms/:id for API clients.
+      if (p === '/api/r9/norma' || p.startsWith('/api/r9/norma/')) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!norma) return json(503, { success: false, error: 'NORMA_UNAVAILABLE' });
+        try {
+          if (p === '/api/r9/norma' && req.method === 'GET' && !url.search) return json(200, { success: true, data: norma.status() });
+          if (p === '/api/r9/norma/norms' && req.method === 'POST' && !url.search) {
+            const input = await body(req, 16384);
+            return json(201, { success: true, data: { norma: norma.create(input), ...norma.status() } });
+          }
+          if (p === '/api/r9/norma/reset' && req.method === 'POST' && !url.search) {
+            return json(200, { success: true, data: { ...norma.reset(), ...norma.status() } });
+          }
+          const m = /^\/api\/r9\/norma\/norms\/([A-Za-z0-9_-]+)(\/(update|delete))?$/.exec(p);
+          if (m && !url.search) {
+            const id = decodeURIComponent(m[1]), action = m[3] || null;
+            if ((action === 'delete' && req.method === 'POST') || (!action && req.method === 'DELETE')) {
+              return json(200, { success: true, data: { ...norma.remove(id), ...norma.status() } });
+            }
+            if ((action === 'update' && req.method === 'POST') || (!action && (req.method === 'PUT' || req.method === 'PATCH'))) {
+              const input = await body(req, 16384);
+              return json(200, { success: true, data: { norma: norma.update(id, input), ...norma.status() } });
             }
           }
           return json(404, { success: false, error: 'ROUTE_NOT_FOUND' });

@@ -985,6 +985,10 @@ async function child(directory, resume, recovered = false) {
       otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: INSTALL_ROOT }),
       // Finance organ: profile-scoped local ledger beside the Owner settings.
       finance: require('./finance.cjs').createFinanceLedger({ file: fixturesEnabled ? path.join(directory, 'finance-ledger.json') : path.join(SCRATCH, 'profile', 'finance-ledger.json') }),
+      // Norma constitution: Owner-adjustable CRUD, persisted profile copy
+      // seeded from the ratified constitution; same file the cognition
+      // layer reads each turn, so Control edits apply on the next turn.
+      norma: require('./cognition-v5/norma-store.cjs').createNormaStore(fixturesEnabled ? { file: path.join(directory, 'norma.json') } : {}),
       // Core-owned MCP server (Fondasi24 WS1): single source of truth on port 29623 (/mcp),
       // using persistent MCP token stored in the main data root.
       mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: INSTALL_ROOT, coreMcp }),

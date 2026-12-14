@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { extractAffectAndDriveClaims } = require('./affect-claim-extractor.cjs');
 const { loadNorma } = require('./norma.cjs');
+const { createNormaStore } = require('./norma-store.cjs');
 const { createStateStore } = require('./state.cjs');
 const { detectSemanticClaims, isNonClaimFrame } = require('./semantic-claims.cjs');
 
@@ -30,6 +31,9 @@ const fmt = n => (Math.round(Number(n) * 100) / 100).toFixed(2);
 
 function createCognitionV5({ dataRoot, journal = null } = {}) {
   const state = createStateStore({ dataRoot });
+  // Owner-adjustable Norma: persisted profile copy seeded from the ratified
+  // constitution, read fresh each turn so Control edits apply next turn.
+  const normaStore = createNormaStore({ file: require('node:path').join(dataRoot, 'cognition-v5', 'norma.json') });
   const norma = loadNorma();
   const journalRecord = typeof journal === 'function' ? journal : (journal && typeof journal.record === 'function' ? row => journal.record(row) : null);
 
@@ -55,6 +59,19 @@ function createCognitionV5({ dataRoot, journal = null } = {}) {
         'Klaim afek atau drive sendiri harus sesuai keadaan nyata di atas; bila tidak, katakan apa adanya.',
         '</kognisi-damar>',
       ];
+      // Active Norma text itself, owner-adjustable in Control (CRUD over the
+      // persisted profile store). Full text, capped so a huge edit cannot
+      // blow the turn window.
+      try {
+        const active = normaStore.status().norms.filter(n => n.enabled !== false);
+        if (active.length) {
+          let block = '<norma-damar>\nNorma yang berlaku untukku sekarang:\n'
+            + active.map(n => `${n.id} ${n.title}: ${String(n.textFirstPerson).replace(/\s+/g, ' ')}`).join('\n')
+            + '\n</norma-damar>';
+          if (block.length > 12000) block = block.slice(0, 12000) + '\n</norma-damar>';
+          lines.push(block);
+        }
+      } catch { /* Norma store unreadable: seed summary above still stands */ }
       return lines.join('\n');
     } catch {
       return null;
@@ -115,7 +132,7 @@ function createCognitionV5({ dataRoot, journal = null } = {}) {
     }
   }
 
-  return { contextBlock, recordTurn, stateFile: state.file, state: { snapshot: state.snapshot, recordTurn: state.recordTurn }, norma };
+  return { contextBlock, recordTurn, stateFile: state.file, state: { snapshot: state.snapshot, recordTurn: state.recordTurn }, norma, normaStore };
 }
 
 module.exports = { createCognitionV5 };
