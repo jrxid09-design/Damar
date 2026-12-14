@@ -4151,7 +4151,29 @@
             const r = rotateVec3({ x: v.x * radius, y: v.y * radius, z: v.z * radius }, rotY, rotX);
             const sx = cx + r.x * baseR;
             const sy = cy - r.y * baseR;
-            const alpha = r.z >= 0 ? 0.95 : 0.28;
+            const alpha = r.z >= 0 ? 0.95 : 0.10;
+            if (drawn === 0) state.satelliteSample = { name: sat.name, lat, lon, altKm, at: now.toISOString() };
+            // Orbit trail from real SGP4 positions around current time.
+            gCtx.save();
+            gCtx.globalAlpha = alpha * 0.55;
+            gCtx.strokeStyle = palette.accent2;
+            gCtx.lineWidth = 1;
+            gCtx.beginPath();
+            let trailStarted = false;
+            for (let dt = -180; dt <= 180; dt += 30) {
+              try {
+                const tpv = window.satellite.propagate(sat.satrec, new Date(now.getTime() + dt * 1000));
+                if (!tpv?.position) continue;
+                const tgeo = window.satellite.eciToGeodetic(tpv.position, window.satellite.gstime(new Date(now.getTime() + dt * 1000)));
+                const tv = latLonToVec3(window.satellite.degreesLat(tgeo.latitude), window.satellite.degreesLong(tgeo.longitude));
+                const tr = rotateVec3({ x: tv.x * radius, y: tv.y * radius, z: tv.z * radius }, rotY, rotX);
+                const tx = cx + tr.x * baseR;
+                const ty = cy - tr.y * baseR;
+                if (!trailStarted) { gCtx.moveTo(tx, ty); trailStarted = true; } else gCtx.lineTo(tx, ty);
+              } catch {}
+            }
+            gCtx.stroke();
+            gCtx.restore();
             gCtx.save();
             gCtx.globalAlpha = alpha;
             gCtx.strokeStyle = palette.accent2;
@@ -4216,10 +4238,10 @@
 
         // 3. Transparent Obsidian-Gold Core Sphere
         const sphereGrad = gCtx.createRadialGradient(cx, cy, 0, cx, cy, baseR);
-        sphereGrad.addColorStop(0, themeRgba(themePalette().accent, 0.10));
-        sphereGrad.addColorStop(0.55, themeRgba(themePalette().accent, 0.12));
-        sphereGrad.addColorStop(0.85, themeRgba(themePalette().accent2, 0.16));
-        sphereGrad.addColorStop(1, themeRgba(themePalette().accent2, 0.20));
+        sphereGrad.addColorStop(0, "rgba(10, 10, 13, 0.85)");
+        sphereGrad.addColorStop(0.55, "rgba(12, 11, 14, 0.85)");
+        sphereGrad.addColorStop(0.85, themeRgba(themePalette().accent, 0.85));
+        sphereGrad.addColorStop(1, themeRgba(themePalette().accent2, 0.85));
         gCtx.fillStyle = sphereGrad;
         gCtx.beginPath();
         gCtx.arc(cx, cy, baseR, 0, Math.PI * 2);
@@ -4429,8 +4451,8 @@
                   const a = arcPoints[s - 1];
                   const b = arcPoints[s];
                   const depth = Math.max(-1, Math.min(1, (a.z + b.z) / 2));
-                  const fade = depth >= 0 ? 0.55 + depth * 0.45 : 0.30 + depth * 0.14;
-                  gCtx.globalAlpha = arcAlpha * Math.max(0.16, fade);
+                  const fade = depth >= 0 ? 0.55 + depth * 0.45 : 0.10 + depth * 0.04;
+                  gCtx.globalAlpha = arcAlpha * Math.max(0.05, fade);
                   gCtx.beginPath();
                   gCtx.moveTo(a.sx, a.sy);
                   gCtx.lineTo(b.sx, b.sy);
@@ -4442,7 +4464,7 @@
                 if (pktPositions.length && !state.globePaused && q !== "minimal") {
                   gCtx.fillStyle = themePalette().pale;
                   for (const pktPos of pktPositions) {
-                    gCtx.globalAlpha = pktPos.z >= 0 ? 1 : 0.35;
+                    gCtx.globalAlpha = pktPos.z >= 0 ? 1 : 0.10;
                     gCtx.beginPath();
                     gCtx.arc(pktPos.sx, pktPos.sy, 2.0 + Math.min(1.5, pct * 0.07), 0, Math.PI * 2);
                     gCtx.fill();

@@ -1146,7 +1146,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       return { ok: true, data: r.body.data };
     },
     async cyberAction(payload) {
-      const r = await ownerPost('/api/r9/cyber/actions', payload || {}, 180000).catch(() => null);
+      const r = await ownerPost('/api/r9/cyber/actions', payload || {}, 180000).catch(e => ({ ok: false, status: 502, body: { error: 'CYBER_ACTION_TRANSPORT_FAILED', detail: String(e?.cause?.code || e?.code || e?.message || e).slice(0, 240) } }));
       if (!r?.ok || r.body?.success !== true) return { ok: false, status: r?.status || 502, error: r?.body?.error || 'CYBER_ACTION_FAILED', detail: r?.body?.detail || null, data: r?.body?.data || null };
       return { ok: true, data: r.body.data };
     },
