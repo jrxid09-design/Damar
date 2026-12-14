@@ -887,6 +887,8 @@ function createCouncilEngine({
   }
 
   function tickAutonomous() {
+    // A settings change can arrive while the host awaits the posture refresh.
+    if (settings?.automation?.().councilAuto === false) return { started: false, reason: 'AUTOMATION_DISABLED' };
     if (!team) return { started: false, reason: 'TEAM_UNAVAILABLE' };
     const counts = team.counts?.() || { running: 0 };
     if (counts.running >= 2) return { started: false, reason: 'MAX_DISCUSSIONS_REACHED' };

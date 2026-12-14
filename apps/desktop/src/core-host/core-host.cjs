@@ -532,7 +532,7 @@ async function child(directory, resume, recovered = false) {
     // save (core-settings onVoiceSettings hook -> voice-runtime-config.cjs).
     const voiceRuntimeConfigFile = path.join(directory, 'canonical', 'configs', 'voice.json');
     const syncVoiceRuntimeConfig = voice => { try { require('./voice-runtime-config.cjs').writeVoiceRuntimeConfig(voiceRuntimeConfigFile, voice); } catch (error) { console.error('VOICE_RUNTIME_CONFIG_SYNC_FAILED ' + error.message); } };
-    coreSettings = require('./core-settings.cjs').createCoreSettings({ file: settingsFile, isProtected: p => isProtected(p, PROTECTED), onVoiceSettings: syncVoiceRuntimeConfig });
+    coreSettings = require('./core-settings.cjs').createCoreSettings({ file: settingsFile, isProtected: p => isProtected(p, PROTECTED), onVoiceSettings: syncVoiceRuntimeConfig, onCouncilOff: () => team.cancelAutonomous() });
     // Restore the Owner's persisted provider selection (core-settings
     // lastSelection) so a Core restart does not silently disable live
     // inference: connections and grants are durable, but the registry's

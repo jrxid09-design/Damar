@@ -1054,6 +1054,11 @@ function createPandawaTeam({ registry, settings, roleOf = () => null, projectMem
       if (typeof text !== 'string' || !text.trim() || text.length > 2000) throw Object.assign(Error('TEXT_REQUIRED'), { status: 400 });
       write({ discussionId: id, type: 'owner', text: clean(text, 2000) }); return { ok: true };
     },
+    cancelAutonomous() {
+      for (const d of discussions.values()) {
+        if (d.autonomous && d.state === 'RUNNING') api.cancel(d.id);
+      }
+    },
     cancel(id) {
       const d = discussions.get(id); if (!d) throw Object.assign(Error('DISCUSSION_NOT_FOUND'), { status: 404 });
       if (d.state === 'RUNNING' && !d.abort?.signal.aborted) { write({ discussionId: id, type: 'cancel_requested' }); d.abort?.abort(); }
