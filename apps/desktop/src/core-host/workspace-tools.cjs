@@ -575,7 +575,22 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
           result = { presence: pres.data?.presence || null, http: pres.http, error: pres.error };
         } else if (organ === 'cybersec') {
           const c = await get('/api/r9/cyber');
-          result = { http: c.http, posture: c.data?.dcd || null, modePatroli: c.data?.modePatroli || null, patroliTerbaru: c.data?.patroliTerbaru || null };
+          // Slim projection: the full posture carries 12 patrol records with
+          // output bodies (~19k chars) and re-sending it every model call
+          // burned tokens and broke the turn; the organ answer needs the
+          // posture summary + latest patrol per kind, clipped.
+          const d = c.data?.dcd || {};
+          const slimPatrol = r => r ? { kind: r.kind || null, state: r.state || null, createdAt: r.createdAt || null,
+            source: r.source || null, outputPreview: String(r.outputPreview || r.output || '').slice(0, 240) } : null;
+          result = { http: c.http, modePatroli: c.data?.modePatroli || null, jadwalPatroli: c.data?.jadwalPatroli || null,
+            posture: { available: d.available ?? null, source: d.source || null, daemonReachable: d.daemonReachable ?? null,
+              daemonReason: d.daemonReason || null, engine: d.engine || null, posture: d.posture || null, status: d.status || null,
+              openIncidents: d.openIncidents ?? d.counts?.active ?? null, counts: d.counts || null,
+              patrolLoop: d.patrolLoop ? { mode: d.patrolLoop.mode || null,
+                sistem: d.patrolLoop.sistem ? { intervalMs: d.patrolLoop.sistem.intervalMs, lastRunAt: d.patrolLoop.sistem.lastRunAt, lastState: d.patrolLoop.sistem.lastState, nextRunAt: d.patrolLoop.sistem.nextRunAt } : null,
+                jaringan: d.patrolLoop.jaringan ? { intervalMs: d.patrolLoop.jaringan.intervalMs, lastRunAt: d.patrolLoop.jaringan.lastRunAt, lastState: d.patrolLoop.jaringan.lastState, nextRunAt: d.patrolLoop.jaringan.nextRunAt } : null } : null },
+            patroliTerbaru: { sistem: slimPatrol(c.data?.patroliTerbaru?.sistem), jaringan: slimPatrol(c.data?.patroliTerbaru?.jaringan), umum: slimPatrol(c.data?.patroliTerbaru?.umum) },
+            patroliTotal: Array.isArray(c.data?.patroli) ? c.data.patroli.length : 0 };
         } else if (organ === 'otomasi') {
           const o = await get('/api/r9/otomasi');
           result = { http: o.http, ...(o.data || {}), error: o.error };
