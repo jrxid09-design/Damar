@@ -752,6 +752,16 @@ async function child(directory, resume, recovered = false) {
     const nativeTools = aiRuntime.nativeTools.bind(aiRuntime);
     aiRuntime.nativeTools = () => [...nativeTools(), ...tools, ...cuTools, ...skillTools];
     aiRuntime.ensure(); aiRuntime.refreshTools();
+    // External MCP client servers (profile registry, e.g. the Composio
+    // bridge) start with Core, not only when Control saves them: spawn them
+    // under this Core process and refresh the bridged tool registry.
+    // A failing server records its own lastError and never blocks boot.
+    try {
+      const mcpClientManager = require(path.join(copyRoot, 'src/mcp/mcpClientManager.js'));
+      mcpClientManager.restart({ spawnProcess: spawn })
+        .then(() => { try { aiRuntime.refreshTools(); } catch {} })
+        .catch(e => console.warn('MCP client servers start warning:', e.message));
+    } catch (e) { console.warn('MCP client servers unavailable:', e.message); }
     // PRE-01 / PRE-03 / FIX-06 / JANAKATURN: observe every tool call of Core's executor (failed-call count, policy-denial journal),
     // apply each tool's own declared time limit instead of the snapshot's single 120 s limit, fix the parallel lastFingerprint
     // race in TurnController (and raise untouched default tool cap to 64), and harden Pandawa sub-agent delegation.
