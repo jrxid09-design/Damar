@@ -20,6 +20,7 @@ const policy = require('./host-policy.cjs'), { windowOptions, uiResponse } = pol
 const { createCorePresence, watchCore, resolveSessionDirectory, dataRoot, writeProjectsUiState, DEFAULTS } = require('./core-presence.cjs');
 const { probeCorePort, isFixturesBlockedOnProdRoot } = require('../core-host/core-watchdog.cjs');
 const werkudaraUi = require('./werkudara-ui-recovery.cjs');
+const { parseOpenOrganCommand, organAction } = require('../core-host/organ-open.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
 const { createFoundryScreenCapturer } = require('./foundry-screen-capture.cjs');
@@ -288,12 +289,26 @@ function bindCore(force = false) {
   // session directory): consume it and bring this window forward. A stale signal from before this process
   // started is dropped, not acted on.
   const raiseFile = path.join(directory, 'presence-raise.json');
+  const uiActionFile = path.join(directory, 'presence-ui-action.json');
   try { fs.unlinkSync(raiseFile); } catch {}
+  try { fs.unlinkSync(uiActionFile); } catch {}
   try {
     raiseWatch = fs.watch(directory, (eventType, name) => {
-      if (name !== 'presence-raise.json') return;
-      try { fs.unlinkSync(raiseFile); } catch { return; }
-      bringWindowToFront();
+      if (name === 'presence-raise.json') {
+        try { fs.unlinkSync(raiseFile); } catch { return; }
+        bringWindowToFront();
+        return;
+      }
+      // Organ-open signal from Core (organ_open tool, any surface): execute
+      // the exact UI action in the renderer. Orb/Notch stay in standby;
+      // every other organ brings Presence forward first.
+      if (name !== 'presence-ui-action.json') return;
+      let raw; try { raw = fs.readFileSync(uiActionFile, 'utf8'); fs.unlinkSync(uiActionFile); } catch { return; }
+      let parsed; try { parsed = JSON.parse(raw); } catch { return; }
+      const action = organAction(String(parsed?.organ || ''), typeof parsed?.id === 'string' ? parsed.id : null);
+      if (!action || !win || win.isDestroyed()) return;
+      if (action.action !== 'orb' && action.action !== 'notch') bringWindowToFront();
+      try { win.webContents.send('damar-presence', { kind: 'ui-action', action }); } catch {}
     });
   } catch {}
   return true;
@@ -387,6 +402,16 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     catch { return { ok: false, status: 500, error: { kind: 'CANCEL_FAILED', status: 500, message: 'Gagal membatalkan giliran aktif.' } }; }
   }
   if (method === 'POST' && route === '/api/ui/conversations/messages') {
+    // A direct command to open one of Damar's own organs is executed as a
+    // UI action here, before any model turn: "buka cybersec" opens the
+    // Cybersec panel, it never becomes a text explanation of Cybersec.
+    const openAction = parseOpenOrganCommand(String(request?.body?.text ?? ''));
+    if (openAction) {
+      const action = { ...openAction, id: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) };
+      if (action.action !== 'orb' && action.action !== 'notch') bringWindowToFront();
+      try { event.sender.send('damar-presence', { kind: 'ui-action', action }); } catch {}
+      return { ok: true, status: 200, data: { success: true, data: { answer: action.label + ' terbuka.', turnId: null, sessionId: 'dsc_presence', turnStatus: 'COMPLETED', uiAction: action } } };
+    }
     if (!core || !coreState?.reachable) { bindCore(true); ensureCoreRunning('chat-disconnected').catch(() => {}); }
     if (!core) {
       logBridgeFailure({ route, method, status: 503, code: 'CORE_CONNECTING', message: 'DAMAR Core belum terhubung.' });
@@ -406,6 +431,9 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     }, (step, key) => {
       // Snippet lines: the turn's real actions/reasoning, streamed live.
       try { event.sender.send('damar-presence', { kind: 'chat-step', step, key }); } catch {}
+    }, action => {
+      // Damar opened one of his own organs mid-turn (organ_open tool).
+      try { event.sender.send('damar-presence', { kind: 'ui-action', action }); } catch {}
     });
     try {
       let r = await runTurn();
@@ -426,7 +454,7 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
         logBridgeFailure({ route, method, status: errStatus, code: errCode, message: errKind });
         return { ok: false, error: { kind: errKind, status: errStatus, code: errCode, message: errCode } };
       }
-      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, turnId: r.turnId || core?.lastTurnId?.() || lastKnownTurnId || null, sessionId: 'dsc_presence', turnStatus: r.turnStatus || 'COMPLETED', ...(r.turnStatus === 'COMPLETED_NO_ARTIFACT' ? { turnNoArtifact: true, artifacts: r.artifacts || null } : {}) } } };
+      return { ok: true, status: 200, data: { success: true, data: { answer: r.answer, turnId: r.turnId || core?.lastTurnId?.() || lastKnownTurnId || null, sessionId: 'dsc_presence', turnStatus: r.turnStatus || 'COMPLETED', ...(r.uiAction ? { uiAction: r.uiAction } : {}), ...(r.turnStatus === 'COMPLETED_NO_ARTIFACT' ? { turnNoArtifact: true, artifacts: r.artifacts || null } : {}) } } };
     } catch (e) {
       const msg = String(e?.code || e?.message || 'CORE_UNREACHABLE');
       logBridgeFailure({ route, method, status: 503, code: 'CORE_UNREACHABLE', message: msg });

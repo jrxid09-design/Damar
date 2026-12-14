@@ -7,7 +7,7 @@
 // slimmed. Nothing is removed from the registry: a later turn whose
 // text matches another tool offers it again, and skill_search /
 // tool_search remain the discovery door inside the turn.
-const CORE_RE = /^(workspace_|organ_status|plan_update|skill_|tool_search|memory_|current_?time|agents_status|system_health|session_|full_context)/i;
+const CORE_RE = /^(workspace_|organ_status|organ_open|plan_update|skill_|tool_search|memory_|current_?time|agents_status|system_health|session_|full_context)/i;
 const ORGAN_WORDS = {
   presence: 'presence wajah kartu ruang kerja utama dashboard',
   orb: 'orb idle wake bangun dengar',

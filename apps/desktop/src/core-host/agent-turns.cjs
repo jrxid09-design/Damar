@@ -255,8 +255,11 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
       const turn = turns.get(bySession.get(sessionKey));
       if (!turn || turn.status !== 'RUNNING' || turn.finalizing || turn.abort.signal.aborted) return null;   // nothing runs after a cancel, lost lease, or start of finalization
       return {
-        root: turn.root, cliSession: turn.cliSession, turnId: turn.id, signal: turn.abort.signal, sessionEndsAt: turn.sessionEndsAt,
-        emit: event => push(turn, event),
+        root: turn.root, cliSession: turn.cliSession, client: turn.client, turnId: turn.id, signal: turn.abort.signal, sessionEndsAt: turn.sessionEndsAt,
+        emit: event => {
+          activityJournal?.terminalEvent?.(event);
+          return push(turn, event);
+        },
         // signal: the turn signal, or the per-call signal (turn + tool time limit) from workspace-tools.
         requestPermission: (card, signal = turn.abort.signal) => new Promise(resolve => {
           if (signal.aborted) return resolve('deny');

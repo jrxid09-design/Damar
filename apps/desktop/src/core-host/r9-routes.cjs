@@ -711,6 +711,21 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
         }
         return json(200, { success: true, data: { raised: true } });
       }
+      // Open one of Damar's organs on the Owner's screen (organ_open tool):
+      // drop the UI action into the session directory; the Presence main
+      // process watches it and executes the exact surface action. Owner
+      // only; an attached session, when named, must really be attached.
+      if (p === '/api/r9/presence/open-organ') {
+        if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        const input = await body(req, 1024);
+        const action = require('./organ-open.cjs').organAction(String(input?.organ || ''),
+          typeof input?.id === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(input.id) ? input.id : 'ui-' + Date.now());
+        if (!action) return json(400, { success: false, error: 'ORGAN_UNKNOWN' });
+        if (input?.cliSession || input?.client) sessions.requireAttached(input.cliSession, input.client);
+        fs.writeFileSync(path.join(directory, 'presence-ui-action.json'), JSON.stringify({ ...action, at: Date.now() }));
+        return json(200, { success: true, data: { opened: action.organ, id: action.id } });
+      }
       // First-run onboarding (Presence, Owner only). Save: the confirmed answers land in the same centralized
       // settings store Control reads; the completion flag is composed here server-side (never accepted from
       // the client) and a completed onboarding cannot be saved twice. Chat: one branch-A interview turn via

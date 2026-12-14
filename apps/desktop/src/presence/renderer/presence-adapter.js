@@ -926,6 +926,7 @@
     }
     if (msg?.kind === 'chat-phase') { window.dispatchEvent(new CustomEvent('damar-chat-phase', { detail: msg.phase })); return; }
     if (msg?.kind === 'chat-step') { window.dispatchEvent(new CustomEvent('damar-chat-step', { detail: { step: msg.step, key: msg.key || null } })); return; }
+    if (msg?.kind === 'ui-action') { window.dispatchEvent(new CustomEvent('damar-ui-action', { detail: msg.action })); return; }
     if (msg?.config) applyConfig(msg.config);
     if (msg?.view) applyState(msg.view);
   });

@@ -10,6 +10,7 @@
 // scratch-only output guard stays in force. Consequential calls on one workspace are serialized.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 const { callSignal } = require('./harness-instrumentation.cjs');
+const { organAction } = require('./organ-open.cjs');
 
 const MAX_READ = 64 * 1024, MAX_OUT = 64 * 1024, MAX_LIST = 500, MAX_MATCHES = 100;
 // FIX-06 time limits (basis in PROGRESS TAHAP0): workspace_run commands were killed at 60 s in v1 (node --test x9 at
@@ -543,6 +544,29 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
   }
 
   const list = [
+    // Open one of Damar's own organs on the Owner's screen. A command to open
+    // a panel is an action, not a request for an explanation of it: this
+    // emits the UI action on the turn stream and drops the same signal into
+    // the Core session directory (via the owner endpoint) so Presence opens
+    // the surface even when the turn came from CLI, Control, or MCP.
+    tool({ name: 'organ_open', description: 'Buka organ Damar sendiri di layar owner: presence, orb, notch, cli, control, mata-dewa, council, cybersec, otomasi, finance, projects. WAJIB dipakai bila owner menyuruh membuka atau menampilkan organ/panel; jangan hanya menjelaskan organ itu.',
+      parameters: { type: 'object', properties: { organ: { type: 'string', enum: ['presence', 'orb', 'notch', 'cli', 'control', 'mata-dewa', 'council', 'cybersec', 'otomasi', 'finance', 'projects'] } }, required: ['organ'] },
+      execute: async (args, execution) => { try {
+        const ctx = ctxOf(execution);
+        const action = organAction(String(args?.organ || ''), 'ui-' + crypto.randomUUID());
+        if (!action) return fail(Error('ORGAN_UNKNOWN'));
+        ctx.emit({ type: 'ui_action', ...action });
+        const base = 'http://127.0.0.1:29623';
+        const rec = await fetch(base + '/api/r9/control/session-recover', { method: 'POST', headers: { Origin: base, 'x-damar-control-recover': '1', 'sec-fetch-site': 'same-origin' } });
+        const token = (await rec.json().catch(() => null))?.data?.owner;
+        if (!token) return fail(Error('CORE_SESSION_RECOVER_FAILED_' + rec.status));
+        const r = await fetch(base + '/api/r9/presence/open-organ', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify({ organ: action.organ, id: action.id, cliSession: ctx.cliSession, client: ctx.client }) });
+        const j = await r.json().catch(() => null);
+        if (!r.ok || j?.success !== true) return fail(Error(j?.error || ('OPEN_ORGAN_HTTP_' + r.status)));
+        return out({ ok: true, opened: action.organ, label: action.label, workspace: action.workspace });
+      } catch (e) { return fail(e); } } },
+      { readOnly: true }),
     // One direct call to operate/read any of Damar's own organs from Core's
     // own API (loopback, owner token recovered in memory only, never
     // returned). Summarized server-side so a demo/status answer costs one

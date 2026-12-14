@@ -3629,7 +3629,9 @@
         document.getElementById('aiStreamText').textContent = '';
       } else if (String(answer || '').trim()) { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); document.getElementById('aiStreamText').scrollTop = 0; }
       else { document.getElementById('aiStreamText').textContent = 'Turn selesai tanpa jawaban teks dari DAMAR. Langkah kerja tercatat di atas.'; }
-      capsule.classList.add('visible'); setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
+      if (runtime?.uiAction) executeOrganOpen(runtime.uiAction);
+      if (!runtime?.uiAction || capsuleDisplayText(answer).length > 60) capsule.classList.add('visible');
+      setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
       resetIdleTimer();
       // Turn suara mengucapkan teks tampilan kapsul memakai Supertonic M1..M5 (BRIEF-VOICE3: ditelusuri dengan turnId).
@@ -3756,6 +3758,50 @@
       callIslandMode('syncWindowState', { source: 'returnToOrb' });
       if (!liveMicActive && !voiceTranscribing && !turnInFlight) scheduleWakeWordRearm(200);
     }
+
+    // Organ-open action (Owner 2026-12-14): a command to open one of
+    // Damar's organs executes the real surface action here. Force-open,
+    // never toggle: asking for Cybersec while Cybersec is already open
+    // keeps it open and re-renders live data. Duplicate signals (turn
+    // stream + Core session file + response) are deduped by action id.
+    const __organOpenSeen = new Set();
+    function executeOrganOpen(action) {
+      if (!action || action.type !== 'open_organ' || isShuttingDown) return false;
+      if (action.id) {
+        if (__organOpenSeen.has(action.id)) return true;
+        __organOpenSeen.add(action.id);
+        if (__organOpenSeen.size > 24) __organOpenSeen.delete(__organOpenSeen.values().next().value);
+      }
+      resetIdleTimer();
+      const done = ok => { window.__damarLastOrganOpen = { organ: action.organ, workspace: action.workspace || null, action: action.action, ok: Boolean(ok), at: Date.now() }; return Boolean(ok); };
+      try {
+        if (action.action === 'orb') { enterStandbyMiniOrb(); return done(true); }
+        if (action.action === 'notch') {
+          enterStandbyMiniOrb();
+          setTimeout(() => callIslandMode('reveal', { source: 'organ-open-notch', to: 'notch' }), 950);
+          return done(true);
+        }
+        if (action.action === 'control') { openControlCenter(); return done(true); }
+        const wasStandby = uiSurfaceMode === 'STANDBY_ORB';
+        if (wasStandby) wakeFromMiniOrb();
+        const delay = wasStandby ? 350 : 0;
+        if (action.action === 'cli') { setTimeout(() => launchCliTerminal(), delay); return done(true); }
+        if (action.action === 'presence') { setTimeout(() => returnToOrb(), delay); return done(true); }
+        if (action.action === 'workspace' && action.workspace) {
+          setTimeout(() => {
+            if (currentWorkspace === action.workspace) {
+              document.getElementById('moduleStage').classList.add('active');
+              document.getElementById('orbSection').classList.add('hidden');
+              renderWorkspaceContent(action.workspace);
+            } else openWorkspace(action.workspace);
+          }, delay);
+          return done(true);
+        }
+      } catch (e) { showToast('Gagal membuka ' + (action.label || action.organ) + ': ' + e.message); return done(false); }
+      return done(false);
+    }
+    window.__damarExecuteOrganOpen = executeOrganOpen;
+    window.addEventListener('damar-ui-action', e => executeOrganOpen(e.detail));
 
     // SIMULASI engine (Owner 2026-11-28, hardened): a card is REAL or it is
     // SIMULATION, never both in one view. Simulation remains only where a

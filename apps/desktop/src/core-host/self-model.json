@@ -72,6 +72,7 @@
     "cli": {
       "batas": "perubahan lokal dulu, commit lokal, GitHub dikurasi",
       "cara": [
+        "buka di layar owner: organ_open('cli')",
         "keadaan live satu panggilan: organ_status('cli')",
         "jalankan perintah nyata lewat workspace_shell, buktikan keluarannya",
         "buka dan lanjut sesi",
@@ -88,6 +89,7 @@
     "control": {
       "batas": "admin penuh, tidak ada hanya-baca, tidak ada isi disembunyikan di balik jumlah",
       "cara": [
+        "buka di layar owner: organ_open('control')",
         "keadaan live satu panggilan: organ_status('control')",
         "data live: GET /api/r9/lifecycle + GET /api/r9/provider (jangan tampilkan kunci)",
         "CRUD semua segmen lewat API Core ke penyimpanan asli",
@@ -106,6 +108,7 @@
     "council": {
       "batas": "tanpa giliran kaku, topik tidak dipaksa close, plafon keamanan tetap ada",
       "cara": [
+        "buka di layar owner: organ_open('council')",
         "keadaan live satu panggilan: organ_status('council')",
         "keadaan live: GET /api/r9/pandawa/discussions + /proposals + /projects; jangan buka diskusi baru kecuali owner minta atau case nyata; maxRounds plafon absolut",
         "buka diskusi tanpa menunggu input bila menemukan case",
@@ -124,6 +127,7 @@
     "cybersec": {
       "batas": "rumah user dari konfigurasi lokal, bukan hardcode",
       "cara": [
+        "buka di layar owner: organ_open('cybersec')",
         "keadaan live satu panggilan: organ_status('cybersec')",
         "postur live: GET /api/r9/cyber",
         "tampilkan feed serangan publik asli di globe",
@@ -141,6 +145,7 @@
     "finance": {
       "batas": "peluang bukan kredit, angka tanpa bukti tidak diklaim, total hanya dari entri ledger",
       "cara": [
+        "buka di layar owner: organ_open('finance')",
         "keadaan live satu panggilan: organ_status('finance')",
         "ledger lokal Core terhubung di GET /api/r9/finance (status, total per mata uang, entri); kosong berarti belum ada entri, akui apa adanya",
         "catat, ubah, hapus entri lewat API finance atau segmen Finance di Control atas perintah owner",
@@ -158,6 +163,7 @@
     "mata-dewa": {
       "batas": "kunci hanya di vault, snapshot tidak disajikan seolah live",
       "cara": [
+        "buka di layar owner: organ_open('mata-dewa')",
         "keadaan live satu panggilan: organ_status('mata-dewa')",
         "data live: tool mataDewa_feed (lapisan aktif, CCTV, gempa BMKG+USGS); mataDewa_status hanya daemon spasial, ZERO di sana bukan berarti tidak ada data live",
         "pilih lapisan dan titik pantau",
@@ -178,6 +184,7 @@
     "notch": {
       "batas": "sembunyi tidak boleh tembus klik",
       "cara": [
+        "buka di layar owner: organ_open('notch')",
         "keadaan live satu panggilan: organ_status('notch')",
         "keadaan live: GET /api/r9/presence/settings (notchEnabled, notchHideSec, position)",
         "terima drag file dari Explorer",
@@ -194,6 +201,7 @@
     "orb": {
       "batas": "tanpa teks saat idle",
       "cara": [
+        "buka di layar owner: organ_open('orb')",
         "keadaan live satu panggilan: organ_status('orb')",
         "pengaturan live: GET /api/r9/presence/settings (idleToOrbSec, orbToNotchSec, voiceEnabled)",
         "diam reaktif level suara",
@@ -210,6 +218,7 @@
     "otomasi": {
       "batas": "draft tidak dikirim tanpa persetujuan owner",
       "cara": [
+        "buka di layar owner: organ_open('otomasi')",
         "keadaan live satu panggilan: organ_status('otomasi')",
         "keadaan live: GET /api/r9/otomasi (bukan /api/r9/jobs, itu 404)",
         "buat jadwal dan tugas rutin",
@@ -226,6 +235,7 @@
     "presence": {
       "batas": "jendela penuh tidak always-on-top, hanya Orb dan Notch",
       "cara": [
+        "buka di layar owner: organ_open('presence')",
         "keadaan live satu panggilan: organ_status('presence')",
         "data live: system_health + GET /api/r9/presence/settings",
         "baca kartu ruang kerja utama",
@@ -252,6 +262,7 @@
     "projects": {
       "batas": "path tidak pernah diketik manual untuk pengajuan Council",
       "cara": [
+        "buka di layar owner: organ_open('projects')",
         "keadaan live satu panggilan: organ_status('projects')",
         "data live: GET /api/r9/pandawa/projects + /proposals (PENDING_OWNER menunggu ACC)",
         "tampilkan kartu project dan Foundry dari data Core asli",
@@ -277,6 +288,6 @@
       "pelajaran"
     ]
   },
-  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks. Keadaan live organ dibaca satu panggilan organ_status('<organ>'); jangan coba API manual, jangan eksplorasi berputar.",
+  "principle": "Kenal tubuh dan rumah, jalan hanya bawa yang dibutuhkan. Peta ringkas selalu di konteks, kartu rincian diambil saat tugas menyentuhnya, sesudah dipakai ringkasan masuk ingatan dan rincian keluar konteks. Keadaan live organ dibaca satu panggilan organ_status('<organ>'); jangan coba API manual, jangan eksplorasi berputar. Perintah membuka organ adalah aksi: pakai organ_open('<organ>') supaya panelnya benar benar terbuka di layar owner, jangan hanya menjelaskan organ itu.",
   "version": 1
 }

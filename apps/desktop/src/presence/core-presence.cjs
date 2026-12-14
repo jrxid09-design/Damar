@@ -888,7 +888,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         return Boolean(r.ok);
       } catch { return false; }
     },
-    async chat(text, onDelta, onPhase, onStep) {
+    async chat(text, onDelta, onPhase, onStep, onUiAction) {
       if (typeof text !== 'string' || !text.trim() || text.length > 8000) return { ok: false, status: 400, error: 'TEXT_REQUIRED' };
       const cwd = require('node:os').homedir();
       // Files dropped on the Notch since the last turn ride along as
@@ -949,13 +949,13 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       // surface renders the reply as it is produced (delta events), not only
       // when it completes. Any stream failure falls back to the status poll.
       try {
-        try {
-          const streamed = await this._streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep);
-          if (streamed) {
-            if (streamed.ok) return streamed;
-            return failWith(streamed.error, streamed.status, streamed.errorKind);
-          }
-        } catch {}
+        const cursor = { next: 0, text: '' };
+        for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+          try {
+            const streamed = await this._streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep, cursor, onUiAction);
+            if (streamed) return streamed.ok ? streamed : failWith(streamed.error, streamed.status, streamed.errorKind);
+          } catch {}
+        }
         let lastAttach = Date.now();
         const pollDeadline = Date.now() + 300000;
         while (Date.now() < pollDeadline) {
@@ -993,8 +993,9 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     lastTurnId() {
       return chatState.activeTurnId || chatState.lastTurnId || null;
     },
-    async _streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep) {
-      const response = await transport(endpoint + '/api/r9/turns/' + turnId + '/events?from=0', { method: 'GET', redirect: 'error',
+    async _streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep, cursor = { next: 0, text: '' }, onUiAction) {
+      let uiAction = null;
+      const response = await transport(endpoint + '/api/r9/turns/' + turnId + '/events?from=' + cursor.next, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
         headers: { accept: 'text/event-stream', authorization: 'Bearer ' + token('owner') } });
       if (!response.ok || !response.body?.getReader) return null;
       const reader = response.body.getReader();
@@ -1023,6 +1024,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           // Progress phases for the surface's single status statement and its
           // silence watchdog: tool steps mean the turn is acting, reasoning
           // means it is still thinking. Neither carries answer text.
+          if (ev.type === 'ui_action' && ev.action) { uiAction = { type: 'open_organ', organ: ev.organ, label: ev.label, action: ev.action, workspace: ev.workspace || null, id: ev.id || null }; if (onUiAction) { try { onUiAction(uiAction); } catch {} } }
           if ((ev.type === 'tool_call' || ev.type === 'tool') && onPhase) { try { onPhase('bertindak'); } catch {} }
           if (ev.type === 'reasoning' && onPhase) { try { onPhase('berpikir'); } catch {} }
           // Snippet lines from the same real events (never decorative filler).
@@ -1041,7 +1043,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
             if ((ev.status === 'COMPLETED' || ev.status === 'COMPLETED_NO_ARTIFACT') && typeof ev.text === 'string') {
               chatState.history.push({ role: 'user', content: text }, { role: 'assistant', content: ev.text });
               if (chatState.history.length > 40) chatState.history.splice(0, chatState.history.length - 40);
-              return { ok: true, answer: ev.text, turnId, turnStatus: ev.status, artifacts: ev.artifacts || null };
+              return { ok: true, answer: ev.text, turnId, turnStatus: ev.status, artifacts: ev.artifacts || null, uiAction };
             }
             return { ok: false, status: 502, error: ev.error || ('TURN_' + (ev.status || 'FAILED')), errorKind: ev.errorKind || null };
           }
