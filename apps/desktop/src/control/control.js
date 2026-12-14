@@ -2805,6 +2805,11 @@
       '<div style="display:flex;justify-content:flex-end;">' + btn('Simpan anggaran…', 'data-save-token="1"', 'btn-primary') + '</div></div>', { span: 6 });
     var pr = (LIVE.d('presence') && LIVE.d('presence').presence) || d.presence || {};
     var sel = function (id, opts, cur) { return '<select class="select-field" id="' + id + '" style="width:100%;">' + opts.map(function (o) { return '<option value="' + escapeHtml(o) + '"' + (o === cur ? ' selected' : '') + '>' + escapeHtml(L(o)) + '</option>'; }).join('') + '</select>'; };
+    var au = d.automation || { councilAuto: true, werkudaraPatrol: true };
+    html += panel('Otomatis', '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">' +
+      field('auCouncil', 'Diskusi Pandawa Council otomatis', sel('auCouncil', ['on', 'off'], au.councilAuto === false ? 'off' : 'on')) +
+      field('auPatrol', 'Patroli Werkudara Cybersec otomatis', sel('auPatrol', ['on', 'off'], au.werkudaraPatrol === false ? 'off' : 'on')) +
+      '</div><div style="display:flex;justify-content:flex-end;margin-top:12px;">' + btn('Simpan otomatis', 'data-save-automation="1"', 'btn-primary') + '</div>', { span: 12 });
     html += panel('Idle Presence & Notch', '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">' +
       field('prIdleOrb', 'Presence → orb (detik, 5–3600)', '<input type="number" class="input-field" id="prIdleOrb" min="5" max="3600" style="width:100%;" value="' + escapeHtml(pr.idleToOrbSec) + '" />') +
       field('prOrbNotch', 'Orb → Notch (detik, 5–3600)', '<input type="number" class="input-field" id="prOrbNotch" min="5" max="3600" style="width:100%;" value="' + escapeHtml(pr.orbToNotchSec) + '" />') +
@@ -3657,6 +3662,12 @@
       ownerAction('Clear workspace memory', '<p style="font-size:12.5px;">' + escapeHtml(L('Delete every project memory note of this workspace:')) + ' ' + mono(state.workspace || '-') + '</p>', function () {
         return controlSession().then(function (id) { return core.post('/api/r9/memory', { action: 'clear', cliSession: id, client: state.control.client, root: state.workspace }); });
       }, 'This cannot be undone.');
+    },
+    'data-save-automation': function () {
+      var automation = { councilAuto: val('auCouncil') === 'on', werkudaraPatrol: val('auPatrol') === 'on' };
+      ownerAction('Simpan otomatis', '<pre style="font-size:11px;white-space:pre-wrap;">' + escapeHtml(JSON.stringify(automation, null, 1)) + '</pre>', function () {
+        return controlSession().then(function (id) { return core.post('/api/r9/settings', { action: 'update', cliSession: id, client: state.control.client, values: { automation: automation } }); }).then(function (r) { if (r.ok) loadSettings(); return r; });
+      }, 'Council berhenti membuka diskusi otomatis saat OFF. Patroli Werkudara berhenti atau mulai di daemon Cybersec.');
     },
     'data-save-presence': function () {
       var presence = { idleToOrbSec: Number(val('prIdleOrb')), orbToNotchSec: Number(val('prOrbNotch')), notchHideSec: Number(val('prNotchHide')), characterSoundEnabled: val('prCharSound') === 'enabled', characterSoundVolume: Number(val('prCharVol')), morphMs: Number(val('prMorph')), reducedMotion: val('prMotion'), notchEnabled: val('prNotch') === 'enabled',

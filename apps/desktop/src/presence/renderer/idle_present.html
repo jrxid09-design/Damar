@@ -1013,6 +1013,9 @@
           </div>
           <div class="settings-row"><span>Serabut Sutra Optik</span><button class="toggle-pill active" onclick="toggleConduits(this)">ON</button></div>
           <div class="settings-row"><span>Efek Suara Sinematik</span><button class="toggle-pill active" onclick="toggleSoundFx(this)">ON</button></div>
+          <div class="settings-title" style="margin-top:8px;">Otomatis</div>
+          <div class="settings-row"><span>Diskusi Pandawa Council</span><button class="toggle-pill" id="autoCouncilToggle" onclick="toggleAutomation('councilAuto',this)">...</button></div>
+          <div class="settings-row"><span>Patroli Werkudara Cybersec</span><button class="toggle-pill" id="autoPatrolToggle" onclick="toggleAutomation('werkudaraPatrol',this)">...</button></div>
 
           <div class="settings-title" style="margin-top:8px;">Runtime State</div>
           <div class="state-sim-grid">
@@ -2765,6 +2768,11 @@
     }
 
     function toggleConduits(btn) { conduitsOn = !conduitsOn; btn.classList.toggle('active', conduitsOn); btn.textContent = conduitsOn ? 'ON' : 'OFF'; playAcoustic('click'); visualAnimations.sync(); }
+    let automationState = { councilAuto: true, werkudaraPatrol: true };
+    function renderAutomation() { [['autoCouncilToggle','councilAuto'],['autoPatrolToggle','werkudaraPatrol']].forEach(([id,k]) => { const b=document.getElementById(id); if(b){ b.textContent=automationState[k]?'ON':'OFF'; b.classList.toggle('active',!!automationState[k]); }}); }
+    async function loadAutomation() { try { const r=await window.damarDesktop.councilAction({action:'automation-get',payload:{}}); if(r?.ok&&r.automation){automationState=r.automation;renderAutomation();} } catch {} }
+    async function toggleAutomation(key,btn) { const next=!automationState[key]; btn.textContent='...'; try { const r=await window.damarDesktop.councilAction({action:'automation-set',payload:{[key]:next}}); if(r?.ok&&r.automation) automationState=r.automation; } catch {} renderAutomation(); }
+    setTimeout(loadAutomation,1500);
     function toggleSoundFx(btn) { soundFxOn = !soundFxOn; btn.classList.toggle('active', soundFxOn); btn.textContent = soundFxOn ? 'ON' : 'OFF'; if (soundFxOn) playAcoustic('chime'); }
 
     function setDamarState(state, customText) {

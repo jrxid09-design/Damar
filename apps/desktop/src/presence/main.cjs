@@ -908,6 +908,14 @@ ipcMain.handle('damar-council-action', async (event, request) => {
         targetDir: payload.targetDir || null,
         existingProjectId: payload.existingProjectId || null,
       });
+    } else if (action === 'automation-get') {
+      res = await core.automationSettings();
+    } else if (action === 'automation-set') {
+      const values = {};
+      if (typeof payload.councilAuto === 'boolean') values.councilAuto = payload.councilAuto;
+      if (typeof payload.werkudaraPatrol === 'boolean') values.werkudaraPatrol = payload.werkudaraPatrol;
+      if (!Object.keys(values).length) return { ok: false, error: 'AUTOMATION_VALUES_REQUIRED' };
+      res = await core.automationSettings(values);
     } else {
       return { ok: false, error: 'ACTION_UNKNOWN', message: 'Aksi Council tidak dikenali.' };
     }

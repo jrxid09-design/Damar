@@ -733,7 +733,14 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
         const root = sessions.get(input.cliSession).cwd;
         try {
           if (input.action === 'read') return json(200, { success: true, data: { ...settings.view(), plugins: settings.plugins(root), availableSkills: settings.skills(root).map(({ body, ...metadata }) => metadata) } });
-          if (input.action === 'update') return json(200, { success: true, data: settings.update(input.values || {}) });
+          if (input.action === 'update') {
+            const data = settings.update(input.values || {});
+            if (input.values?.automation?.werkudaraPatrol !== undefined && cyber?.setPatrolEnabled) {
+              const patrol = await cyber.setPatrolEnabled(data.automation.werkudaraPatrol).catch(() => ({ ok: false }));
+              return json(200, { success: true, data: { ...data, patrolSync: patrol } });
+            }
+            return json(200, { success: true, data });
+          }
           if (input.action === 'trust-plugin') return json(200, { success: true, data: settings.trustPlugin(root, input.key, input.trusted === true) });
           return json(400, { success: false, error: 'ACTION_INVALID' });
         } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }

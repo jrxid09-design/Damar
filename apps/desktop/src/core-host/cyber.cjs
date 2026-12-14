@@ -89,7 +89,18 @@ function createCyberBinding({ installRoot, fetchImpl, allowCoreFallback = true }
     if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') return fallback('PROYEKSI_TIDAK_VALID');
     return { available: true, source: 'daemon', daemonReachable: true, ...body.data };
   }
-  return { daemonPosture };
+  async function setPatrolEnabled(enabled) {
+    const token = readDaemonToken(installRoot);
+    if (!token) return { ok: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    const base = daemonBase(installRoot, process.env.DAMAR_CYBER_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return { ok: false, reason: 'DAEMON_TIDAK_TERJANGKAU' };
+    try {
+      const r = await transport(base + '/api/ui/cyber/patrol', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4000), headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ enabled: enabled === true }) });
+      const b = await r.json().catch(() => null);
+      return r.ok ? { ok: true, patrolLoop: b?.data?.patrolLoop || null } : { ok: false, reason: 'DAEMON_MENOLAK', status: r.status };
+    } catch { return { ok: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }; }
+  }
+  return { daemonPosture, setPatrolEnabled };
 }
 
 module.exports = { createCyberBinding, readDaemonToken, daemonBase, isDamarDaemon, coreLocalCyberPosture };

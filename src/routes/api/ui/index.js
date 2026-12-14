@@ -436,6 +436,17 @@ router.get("/cyber/posture", async (req, res, next) => {
     }
 });
 
+router.post("/cyber/patrol", async (req, res, next) => {
+    try {
+        const enabled = req.body?.enabled;
+        if (typeof enabled !== "boolean") return res.status(400).json({ success: false, error: "PATROL_ENABLED_REQUIRED" });
+        const comp = await getComposition();
+        if (!comp.patrol) return res.status(503).json({ success: false, error: "PATROL_UNAVAILABLE" });
+        if (enabled) comp.patrol.start(); else comp.patrol.stop();
+        res.json({ data: { enabled, patrolLoop: comp.patrol.state() } });
+    } catch (err) { next(err); }
+});
+
 // ---------------------------------------------------------------------------
 // 6C. AUTOMATION STATUS SEAM (scheduled brief read projection)
 // ---------------------------------------------------------------------------

@@ -87,6 +87,9 @@ const CLI_RULES = {
 // so this is a USER setting that ships UNLIMITED (null per field = no cap).
 // Enforcement (provider-budget) reads it live; a user may set their own caps.
 const TOKEN_BUDGET_DEFAULTS = () => ({ totalTokens: null, maxOutputTokens: null, completions: null });
+const AUTOMATION_DEFAULTS = () => ({ councilAuto: true, werkudaraPatrol: true });
+const AUTOMATION_RULES = { councilAuto: v => typeof v === 'boolean', werkudaraPatrol: v => typeof v === 'boolean' };
+const sanitizeAutomation = v => { const d = AUTOMATION_DEFAULTS(); if (v && typeof v === 'object') for (const k of Object.keys(d)) if (AUTOMATION_RULES[k](v[k])) d[k] = v[k]; return d; };
 const TOKEN_BUDGET_RULES = { totalTokens: v => v === null || (Number.isSafeInteger(v) && v >= 1000), maxOutputTokens: v => v === null || (Number.isSafeInteger(v) && v >= 256), completions: v => v === null || (Number.isSafeInteger(v) && v >= 1) };
 const sanitizeTokenBudget = v => { const d = TOKEN_BUDGET_DEFAULTS(); if (v && typeof v === 'object') for (const k of Object.keys(d)) if (TOKEN_BUDGET_RULES[k](v[k])) d[k] = v[k]; return d; };
 const SELECTION = { provider: /^[a-z0-9-]{1,32}$/, model: /^[A-Za-z0-9._:\/@+-]{1,128}$/ };
@@ -97,7 +100,7 @@ const MATA_DEWA = require('../mata-dewa/feeds.cjs');
 const COGNITIVE = require('./cognitive.cjs');
 // pandawa: per-member models + discussion bounds (allowlist + validation in pandawa-team.cjs).
 const TEAM = require('./pandawa-team.cjs');
-const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'mandat', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), updatedAt: null });
+const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'mandat', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), automation: AUTOMATION_DEFAULTS(), updatedAt: null });
 const fail = (status, error) => Object.assign(Error(error), { status });
 const lower = p => path.resolve(p).toLowerCase();
 const within = (p, root) => lower(p) === lower(root) || lower(p).startsWith(lower(root) + path.sep);
@@ -121,6 +124,7 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
   state.cognitive = COGNITIVE.sanitize(state.cognitive);
   state.pandawa = TEAM.sanitize(state.pandawa);
   state.tokenBudget = sanitizeTokenBudget(state.tokenBudget);
+  state.automation = sanitizeAutomation(state.automation);
   const save = () => { state.updatedAt = new Date().toISOString(); state.revision = (Number.isSafeInteger(state.revision) ? state.revision : 0) + 1; fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(state, null, 1)); fs.renameSync(tmp, file); };
 
   function validDir(p) {
@@ -196,10 +200,11 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
 
   const api = {
     PROFILES,
-    view: () => ({ autonomy: state.autonomy, extraDirs: [...state.extraDirs], skills: { routing: state.skills.routing, disabled: [...state.skills.disabled] }, presence: { ...state.presence }, voice: { ...state.voice }, cli: state.cli ? { ...state.cli } : null, lastSelection: state.lastSelection ? { ...state.lastSelection } : null, mataDewa: MATA_DEWA.sanitizeSettings(state.mataDewa), cognitive: { ...state.cognitive }, pandawa: TEAM.sanitize(state.pandawa), tokenBudget: { ...state.tokenBudget }, revision: state.revision, updatedAt: state.updatedAt }),
+    view: () => ({ autonomy: state.autonomy, extraDirs: [...state.extraDirs], skills: { routing: state.skills.routing, disabled: [...state.skills.disabled] }, presence: { ...state.presence }, voice: { ...state.voice }, cli: state.cli ? { ...state.cli } : null, lastSelection: state.lastSelection ? { ...state.lastSelection } : null, mataDewa: MATA_DEWA.sanitizeSettings(state.mataDewa), cognitive: { ...state.cognitive }, pandawa: TEAM.sanitize(state.pandawa), tokenBudget: { ...state.tokenBudget }, automation: { ...state.automation }, revision: state.revision, updatedAt: state.updatedAt }),
     cognitive: () => ({ ...state.cognitive }),
     pandawa: () => TEAM.sanitize(state.pandawa),
     tokenBudget: () => ({ ...state.tokenBudget }),
+    automation: () => ({ ...state.automation }),
     cli: () => ({ cli: state.cli ? { ...state.cli } : null, defaults: CLI_DEFAULTS(), lastSelection: state.lastSelection ? { ...state.lastSelection } : null, revision: state.revision, updatedAt: state.updatedAt }),
     // Called by POST /api/r9/provider after Core accepted a selection (the selection itself stays in the registry).
     recordSelection(provider, model) { if (!validSelection({ provider, model })) return; if (state.lastSelection?.provider === provider && state.lastSelection?.model === model) return; state.lastSelection = { provider, model }; save(); },
@@ -243,6 +248,11 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
         const tb = input.tokenBudget;
         if (!tb || typeof tb !== 'object' || Array.isArray(tb) || Object.keys(tb).some(k => !TOKEN_BUDGET_RULES[k] || !TOKEN_BUDGET_RULES[k](tb[k]))) throw fail(400, 'TOKEN_BUDGET_INVALID');
         next.tokenBudget = { ...next.tokenBudget, ...tb };
+      }
+      if (input.automation !== undefined) {
+        const a = input.automation;
+        if (!a || typeof a !== 'object' || Array.isArray(a) || Object.keys(a).some(k => !AUTOMATION_RULES[k] || !AUTOMATION_RULES[k](a[k]))) throw fail(400, 'AUTOMATION_SETTINGS_INVALID');
+        next.automation = { ...next.automation, ...a };
       }
       if (input.cognitive !== undefined) next.cognitive = { ...next.cognitive, ...COGNITIVE.validate(input.cognitive) };
       state = next; save();

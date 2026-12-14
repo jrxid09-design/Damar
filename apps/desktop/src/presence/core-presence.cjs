@@ -1138,6 +1138,13 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const label = decision === 'approve' ? 'Pengajuan disetujui dan masuk ke daftar Project.' : (decision === 'revise' ? 'Pengajuan dikembalikan untuk kajian ulang.' : 'Pengajuan ditolak.');
       return { ok: true, status: 200, data: r.body.data, message: label };
     },
+    async automationSettings(values = null) {
+      let cliSession;
+      try { cliSession = await this.ensureChatSession(); } catch { return { ok: false, error: 'CORE_UNREACHABLE' }; }
+      const r = await ownerPost('/api/r9/settings', { action: values ? 'update' : 'read', cliSession, client: CHAT_CLIENT, ...(values ? { values: { automation: values } } : {}) }, 20000).catch(() => null);
+      if (!r?.ok || r.body?.success !== true) return { ok: false, error: r?.body?.error || 'AUTOMATION_SETTINGS_FAILED' };
+      return { ok: true, automation: r.body.data.automation, patrolSync: r.body.data.patrolSync || null };
+    },
     // 404 (route not mounted yet) -> prototype defaults; transient timeout/5xx after a valid Core read retains last valid Core settings so orbMorph/wake-word never flap.
     async settings() {
       try {

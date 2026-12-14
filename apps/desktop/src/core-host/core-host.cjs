@@ -967,7 +967,8 @@ async function child(directory, resume, recovered = false) {
       isProtectedRoot: p => isProtected(p, PROTECTED),
       defaultRoot: INSTALL_ROOT,
     });
-    const councilTimer = setInterval(() => { refreshCyberCache().finally(() => { try { councilEngine.tickAutonomous(); } catch {} }); }, 2 * 60 * 1000);
+    cyberBinding.setPatrolEnabled(coreSettings.automation().werkudaraPatrol).catch(() => {});
+    const councilTimer = setInterval(() => { if (!coreSettings.automation().councilAuto) return; refreshCyberCache().finally(() => { try { councilEngine.tickAutonomous(); } catch {} }); }, 2 * 60 * 1000);
     councilTimer.unref?.();
     r9 = require('./r9-routes.cjs').createR9Routes({
       directory, discussionsFile, credentials: runtime.credentials, hub, registry, turns, checkpoints, settings: coreSettings, restoreNotice, modelGrants, providerAdmin, team, council: councilEngine, media: mediaSession, oauthLogin, onboardingChat, voiceTts, voiceStt, skillCatalog, mcpProductivity, activityJournal, werkudaraReview, keyStore,
