@@ -63,7 +63,7 @@ const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && cryp
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
 
-function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
+function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, finance = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -494,6 +494,34 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
             ? await otomasi.daemonConfigure({ enabled: input.enabled, time: input.time }).catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }))
             : await otomasi.daemonRunNow().catch(() => ({ available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }));
           return json(200, { success: true, data: { ...data, generatedAt: Date.now() } });
+        } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
+      }
+      // Finance organ: Core-local ledger (finance.cjs), owner-only full CRUD
+      // over the real persisted store. GET status+entries, POST create,
+      // POST /entries/:id/update|delete (Control helpers are get/post only),
+      // plus PUT/PATCH/DELETE on /entries/:id for API clients. Totals are
+      // computed from recorded entries only; an empty ledger says so.
+      if (p === '/api/r9/finance' || p.startsWith('/api/r9/finance/')) {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!finance) return json(503, { success: false, error: 'FINANCE_UNAVAILABLE' });
+        try {
+          if (p === '/api/r9/finance' && req.method === 'GET' && !url.search) return json(200, { success: true, data: finance.status() });
+          if (p === '/api/r9/finance/entries' && req.method === 'POST' && !url.search) {
+            const input = await body(req, 4096);
+            return json(201, { success: true, data: { entry: finance.create(input), ...finance.status() } });
+          }
+          const m = /^\/api\/r9\/finance\/entries\/([A-Za-z0-9_-]+)(\/(update|delete))?$/.exec(p);
+          if (m && !url.search) {
+            const id = m[1], action = m[3] || null;
+            if ((action === 'delete' && req.method === 'POST') || (!action && req.method === 'DELETE')) {
+              return json(200, { success: true, data: { ...finance.remove(id), ...finance.status() } });
+            }
+            if ((action === 'update' && req.method === 'POST') || (!action && (req.method === 'PUT' || req.method === 'PATCH'))) {
+              const input = await body(req, 4096);
+              return json(200, { success: true, data: { entry: finance.update(id, input), ...finance.status() } });
+            }
+          }
+          return json(404, { success: false, error: 'ROUTE_NOT_FOUND' });
         } catch (e) { if (e.status) return json(e.status, { success: false, error: e.message }); throw e; }
       }
       // MCP Workers (ADDENDUM-14 / OE-22): live MCP worker sessions, T5

@@ -386,6 +386,14 @@ async function child(directory, resume, recovered = false) {
         ],
       });
     }
+    // External MCP client registry (Composio bridge etc.) must survive Core
+    // sessions: point it at the profile, not the per-session canonical cwd
+    // (registrations there vanished on every restart). Fixtures stay isolated.
+    if (!process.env.DAMAR_MCP_CONFIG) {
+      process.env.DAMAR_MCP_CONFIG = fixturesEnabled
+        ? path.join(directory, 'mcp-servers.json')
+        : path.join(SCRATCH, 'profile', 'mcp-servers.json');
+    }
     process.chdir(path.join(copyRoot, 'cwd')); // dotenv reads cwd/.env: none exists here.
     const app = require(path.join(copyRoot, 'src/app.js'));
     const hub = require(path.join(copyRoot, 'src/services/agentHub.js'));
@@ -964,6 +972,8 @@ async function child(directory, resume, recovered = false) {
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.
       otomasi: require('./otomasi.cjs').createOtomasiBinding({ installRoot: INSTALL_ROOT }),
+      // Finance organ: profile-scoped local ledger beside the Owner settings.
+      finance: require('./finance.cjs').createFinanceLedger({ file: fixturesEnabled ? path.join(directory, 'finance-ledger.json') : path.join(SCRATCH, 'profile', 'finance-ledger.json') }),
       // Core-owned MCP server (Fondasi24 WS1): single source of truth on port 29623 (/mcp),
       // using persistent MCP token stored in the main data root.
       mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: INSTALL_ROOT, coreMcp }),

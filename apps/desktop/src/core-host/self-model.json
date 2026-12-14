@@ -139,21 +139,21 @@
       "gagal": "feed mati harus terlihat mati, bukan angka karangan"
     },
     "finance": {
-      "batas": "peluang bukan kredit, angka tanpa bukti tidak diklaim",
+      "batas": "peluang bukan kredit, angka tanpa bukti tidak diklaim, total hanya dari entri ledger",
       "cara": [
         "keadaan live satu panggilan: organ_status('finance')",
-        "periksa GET /api/r9/finance; saat ini 404 belum terhubung, akui apa adanya jangan karang saldo",
-        "tampilkan tahap keuangan dan saldo dari sumber asli",
+        "ledger lokal Core terhubung di GET /api/r9/finance (status, total per mata uang, entri); kosong berarti belum ada entri, akui apa adanya",
+        "catat, ubah, hapus entri lewat API finance atau segmen Finance di Control atas perintah owner",
         "pisahkan kredit terverifikasi, pengajuan, dan peluang",
         "laporkan uang masuk dengan jumlah dan sumber"
       ],
       "data": [
-        "saldo",
-        "arus",
-        "tahap",
-        "kredit"
+        "entri ledger",
+        "total masuk, keluar, net per mata uang",
+        "kategori",
+        "sumber"
       ],
-      "gagal": "sumber belum terhubung harus dinyatakan belum terhubung"
+      "gagal": "ledger kosong dinyatakan kosong, jangan karang saldo"
     },
     "mata-dewa": {
       "batas": "kunci hanya di vault, snapshot tidak disajikan seolah live",
