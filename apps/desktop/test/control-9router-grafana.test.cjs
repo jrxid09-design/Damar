@@ -5,6 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+test('Control session fixtures omit absolute Windows user profile paths', () => {
+  assert.equal(/[a-z]:[\\/]+users[\\/]+[^\\/'"\s]+/i.test(fs.readFileSync(__filename, 'utf8')), false);
+});
+
 const controlMod = require('../src/control/control.js');
 const automationsView = require('../src/control/views/automations.js');
 const cyberView = require('../src/control/views/cyber.js');
@@ -297,7 +301,7 @@ function makeRichState(overrides = {}) {
             {
               sessionId: '97727a170270d0b1561c723e6bcab5692607c77fea199d4c2019acdb6695d628',
               title: 'Damar Presence Pagi',
-              cwd: 'C:\\Users\\jrxid',
+              cwd: path.join('workspace', 'fixture'),
               createdAt: now - 600000,
               updatedAt: now - 400000,
               provider: 'deepseek',
