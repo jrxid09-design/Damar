@@ -16,7 +16,7 @@ const KEYWORDS = {
   notch: ['notch', 'drag', 'notifikasi', 'file masuk'],
   cli: ['cli', 'terminal', 'sesi terminal'],
   control: ['control', 'provider', 'katalog model', 'restart core', 'dashboard'],
-  'mata-dewa': ['mata dewa', 'cctv', 'globe', 'banjir', 'petir', 'kereta', 'lalu lintas'],
+  'mata-dewa': ['mata dewa', 'cctv', 'globe', 'banjir', 'petir', 'sambaran', 'cuaca', 'hujan', 'suhu', 'angin', 'gempa', 'penerbangan', 'pesawat', 'kapal', 'kebakaran', 'satelit', 'kereta', 'lalu lintas', 'kualitas udara'],
   council: ['council', 'pandawa', 'diskusi', 'brief'],
   cybersec: ['cybersec', 'serangan', 'cve', 'keamanan'],
   otomasi: ['otomasi', 'jadwal', 'rutin', 'pantau'],
@@ -25,9 +25,14 @@ const KEYWORDS = {
 };
 
 function layer1Text() {
-  const lines = [MODEL.identity, MODEL.principle];
-  for (const m of MODEL.layer1_map) lines.push(`${m.id}: ${m.organ}, ${m.fungsi}. Kapan: ${m.kapan}.`);
-  return lines.join('\n');
+  // Compact self map is built from the real registries (self-registry.cjs),
+  // not hand-maintained memory, so new organs/layers/tools appear by
+  // registering in code. Fail-open to the static map if the registry breaks.
+  try { return require('./self-registry.cjs').mapText(); } catch {
+    const lines = [MODEL.identity, MODEL.principle];
+    for (const m of MODEL.layer1_map) lines.push(`${m.id}: ${m.organ}, ${m.fungsi}. Kapan: ${m.kapan}.`);
+    return lines.join('\n');
+  }
 }
 
 // Which organ cards a task actually needs. Unknown tasks take no card (abstain, do not invent organs).
@@ -46,8 +51,37 @@ function cardText(id) {
 // The block injected into a turn: layer 1 always, plus only the cards this task touches.
 function composeContext(task) {
   const cardsTaken = retrieve(task);
+  // Detail cards only for registry entries this task actually touches
+  // (Mata Dewa data kinds/layers, tools), capped so context stays compact.
+  let registryCards = [];
+  try {
+    const reg = require('./self-registry.cjs');
+    registryCards = reg.matchCoverage(reg.defaultRegistry(), task)
+      .filter(e => e.kind === 'data' || e.kind === 'layer')
+      .slice(0, 4).map(e => reg.cardText(e));
+  } catch {}
+  // Deterministic routing (owner bug 2026-12-15): when the task touches a
+  // Mata Dewa data kind, name the exact call. A weak model must not ask
+  // for a location the owner already gave, check organ_status first, or
+  // claim Mata Dewa is empty without querying it.
+  let routing = '';
+  try {
+    const q = require('../mata-dewa/query.cjs');
+    const kind = q.normalizeKind(null, task);
+    if (kind && kind !== 'status') {
+      const place = q.resolvePlace({ text: task });
+      routing = '\nWAJIB SEKARANG: panggil mata_dewa_query({kind:\'' + kind + '\''
+        + (place ? ', place:\'' + place.name + '\'' : '')
+        + ', text:\'' + String(task || '').replace(/'/g, ' ').slice(0, 120) + '\'})'
+        + ' lalu jawab dari hasilnya (sumber + waktu observasi + segar/basi/kosong).'
+        + ' Jangan tanya lokasi yang sudah disebut owner, jangan organ_status dulu,'
+        + ' jangan klaim Mata Dewa kosong/ZERO, jangan web/shell.';
+    }
+  } catch {}
+  const cards = [...cardsTaken.map(cardText), ...registryCards].filter(Boolean);
   const text = '<damar-self-model>\n' + layer1Text()
-    + (cardsTaken.length ? '\n\n' + cardsTaken.map(cardText).join('\n\n') : '')
+    + routing
+    + (cards.length ? '\n\n' + cards.join('\n\n') : '')
     + '\n</damar-self-model>';
   return { text, cardsTaken, chars: text.length, approxTokens: Math.ceil(text.length / 4) };
 }

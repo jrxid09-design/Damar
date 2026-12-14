@@ -770,6 +770,9 @@
 
     .doc-viewer { font-family: var(--font-mono); font-size: 10.5px; line-height: 1.48; color: #e5dec9; background: #050507; border: 1px solid rgba(212, 175, 55, 0.15); border-radius: 7px; padding: 8px 10px; flex: 1; overflow-y: auto; white-space: pre-wrap; }
 
+    body.workspace-matadewa .prompt-area { display: none !important; }
+    body.workspace-matadewa .ai-dialogue-capsule { display: none !important; }
+    body.workspace-matadewa .presence-voice-hud { display: none !important; }
     .prompt-area { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 11px; z-index: 6; transition: all 0.5s ease; }
     .input-bar { width: 94%; height: 48px; border-radius: 24px; background: #050507; border: 1px solid rgba(212, 175, 55, 0.35); display: flex; align-items: center; padding: 0 8px; box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.95); }
     .input-bar:focus-within { border-color: rgba(249, 228, 152, 0.78); box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.95); }
@@ -3311,7 +3314,9 @@
         window.__DAMAR_MIC_LAST__ = { ok: true, phase: 'transcribed', text, engine: res.data?.engine, model: res.data?.model, surface, audioMs: res.data?.audioMs ?? recorded.durationMs, sttMs: res.data?.sttMs ?? null, chars: text.length, at: Date.now() };
         if (!onStandbyOrb) document.getElementById('presenceTranscript').textContent = text;
         releaseVoiceUi(true);
-        processUserInstruction(text, true);
+        const mdOpts = window.__matadewaVoiceOpts || null; window.__matadewaVoiceOpts = null;
+        if (mdOpts) { mdOpts.onTranscript?.(text); processUserInstruction(text, true, mdOpts); }
+        else processUserInstruction(text, true);
       } catch (err) {
         voiceTranscribing = false;
         const code = err?.code || 'VOICE_TRANSCRIBE_FAILED';
@@ -3335,7 +3340,7 @@
       stopWakeWordRecognition({ pauseForTurn: true });
       const onStandbyOrb = uiSurfaceMode === 'STANDBY_ORB';
       const surface = onStandbyOrb ? 'standby-orb' : 'dashboard';
-      if (!onStandbyOrb) returnToOrb();
+      if (!onStandbyOrb && !opts?.keepWorkspace) returnToOrb();
       const captureMod = window.DamarVoiceCapture;
       if (!captureMod || typeof captureMod.startCapture !== 'function') {
         const msg = mapVoiceErrorMessage('MIC_API_MISSING');
@@ -3411,7 +3416,7 @@
       document.getElementById('micBtn')?.classList.add('live-mic');
       document.getElementById('siriOrbDock')?.classList.add('live-mic');
       setWakeVoiceIndicator('recording', wakeTag ? `Merekam (${wakeTag})...` : 'Merekam ucapan...');
-      if (!onStandbyOrb) {
+      if (!onStandbyOrb && !opts?.keepWorkspace) {
         document.getElementById('presenceTranscript').textContent = wakeTag
           ? `Terpicu (${wakeTag}) · bicara sekarang, otomatis terkirim saat jeda.`
           : 'Mendengarkan... bicara lalu jeda untuk kirim otomatis (atau klik mikrofon).';
@@ -3522,7 +3527,7 @@
       syncGreetingVisibility();
     }
 
-    function processUserInstruction(rawText) {
+    function processUserInstruction(rawText, viaVoice, opts) {
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
       const value = rawText.trim();
       if (!value) return;
@@ -3533,7 +3538,7 @@
         enterStandbyMiniOrb();
         return;
       }
-      sendCanonicalConversation(value, arguments[1] === true);
+      sendCanonicalConversation(value, viaVoice === true, opts);
     }
     function canonicalDisplayText(result) {
       const data = result?.data?.data;
@@ -3551,7 +3556,8 @@
         .replace(/`/g, '')
         .trim();
     }
-    async function sendCanonicalConversation(text, viaVoice) {
+    async function sendCanonicalConversation(text, viaVoice, opts) {
+      const keepWs = opts?.keepWorkspace === true;
       // SATU statement status turn (Owner 2026-11-28): badge statusText adalah
       // satu-satunya pembaca fase turn, dengan kata yang sama di mana pun:
       // Mengirim -> Berpikir -> Menjawab -> Selesai. Badan percakapan hanya
@@ -3560,12 +3566,12 @@
       turnInFlight = true;
       window.__turnCloseKind = null;
       stopSpeech(); dismissDialogueCapsule(true); setDamarState('PLANNING', 'Mengirim');
-      returnToOrb();
+      if (!keepWs) returnToOrb();
       const capsule0 = document.getElementById('aiDialogueCapsule');
       const streamEl = document.getElementById('aiStreamText');
       streamEl.textContent = '\u2026';
-      capsule0.classList.add('visible'); syncGreetingVisibility();
-      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = capsuleDisplayText(e.detail); streamEl.scrollTop = streamEl.scrollHeight; setDamarState('EXECUTING', 'Menjawab'); resetIdleTimer(); armSilence(); } };
+      if (!keepWs) capsule0.classList.add('visible'); syncGreetingVisibility();
+      const onDelta = e => { if (turnClosed) return; if (typeof e.detail === 'string' && e.detail) { streamEl.textContent = capsuleDisplayText(e.detail); streamEl.scrollTop = streamEl.scrollHeight; opts?.onDelta?.(capsuleDisplayText(e.detail)); setDamarState('EXECUTING', 'Menjawab'); resetIdleTimer(); armSilence(); } };
       // Snippet (Owner 2026-11-28): live lines from the turn's REAL Core
       // events, max 5 visible. Keyed lines (reasoning, plan) update in place;
       // the rest roll. A failed turn's last lines become its failure record.
@@ -3590,8 +3596,9 @@
           try { canonicalAdapter.request('/api/ui/conversations/cancel', 'POST').catch(() => {}); } catch {}
         }
         if (kind === 'timeout') {
+          opts?.onAnswer?.('Belum ada respons setelah 3 menit. Permintaan mungkin masih diproses di latar dan jawaban akhirnya tercatat di riwayat percakapan.');
           streamEl.textContent = 'Belum ada respons setelah 3 menit. Permintaan mungkin masih diproses di latar dan jawaban akhirnya tercatat di riwayat percakapan. Kamu bisa mengirim pesan baru.';
-          capsule0.classList.add('visible'); setDamarState('DONE', 'Selesai'); syncGreetingVisibility();
+          if (!keepWs) capsule0.classList.add('visible'); setDamarState('DONE', 'Selesai'); syncGreetingVisibility();
           clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 2400);
         } else { dismissDialogueCapsule(true); setDamarState('IDLE'); }
         resetIdleTimer();
@@ -3611,14 +3618,16 @@
           window.__damarReconnectBannerActive = true;
           setDamarState('PLANNING', 'Menghubungkan');
           streamEl.textContent = 'Sedang menghubungkan kembali ke DAMAR Core. Silakan kirim ulang pesan Anda sebentar lagi.';
-          capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer();
+          opts?.onAnswer?.(streamEl.textContent);
+          if (!keepWs) capsule0.classList.add('visible'); start60sCountdown(); syncGreetingVisibility(); resetIdleTimer();
           scheduleWakeWordRearm(450);
           try { window.damarDesktop?.ensureCore?.().catch(() => {}); } catch {}
           return;
         }
         const detail = [err.status, err.code || err.kind, err.message && err.message !== err.code ? err.message : ''].filter(Boolean).join(' ');
         setDamarState('ERROR', err.code || 'Tidak tersedia');
-        presentTruthUnavailable('Percakapan', detail);
+        if (keepWs) opts?.onAnswer?.('Percakapan tidak tersedia (' + detail + ').');
+        else presentTruthUnavailable('Percakapan', detail);
         resetIdleTimer();
         scheduleWakeWordRearm(450);
         return;
@@ -3627,7 +3636,7 @@
       const id = runtime?.sessionId || runtime?.session_id || runtime?.canonicalSessionId || null;
       if (typeof id === 'string' && id.startsWith('dsc_')) presenceTruth.conversationId = id;
       // Display only a runtime-returned answer. No local assistant synthesis or typing simulation.
-      returnToOrb();
+      if (!keepWs) returnToOrb();
       const capsule = document.getElementById('aiDialogueCapsule');
       let answer = typeof runtime?.answer === 'string' && runtime.answer.trim() ? runtime.answer : '';
       if (!answer) {
@@ -3650,8 +3659,9 @@
         document.getElementById('aiStreamText').textContent = '';
       } else if (String(answer || '').trim()) { stepLines.length = 0; renderSteps(false); document.getElementById('aiStreamText').textContent = capsuleDisplayText(answer); document.getElementById('aiStreamText').scrollTop = 0; }
       else { document.getElementById('aiStreamText').textContent = 'Turn selesai tanpa jawaban teks dari DAMAR. Langkah kerja tercatat di atas.'; }
-      if (runtime?.uiAction) executeOrganOpen(runtime.uiAction);
-      if (!runtime?.uiAction || capsuleDisplayText(answer).length > 60) capsule.classList.add('visible');
+      if (runtime?.uiAction && !keepWs) executeOrganOpen(runtime.uiAction);
+      if (keepWs) { capsule.classList.remove('visible'); opts?.onAnswer?.(capsuleDisplayText(answer) || 'Turn selesai tanpa jawaban teks dari DAMAR.'); }
+      else if (!runtime?.uiAction || capsuleDisplayText(answer).length > 60) capsule.classList.add('visible');
       else capsule.classList.remove('visible');
       setDamarState('DONE', 'Selesai'); start60sCountdown(); syncGreetingVisibility();
       clearTimeout(window._doneTimer); window._doneTimer = setTimeout(() => { if (damarState === 'DONE') setDamarState('IDLE'); }, 1600);
@@ -3749,6 +3759,10 @@
         try { fr.src = 'about:blank'; fr.remove(); } catch {}
       }
     }
+    function syncWorkspaceChrome() {
+      document.body.classList.toggle('workspace-matadewa', currentWorkspace === 'matadewa');
+      if (currentWorkspace === 'matadewa') dismissDialogueCapsule(true);
+    }
     function openWorkspace(key, cardEl) {
       if (startupState !== 'DASHBOARD' || isShuttingDown) return;
       if (key === 'presence' && currentWorkspace === 'presence') { returnToOrb(); return; }
@@ -3758,6 +3772,7 @@
       if (currentWorkspace === key) { returnToOrb(); return; }
       if (currentWorkspace === 'developer' && key !== 'developer') teardownDeveloperModuleFrame();
       currentWorkspace = key;
+      syncWorkspaceChrome();
       if (key === 'matadewa') window.__geFailed = false;
       canonicalAdapter.refresh();
       document.querySelectorAll('.interactive-card').forEach(c => c.classList.remove('active-card'));
@@ -3771,7 +3786,7 @@
       renderWorkspaceContent(key);
     }
     function returnToOrb() {
-      teardownDeveloperModuleFrame(); playAcoustic('click'); currentWorkspace = null;
+      teardownDeveloperModuleFrame(); playAcoustic('click'); currentWorkspace = null; syncWorkspaceChrome();
       document.querySelectorAll('.interactive-card').forEach(c => c.classList.remove('active-card'));
       document.getElementById('moduleStage').classList.remove('active');
       document.getElementById('orbSection').classList.remove('hidden');
@@ -4417,12 +4432,12 @@
           }
           const m = presenceTruth.matadewa;
           const areas = (m?.areas || []).map(a => esc(a.name)).join(', ');
-          const quakes = (m?.earthquakes?.items || []).map(q => '<li>' + esc(q.source) + ' · M' + esc(q.mag) + ' · ' + esc(q.place) + '</li>').join('');
           const hint = g?.reason === 'REPO_NOT_FOUND' ? 'Repositori globe 3D belum ditemukan.'
             : g?.reason === 'DEPENDENCIES_NOT_INSTALLED' ? 'Dependensi globe 3D belum dipasang.'
             : window.__geFailed ? 'Globe 3D belum tersedia.' : 'Memuat globe 3D…';
+          // Intro bersih (owner 2026-12-15): tanpa teks sumber data di layar
+          // pembuka; sumber tetap tampil di detail lapisan.
           return `<section style="padding:20px;overflow:auto"><h2>Mata Dewa</h2><p>Wilayah pantauan · ${areas || 'Belum tersedia'}</p>
-            <h3>Gempa terkini</h3>${quakes ? '<ul>' + quakes + '</ul>' : '<p>Data gempa belum tersedia.</p>'}
             <p role="status">${hint}</p>${window.__geFailed ? '<button class="gold-btn" onclick="window.__geStart()">Coba lagi</button>' : ''}</section>`;
         };
         window.__geStart = async () => {
@@ -4455,10 +4470,16 @@
         canonicalAdapter.request('/api/ui/presence/gods-eye').then(r => {
           if (currentWorkspace !== 'matadewa' || !r?.ok || !r.data?.data) return;
           const nextGe = r.data.data;
-          if (JSON.stringify(presenceTruth.godsEye) !== JSON.stringify(nextGe)) {
+          // Only service state rebuilds the stage. Alerts/watchpoints in the
+          // payload change on their own cadence; comparing the whole payload
+          // rebuilt the iframe (Cesium restart) on every alert change.
+          const geKey = g => [g?.running ? '1' : '0', g?.url || '', g?.reason || ''].join('|');
+          if (geKey(presenceTruth.godsEye) !== geKey(nextGe)) {
             presenceTruth.godsEye = nextGe;
             const grid = stage.querySelector('.mdw-grid');
             if (grid) grid.innerHTML = renderGodsEyeStage(nextGe);
+          } else {
+            presenceTruth.godsEye = nextGe;
           }
           if (nextGe.running) window.__geFailed = false;
         }).catch(() => {});
@@ -4544,6 +4565,28 @@
       setInterval(() => { if (!document.hidden) canonicalAdapter.refresh(); }, 60000);
     });
 
+    // Mata Dewa container dock (iframe 5199): chat and mic inside the globe
+    // run as real Damar Core turns; the answer goes back into the container,
+    // never the outer capsule, and the workspace stays open.
+    window.addEventListener('message', ev => {
+      if (ev.origin !== 'http://127.0.0.1:5199') return;
+      const d = ev.data || {};
+      const reply = payload => { try { document.getElementById('godsEyeFrame')?.contentWindow?.postMessage(payload, 'http://127.0.0.1:5199'); } catch {} };
+      if (d.type === 'damar-matadewa-chat' && typeof d.text === 'string' && d.text.trim()) {
+        const ctx = d.context?.city ? ' Peta sedang di ' + d.context.city + ' (' + d.context.lat + ', ' + d.context.lng + ').' : '';
+        const text = '[Mata Dewa]' + ctx + ' Untuk cuaca, petir, gempa, banjir, CCTV, penerbangan, kapal, kebakaran, satelit WAJIB pakai mata_dewa_query dan sebut sumber serta waktu observasi. Pertanyaan owner: ' + d.text.trim();
+        sendCanonicalConversation(text, false, { keepWorkspace: true,
+          onDelta: t => reply({ type: 'damar-matadewa-delta', id: d.id, text: t }),
+          onAnswer: t => reply({ type: 'damar-matadewa-answer', id: d.id, text: t }) });
+      } else if (d.type === 'damar-matadewa-voice') {
+        let transcript = '';
+        window.__matadewaVoiceOpts = { keepWorkspace: true,
+          onTranscript: t => { transcript = t; },
+          onDelta: t => reply({ type: 'damar-matadewa-delta', id: d.id, text: t }),
+          onAnswer: t => reply({ type: 'damar-matadewa-answer', id: d.id, text: t, transcript }) };
+        toggleLiveVoicePresence({ keepWorkspace: true });
+      }
+    });
     const promptInput = document.getElementById('promptInput'), sendBtn = document.getElementById('sendBtn');
     ['click', 'keydown'].forEach(type => window.addEventListener(type, e => {
       if (startupState === 'DASHBOARD' && !isShuttingDown) return;

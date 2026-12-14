@@ -791,7 +791,7 @@
 
   if (typeof window.sendCanonicalConversation === 'function') {
     const baseSendConv = window.sendCanonicalConversation.bind(window);
-    window.sendCanonicalConversation = async function (text, viaVoice) {
+    window.sendCanonicalConversation = async function (text, viaVoice, opts) {
       stopCoreSpeech();
       window.__DAMAR_ACTIVE_TURN_ID__ = null;
       const t0 = performance.now();
@@ -805,7 +805,7 @@
       let pending;
       suppressDismissStop = true;
       try {
-        pending = baseSendConv(text, viaVoice);
+        pending = baseSendConv(text, viaVoice, opts);
       } finally {
         suppressDismissStop = false;
       }

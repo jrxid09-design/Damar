@@ -625,6 +625,36 @@ function createWorkspaceTools({ AITool, authority, broker, protectedRoots, exes,
         return out({ ok: true, organ, ...result });
       } catch (e) { return fail(e); } } },
       { readOnly: true }),
+    // Mata Dewa place query (Owner bug 2026-12-15): weather/lightning/quake
+    // questions about a named place MUST come from Damar's own Mata Dewa
+    // feeds, never from a web search through the shell. One call resolves
+    // the Indonesian city (or coordinates) in Core and returns the real
+    // feed rows with source, observation time and honest freshness.
+    tool({ name: 'mata_dewa_query', description: 'WAJIB untuk cuaca, hujan, suhu, sambaran petir, gempa, banjir, CCTV, penerbangan, kapal, kebakaran, satelit, kualitas udara, lalu lintas, dan tempat/kota: data asli Mata Dewa Core per nama kota Indonesia atau koordinat, lengkap sumber, waktu observasi, segar/basi/kosong jujur. JANGAN pakai workspace_shell/web search untuk data ini dan jangan menyuruh owner membuka situs BMKG.',
+      parameters: { type: 'object', properties: {
+        kind: { type: 'string', enum: ['cuaca', 'petir', 'gempa', 'banjir', 'cctv', 'penerbangan', 'kapal', 'kebakaran', 'satelit', 'udara', 'lalu-lintas', 'tempat', 'status'], description: 'Jenis data Mata Dewa.' },
+        place: { type: 'string', description: 'WAJIB: nama kota/tempat Indonesia persis dari kalimat owner, mis. Semarang, Bogor. Jangan kosongkan dan jangan ganti kota lain; bila owner tidak menyebut tempat, isi area konfigurasi.' },
+        lat: { type: 'number' }, lon: { type: 'number' },
+        radiusKm: { type: 'number', description: 'Radius saring km (bawaan petir 100, lain 150).' },
+        limit: { type: 'number' }, text: { type: 'string', description: 'WAJIB: pertanyaan owner apa adanya persis, untuk inferensi jenis/tempat.' },
+      }, required: ['kind', 'place', 'text'] },
+      execute: async (args) => { try {
+        const base = 'http://127.0.0.1:29623';
+        const rec = await fetch(base + '/api/r9/control/session-recover', { method: 'POST', headers: { Origin: base, 'x-damar-control-recover': '1', 'sec-fetch-site': 'same-origin' } });
+        const token = (await rec.json().catch(() => null))?.data?.owner;
+        if (!token) return fail(Error('CORE_SESSION_RECOVER_FAILED_' + rec.status));
+        const r = await fetch(base + '/api/r9/mata-dewa/query', { method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: args?.kind, place: args?.place, lat: args?.lat, lon: args?.lon, radiusKm: args?.radiusKm, limit: args?.limit, text: args?.text }) });
+        const j = await r.json().catch(() => null);
+        if (!r.ok || j?.success !== true) return fail(Error(j?.error || ('MATA_DEWA_QUERY_HTTP_' + r.status)));
+        try { require('./self-registry.cjs').recordUse({ organ: 'mata-dewa',
+          tugas: String(args?.text || ((args?.kind || '') + ' ' + (args?.place || ''))),
+          hasil: (j.data.freshness || '') + ' count=' + (j.data.count ?? '') + ' source=' + (j.data.source || ''),
+          pelajaran: 'Data ' + (j.data.kind || args?.kind || '') + ' dijawab organ Mata Dewa sendiri, bukan website luar.' }); } catch {}
+        return out({ ok: j.data.ok !== false, ...j.data });
+      } catch (e) { return fail(e); } } },
+      { readOnly: true }),
     // The agent's live plan (shown in the CLI sidebar as Plan x/N). Read-only: it changes nothing but the display.
     tool({ name: 'plan_update', description: 'Show your current step-by-step plan to the Owner (labels with state done | active | pending | stopped).',
       parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, state: { type: 'string', enum: ['done', 'active', 'pending', 'stopped'] } }, required: ['label', 'state'] } } }, required: ['steps'] },

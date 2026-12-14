@@ -7,14 +7,14 @@
 // slimmed. Nothing is removed from the registry: a later turn whose
 // text matches another tool offers it again, and skill_search /
 // tool_search remain the discovery door inside the turn.
-const CORE_RE = /^(workspace_|organ_status|organ_open|plan_update|skill_|tool_search|memory_|current_?time|agents_status|system_health|session_|full_context)/i;
+const CORE_RE = /^(workspace_|organ_status|organ_open|mata_dewa_query|plan_update|skill_|tool_search|memory_|current_?time|agents_status|system_health|session_|full_context)/i;
 const ORGAN_WORDS = {
   presence: 'presence wajah kartu ruang kerja utama dashboard',
   orb: 'orb idle wake bangun dengar',
   notch: 'notch drag drop notifikasi file',
   cli: 'cli terminal shell perintah command',
   control: 'control kontrol provider model katalog restart core runtime',
-  'mata-dewa': 'mata dewa cctv gempa banjir peta globe kamera satelit',
+  'mata-dewa': 'mata dewa cctv gempa banjir peta globe kamera satelit cuaca hujan suhu angin petir sambaran geledek penerbangan pesawat kapal ais kebakaran api udara lalu lintas tempat kota lokasi',
   council: 'council pandawa diskusi debat riset brief',
   cybersec: 'cyber cybersec keamanan serangan insiden',
   otomasi: 'otomasi automation jadwal schedule cron job',
@@ -47,6 +47,10 @@ function selectTools(tools, text, { max = 16 } = {}) {
   const all = Array.isArray(tools) ? tools.filter(t => t && t.name) : [];
   if (all.length <= max) return all.map(slimTool);
   const want = tokens(text);
+  const TOPIC_ORGAN = { cuaca: 'mata-dewa', hujan: 'mata-dewa', suhu: 'mata-dewa', petir: 'mata-dewa', sambaran: 'mata-dewa',
+    geledek: 'mata-dewa', gempa: 'mata-dewa', banjir: 'mata-dewa', cctv: 'mata-dewa', penerbangan: 'mata-dewa',
+    pesawat: 'mata-dewa', kapal: 'mata-dewa', kebakaran: 'mata-dewa', satelit: 'mata-dewa' };
+  for (const [word, organ] of Object.entries(TOPIC_ORGAN)) if (want.has(word)) for (const w of tokens(ORGAN_WORDS[organ])) want.add(w);
   for (const [organ, words] of Object.entries(ORGAN_WORDS)) {
     if (want.has(organ) || [...want].some(w => organ.startsWith(w) && w.length >= 4)) for (const w of tokens(words)) want.add(w);
   }

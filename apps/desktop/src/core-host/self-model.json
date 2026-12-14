@@ -32,9 +32,9 @@
       "organ": "tangan pengatur"
     },
     {
-      "fungsi": "globe, CCTV, banjir, kereta, petir, lalu lintas, udara",
+      "fungsi": "globe, cuaca, sambaran petir, gempa, banjir, CCTV, penerbangan, kapal, kebakaran, satelit, kereta, lalu lintas, udara per kota/koordinat",
       "id": "mata-dewa",
-      "kapan": "pantau lokasi dan aset",
+      "kapan": "pantau lokasi dan aset; pertanyaan cuaca/petir/gempa/banjir/tempat apa pun",
       "organ": "mata jauh"
     },
     {
@@ -163,18 +163,25 @@
     "mata-dewa": {
       "batas": "kunci hanya di vault, snapshot tidak disajikan seolah live",
       "cara": [
+        "data per tempat: mata_dewa_query(kind, place) untuk cuaca, petir, gempa, banjir, CCTV, penerbangan, kapal, kebakaran, satelit; WAJIB ini, bukan web search/shell, jangan menyuruh owner membuka situs BMKG",
         "buka di layar owner: organ_open('mata-dewa')",
         "keadaan live satu panggilan: organ_status('mata-dewa')",
-        "data live: tool mataDewa_feed (lapisan aktif, CCTV, gempa BMKG+USGS); mataDewa_status hanya daemon spasial, ZERO di sana bukan berarti tidak ada data live",
+        "sebut sumber, waktu observasi, dan segar/basi/kosong apa adanya dari hasil tool; kosong bukan berarti tidak pernah ada kejadian",
         "pilih lapisan dan titik pantau",
         "tampilkan globe dan data lapisan",
         "label jujur live, jadwal, atau snapshot"
       ],
       "data": [
+        "cuaca",
+        "sambaran petir",
+        "gempa",
         "CCTV",
         "banjir",
+        "penerbangan",
+        "kapal",
+        "kebakaran",
+        "satelit",
         "kereta",
-        "petir",
         "lalu lintas",
         "kualitas udara",
         "aset infrastruktur"

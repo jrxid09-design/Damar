@@ -90,6 +90,7 @@ test('ARGOSWIRE 3: flights polling feed serves live OpenSky BBox with adaptive T
   let mode = 'offline';
   const poller = bridge.createFlightsFeedPoller({
     seedFile: seedPath,
+    adsbfiPoints: [[-6.2, 106.8]],
     now: () => nowMs,
     fetchImpl: async (url) => {
       if (mode === 'offline') throw new Error('NETWORK_DOWN');
@@ -103,6 +104,10 @@ test('ARGOSWIRE 3: flights polling feed serves live OpenSky BBox with adaptive T
             states: [['8a01cd', 'LNI383  ', 'Indonesia', Math.floor(nowMs / 1000) - 5, Math.floor(nowMs / 1000) - 5, 106.6791, -6.1284, 68.58, false, 75.19, 247.47, -3.25, null, 76.2, '4761', false, 0, 0]],
           }),
         };
+      }
+      if (String(url).includes('opendata.adsb.fi')) {
+        return { ok: true, status: 200, headers: new Headers(),
+          text: async () => JSON.stringify({ ac: [] }) };
       }
       if (String(url).includes('api.adsb.lol/v2/mil')) {
         return {
@@ -137,7 +142,7 @@ test('ARGOSWIRE 3: flights polling feed serves live OpenSky BBox with adaptive T
 
   // Network comes online: live poll updates cache and marks status fresh/segar
   mode = 'online';
-  nowMs += 31000;
+  nowMs += 16 * 60000; // OpenSky quota gate: at most one bbox poll per 15 min
   const live = await poller.getFlights();
   assert.equal(live.status, 200);
   assert.equal(live.headers['x-feed-cache'], 'MISS');
@@ -149,7 +154,7 @@ test('ARGOSWIRE 3: flights polling feed serves live OpenSky BBox with adaptive T
   assert.equal(poller.getStatus().ttlMs, 90000);
 });
 
-test('ARGOSWIRE 4: vessels feed serves honest stale seed when key missing or disconnected, never claiming live', async () => {
+test('ARGOSWIRE 4: vessels feed serves honest stale seed when Open Waters AIS unreachable, never claiming live', async () => {
   assert.equal(typeof bridge.createVesselsFeedPoller, 'function');
   const seedPath = path.join(PRESENCE_DIR, 'gev-vessels-idn-seed.json');
   assert.equal(fs.existsSync(seedPath), true);
@@ -160,6 +165,7 @@ test('ARGOSWIRE 4: vessels feed serves honest stale seed when key missing or dis
     seedFile: seedPath,
     loadKey: () => null,
     fetchUpstream: async () => ({ status: 503, body: JSON.stringify({ rows: [], status: 'missing-key', error: 'AISSTREAM_API_KEY is not set' }) }),
+    openWatersFetch: async () => { throw new Error('OFFLINE'); },
   });
 
   const snap = await poller.getVessels();

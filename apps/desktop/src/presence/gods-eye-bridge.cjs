@@ -842,7 +842,7 @@ function hookViewerClick(){
       }
     }
     var detail=resolveEntity(damarId);
-    if(detail)showCard(detail);
+    if(detail){showCard(detail);if(num(detail.lat)!==null&&num(detail.lng)!==null)flyTo(detail.lng,detail.lat,detail.flyHeight||60000);}
     else hideCard();
   },LEFT_CLICK);
 }
@@ -863,6 +863,9 @@ function boot(){
   injectStyle();
   ensureAllMounted();
   hookViewerClick();
+  // Shared projection root: with terrain depth testing off, points/lines on
+  // the far side of the globe render through it and look detached/floating.
+  setInterval(function(){var v=getViewer();try{if(v&&v.scene&&v.scene.globe)v.scene.globe.depthTestAgainstTerrain=true;}catch(e){}},1500);
   new MutationObserver(function(){ensureAllMounted();}).observe(document.documentElement,{childList:true,subtree:true});
   document.addEventListener('keydown',function(ev){if(ev.key==='Escape')hideCard();});
 }
@@ -1005,8 +1008,8 @@ function syncEntities(){
         id:entId,
         name:String(p.name||'Pos Air'),
         position:pos,
-        point:{pixelSize:8,color:toColor(v,meta.color,0.95),outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
-        label:{text:String(p.name||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        point:{pixelSize:8,color:toColor(v,meta.color,0.95),outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:0,heightReference:1},
+        label:{text:String(p.name||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:0,heightReference:1}
       });
     }
     for(var j=0;j<rain.length;j++){
@@ -1023,7 +1026,7 @@ function syncEntities(){
         id:rId,
         name:String(r.name||'Pos Hujan'),
         position:rpos,
-        point:{pixelSize:7,color:rainCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        point:{pixelSize:7,color:rainCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:0,heightReference:1}
       });
     }
     for(var k=0;k<pumps.length;k++){
@@ -1039,7 +1042,7 @@ function syncEntities(){
         id:pId,
         name:String(pm.name||'Rumah Pompa'),
         position:ppos,
-        point:{pixelSize:isOn?7:5,color:isOn?pumpOnCol:pumpOffCol,outlineColor:outlineDark,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        point:{pixelSize:isOn?7:5,color:isOn?pumpOnCol:pumpOffCol,outlineColor:outlineDark,outlineWidth:1,disableDepthTestDistance:0,heightReference:1}
       });
     }
   }catch(e){}finally{
@@ -1511,8 +1514,8 @@ function syncEntities(){
         id:entId,
         name:String(b.label||b.route||'Bus TransJakarta'),
         position:pos,
-        point:{pixelSize:9,color:busCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
-        label:{text:String(b.route||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        point:{pixelSize:9,color:busCol,outlineColor:outlineDark,outlineWidth:1.5,disableDepthTestDistance:0,heightReference:1},
+        label:{text:String(b.route||''),font:'11px Inter, sans-serif',fillColor:labelFill,outlineColor:outlineDark,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:0,heightReference:1}
       });
     }
   }catch(e){}finally{
@@ -2041,13 +2044,13 @@ function syncTrains(){
       if(existing){
         existing.position=pos;
       }else{
-        var lblCfg={text:String(a.no||''),font:'bold 10px "JetBrains Mono", monospace',fillColor:lblFill,outlineColor:darkOut,outlineWidth:2.5,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY};
+        var lblCfg={text:String(a.no||''),font:'bold 10px "JetBrains Mono", monospace',fillColor:lblFill,outlineColor:darkOut,outlineWidth:2.5,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:0,heightReference:1};
         if(distCond)lblCfg.distanceDisplayCondition=distCond;
         v.entities.add({
           id:a.entId,
           name:(a.name?(a.name+' ('+a.no+')'):('KA '+a.no)),
           position:pos,
-          point:{pixelSize:9,color:toColor(v,a.color,0.98),outlineColor:whiteOut,outlineWidth:2,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+          point:{pixelSize:9,color:toColor(v,a.color,0.98),outlineColor:whiteOut,outlineWidth:2,disableDepthTestDistance:0,heightReference:1},
           label:lblCfg
         });
       }
@@ -2176,7 +2179,7 @@ function syncHighlight(){
     v.entities.add({
       id:PREFIX+'hl-route',
       name:'Rute '+(tr.name?tr.name+' ('+tr.no+')':tr.no),
-      polyline:{positions:posList,width:5,material:toColor(v,'#f2c14e',0.98)}
+      polyline:{positions:posList,width:5,clampToGround:true,arcType:1,material:toColor(v,'#f2c14e',0.98)}
     });
   }catch(e){}finally{
     try{v.entities.resumeEvents();}catch(e){}
@@ -2232,7 +2235,7 @@ function syncEntities(){
       v.entities.add({
         id:PREFIX+'trk-'+ti,
         name:(lineObj&&lineObj.name)||'Jalur Kereta',
-        polyline:{positions:cPts,width:3,material:toColor(v,colHex,0.92)}
+        polyline:{positions:cPts,width:3,clampToGround:true,arcType:1,material:toColor(v,colHex,0.92)}
       });
     }
     for(var si=0;si<stations.length;si++){
@@ -2245,13 +2248,13 @@ function syncEntities(){
       if(!visible)continue;
       var pos=toCartesian(v,st.lng,st.lat,25);
       if(!pos)continue;
-      var lblCfg={text:String(st.name||''),font:'10.5px Inter, sans-serif',fillColor:lblFill,outlineColor:darkOutline,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:Number.POSITIVE_INFINITY};
+      var lblCfg={text:String(st.name||''),font:'10.5px Inter, sans-serif',fillColor:lblFill,outlineColor:darkOutline,outlineWidth:2,style:2,pixelOffset:pxOff,horizontalOrigin:0,verticalOrigin:1,disableDepthTestDistance:0,heightReference:1};
       if(distCond)lblCfg.distanceDisplayCondition=distCond;
       v.entities.add({
         id:PREFIX+'st-'+st.code,
         name:String(st.name||'Stasiun'),
         position:pos,
-        point:{pixelSize:6,color:stFill,outlineColor:stOutline,outlineWidth:1.5,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+        point:{pixelSize:6,color:stFill,outlineColor:stOutline,outlineWidth:1.5,disableDepthTestDistance:0,heightReference:1},
         label:lblCfg
       });
     }
@@ -2799,7 +2802,7 @@ function syncEntities(){
           color:toColor(v,hex,alpha),
           outlineColor:toColor(v,outHex,outAlpha),
           outlineWidth:isFresh?1.5:1,
-          disableDepthTestDistance:Number.POSITIVE_INFINITY
+          disableDepthTestDistance:0,heightReference:1
         }
       });
     }
@@ -3149,7 +3152,7 @@ function syncEntities(){
           color:toColor(v,'#f2c14e',1),
           outlineColor:toColor(v,'#1a1206',0.95),
           outlineWidth:2,
-          disableDepthTestDistance:Number.POSITIVE_INFINITY
+          disableDepthTestDistance:0,heightReference:1
         }
       };
       if(C&&C.LabelStyle&&C.VerticalOrigin&&C.Cartesian2){
@@ -3162,7 +3165,7 @@ function syncEntities(){
           style:C.LabelStyle.FILL_AND_OUTLINE,
           verticalOrigin:C.VerticalOrigin.BOTTOM,
           pixelOffset:new C.Cartesian2(0,-20),
-          disableDepthTestDistance:Number.POSITIVE_INFINITY
+          disableDepthTestDistance:0,heightReference:1
         };
       }
       v.entities.add(def);
@@ -3480,15 +3483,39 @@ function reqRender(v){try{if(window.__godsEyeView&&typeof window.__godsEyeView.r
 function toCartesian(v,lng,lat,h){var C3=(window.Cesium&&window.Cesium.Cartesian3)||(v&&v.camera&&v.camera.position&&v.camera.position.constructor);if(C3&&typeof C3.fromDegrees==='function')return C3.fromDegrees(lng,lat,h||0);var ell=v&&v.scene&&v.scene.globe&&v.scene.globe.ellipsoid;if(ell&&typeof ell.cartographicToCartesian==='function'){return ell.cartographicToCartesian({longitude:lng*Math.PI/180,latitude:lat*Math.PI/180,height:h||0});}return null;}
 function toColor(v,hex,alpha){var Col=(window.Cesium&&window.Cesium.Color)||(v&&v.scene&&v.scene.backgroundColor&&v.scene.backgroundColor.constructor);if(Col&&typeof Col.fromCssColorString==='function'){var c=Col.fromCssColorString(hex);if(typeof alpha==='number'&&c&&typeof c.withAlpha==='function')return c.withAlpha(alpha);return c;}var s=String(hex||'#ffffff').replace('#','');return {red:parseInt(s.slice(0,2),16)/255,green:parseInt(s.slice(2,4),16)/255,blue:parseInt(s.slice(4,6),16)/255,alpha:typeof alpha==='number'?alpha:1};}
 function anchor(c0){return {lng:num(c0&&c0[0]),lat:num(c0&&c0[1])};}
+function densify(coords){
+  // Pipeline/route GeoJSON often carries only its two endpoints, hundreds
+  // of km apart. A straight chord between surface points cuts through the
+  // globe and reads as floating/detached when rotating. Subdivide every
+  // segment along the surface (max ~0.4 degree steps) so the clamped line
+  // hugs the ellipsoid at any zoom or rotation.
+  var out=[];
+  for(var i=0;i<coords.length;i++){
+    var a=coords[i];if(!a||num(a[0])===null||num(a[1])===null)continue;
+    if(out.length&&i>0){
+      var b=coords[i-1];
+      if(b&&num(b[0])!==null&&num(b[1])!==null){
+        var dLng=a[0]-b[0];if(dLng>180)dLng-=360;if(dLng<-180)dLng+=360;
+        var dLat=a[1]-b[1];
+        var steps=Math.min(240,Math.max(1,Math.ceil(Math.max(Math.abs(dLng),Math.abs(dLat))/0.4)));
+        for(var k=1;k<steps;k++)out.push([b[0]+dLng*k/steps,b[1]+dLat*k/steps]);
+      }
+    }
+    out.push([a[0],a[1]]);
+  }
+  return out;
+}
 function addLine(v,L,meta,coords,suffix,color,props){
   if(!coords||coords.length<2)return;
+  var dense=densify(coords);
   var pos=[];
-  for(var i=0;i<coords.length;i++){var c=toCartesian(v,coords[i][0],coords[i][1],0);if(c)pos.push(c);}
+  for(var i=0;i<dense.length;i++){var c=toCartesian(v,dense[i][0],dense[i][1],0);if(c)pos.push(c);}
   if(pos.length<2)return;
-  var a=anchor(coords[0]);
+  var mid=dense[Math.floor(dense.length/2)];
+  var span=Math.max(Math.abs(coords[coords.length-1][0]-coords[0][0]),Math.abs(coords[coords.length-1][1]-coords[0][1]));
   var eid=L.prefix+suffix;
-  meta[eid]={props:props,lat:a.lat,lng:a.lng,flyHeight:20000};
-  v.entities.add({id:eid,polyline:{positions:pos,width:1.6,clampToGround:true,material:color}});
+  meta[eid]={props:props,lat:num(mid[1]),lng:num(mid[0]),flyHeight:Math.max(60000,Math.min(1800000,span*90000))};
+  v.entities.add({id:eid,polyline:{positions:pos,width:1.8,clampToGround:true,arcType:1,material:color}});
 }
 function addPoly(v,L,meta,ring,suffix,color,outline,props){
   if(!ring||ring.length<3)return;
@@ -3498,7 +3525,7 @@ function addPoly(v,L,meta,ring,suffix,color,outline,props){
   var a=anchor(ring[0]);
   var eid=L.prefix+suffix;
   meta[eid]={props:props,lat:a.lat,lng:a.lng,flyHeight:25000};
-  v.entities.add({id:eid,polygon:{hierarchy:pos,material:toColor(v,L.color,0.22),outline:true,outlineColor:outline,outlineWidth:1}});
+  v.entities.add({id:eid,polygon:{hierarchy:pos,height:0,heightReference:1,material:toColor(v,L.color,0.22),outline:true,outlineColor:outline,outlineWidth:1}});
 }
 function addFeature(v,L,meta,feat,idx){
   var g=feat&&feat.geometry;if(!g)return;
@@ -3511,8 +3538,8 @@ function addFeature(v,L,meta,feat,idx){
     if(lon===null||lat===null)return;
     var pos=toCartesian(v,lon,lat,0);if(!pos)return;
     var eid=L.prefix+idx;
-    meta[eid]={props:p,lat:lat,lng:lon,flyHeight:9000};
-    v.entities.add({id:eid,position:pos,point:{pixelSize:L.size||5,color:color,outlineColor:outline,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+    meta[eid]={props:p,lat:lat,lng:lon,flyHeight:60000};
+    v.entities.add({id:eid,position:pos,point:{pixelSize:L.size||5,color:color,outlineColor:outline,outlineWidth:1,disableDepthTestDistance:0,heightReference:1}});
   }else if(t==='LineString'){
     addLine(v,L,meta,g.coordinates,idx+'',color,p);
   }else if(t==='MultiLineString'){
@@ -3606,6 +3633,79 @@ function ensureRow(L){
   if(window.__damarUnify)window.__damarUnify.mountRow(L.id,el);
   return el;
 }
+var LABELS={name:'Nama',nombre:'Nama',nama:'Nama',title:'Judul',kategori:'Kategori',commodity:'Jenis sumber daya',sym:'Simbol',
+ iso2:'Negara (kode ISO)',country:'Negara',status:'Status',risk:'Risiko',operator_en:'Operator',controlled_by:'Dikendalikan oleh',
+ output_en:'Hasil / produksi',share:'Pangsa',share_pct:'Pangsa (%)',ctx_en:'Konteks',desc_en:'Keterangan',disruption_en:'Risiko gangguan',
+ tipo:'Jenis',operador:'Operator',desde:'Dari',hasta:'Ke',capacidad:'Kapasitas',km:'Panjang (km)',desde_anio:'Sejak tahun',
+ estado:'Status',comercial:'Status komersial',sanciones:'Sanksi',lat:'Lintang',lon:'Bujur',lng:'Bujur',type:'Jenis',code:'Kode',
+ iata:'Kode IATA',icao:'Kode ICAO',city:'Kota',region:'Wilayah',capacity:'Kapasitas',fuel:'Bahan bakar',owner:'Pemilik',
+ mmsi:'MMSI',imo:'IMO',flag:'Bendera',length:'Panjang',beam:'Lebar',speed:'Kecepatan',course:'Haluan',destination:'Tujuan',
+ date:'Tanggal',year:'Tahun',source:'Sumber',url:'Tautan',id:'ID',qid:'Wikidata',reg:'Registrasi',a:'Nama',n:'Nama',
+ head_en:'Judul',summary_en:'Ringkasan',description_en:'Keterangan',location:'Lokasi',province:'Provinsi',district:'Kabupaten/Kota',
+ valor_nsvh:'Nilai dosis (nSv/jam)',media_nsvh:'Rata-rata dosis (nSv/jam)',z:'Skor z',ultima:'Terakhir diukur',red:'Jaringan pemantau',
+ declaracion:'Pernyataan',deps:'Ketergantungan',markets:'Pasar',customers:'Pelanggan',value:'Nilai',count:'Jumlah',
+ mag:'Magnitudo',depth:'Kedalaman',time:'Waktu',updated:'Diperbarui',kind:'Jenis',class:'Kelas',subtype:'Subjenis'};
+var COMMODITY={ree:'Tanah jarang (rare earth)',u:'Uranium',li:'Litium',co:'Kobalt',ni:'Nikel',cu:'Tembaga',au:'Emas',ag:'Perak',
+ pt:'Platina',pd:'Paladium',sn:'Timah',al:'Aluminium',fe:'Biji besi',mn:'Mangan',cr:'Krom',ti:'Titanium',v:'Vanadium',
+ w:'Tungsten',mo:'Molibdenum',zn:'Seng',pb:'Timbal',graphite:'Grafit',gas:'Gas alam',oil:'Minyak',coal:'Batu bara'};
+var STATUS_ID={active:'Aktif',offline:'Tidak beroperasi',flowing:'Mengalir',restricted:'Terbatas',suspended:'Ditangguhkan',
+ planned:'Direncanakan',construction:'Dalam pembangunan',closed:'Tutup',critical:'Kritis',high:'Tinggi',moderate:'Sedang',low:'Rendah'};
+function humanVal(k,v){
+  if(v==null||v==='')return '';
+  if(k==='commodity')return COMMODITY[String(v).toLowerCase()]||String(v);
+  if(k==='status'||k==='estado'||k==='risk'||k==='comercial')return STATUS_ID[String(v).toLowerCase()]||String(v);
+  if(Array.isArray(v)){
+    var parts=[];
+    for(var i=0;i<v.length&&i<8;i++){
+      var it=v[i];
+      if(it==null)continue;
+      if(typeof it==='object'){
+        if(it.en)parts.push(String(it.en));
+        else if(it.name)parts.push(String(it.name)+(it.iso2?' ('+it.iso2+')':''));
+        else if(it.iso2&&it.pct!=null)parts.push(it.iso2+' '+it.pct+'%');
+        else if(it.texto)parts.push(String(it.texto));
+        else {var ks=Object.keys(it).filter(function(x){return !/_es$/.test(x);});parts.push(ks.map(function(x){return (LABELS[x]||x)+': '+humanVal(x,it[x]);}).join(', '));}
+      }else parts.push(String(it));
+    }
+    return parts.join('; ');
+  }
+  if(typeof v==='object'){
+    if(v.valor!=null)return v.valor+' '+String(v.unidad||'').replace('_y','/tahun');
+    if(v.texto)return String(v.texto)+(v.fecha?' ('+v.fecha+')':'');
+    var ks2=Object.keys(v).filter(function(x){return !/_es$/.test(x);});
+    return ks2.map(function(x){return (LABELS[x]||x)+': '+humanVal(x,v[x]);}).join(', ');
+  }
+  if(typeof v==='boolean')return v?'Ya':'Tidak';
+  return String(v);
+}
+function detailRows(L,p,rec){
+  var rows=[];var seen={};
+  function push(k,v,sans){if(v==null||v===''||seen[k])return;seen[k]=1;var t=String(v);if(t.length>420)t=t.slice(0,420)+'\u2026';rows.push({k:k,v:t,sans:sans||t.length>34});}
+  var name=pickName(p);
+  push('Nama',name||'Belum diketahui',true);
+  if(L.id==='gev-resources'){
+    push('Jenis sumber daya',humanVal('commodity',p.commodity)||'Belum diketahui',true);
+    push('Lokasi',(p.ctx_en?String(p.ctx_en).split('\u2014')[0].trim():'')||p.iso2||'Belum diketahui',true);
+  }else if(L.id==='gev-energy'){
+    push('Jenis',humanVal('tipo',p.tipo)||p.kategori||'Energi / pipa',true);
+    push('Rute',(p.desde||p.hasta)?((p.desde||'?')+' \u2192 '+(p.hasta||'?')):'',true);
+  }else{
+    push('Jenis / kategori',p.kategori||humanVal('type',p.type)||L.label,true);
+    push('Lokasi',p.city||p.location||p.country||p.iso2||'',true);
+  }
+  push('Koordinat',(rec.lat!=null&&rec.lng!=null)?fmtCoord(rec.lat,rec.lng):'Belum diketahui');
+  push('Status',humanVal('status',p.status||p.estado)||'Belum diketahui',true);
+  var order=['risk','operator_en','operador','controlled_by','output_en','share','capacidad','km','desde_anio','comercial','sanciones','ctx_en','desc_en','disruption_en','deps','markets','customers','declaracion','capacity','fuel','owner','city','country','region','iata','icao','code','mmsi','flag','destination','date','year','source','url'];
+  for(var i=0;i<order.length;i++){var k=order[i];if(p[k]!=null&&p[k]!=='')push(LABELS[k]||k,humanVal(k,p[k]));}
+  for(var k2 in p){
+    if(k2==='kategori'||k2==='lat'||k2==='lon'||k2==='coords'||/_es$/.test(k2)||seen[LABELS[k2]||k2])continue;
+    if(order.indexOf(k2)>=0||['name','nombre','nama','title','commodity','sym','iso2','status','estado','tipo','desde','hasta'].indexOf(k2)>=0)continue;
+    var v2=humanVal(k2,p[k2]);if(v2)push(LABELS[k2]||k2.replace(/_/g,' '),v2);
+  }
+  push('Sumber data','Snapshot statis '+L.label+' (berkas '+L.url+')',true);
+  push('Waktu data','Belum diketahui (snapshot, bukan data live)',true);
+  return rows;
+}
 function resolveEntity(entId){
   if(typeof entId!=='string')return null;
   for(var i=0;i<GEV.length;i++){
@@ -3614,14 +3714,7 @@ function resolveEntity(entId){
       var st=state[L.id];if(!st)return null;
       var rec=st.meta[entId];if(!rec)return null;
       var p=rec.props||{};
-      var rows=[];
-      for(var k in p){
-        if(k==='kategori')continue;
-        var v=fmtVal(p[k]);if(v==='')continue;
-        if(v.length>320)v=v.slice(0,320)+'\u2026';
-        rows.push({k:k,v:v,sans:v.length>34});
-      }
-      return {badge:L.label,badgeColor:L.color,title:(pickName(p)||L.label),subtitle:(p.kategori||''),lat:rec.lat,lng:rec.lng,flyHeight:rec.flyHeight,rows:rows};
+      return {badge:L.label,badgeColor:L.color,title:(pickName(p)||L.label),subtitle:(p.kategori||L.label),lat:rec.lat,lng:rec.lng,flyHeight:rec.flyHeight,rows:detailRows(L,p,rec)};
     }
   }
   return null;
@@ -3639,7 +3732,11 @@ function boot(){
     if(state[L.id].on)loadLayer(L);
   }
 }
-if(typeof window!=='undefined')window.__gevLayers={state:state,GEV:GEV,resolveEntity:resolveEntity};
+if(typeof window!=='undefined')window.__gevLayers={state:state,GEV:GEV,resolveEntity:resolveEntity,detailRows:detailRows,
+ toggle:function(id){for(var i=0;i<GEV.length;i++)if(GEV[i].id===id){toggleLayer(GEV[i]);return state[id].on;}return null;},
+ setOn:function(id,on){for(var i=0;i<GEV.length;i++)if(GEV[i].id===id){if(state[id].on!==!!on)toggleLayer(GEV[i]);return state[id].on;}return null;},
+ isOn:function(id){return !!(state[id]&&state[id].on);},
+ reload:function(id){for(var i=0;i<GEV.length;i++)if(GEV[i].id===id){state[id].data=null;loadLayer(GEV[i]);return true;}return false;}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>`;
@@ -3649,178 +3746,402 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 // AIS, Kebakaran Aktif FIRMS, dan Gempa Bumi USGS + BMKG).
 const DAMAR_FEED_STATUS_SCRIPT = `<script id="damar-feed-status">(function(){
 var LAYER_ID='damar-feed-status';
-var POLL_MS=15000;
-var state={open:true,data:null,err:false,loading:false,rowEl:null,timer:null};
-var TONE_META={
-  fresh:{label:'SEGAR',color:'#22c55e'},
-  stale:{label:'BASI',color:'#f59e0b'},
-  dead:{label:'MATI',color:'#ef4444'},
-  static:{label:'STATIS',color:'#60a5fa'}
-};
-function esc(s){
-  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+var POLL_MS=30000;
+var state={open:true,data:null,err:false,loading:false,rowEl:null,timer:null,openFeed:null,items:{},itemsLoading:{},query:{},upstreamOn:{}};
+var TONE_META={fresh:{label:'SEGAR',color:'#22c55e'},stale:{label:'BASI',color:'#f59e0b'},dead:{label:'MATI',color:'#ef4444'},static:{label:'STATIS',color:'#60a5fa'}};
+var UPSTREAM={flights:['flight','penerbangan','aircraft','pesawat'],'ais-live-vessels':['vessel','kapal','ais','ship'],'local-firms':['fire','kebakaran','firms','hotspot'],earthquakes:['earthquake','gempa','quake']};
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function num(v){var n=Number(v);return Number.isFinite(n)?n:null;}
+function fmtInt(v){var n=Number(v);if(!Number.isFinite(n))return '-';return String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.');}
+function fmtWib(ms){var n=Number(ms);if(!Number.isFinite(n)||n<=0)return 'belum ada';var w=new Date(n+7*3600000);
+ return String(w.getUTCDate()).padStart(2,'0')+'/'+String(w.getUTCMonth()+1).padStart(2,'0')+' '+String(w.getUTCHours()).padStart(2,'0')+':'+String(w.getUTCMinutes()).padStart(2,'0')+':'+String(w.getUTCSeconds()).padStart(2,'0')+' WIB';}
+function endpointFor(f){
+ if(f.id==='flights')return '/api/flights';
+ if(f.id==='ais-live-vessels')return '/api/vessels';
+ if(f.id==='firms'||f.id==='local-firms')return '/api/firms';
+ if(f.id==='earthquakes')return '/damar-data/earthquakes.geojson';
+ if(f.endpointLabel&&f.endpointLabel.indexOf('/damar-data/')===0)return f.endpointLabel;
+ return null;
 }
-function fmtInt(v){
-  var n=Number(v);
-  if(!Number.isFinite(n))return '-';
-  return String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g,'.');
+function itemsFrom(f,json){
+ var out=[];
+ if(f.id==='flights'){(json.states||[]).forEach(function(s){if(!s)return;out.push({title:String(s[1]||s[0]||'Pesawat').trim()||'Pesawat',sub:(s[2]||'')+' \\u00B7 '+(num(s[7])!=null?Math.round(s[7])+' m':'ketinggian belum diketahui'),lat:num(s[6]),lng:num(s[5]),rows:[['Negara asal',s[2]],['Ketinggian (m)',num(s[7])!=null?Math.round(s[7]):null],['Kecepatan (m/dtk)',num(s[9])!=null?Math.round(s[9]):null],['Haluan (derajat)',num(s[10])!=null?Math.round(s[10]):null],['Di darat',s[8]?'Ya':'Tidak'],['Waktu posisi',s[3]?fmtWib(s[3]*1000):null]]});});}
+ else if(f.id==='ais-live-vessels'){(json.rows||[]).forEach(function(r){out.push({title:r.name||('MMSI '+r.mmsi),sub:(r.type||'Kapal')+(r.destination?' \\u2192 '+r.destination:''),lat:num(r.lat),lng:num(r.lon),rows:[['MMSI',r.mmsi],['Jenis',r.type],['Tujuan',r.destination],['Kecepatan (knot)',r.speed],['Haluan (derajat)',r.course],['Posisi terakhir',r.last_position_epoch?fmtWib(r.last_position_epoch*1000):r.last_position_UTC]]});});}
+ else if(f.id==='firms'||f.id==='local-firms'){(json.fires||[]).forEach(function(r,i){out.push({title:'Titik api '+(i+1),sub:(r.satellite||'')+' '+(r.instrument||'')+' \\u00B7 FRP '+(r.frp!=null?r.frp:'-'),lat:num(r.lat),lng:num(r.lon),rows:[['Satelit',r.satellite],['Instrumen',r.instrument],['FRP (MW)',r.frp],['Keyakinan',r.confidence],['Tanggal akuisisi',r.acqDate],['Jam akuisisi (UTC)',r.acqTime],['Siang/malam',r.daynight]]});});}
+ else if(json&&Array.isArray(json.features)){json.features.forEach(function(ft,i){
+   var g=ft.geometry||{},p=ft.properties||{},lat=null,lng=null;
+   if(g.type==='Point'&&g.coordinates){lng=num(g.coordinates[0]);lat=num(g.coordinates[1]);}
+   else if(g.coordinates){var c=g.coordinates;while(Array.isArray(c)&&Array.isArray(c[0]))c=c[0];if(Array.isArray(c)){lng=num(c[0]);lat=num(c[1]);}}
+   var title=p.name||p.nombre||p.nama||p.title||p.place||p.head_en||(f.label+' '+(i+1));
+   var sub=p.kategori||p.place||(p.mag!=null?'M'+p.mag:'')||p.commodity||p.tipo||'';
+   out.push({title:String(title),sub:String(sub),lat:lat,lng:lng,props:p,feedLabel:f.label,gevId:f.id});
+ });}
+ return out;
 }
-function fmtWib(ms){
-  var n=Number(ms);
-  if(!Number.isFinite(n)||n<=0)return 'belum ada';
-  var wib=new Date(n+7*3600000);
-  var dd=String(wib.getUTCDate()).padStart(2,'0');
-  var mo=String(wib.getUTCMonth()+1).padStart(2,'0');
-  var hh=String(wib.getUTCHours()).padStart(2,'0');
-  var mm=String(wib.getUTCMinutes()).padStart(2,'0');
-  var ss=String(wib.getUTCSeconds()).padStart(2,'0');
-  return dd+'/'+mo+' '+hh+':'+mm+':'+ss+' WIB';
+function loadItems(f,force){
+ var ep=endpointFor(f);if(!ep)return;
+ if(state.items[f.id]&&!force)return;
+ if(state.itemsLoading[f.id])return;
+ state.itemsLoading[f.id]=true;renderPanel();
+ fetch(ep,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP_'+r.status);return r.json();})
+ .then(function(json){state.items[f.id]=itemsFrom(f,json);state.itemsLoading[f.id]=false;renderPanel();})
+ .catch(function(){state.items[f.id]=[];state.itemsLoading[f.id]=false;renderPanel();});
+}
+function upstreamRow(feedId){
+ var names=UPSTREAM[feedId]||[];var rows=document.querySelectorAll('#data-toggles .data-toggle-row');
+ for(var i=0;i<rows.length;i++){if(rows[i].closest&&rows[i].closest('#damar-id-layers'))continue;
+  var t=(rows[i].textContent||'').toLowerCase();
+  for(var j=0;j<names.length;j++)if(t.indexOf(names[j])>=0)return rows[i];}
+ return null;
+}
+function layerIsOn(f){
+ if(f.id.indexOf('gev-')===0)return !!(window.__gevLayers&&window.__gevLayers.isOn(f.id));
+ return !!state.upstreamOn[f.id];
+}
+function setLayer(f,on){
+ if(f.id.indexOf('gev-')===0){if(window.__gevLayers)window.__gevLayers.setOn(f.id,on);return;}
+ var row=upstreamRow(f.id);
+ if(row){var btn=row.querySelector('.data-toggle-btn')||row.querySelector('button')||row;
+   var pressed=btn.getAttribute&&btn.getAttribute('aria-pressed');
+   var isOn=pressed==='true'||(btn.classList&&btn.classList.contains('active')&&!/off|nonaktif/i.test(btn.textContent||''));
+   if(isOn!==on)btn.click();
+   state.upstreamOn[f.id]=on;
+ }else state.upstreamOn[f.id]=on;
+}
+function focusItem(f,it){
+ var rows=[];
+ if(it.props&&window.__gevLayers&&window.__gevLayers.detailRows){
+   var L=null;window.__gevLayers.GEV.forEach(function(x){if(x.id===f.id)L=x;});
+   if(L)rows=window.__gevLayers.detailRows(L,it.props,{lat:it.lat,lng:it.lng});
+ }else{
+   (it.rows||[]).forEach(function(r){if(r[1]!=null&&r[1]!=='')rows.push({k:r[0],v:String(r[1]),sans:String(r[1]).length>34});});
+   rows.push({k:'Koordinat',v:(it.lat!=null&&it.lng!=null)?it.lat.toFixed(5)+', '+it.lng.toFixed(5):'Belum diketahui \\u2014 item ini tidak punya koordinat, jadi peta tidak digerakkan'});
+   rows.push({k:'Sumber data',v:f.endpointLabel||f.label,sans:true});
+   rows.push({k:'Status feed',v:(TONE_META[f.state]||TONE_META.dead).label+' \\u00B7 obs '+fmtWib(f.observedAtMs),sans:true});
+ }
+ if(window.__damarUnify){
+   window.__damarUnify.showCard({badge:f.label,title:it.title,subtitle:it.sub||'',lat:it.lat,lng:it.lng,flyHeight:120000,rows:rows});
+   if(it.lat!=null&&it.lng!=null)window.__damarUnify.flyTo(it.lng,it.lat,120000);
+ }
 }
 function injectStyle(){
-  if(document.getElementById('damar-feed-status-style'))return;
-  var st=document.createElement('style');
-  st.id='damar-feed-status-style';
-  st.textContent=''
-    +'.dfs-summary{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 4px 6px;font-size:10px;color:rgba(253,243,208,.74);border-bottom:1px solid rgba(242,193,78,.12)}'
-    +'.dfs-list{display:flex;flex-direction:column;gap:4px;padding:5px 2px 2px}'
-    +'.dfs-card{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border-radius:6px;background:rgba(255,255,255,.028);border:1px solid rgba(242,193,78,.14)}'
-    +'.dfs-top{display:flex;align-items:center;justify-content:space-between;gap:6px}'
-    +'.dfs-title{font-size:11px;font-weight:600;color:#fdf3d0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-    +'.dfs-badges{display:flex;align-items:center;gap:5px;flex:none}'
-    +'.dfs-count{font-family:"JetBrains Mono",monospace;font-size:10.5px;color:#f2c14e}'
-    +'.dfs-badge{font-family:"JetBrains Mono",monospace;font-size:9px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid currentColor;line-height:1.4}'
-    +'.dfs-meta{font-size:9.5px;color:rgba(253,243,208,.66);line-height:1.35}'
-    +'[data-layer-id="damar-feed-status"] .data-name{white-space:nowrap}';
-  (document.head||document.documentElement).appendChild(st);
+ if(document.getElementById('damar-feed-status-style'))return;
+ var st=document.createElement('style');st.id='damar-feed-status-style';
+ st.textContent=''
+ +'.dfs-summary{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 4px 6px;font-size:10px;color:rgba(253,243,208,.74);border-bottom:1px solid rgba(242,193,78,.12)}'
+ +'.dfs-list{display:flex;flex-direction:column;gap:4px;padding:5px 2px 2px}'
+ +'.dfs-card{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border-radius:6px;background:rgba(255,255,255,.028);border:1px solid rgba(242,193,78,.14);cursor:pointer}'
+ +'.dfs-card:hover{border-color:rgba(242,193,78,.45)}'
+ +'.dfs-top{display:flex;align-items:center;justify-content:space-between;gap:6px}'
+ +'.dfs-title{font-size:11px;font-weight:600;color:#fdf3d0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+ +'.dfs-badges{display:flex;align-items:center;gap:5px;flex:none}'
+ +'.dfs-count{font-family:"JetBrains Mono",monospace;font-size:10.5px;color:#f2c14e}'
+ +'.dfs-badge{font-family:"JetBrains Mono",monospace;font-size:9px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid currentColor;line-height:1.4}'
+ +'.dfs-meta{font-size:9.5px;color:rgba(253,243,208,.66);line-height:1.35}'
+ +'.dfs-detail{display:none;flex-direction:column;gap:5px;margin-top:4px;border-top:1px solid rgba(242,193,78,.14);padding-top:6px;cursor:default}'
+ +'.dfs-card[data-open="true"] .dfs-detail{display:flex}'
+ +'.dfs-actions{display:flex;gap:5px;flex-wrap:wrap}'
+ +'.dfs-btn{appearance:none;background:rgba(242,193,78,.12);border:1px solid rgba(242,193,78,.35);color:#f2c14e;border-radius:6px;padding:3px 8px;font-size:10px;font-weight:600;cursor:pointer}'
+ +'.dfs-btn:hover{background:rgba(242,193,78,.25)}'
+ +'.dfs-search{width:100%;box-sizing:border-box;background:rgba(255,255,255,.05);border:1px solid rgba(242,193,78,.25);border-radius:6px;color:#fdf3d0;padding:5px 7px;font-size:11px}'
+ +'.dfs-items{display:flex;flex-direction:column;gap:2px;max-height:220px;overflow-y:auto;scrollbar-width:thin}'
+ +'.dfs-item{display:flex;flex-direction:column;gap:1px;text-align:left;appearance:none;background:rgba(255,255,255,.03);border:1px solid rgba(242,193,78,.1);border-radius:5px;color:#fdf3d0;padding:5px 7px;cursor:pointer;font-size:10.5px}'
+ +'.dfs-item:hover{border-color:rgba(242,193,78,.5)}'
+ +'.dfs-item small{color:rgba(253,243,208,.62);font-size:9.5px}'
+ +'[data-layer-id="damar-feed-status"] .data-name{white-space:nowrap}';
+ (document.head||document.documentElement).appendChild(st);
 }
 function ensureRow(){
-  injectStyle();
-  if(!state.rowEl){
-    var el=document.createElement('div');
-    el.className='data-toggle-row damar-layer-row';
-    el.setAttribute('data-layer-id',LAYER_ID);
-    el.setAttribute('data-layer-name','Status Feed');
-    el.setAttribute('data-open','true');
-    el.innerHTML=''
-      +'<div class="data-toggle-top">'
-      +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="true">'
-      +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></span>'
-      +'<span class="data-name">Status Feed</span>'
-      +'<span class="damar-exp-chev" aria-hidden="true">\u25BC</span>'
-      +'</div>'
-      +'<div class="data-toggle-right">'
-      +'<span class="data-count">18</span>'
-      +'<button type="button" class="data-toggle-btn active" data-feed-state="nominal" aria-pressed="true" title="Segarkan status feed polling">PANTAU</button>'
-      +'</div>'
-      +'</div>'
-      +'<div class="data-toggle-meta damar-row-trigger">Kesegaran jujur feed polling: Segar, Basi, atau Mati</div>'
-      +'<div class="damar-layer-expand">'
-      +'<div class="dfs-summary"><span class="dfs-stamp">Memeriksa feed...</span><button type="button" class="df-refresh">Segarkan</button></div>'
-      +'<div class="dfs-list"></div>'
-      +'</div>';
-    var triggers=el.querySelectorAll('.damar-row-trigger');
-    function toggleOpen(){
-      state.open=!state.open;
-      el.setAttribute('data-open',state.open?'true':'false');
-      var lt=el.querySelector('.data-toggle-left');
-      if(lt)lt.setAttribute('aria-expanded',state.open?'true':'false');
-    }
-    for(var i=0;i<triggers.length;i++){
-      triggers[i].addEventListener('click',toggleOpen);
-      triggers[i].addEventListener('keydown',function(ev){
-        if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}
-      });
-    }
-    el.querySelector('.data-toggle-btn').addEventListener('click',function(ev){
-      ev.stopPropagation();
-      loadStatus();
-    });
-    el.querySelector('.df-refresh').addEventListener('click',function(ev){
-      ev.stopPropagation();
-      loadStatus();
-    });
-    state.rowEl=el;
-  }
-  if(window.__damarUnify)window.__damarUnify.mountRow(LAYER_ID,state.rowEl);
-  return state.rowEl;
+ injectStyle();
+ if(!state.rowEl){
+  var el=document.createElement('div');
+  el.className='data-toggle-row damar-layer-row';
+  el.setAttribute('data-layer-id',LAYER_ID);
+  el.setAttribute('data-layer-name','Status Feed');
+  el.setAttribute('data-open','true');
+  el.innerHTML=''
+   +'<div class="data-toggle-top">'
+   +'<div class="data-toggle-left damar-row-trigger" role="button" tabindex="0" aria-expanded="true">'
+   +'<span class="data-icon" aria-hidden="true"><span class="damar-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></span>'
+   +'<span class="data-name">Status Feed</span><span class="damar-exp-chev" aria-hidden="true">\\u25BC</span></div>'
+   +'<div class="data-toggle-right"><span class="data-count">18</span>'
+   +'<button type="button" class="data-toggle-btn active" data-feed-state="nominal" aria-pressed="true" title="Segarkan status feed">PANTAU</button></div></div>'
+   +'<div class="data-toggle-meta damar-row-trigger">Klik kartu feed: nyalakan lapisan, lihat item, fokus titik. Segar, basi, statis jujur.</div>'
+   +'<div class="damar-layer-expand">'
+   +'<div class="dfs-summary"><span class="dfs-stamp">Memeriksa feed...</span><button type="button" class="df-refresh dfs-btn">Segarkan</button></div>'
+   +'<div class="dfs-list"></div></div>';
+  var triggers=el.querySelectorAll('.damar-row-trigger');
+  function toggleOpen(){state.open=!state.open;el.setAttribute('data-open',state.open?'true':'false');
+   var lt=el.querySelector('.data-toggle-left');if(lt)lt.setAttribute('aria-expanded',state.open?'true':'false');}
+  for(var i=0;i<triggers.length;i++){triggers[i].addEventListener('click',toggleOpen);
+   triggers[i].addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();toggleOpen();}});}
+  el.querySelector('.data-toggle-btn').addEventListener('click',function(ev){ev.stopPropagation();refreshAll();});
+  el.querySelector('.df-refresh').addEventListener('click',function(ev){ev.stopPropagation();refreshAll();});
+  el.querySelector('.dfs-list').addEventListener('click',function(ev){
+   var card=ev.target.closest?ev.target.closest('.dfs-card'):null;if(!card)return;
+   var feedId=card.getAttribute('data-feed-id');
+   var feeds=(state.data&&state.data.feeds)||[];var f=null;
+   feeds.forEach(function(x){if(x.id===feedId)f=x;});if(!f)return;
+   var actBtn=ev.target.closest?ev.target.closest('[data-dfs-act]'):null;
+   if(actBtn){ev.stopPropagation();var act=actBtn.getAttribute('data-dfs-act');
+     if(act==='toggle'){setLayer(f,!layerIsOn(f));renderPanel();}
+     else if(act==='refresh'){loadItems(f,true);if(f.id.indexOf('gev-')===0&&window.__gevLayers)window.__gevLayers.reload(f.id);loadStatus();}
+     return;}
+   var itemBtn=ev.target.closest?ev.target.closest('.dfs-item'):null;
+   if(itemBtn){ev.stopPropagation();var idx=Number(itemBtn.getAttribute('data-idx'));
+     var list=filteredItems(f);if(list[idx])focusItem(f,list[idx]);return;}
+   if(ev.target.closest&&ev.target.closest('.dfs-detail'))return;
+   if(state.openFeed===feedId){state.openFeed=null;}
+   else{state.openFeed=feedId;setLayer(f,true);loadItems(f,false);}
+   renderPanel();
+  });
+  el.querySelector('.dfs-list').addEventListener('input',function(ev){
+   if(!ev.target.classList||!ev.target.classList.contains('dfs-search'))return;
+   var card=ev.target.closest('.dfs-card');if(!card)return;
+   state.query[card.getAttribute('data-feed-id')]=ev.target.value;
+   var pos=ev.target.selectionStart;renderPanel();
+   var again=el.querySelector('.dfs-card[data-open="true"] .dfs-search');
+   if(again){again.focus();try{again.setSelectionRange(pos,pos);}catch(e){}}
+  });
+  state.rowEl=el;
+ }
+ if(window.__damarUnify)window.__damarUnify.mountRow(LAYER_ID,state.rowEl);
+ return state.rowEl;
+}
+function filteredItems(f){
+ var list=state.items[f.id]||[];var q=String(state.query[f.id]||'').toLowerCase().trim();
+ if(!q)return list;
+ return list.filter(function(it){return (it.title+' '+(it.sub||'')).toLowerCase().indexOf(q)>=0;});
 }
 function renderPanel(){
-  var el=ensureRow();
-  if(!el)return;
-  var stamp=el.querySelector('.dfs-stamp');
-  var list=el.querySelector('.dfs-list');
-  var tog=el.querySelector('.data-toggle-btn');
-  if(!state.data&&state.loading){
-    stamp.textContent='Memeriksa feed...';
-    list.innerHTML='<div class="df-empty">Memuat status feed...</div>';
-    return;
+ var el=ensureRow();if(!el)return;
+ var stamp=el.querySelector('.dfs-stamp'),list=el.querySelector('.dfs-list'),tog=el.querySelector('.data-toggle-btn');
+ if(!state.data){stamp.textContent=state.err?'Status tidak terjangkau':'Memeriksa feed...';
+  list.innerHTML='<div class="df-empty">'+(state.err?'Gagal membaca status feed bridge.':'Memuat status feed...')+'</div>';return;}
+ var feeds=Array.isArray(state.data.feeds)?state.data.feeds:[];
+ var cnt={fresh:0,stale:0,dead:0,static:0};var html='';
+ feeds.forEach(function(f){
+  var stKey=String(f.state||'dead').toLowerCase();var meta=TONE_META[stKey]||TONE_META.dead;
+  if(cnt[stKey]!=null)cnt[stKey]++;else cnt.dead++;
+  var modeTxt=f.mode==='live'?'Polling langsung':(f.mode==='seed'?'Titik awal (seed usang)':(f.mode==='static'?'Snapshot statis (bukan live)':'Tidak tersedia'));
+  var isOpen=state.openFeed===f.id;var on=layerIsOn(f);
+  html+='<div class="dfs-card" data-feed-id="'+esc(f.id||'')+'" data-feed-honest="'+esc(stKey)+'" data-open="'+(isOpen?'true':'false')+'" role="button" tabindex="0" aria-expanded="'+(isOpen?'true':'false')+'">'
+   +'<div class="dfs-top"><span class="dfs-title">'+esc(f.label||f.id||'Feed')+'</span>'
+   +'<span class="dfs-badges"><span class="dfs-count">'+esc(fmtInt(f.count))+'</span><span class="dfs-badge" style="color:'+meta.color+'">'+esc(meta.label)+'</span></span></div>'
+   +'<div class="dfs-meta">'+esc(f.endpointLabel||'')+' \\u00B7 interval '+esc(f.cadenceLabel||'-')+'</div>'
+   +'<div class="dfs-meta">'+esc(modeTxt)+' \\u00B7 obs: '+esc(fmtWib(f.observedAtMs))+(f.detail?' \\u00B7 '+esc(f.detail):'')+'</div>'
+   +'<div class="dfs-detail">'
+   +'<div class="dfs-actions"><button type="button" class="dfs-btn" data-dfs-act="toggle">'+(on?'Matikan lapisan':'Nyalakan lapisan')+'</button>'
+   +'<button type="button" class="dfs-btn" data-dfs-act="refresh">Segarkan feed ini</button></div>'
+   +'<input type="search" class="dfs-search" placeholder="Cari item di '+esc(f.label||f.id)+'..." value="'+esc(state.query[f.id]||'')+'">';
+  if(isOpen){
+   if(state.itemsLoading[f.id])html+='<div class="dfs-meta">Memuat item asli...</div>';
+   else{
+    var items=filteredItems(f);
+    html+='<div class="dfs-meta">'+fmtInt(items.length)+' item'+(state.query[f.id]?' cocok pencarian':'')+' \\u00B7 klik item untuk detail dan fokus peta</div><div class="dfs-items">';
+    items.slice(0,80).forEach(function(it,idx){
+     html+='<button type="button" class="dfs-item" data-idx="'+idx+'"><span>'+esc(it.title)+'</span><small>'+esc(it.sub||'')+((it.lat!=null&&it.lng!=null)?' \\u00B7 '+it.lat.toFixed(3)+', '+it.lng.toFixed(3):' \\u00B7 tanpa koordinat')+'</small></button>';
+    });
+    if(!items.length)html+='<div class="dfs-meta">Tidak ada item. Status di atas apa adanya, tidak dikarang.</div>';
+    html+='</div>';
+   }
   }
-  if(!state.data){
-    stamp.textContent=state.err?'Status tidak terjangkau':'Siap memeriksa';
-    list.innerHTML='<div class="df-empty">'+(state.err?'Gagal membaca status feed bridge.':'Klik Segarkan untuk membaca status.')+'</div>';
-    return;
-  }
-  var feeds=Array.isArray(state.data.feeds)?state.data.feeds:[];
-  var freshCnt=0,staleCnt=0,deadCnt=0,staticCnt=0;
-  var html='';
-  for(var i=0;i<feeds.length;i++){
-    var f=feeds[i]||{};
-    var stKey=String(f.state||'dead').toLowerCase();
-    var meta=TONE_META[stKey]||TONE_META.dead;
-    if(stKey==='fresh')freshCnt++;
-    else if(stKey==='stale')staleCnt++;
-    else if(stKey==='static')staticCnt++;
-    else deadCnt++;
-    var modeTxt=f.mode==='live'?'Polling langsung':(f.mode==='seed'?'Titik awal (seed usang)':(f.mode==='static'?'Snapshot statis (bukan live)':'Tidak tersedia'));
-    html+='<div class="dfs-card" data-feed-id="'+esc(f.id||'')+'" data-feed-honest="'+esc(stKey)+'">'
-      +'<div class="dfs-top">'
-      +'<span class="dfs-title">'+esc(f.label||f.id||'Feed')+'</span>'
-      +'<span class="dfs-badges"><span class="dfs-count">'+esc(fmtInt(f.count))+'</span><span class="dfs-badge" style="color:'+meta.color+'">'+esc(meta.label)+'</span></span>'
-      +'</div>'
-      +'<div class="dfs-meta">'+esc(f.endpointLabel||'')+' \u00B7 interval '+esc(f.cadenceLabel||'-')+'</div>'
-      +'<div class="dfs-meta">'+esc(modeTxt)+' \u00B7 obs: '+esc(fmtWib(f.observedAtMs))+(f.detail?' \u00B7 '+esc(f.detail):'')+'</div>'
-      +'</div>';
-  }
-  list.innerHTML=html;
-  var parts=[];
-  if(freshCnt)parts.push(freshCnt+' segar');
-  if(staleCnt)parts.push(staleCnt+' basi');
-  if(deadCnt)parts.push(deadCnt+' mati');
-  if(staticCnt)parts.push(staticCnt+' statis');
-  stamp.textContent=parts.length?parts.join(' \u00B7 '):'tidak ada feed';
-  if(tog){
-    tog.className='data-toggle-btn active';
-    if(deadCnt>0){tog.classList.add('feed-unavailable');tog.textContent=freshCnt+'/'+feeds.length+' SEGAR';}
-    else if(staleCnt>0){tog.classList.add('feed-stale');tog.textContent=freshCnt+' SEGAR \u00B7 '+staleCnt+' BASI';}
-    else if(staticCnt>0&&freshCnt===0){tog.classList.add('feed-static');tog.textContent='SEMUA STATIS';}
-    else if(staticCnt>0){tog.classList.add('feed-live');tog.textContent=freshCnt+' SEGAR \u00B7 '+staticCnt+' STATIS';}
-    else{tog.classList.add('feed-live');tog.textContent='SEMUA SEGAR';}
-  }
+  html+='</div></div>';
+ });
+ list.innerHTML=html;
+ var parts=[];if(cnt.fresh)parts.push(cnt.fresh+' segar');if(cnt.stale)parts.push(cnt.stale+' basi');
+ if(cnt.dead)parts.push(cnt.dead+' mati');if(cnt.static)parts.push(cnt.static+' statis');
+ stamp.textContent=parts.length?parts.join(' \\u00B7 '):'tidak ada feed';
+ var dc=el.querySelector('.data-count');if(dc)dc.textContent=String(feeds.length);
+ if(tog){tog.className='data-toggle-btn active';
+  if(cnt.dead>0){tog.classList.add('feed-unavailable');tog.textContent=cnt.fresh+'/'+feeds.length+' SEGAR';}
+  else if(cnt.stale>0){tog.classList.add('feed-stale');tog.textContent=cnt.fresh+' SEGAR \\u00B7 '+cnt.stale+' BASI';}
+  else if(cnt.static>0&&cnt.fresh===0){tog.classList.add('feed-static');tog.textContent='SEMUA STATIS';}
+  else if(cnt.static>0){tog.classList.add('feed-live');tog.textContent=cnt.fresh+' SEGAR \\u00B7 '+cnt.static+' STATIS';}
+  else{tog.classList.add('feed-live');tog.textContent='SEMUA SEGAR';}}
 }
 function loadStatus(){
-  if(state.loading)return;
-  state.loading=true;
-  renderPanel();
-  fetch('/damar-data/feed-status.json',{cache:'no-store'})
-    .then(function(r){if(!r.ok)throw new Error('HTTP_'+r.status);return r.json();})
-    .then(function(json){
-      state.data=json;
-      state.err=false;
-      state.loading=false;
-      renderPanel();
-    })
-    .catch(function(){
-      state.err=true;
-      state.loading=false;
-      renderPanel();
-    });
+ if(state.loading)return;state.loading=true;
+ fetch('/damar-data/feed-status.json',{cache:'no-store'})
+ .then(function(r){if(!r.ok)throw new Error('HTTP_'+r.status);return r.json();})
+ .then(function(json){state.data=json;state.err=false;state.loading=false;renderPanel();})
+ .catch(function(){state.err=true;state.loading=false;renderPanel();});
 }
-function boot(){
-  ensureRow();
-  renderPanel();
-  loadStatus();
-  if(!state.timer)state.timer=setInterval(loadStatus,POLL_MS);
+function refreshAll(){
+ loadStatus();
+ var feeds=(state.data&&state.data.feeds)||[];
+ feeds.forEach(function(f){if(state.openFeed===f.id){loadItems(f,true);
+   if(f.id.indexOf('gev-')===0&&window.__gevLayers)window.__gevLayers.reload(f.id);}});
 }
+function boot(){ensureRow();renderPanel();loadStatus();if(!state.timer)state.timer=setInterval(loadStatus,POLL_MS);}
+window.__damarFeedStatus={state:state,refreshAll:refreshAll,loadItems:loadItems,setLayer:setLayer,layerIsOn:layerIsOn};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();</script>`;
+
+// Upstream command dock integration (Owner correction 2026-12-15): NO extra
+// box. The built-in Mata Dewa box (mic, omnibar search, chat) is wired to
+// Damar Core: mic uses Damar voice via the parent Presence, omnibar search
+// understands place/layer/weather/lightning intent and moves the globe,
+// chat sends a real Core turn and the answer renders in the built-in chat
+// panel. Upstream's own AI provider is intercepted: one assistant, Damar.
+const DAMAR_DOCK_SCRIPT = `<script id="damar-dock-script">(function(){
+var CITIES={jakarta:[-6.2088,106.8456],bogor:[-6.5971,106.806],depok:[-6.4025,106.7942],tangerang:[-6.1783,106.6319],bekasi:[-6.2383,106.9756],bandung:[-6.9175,107.6191],cirebon:[-6.732,108.5523],semarang:[-6.9667,110.4167],solo:[-7.5755,110.8243],surakarta:[-7.5755,110.8243],yogyakarta:[-7.7956,110.3695],jogja:[-7.7956,110.3695],surabaya:[-7.2575,112.7521],malang:[-7.9666,112.6326],medan:[3.5952,98.6722],padang:[-0.9471,100.4172],pekanbaru:[0.5071,101.4478],batam:[1.0456,104.0305],palembang:[-2.9761,104.7754],'bandar lampung':[-5.3971,105.2668],'banda aceh':[5.5483,95.3238],pontianak:[-0.0263,109.3425],banjarmasin:[-3.3186,114.5944],samarinda:[-0.5022,117.1536],balikpapan:[-1.2379,116.8529],makassar:[-5.1477,119.4327],palu:[-0.9003,119.878],kendari:[-3.9985,122.5129],manado:[1.4748,124.8421],denpasar:[-8.65,115.2167],mataram:[-8.5833,116.1167],kupang:[-10.1772,123.607],ambon:[-3.6954,128.1814],jayapura:[-2.5333,140.7167],sorong:[-0.8762,131.2558]};
+var LAYERS=[
+ {keys:['petir','sambaran','lightning'],row:'damar-lightning',label:'Sambaran Petir'},
+ {keys:['banjir','sungai','flood'],row:'damar-flood',label:'Banjir dan Air'},
+ {keys:['kereta','rail','stasiun'],row:'damar-rail',label:'Kereta'},
+ {keys:['bus','transjakarta'],row:'damar-bus',label:'Bus'},
+ {keys:['penerbangan','pesawat','flight'],feed:'flights',label:'Penerbangan'},
+ {keys:['kapal','ais','vessel'],feed:'ais-live-vessels',label:'Kapal AIS'},
+ {keys:['kebakaran','titik api','fire','firms'],feed:'firms',label:'Kebakaran'},
+ {keys:['gempa','earthquake'],feed:'earthquakes',label:'Gempa'},
+ {keys:['bandara','airport'],gev:'gev-airports',label:'Bandara'},
+ {keys:['pembangkit','power'],gev:'gev-power',label:'Pembangkit Listrik'},
+ {keys:['pelabuhan','port'],gev:'gev-ports',label:'Pelabuhan'},
+ {keys:['energi','pipa','pipeline'],gev:'gev-energy',label:'Energi dan Pipa'},
+ {keys:['sumber daya','tambang','resources'],gev:'gev-resources',label:'Sumber Daya Strategis'},
+ {keys:['nuklir','nuclear'],gev:'gev-nuclear',label:'Nuklir'},
+ {keys:['cctv','kamera'],upstream:['cctv','camera','kamera'],label:'CCTV'}
+];
+var seq=0,pending={};
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function findCity(text){
+ var t=' '+String(text||'').toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';var best=null;
+ Object.keys(CITIES).forEach(function(k){if(t.indexOf(' '+k+' ')>=0&&(!best||k.length>best.length))best=k;});
+ return best?{name:best.replace(/\\b\\w/g,function(c){return c.toUpperCase();}),lat:CITIES[best][0],lng:CITIES[best][1]}:null;
+}
+function fly(city,h){if(window.__damarUnify&&city)window.__damarUnify.flyTo(city.lng,city.lat,h||90000);}
+function setRowLayer(rowId){
+ var row=document.querySelector('[data-layer-id="'+rowId+'"]');if(!row)return false;
+ var btn=row.querySelector('.data-toggle-btn');
+ var on=btn&&(btn.getAttribute('aria-pressed')==='true'||/live|aktif|segar|statis/i.test(btn.textContent||'')&&!/nonaktif/i.test(btn.textContent||''));
+ if(!on){var trig=row.querySelector('.damar-row-trigger')||btn;if(trig)trig.click();}
+ return true;
+}
+function applyIntent(text){
+ var t=String(text||'').toLowerCase();var city=findCity(text);var acted=[];
+ LAYERS.forEach(function(L){
+  if(!L.keys.some(function(k){return t.indexOf(k)>=0;}))return;
+  if(L.gev&&window.__gevLayers){window.__gevLayers.setOn(L.gev,true);acted.push(L.label);}
+  else if(L.row&&setRowLayer(L.row))acted.push(L.label);
+  else if(L.feed&&window.__damarFeedStatus&&stateFeed(L.feed)){window.__damarFeedStatus.setLayer(stateFeed(L.feed),true);acted.push(L.label);}
+  else if(L.upstream){var rows=document.querySelectorAll('#data-toggles .data-toggle-row');
+    for(var i=0;i<rows.length;i++){if(rows[i].closest&&rows[i].closest('#damar-id-layers'))continue;
+     var tx=(rows[i].textContent||'').toLowerCase();
+     if(L.upstream.some(function(k){return tx.indexOf(k)>=0;})){var b=rows[i].querySelector('.data-toggle-btn')||rows[i].querySelector('button');if(b)b.click();acted.push(L.label);break;}}}
+ });
+ if(city){fly(city);acted.push(city.name);}
+ return {city:city,acted:acted};
+}
+function stateFeed(id){var feeds=(window.__damarFeedStatus&&window.__damarFeedStatus.state.data&&window.__damarFeedStatus.state.data.feeds)||[];
+ for(var i=0;i<feeds.length;i++)if(feeds[i].id===id)return feeds[i];return null;}
+function openChat(){
+ var panel=document.getElementById('gev-chat-panel');
+ if(panel&&panel.hidden){var btn=document.getElementById('gev-chat-button');if(btn)btn.click();}
+ if(panel)panel.hidden=false;
+ var empty=document.getElementById('gev-chat-empty');if(empty)empty.hidden=true;
+ return panel;
+}
+function appendMsg(role,text,msgId){
+ openChat();
+ var list=document.getElementById('gev-chat-messages');if(!list)return null;
+ var el=msgId?document.getElementById(msgId):null;
+ if(!el){el=document.createElement('div');el.className='gev-chat-message';el.setAttribute('data-role',role);
+  if(msgId)el.id=msgId;
+  el.innerHTML='<small>'+(role==='user'?'KAMU':'DAMAR')+'</small><span></span>';list.appendChild(el);}
+ el.querySelector('span').textContent=text;
+ list.scrollTop=list.scrollHeight;
+ return el;
+}
+function setStatus(text){var s=document.getElementById('gev-chat-status');if(s)s.textContent=text||'';}
+function showPanel(question,body){appendMsg('assistant',body);}
+function ask(text){
+ var intent=applyIntent(text);
+ var id='md-'+(++seq)+'-'+Date.now();
+ pending[id]={question:text};
+ appendMsg('user',text);
+ appendMsg('assistant','Damar berpikir...'+(intent.acted.length?' (peta: '+intent.acted.join(', ')+')':''),'damar-msg-'+id);
+ setStatus('Damar Core menjawab...');
+ try{window.parent.postMessage({type:'damar-matadewa-chat',id:id,text:text,
+   context:{city:intent.city?intent.city.name:null,lat:intent.city?intent.city.lat:null,lng:intent.city?intent.city.lng:null,layers:intent.acted}},'*');}
+ catch(e){appendMsg('assistant','Gagal mengirim ke Damar Core: '+e.message,'damar-msg-'+id);setStatus('');}
+}
+function voice(){
+ var id='mdv-'+(++seq)+'-'+Date.now();pending[id]={question:'Suara'};
+ var mic=document.getElementById('gev-voice-button');if(mic)mic.setAttribute('aria-pressed','true');
+ appendMsg('assistant','Mendengarkan... bicara lalu jeda, atau klik mikrofon lagi.','damar-msg-'+id);
+ try{window.parent.postMessage({type:'damar-matadewa-voice',id:id},'*');}
+ catch(e){appendMsg('assistant','Gagal membuka suara Damar: '+e.message,'damar-msg-'+id);if(mic)mic.removeAttribute('aria-pressed');}
+}
+window.addEventListener('message',function(ev){
+ var d=ev.data||{};
+ if(d.type==='damar-matadewa-answer'){
+  var p=pending[d.id]||{};delete pending[d.id];
+  var mic=document.getElementById('gev-voice-button');if(mic)mic.removeAttribute('aria-pressed');
+  if(d.transcript){applyIntent(d.transcript);appendMsg('user',d.transcript);}
+  appendMsg('assistant',d.text||'(Damar tidak memberi jawaban teks)','damar-msg-'+d.id);
+  setStatus('');
+ }else if(d.type==='damar-matadewa-delta'){
+  appendMsg('assistant',d.text||'...','damar-msg-'+d.id);
+ }
+});
+// Satu box bawaan Mata Dewa saja (koreksi owner 2026-12-15): mic, pencarian
+// omnibar, dan chat bawaan diintegrasikan ke Damar Core. Tidak ada box
+// tambahan yang menimpa box bawaan.
+document.addEventListener('click',function(ev){
+ var sc=ev.target.closest?ev.target.closest('[data-damar-shortcut]'):null;
+ if(sc){ev.preventDefault();ev.stopPropagation();ask(sc.dataset.damarShortcut);return;}
+ var mic=ev.target.closest?ev.target.closest('#gev-voice-button'):null;
+ if(mic){ev.preventDefault();ev.stopPropagation();voice();return;}
+},true);
+document.addEventListener('submit',function(ev){
+ if(ev.target&&ev.target.id==='gev-chat-form'){ev.preventDefault();ev.stopPropagation();
+  var inp=document.getElementById('gev-chat-input');var text=inp?inp.value.trim():'';if(inp)inp.value='';if(text)ask(text);}
+},true);
+document.addEventListener('keydown',function(ev){
+ if(ev.key!=='Enter')return;
+ var el=ev.target;
+ if(el&&el.id==='gev-omnibar-input'){
+  var text=el.value.trim();if(!text)return;
+  if(/cuaca|hujan|suhu|petir|sambaran|gempa|banjir|cctv|penerbangan|pesawat|kapal|kebakaran|satelit|kapan|bagaimana|apa|cek|tanya/i.test(text)){
+   ev.preventDefault();ev.stopPropagation();ask(text);return;}
+  var intent=applyIntent(text);
+  if(intent.acted.length){ev.preventDefault();ev.stopPropagation();el.value='';
+   el.dispatchEvent(new Event('input',{bubbles:true}));setStatus('Peta: '+intent.acted.join(', '));}
+ }
+},true);
+var SHORTCUTS=['Cuaca Semarang','Kapan terakhir ada sambaran petir di Bogor','Gempa Indonesia','CCTV Jakarta','Penerbangan Indonesia','Kapal Indonesia','Kebakaran Indonesia'];
+function relabel(){
+ var inp=document.getElementById('gev-chat-input');
+ // Pintasan konteks Indonesia (owner 2026-12-15): jangan terbang ke Tokyo.
+ var panel=document.getElementById('gev-chat-panel');
+ if(panel){
+  var btns=panel.querySelectorAll('button');
+  var si=0;
+  for(var bi=0;bi<btns.length;bi++){
+   var bt=btns[bi].textContent||'';
+   if(/tokyo|paris|florida|new york|london|san francisco|japan|atlantic/i.test(bt)&&!btns[bi].dataset.damarShortcut){
+    btns[bi].dataset.damarShortcut=SHORTCUTS[si%SHORTCUTS.length];btns[bi].textContent=SHORTCUTS[si%SHORTCUTS.length];si++;}
+  }
+  if(!panel.querySelector('.damar-shortcuts')){
+   var form=document.getElementById('gev-chat-form');
+   if(form&&form.parentNode){
+    var row=document.createElement('div');row.className='damar-shortcuts';
+    row.style.cssText='display:flex;flex-wrap:wrap;gap:4px;padding:4px 8px';
+    SHORTCUTS.forEach(function(s){
+     var b=document.createElement('button');b.type='button';b.textContent=s;b.dataset.damarShortcut=s;
+     b.style.cssText='font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08);color:inherit;cursor:pointer';
+     row.appendChild(b);});
+    form.parentNode.insertBefore(row,form);
+   }
+  }
+ }
+ if(inp&&inp.placeholder.indexOf('Damar')<0)inp.placeholder='Tanya Damar tentang peta ini...';
+ var head=document.querySelector('#gev-chat-panel .gev-chat-header strong');
+ if(head&&head.textContent.indexOf('DAMAR')<0)head.textContent='DAMAR';
+}
+function boot(){relabel();setInterval(relabel,2000);}
+window.__damarDock={ask:ask,voice:voice,applyIntent:applyIntent,findCity:findCity,showPanel:showPanel,openChat:openChat};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();</script>`;
 
@@ -5696,6 +6017,31 @@ function createBandungPackRefresher(deps = {}) {
 const IDN_BBOX = Object.freeze({ south: -11.5, north: 6.5, west: 94.5, east: 141.5 });
 const OPENSKY_IDN_BBOX_URL = 'https://opensky-network.org/api/states/all?lamin=-11.5&lomin=94.5&lamax=6.5&lomax=141.5&extended=1';
 const ADSBLOL_MIL_URL = 'https://api.adsb.lol/v2/mil';
+// Owner 2026-12-15: OpenSky anonymous quota (400 credits/day, bbox IDN = 4/call)
+// was burned by 30s polling -> HTTP 429 retry-after ~15h, seed shown stale.
+// Live primary is now adsb.fi open data (no key, 1 req/s public limit, cite
+// adsb.fi): 13 points x 250nm cover Indonesia, one cycle/min. OpenSky stays
+// as rich snapshot source but is polled at most every 15 min and its
+// Retry-After is honoured in full (never capped).
+const ADSBFI_IDN_POINTS = [[5.5,95.3],[3.6,98.7],[-2.9,104.7],[-6.2,106.8],[-7.2,112.7],[-8.7,115.2],[0,109.3],[-1.3,116.8],[-5.1,119.4],[1.5,124.8],[-3.7,128.2],[-2.5,140.7],[-10.2,123.6]];
+const OPENWATERS_AIS_TILES = [[-11,94.5,-1,104.5],[-11,104.5,-1,114.5],[-11,114.5,-1,124.5],[-11,124.5,-1,134.5],[-11,134.5,-1,141.5],[-1,94.5,7,104.5],[-1,104.5,7,114.5],[-1,114.5,7,124.5],[-1,124.5,7,134.5],[-1,134.5,7,141.5]];
+function acToOpenSkyState(a, nowSec) {
+  if (!a || typeof a.lat !== 'number' || typeof a.lon !== 'number' || !a.hex) return null;
+  const seenPos = Number(a.seen_pos) || 0;
+  const ground = a.alt_baro === 'ground';
+  const altM = ground ? 0 : (Number.isFinite(Number(a.alt_baro)) ? Number(a.alt_baro) * 0.3048 : null);
+  const catMap = { A1: 2, A2: 3, A3: 4, A4: 5, A5: 6, A6: 7, A7: 8 };
+  return [String(a.hex).toLowerCase(), String(a.flight || '').trim(),
+    String(a.hex).toLowerCase().startsWith('8a') ? 'Indonesia' : '',
+    Math.round(nowSec - seenPos), Math.round(nowSec - (Number(a.seen) || 0)),
+    a.lon, a.lat, altM, ground,
+    Number.isFinite(Number(a.gs)) ? Number(a.gs) * 0.514444 : null,
+    Number.isFinite(Number(a.track)) ? Number(a.track) : null,
+    Number.isFinite(Number(a.baro_rate)) ? Number(a.baro_rate) * 0.00508 : null,
+    null,
+    Number.isFinite(Number(a.alt_geom)) ? Number(a.alt_geom) * 0.3048 : altM,
+    a.squawk ? String(a.squawk) : null, false, 0, catMap[a.category] || 0];
+}
 const FIRMS_OPEN_24H_SOURCES = Object.freeze([
   {
     source: 'VIIRS_NOAA20_NRT',
@@ -5770,7 +6116,7 @@ function fetchHttpsIpv4Text(url, timeoutMs = 20000, headers = {}) {
   });
 }
 
-async function fetchResilientText(fetchImpl, url, timeoutMs = 15000) {
+async function fetchResilientText(fetchImpl, url, timeoutMs = 15000, extraHeaders = null) {
   if (fetchImpl && fetchImpl !== globalThis.fetch) {
     const res = await fetchImpl(url);
     const status = res ? (res.status || 0) : 0;
@@ -5791,7 +6137,7 @@ async function fetchResilientText(fetchImpl, url, timeoutMs = 15000) {
     const to = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': TRAFIK_USER_AGENT, Accept: 'application/json, text/csv, text/plain, */*' },
+        headers: { 'User-Agent': (extraHeaders && extraHeaders['User-Agent']) || TRAFIK_USER_AGENT, Accept: 'application/json, text/csv, text/plain, */*' },
         signal: ctrl ? ctrl.signal : undefined,
       });
       const hdrs = {};
@@ -5852,6 +6198,63 @@ function createFlightsFeedPoller(opts = {}) {
   let lastError = null;
   let inflight = null;
 
+  let fiStates = [];
+  let fiFetchedAtMs = 0;
+  let fiInflight = null;
+  let nextOpenSkyAtMs = 0;
+  const adsbfiPoints = Array.isArray(opts.adsbfiPoints) ? opts.adsbfiPoints : ADSBFI_IDN_POINTS;
+  const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+  async function pollAdsbfiOnce() {
+    if (fiInflight) return fiInflight;
+    fiInflight = (async () => {
+      const byHex = new Map();
+      let okPoints = 0;
+      for (const [la, lo] of adsbfiPoints) {
+        try {
+          const up = await fetchResilientText(fetchImpl,
+            `https://opendata.adsb.fi/api/v3/lat/${la}/lon/${lo}/dist/250`, 12000,
+            { 'User-Agent': 'Damar-MataDewa/1.0 (personal; wisestechnology.com)' });
+          if (up.ok) {
+            const parsed = JSON.parse(up.text);
+            const nowSec = nowFn() / 1000;
+            for (const a of (parsed.ac || [])) {
+              const st = acToOpenSkyState(a, nowSec);
+              if (st) byHex.set(st[0], st);
+            }
+            okPoints += 1;
+          } else if (up.status === 429) {
+            lastError = 'ADSBFI_HTTP_429';
+            break;
+          }
+        } catch { /* titik gagal, lanjut titik lain */ }
+        await sleepMs(1100); // batas publik adsb.fi: 1 req/dtk
+      }
+      if (okPoints > 0) {
+        fiStates = [...byHex.values()];
+        fiFetchedAtMs = nowFn();
+        rebuildLiveBuf();
+        return true;
+      }
+      return false;
+    })().finally(() => { fiInflight = null; });
+    return fiInflight;
+  }
+  function rebuildLiveBuf() {
+    const byHex = new Map();
+    if (openSkyStates.length && (nowFn() - openSkyFetchedAtMs) < 20 * 60000) {
+      for (const s of openSkyStates) if (s && s[0]) byHex.set(String(s[0]).toLowerCase(), s);
+    }
+    for (const s of fiStates) byHex.set(s[0], s); // adsb.fi lebih segar menang
+    if (!byHex.size) return;
+    const states = [...byHex.values()];
+    liveCount = states.length;
+    liveObservedAtMs = Math.max(fiFetchedAtMs || 0, openSkyObservedAtMs || 0) || nowFn();
+    liveFetchedAtMs = Math.max(fiFetchedAtMs || 0, openSkyFetchedAtMs || 0);
+    liveBuf = Buffer.from(JSON.stringify({ time: Math.round(liveObservedAtMs / 1000), states }), 'utf8');
+  }
+  let openSkyStates = [];
+  let openSkyFetchedAtMs = 0;
+  let openSkyObservedAtMs = 0;
   let milLiveBuf = null;
   let milLiveCount = 0;
   let milFetchedAtMs = 0;
@@ -5861,7 +6264,8 @@ function createFlightsFeedPoller(opts = {}) {
 
   async function pollFlightsOnce() {
     const now = nowFn();
-    if (now < cooldownUntilMs) return false;
+    if (now < cooldownUntilMs || now < nextOpenSkyAtMs) return false;
+    nextOpenSkyAtMs = now + 15 * 60000; // kuota anonim OpenSky: maks 4x/jam bbox IDN
     if (inflight) return inflight;
     inflight = (async () => {
       try {
@@ -5869,7 +6273,7 @@ function createFlightsFeedPoller(opts = {}) {
         if (up.status === 429 || up.status >= 500) {
           const retrySec = Number(up.headers['x-rate-limit-retry-after-seconds']);
           const cdMs = up.status === 429
-            ? Math.min(30 * 60000, Math.max(30000, Number.isFinite(retrySec) && retrySec > 0 ? retrySec * 1000 : 120000))
+            ? Math.max(60000, Number.isFinite(retrySec) && retrySec > 0 ? retrySec * 1000 : 900000)
             : 15000;
           cooldownUntilMs = nowFn() + cdMs;
           lastError = `HTTP_${up.status}`;
@@ -5886,10 +6290,10 @@ function createFlightsFeedPoller(opts = {}) {
         }
         liveTtlMs = adaptiveOpenSkyTtlMs(up.headers['x-rate-limit-remaining']);
         const obsSec = Number(parsed.time);
-        liveObservedAtMs = Number.isFinite(obsSec) && obsSec > 0 ? obsSec * 1000 : nowFn();
-        liveFetchedAtMs = nowFn();
-        liveCount = parsed.states.length;
-        liveBuf = Buffer.from(JSON.stringify(parsed), 'utf8');
+        openSkyObservedAtMs = Number.isFinite(obsSec) && obsSec > 0 ? obsSec * 1000 : nowFn();
+        openSkyFetchedAtMs = nowFn();
+        openSkyStates = parsed.states;
+        rebuildLiveBuf();
         cooldownUntilMs = 0;
         lastError = null;
         return true;
@@ -5933,21 +6337,24 @@ function createFlightsFeedPoller(opts = {}) {
 
   async function getFlights() {
     const now = nowFn();
-    if (liveBuf && (now - liveFetchedAtMs) < liveTtlMs) {
+    if (liveBuf && (now - liveFetchedAtMs) < 90000) {
       return {
         status: 200,
         body: liveBuf,
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
-          'x-feed-source': 'OpenSky Network',
-          'x-flight-source': 'OpenSky Network',
+          'x-feed-source': 'adsb.fi + OpenSky Network',
+          'x-flight-source': 'adsb.fi + OpenSky Network',
           'x-opensky-cache': 'HIT',
           'x-feed-cache': 'HIT',
         },
       };
     }
-    const ok = await pollFlightsOnce();
+    const okFi = await pollAdsbfiOnce();
+    if (!liveBuf) await pollFlightsOnce();
+    else pollFlightsOnce().catch(() => {});
+    const ok = okFi || Boolean(liveBuf);
     const after = nowFn();
     if (ok && liveBuf) {
       return {
@@ -5956,8 +6363,8 @@ function createFlightsFeedPoller(opts = {}) {
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
-          'x-feed-source': 'OpenSky Network',
-          'x-flight-source': 'OpenSky Network',
+          'x-feed-source': 'adsb.fi + OpenSky Network',
+          'x-flight-source': 'adsb.fi + OpenSky Network',
           'x-opensky-cache': 'MISS',
           'x-feed-cache': 'MISS',
         },
@@ -5971,8 +6378,8 @@ function createFlightsFeedPoller(opts = {}) {
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
-          'x-feed-source': 'OpenSky Network',
-          'x-flight-source': 'OpenSky Network',
+          'x-feed-source': 'adsb.fi + OpenSky Network',
+          'x-flight-source': 'adsb.fi + OpenSky Network',
           'x-opensky-cache': 'STALE',
           'x-opensky-stale': '1',
           'x-opensky-stale-seconds': String(staleSec),
@@ -5994,8 +6401,8 @@ function createFlightsFeedPoller(opts = {}) {
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
-          'x-feed-source': 'OpenSky Network',
-          'x-flight-source': 'OpenSky Network',
+          'x-feed-source': 'adsb.fi + OpenSky Network',
+          'x-flight-source': 'adsb.fi + OpenSky Network',
           'x-opensky-cache': 'STALE',
           'x-opensky-stale': '1',
           'x-feed-cache': 'STALE',
@@ -6079,7 +6486,7 @@ function createFlightsFeedPoller(opts = {}) {
     const seed = getSeed();
     if (liveBuf) {
       const ageMs = Math.max(0, now - (liveObservedAtMs || liveFetchedAtMs));
-      const isFresh = (now - liveFetchedAtMs) <= Math.max(liveTtlMs * 2, 120000) && ageMs <= 120000;
+      const isFresh = (now - liveFetchedAtMs) <= 180000 && ageMs <= 180000;
       return {
         id: 'flights',
         label: 'Penerbangan Langsung',
@@ -6090,9 +6497,9 @@ function createFlightsFeedPoller(opts = {}) {
         observedAtMs: liveObservedAtMs,
         fetchedAtMs: liveFetchedAtMs,
         ttlMs: liveTtlMs,
-        cadenceLabel: `${Math.round(liveTtlMs / 1000)} dtk (klien 30 dtk)`,
-        endpointLabel: 'OpenSky BBox IDN + adsb.lol',
-        detail: lastError ? `cache (${lastError})` : null,
+        cadenceLabel: '60 dtk adsb.fi + OpenSky 15 mnt',
+        endpointLabel: 'adsb.fi 13 titik IDN + OpenSky BBox IDN',
+        detail: isFresh ? (openSkyStates.length ? null : 'adsb.fi live; OpenSky menunggu kuota') : (lastError ? `cache (${lastError})` : null),
       };
     }
     if (seed && Array.isArray(seed.states)) {
@@ -6107,7 +6514,7 @@ function createFlightsFeedPoller(opts = {}) {
         fetchedAtMs: null,
         ttlMs: liveTtlMs,
         cadenceLabel: '15–30 dtk',
-        endpointLabel: 'OpenSky BBox IDN + adsb.lol',
+        endpointLabel: 'adsb.fi 13 titik IDN + OpenSky BBox IDN',
         detail: lastError || 'menunggu hasil polling live',
       };
     }
@@ -6122,19 +6529,21 @@ function createFlightsFeedPoller(opts = {}) {
       fetchedAtMs: null,
       ttlMs: liveTtlMs,
       cadenceLabel: '15–30 dtk',
-      endpointLabel: 'OpenSky BBox IDN + adsb.lol',
+      endpointLabel: 'adsb.fi 13 titik IDN + OpenSky BBox IDN',
       detail: lastError || 'tidak tersedia',
     };
   }
 
   function start() {
     if (timer) return;
+    pollAdsbfiOnce().catch(() => {});
     pollFlightsOnce().catch(() => {});
     pollMilitaryOnce().catch(() => {});
     timer = setInterval(() => {
+      pollAdsbfiOnce().catch(() => {});
       pollFlightsOnce().catch(() => {});
       pollMilitaryOnce().catch(() => {});
-    }, pollIntervalMs);
+    }, Math.max(pollIntervalMs, 60000));
     if (timer.unref) timer.unref();
   }
 
@@ -6145,7 +6554,7 @@ function createFlightsFeedPoller(opts = {}) {
     }
   }
 
-  return { getFlights, getMilitary, getStatus, start, stop };
+  return { getFlights, getMilitary, getStatus, start, stop, pollAdsbfiOnce, pollFlightsOnce };
 }
 
 function createVesselsFeedPoller(opts = {}) {
@@ -6171,9 +6580,70 @@ function createVesselsFeedPoller(opts = {}) {
     count: 0,
     observedAtMs: null,
     fetchedAtMs: null,
-    detail: 'menunggu koneksi AISStream',
+    detail: 'menunggu Open Waters AIS',
   };
   let timer = null;
+  // Owner 2026-12-15: AISStream tanpa kunci dan pendaftarannya ditutup.
+  // Sumber live sah tanpa kunci: Open Waters AIS (ais.openwaters.io),
+  // GET /v1/vessels?bbox= GeoJSON, anonim maks 100 derajat persegi dan
+  // 20 kueri area/menit. Indonesia dipecah 10 ubin, satu siklus/menit.
+  let owRows = null;
+  let owFetchedAtMs = 0;
+  let owNewestMs = null;
+  let owInflight = null;
+  const owTiles = Array.isArray(opts.openWatersTiles) ? opts.openWatersTiles : OPENWATERS_AIS_TILES;
+  const owFetch = typeof opts.openWatersFetch === 'function' ? opts.openWatersFetch
+    : url => fetchResilientText(opts.fetchImpl || globalThis.fetch, url, 20000,
+        { 'User-Agent': 'Damar-MataDewa/1.0 (personal; wisestechnology.com)' });
+  async function pollOpenWatersOnce() {
+    if (owInflight) return owInflight;
+    owInflight = (async () => {
+      const byMmsi = new Map();
+      let okTiles = 0;
+      for (const [s, w, n, e] of owTiles) {
+        try {
+          const up = await owFetch(
+            `https://ais.openwaters.io/v1/vessels?bbox=${s},${w},${n},${e}&max_age=6h&max_age_moving=30m`);
+          if (up.ok) {
+            const parsed = JSON.parse(up.text);
+            for (const f of (parsed.features || [])) {
+              const pr = f.properties || {};
+              const coords = f.geometry && f.geometry.coordinates;
+              if (!pr.mmsi || !Array.isArray(coords)) continue;
+              const seenMs = pr.seen ? Date.parse(pr.seen) : NaN;
+              byMmsi.set(String(pr.mmsi), {
+                mmsi: String(pr.mmsi),
+                lat: coords[1], lon: coords[0],
+                name: pr.name || `MMSI ${pr.mmsi}`,
+                imo: pr.imo ? String(pr.imo) : '',
+                type: pr.type != null ? String(pr.type) : '',
+                destination: pr.destination || '',
+                length: pr.length || 0, beam: pr.beam || 0,
+                speed: Number.isFinite(Number(pr.sog)) ? Number(pr.sog) : 0,
+                course: Number.isFinite(Number(pr.cog)) ? Number(pr.cog) : 0,
+                heading: Number.isFinite(Number(pr.heading)) ? Number(pr.heading) : 0,
+                last_position_epoch: Number.isFinite(seenMs) ? Math.round(seenMs / 1000) : Math.round(nowFn() / 1000),
+                last_position_UTC: pr.seen || '',
+                source: 'Open Waters AIS',
+              });
+            }
+            okTiles += 1;
+          } else if (up.status === 429) break;
+        } catch { /* ubin gagal, lanjut */ }
+        await new Promise(r => setTimeout(r, 350));
+      }
+      if (okTiles > 0 && byMmsi.size) {
+        owRows = [...byMmsi.values()];
+        owFetchedAtMs = nowFn();
+        owNewestMs = Math.max(...owRows.map(r => r.last_position_epoch * 1000));
+        lastState = { state: 'fresh', mode: 'live', count: owRows.length,
+          observedAtMs: owNewestMs, fetchedAtMs: owFetchedAtMs, detail: null };
+        return true;
+      }
+      return false;
+    })().finally(() => { owInflight = null; });
+    return owInflight;
+  }
 
   async function queryUpstream(targetPort, queryStr = '') {
     if (fetchUpstreamFn) return fetchUpstreamFn(queryStr);
@@ -6197,6 +6667,23 @@ function createVesselsFeedPoller(opts = {}) {
   async function getVessels({ targetPort = null, queryStr = '' } = {}) {
     const now = nowFn();
     const hasKey = Boolean(loadKeyFn() || process.env.AISSTREAM_API_KEY);
+    if (!owRows || (now - owFetchedAtMs) > 90000) await pollOpenWatersOnce();
+    if (owRows && owRows.length) {
+      const fresh = (nowFn() - owFetchedAtMs) <= 180000;
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify({
+          rows: owRows, source: 'Open Waters AIS', status: fresh ? 'live' : 'stale',
+          stale: !fresh, refreshing: false, error: null,
+          newestPositionAt: owNewestMs, lastMessageAt: owFetchedAtMs,
+          silentForMs: Math.max(0, nowFn() - (owNewestMs || owFetchedAtMs)),
+          reconnectAttempt: 0, nextAttemptAt: null, staleAfterMs: 180000,
+        }), 'utf8'),
+        headers: { 'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store', 'x-feed-source': 'Open Waters AIS',
+          'x-feed-cache': fresh ? 'HIT' : 'STALE' },
+      };
+    }
     const up = await queryUpstream(targetPort, queryStr);
     if (up && up.status === 200 && up.body) {
       try {
@@ -6293,8 +6780,8 @@ function createVesselsFeedPoller(opts = {}) {
         count: seed.rows.length,
         observedAtMs: Number(seed.newestPositionAt) || null,
         fetchedAtMs: null,
-        cadenceLabel: 'WS kontinu / klien 20 dtk',
-        endpointLabel: 'wss://stream.aisstream.io',
+        cadenceLabel: '60 dtk (10 ubin Indonesia)',
+        endpointLabel: 'Open Waters AIS (ais.openwaters.io)',
         detail: hasKey ? 'menunggu stream live' : 'tanpa kunci AISStream (seed usang)',
       };
     }
@@ -6306,20 +6793,17 @@ function createVesselsFeedPoller(opts = {}) {
       count: lastState.count,
       observedAtMs: lastState.observedAtMs,
       fetchedAtMs: lastState.fetchedAtMs,
-      cadenceLabel: 'WS kontinu / klien 20 dtk',
-      endpointLabel: 'wss://stream.aisstream.io',
+      cadenceLabel: '60 dtk (10 ubin Indonesia)',
+      endpointLabel: 'Open Waters AIS (ais.openwaters.io)',
       detail: lastState.detail,
     };
   }
 
   function start(getTargetPort) {
     if (timer) return;
-    const tick = () => {
-      const port = typeof getTargetPort === 'function' ? getTargetPort() : null;
-      getVessels({ targetPort: port }).catch(() => {});
-    };
+    const tick = () => { pollOpenWatersOnce().catch(() => {}); };
     tick();
-    timer = setInterval(tick, pollIntervalMs);
+    timer = setInterval(tick, Math.max(pollIntervalMs, 60000));
     if (timer.unref) timer.unref();
   }
 
@@ -6330,7 +6814,7 @@ function createVesselsFeedPoller(opts = {}) {
     }
   }
 
-  return { getVessels, getStatus, start, stop };
+  return { getVessels, getStatus, start, stop, pollOpenWatersOnce };
 }
 
 function parseFirmsCsvBridge(text, defaultInstrument = '') {
@@ -6597,7 +7081,7 @@ function createFirmsFeedPoller(opts = {}) {
         fetchedAtMs: mem.fetchedAt,
         cadenceLabel: '30 mnt (klien 10 mnt)',
         endpointLabel: mem.viaAreaKey ? 'NASA FIRMS Area BBox IDN' : 'NASA FIRMS ESDIS 24j SEA',
-        detail: lastError ? `cache (${lastError})` : null,
+        detail: isStale ? 'cache FIRMS, menunggu polling berikut' : null,
       };
     }
     if (seed && Array.isArray(seed.fires)) {
@@ -7237,14 +7721,25 @@ function createGodsEyeBridge(opts = {}) {
         return;
       }
       if (req.method === 'GET' && reqPath === '/damar-data/feed-status.json') {
+        // Guard (owner crash 2026-12-15): one feed's getStatus must never
+        // throw into the Electron main process and kill Damar with a dialog.
+        const safeStatus = (id, label, fn) => {
+          try { return fn(); } catch (err) {
+            return { id, label, state: 'dead', mode: 'unavailable', count: 0,
+              observedAtMs: null, fetchedAtMs: null, cadenceLabel: '-',
+              endpointLabel: '-', detail: 'status feed error: ' + String(err?.message || err).slice(0, 120) };
+          }
+        };
+        let gevFeeds = [];
+        try { gevFeeds = loadGevStaticFeeds(); } catch {}
         const statusPayload = {
           at: new Date().toISOString(),
           feeds: [
-            flightsFeed.getStatus(),
-            vesselsFeed.getStatus(),
-            firmsFeed.getStatus(),
-            quakesFeed.getStatus(),
-            ...loadGevStaticFeeds(),
+            safeStatus('flights', 'Penerbangan Langsung', () => flightsFeed.getStatus()),
+            safeStatus('ais-live-vessels', 'Kapal AIS Langsung', () => vesselsFeed.getStatus()),
+            safeStatus('local-firms', 'Kebakaran Aktif FIRMS', () => firmsFeed.getStatus()),
+            safeStatus('earthquakes', 'Gempa Bumi 24 jam', () => quakesFeed.getStatus()),
+            ...gevFeeds,
           ],
         };
         const buf = Buffer.from(JSON.stringify(statusPayload), 'utf8');
@@ -7396,7 +7891,7 @@ function createGodsEyeBridge(opts = {}) {
             let text = applyDamarPatches(rewriteBodyText(body.toString('utf8')), reqPath);
             if (/text\/html/.test(type)) {
               text = text.split('<title>God\'s Eye View</title>').join('<title>Mata Dewa View</title>');
-              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FEED_STATUS_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT + DAMAR_GEVLAYERS_SCRIPT;
+              const inject = DAMAR_LOCALE_SEED + DAMAR_SKIN_CSS + DAMAR_ICON_SCRIPT + DAMAR_LAYOUT_SCRIPT + DAMAR_UNIFY_SCRIPT + DAMAR_FEED_STATUS_SCRIPT + DAMAR_FLOOD_SCRIPT + DAMAR_RAIL_SCRIPT + DAMAR_BUS_SCRIPT + DAMAR_LIGHTNING_SCRIPT + DAMAR_WATCH_SCRIPT + DAMAR_GEVLAYERS_SCRIPT + DAMAR_DOCK_SCRIPT;
               if (text.includes('</body>')) text = text.replace('</body>', inject + '</body>');
               else text += inject;
             }
