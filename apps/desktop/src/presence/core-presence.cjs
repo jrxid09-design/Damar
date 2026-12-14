@@ -149,7 +149,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     const response = await transport(endpoint + route, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(ms),
       headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token('owner') },
       body: JSON.stringify(payload) });
-    return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
+    return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(e => ({ success: false, error: 'RESPONSE_READ_FAILED', detail: String(e?.message || e).slice(0, 240) })) };
   }
   async function ownerGet(route, timeout = 8000) {
     const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeout),

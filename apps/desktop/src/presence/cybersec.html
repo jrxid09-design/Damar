@@ -4153,27 +4153,6 @@
             const sy = cy - r.y * baseR;
             const alpha = r.z >= 0 ? 0.95 : 0.10;
             if (drawn === 0) state.satelliteSample = { name: sat.name, lat, lon, altKm, at: now.toISOString() };
-            // Orbit trail from real SGP4 positions around current time.
-            gCtx.save();
-            gCtx.globalAlpha = alpha * 0.55;
-            gCtx.strokeStyle = palette.accent2;
-            gCtx.lineWidth = 1;
-            gCtx.beginPath();
-            let trailStarted = false;
-            for (let dt = -180; dt <= 180; dt += 30) {
-              try {
-                const tpv = window.satellite.propagate(sat.satrec, new Date(now.getTime() + dt * 1000));
-                if (!tpv?.position) continue;
-                const tgeo = window.satellite.eciToGeodetic(tpv.position, window.satellite.gstime(new Date(now.getTime() + dt * 1000)));
-                const tv = latLonToVec3(window.satellite.degreesLat(tgeo.latitude), window.satellite.degreesLong(tgeo.longitude));
-                const tr = rotateVec3({ x: tv.x * radius, y: tv.y * radius, z: tv.z * radius }, rotY, rotX);
-                const tx = cx + tr.x * baseR;
-                const ty = cy - tr.y * baseR;
-                if (!trailStarted) { gCtx.moveTo(tx, ty); trailStarted = true; } else gCtx.lineTo(tx, ty);
-              } catch {}
-            }
-            gCtx.stroke();
-            gCtx.restore();
             gCtx.save();
             gCtx.globalAlpha = alpha;
             gCtx.strokeStyle = palette.accent2;
@@ -5056,9 +5035,10 @@
           d2.textContent = formatDeltaPct(ser.attack);
           d3.textContent = formatDeltaPct(ser.c2comp);
 
-          drawAreaMini(document.getElementById("chartTraffic"), ser.uniq.slice(-24), "#FFB52E", "rgba(255,181,46,0.28)");
-          drawBarMini(document.getElementById("chartThreats"), ser.attack.slice(-18), "#FF454F");
-          drawBarMini(document.getElementById("chartBlocked"), ser.c2comp.slice(-18), "#39C6ED");
+          const times = ser.raw.map(pt => pt.at);
+          drawGrafanaMini(document.getElementById("chartTraffic"), ser.uniq.slice(-48), times.slice(-48), themePalette().accent, "Indikator dilacak (IP)");
+          drawGrafanaMini(document.getElementById("chartThreats"), ser.attack.slice(-48), times.slice(-48), themePalette().web, "IP kategori serangan");
+          drawGrafanaMini(document.getElementById("chartBlocked"), ser.c2comp.slice(-48), times.slice(-48), themePalette().network, "C2 dan terkompromi");
           return;
         }
 
@@ -5082,9 +5062,77 @@
         d2.textContent = state.dataMode === "OFFLINE" ? "--" : formatDeltaPct(hData);
         d3.textContent = state.dataMode === "OFFLINE" ? "--" : formatDeltaPct(bData);
 
-        drawAreaMini(document.getElementById("chartTraffic"), tData, "#FFB52E", "rgba(255,181,46,0.28)");
-        drawBarMini(document.getElementById("chartThreats"), hData, "#FF454F");
-        drawBarMini(document.getElementById("chartBlocked"), bData, "#39C6ED");
+        drawGrafanaMini(document.getElementById("chartTraffic"), tData, [], themePalette().accent, "Trafik jaringan");
+        drawGrafanaMini(document.getElementById("chartThreats"), hData, [], themePalette().web, "Ancaman");
+        drawGrafanaMini(document.getElementById("chartBlocked"), bData, [], themePalette().network, "Intrusi diblokir");
+      }
+
+
+      function drawGrafanaMini(canvas, data, times, color, label) {
+        const dim = resizeCanvasHiDPI(canvas);
+        if (!dim || !canvas) return;
+        const { w, h, dpr } = dim;
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const vals = (data || []).map(Number).filter(Number.isFinite);
+        canvas.title = label + (vals.length ? ": terakhir " + vals[vals.length - 1].toLocaleString("id-ID") : ": belum ada data");
+        if (!vals.length) {
+          ctx.fillStyle = "rgba(180,180,180,0.75)"; ctx.font = "10px sans-serif";
+          ctx.fillText("Belum ada data", 8, h / 2); return;
+        }
+        let min = Math.min(...vals), max = Math.max(...vals);
+        if (min === max) { min = Math.max(0, min - 1); max = max + 1; }
+        const pad = (max - min) * 0.12; min = Math.max(0, min - pad); max = max + pad;
+        const left = 34, right = 8, top = 8, bottom = 18;
+        const pw = Math.max(10, w - left - right), ph = Math.max(10, h - top - bottom);
+        const xAt = i => left + (vals.length === 1 ? pw : (i / (vals.length - 1)) * pw);
+        const yAt = v => top + (1 - ((v - min) / (max - min))) * ph;
+        ctx.font = "9px sans-serif"; ctx.textBaseline = "middle";
+        for (let g = 0; g <= 3; g++) {
+          const v = min + ((max - min) * g / 3), y = yAt(v);
+          ctx.strokeStyle = "rgba(160,160,160,0.16)"; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + pw, y); ctx.stroke();
+          ctx.fillStyle = "rgba(190,190,190,0.82)"; ctx.textAlign = "right";
+          ctx.fillText(Math.round(v).toLocaleString("id-ID"), left - 4, y);
+        }
+        const fmtTime = t => { const d = new Date(t); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : ""; };
+        ctx.fillStyle = "rgba(190,190,190,0.82)";
+        if (times && times.length) {
+          ctx.textAlign = "left"; ctx.fillText(fmtTime(times[0]), left, h - 8);
+          ctx.textAlign = "center"; ctx.fillText(fmtTime(times[Math.floor(times.length / 2)]), left + pw / 2, h - 8);
+          ctx.textAlign = "right"; ctx.fillText(fmtTime(times[times.length - 1]), left + pw, h - 8);
+        } else {
+          ctx.textAlign = "left"; ctx.fillText("awal", left, h - 8);
+          ctx.textAlign = "right"; ctx.fillText("sekarang", left + pw, h - 8);
+        }
+        const pts = vals.map((v, i) => ({ x: xAt(i), y: yAt(v), v, t: times?.[i] || "" }));
+        canvas._grafanaPoints = pts; canvas._grafanaLabel = label;
+        if (!canvas._grafanaHover) {
+          canvas._grafanaHover = true;
+          canvas.addEventListener("mousemove", ev => {
+            const rect = canvas.getBoundingClientRect(), mx = ev.clientX - rect.left;
+            const arr = canvas._grafanaPoints || []; if (!arr.length) return;
+            let best = arr[0]; for (const pt of arr) if (Math.abs(pt.x - mx) < Math.abs(best.x - mx)) best = pt;
+            canvas.title = canvas._grafanaLabel + ": " + best.v.toLocaleString("id-ID") + (best.t ? " pada " + new Date(best.t).toLocaleString("id-ID") : "");
+          });
+        }
+        ctx.beginPath();
+        pts.forEach((pt, i) => {
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else {
+            const prev = pts[i - 1], mx = (prev.x + pt.x) / 2;
+            ctx.bezierCurveTo(mx, prev.y, mx, pt.y, pt.x, pt.y);
+          }
+        });
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
+        ctx.lineTo(left + pw, top + ph); ctx.lineTo(left, top + ph); ctx.closePath();
+        const grad = ctx.createLinearGradient(0, top, 0, top + ph);
+        grad.addColorStop(0, themeRgba(color, 0.34)); grad.addColorStop(1, themeRgba(color, 0.02));
+        ctx.fillStyle = grad; ctx.fill();
+        const last = pts[pts.length - 1];
+        ctx.beginPath(); ctx.arc(last.x, last.y, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1; ctx.stroke();
       }
 
       function drawAreaMini(canvas, data, strokeCol, fillCol) {
