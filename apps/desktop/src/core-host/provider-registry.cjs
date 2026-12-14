@@ -81,9 +81,15 @@ function suggestModels(target, candidates, limit = 3) {
 
 async function fetchModels(baseUrl, apiKey) {
   let r;
-  try { r = await fetch(baseUrl.replace(/\/$/, '') + '/models', { redirect: 'error', signal: AbortSignal.timeout(8000), headers: apiKey ? { authorization: 'Bearer ' + apiKey } : {} }); }
+  try { r = await fetch(baseUrl.replace(/\/$/, '') + '/models', { redirect: 'error', signal: AbortSignal.timeout(8000), headers: { accept: 'application/json', 'user-agent': 'DAMAR/1.0', ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}) } }); }
   catch (error) { fail(error.name === 'TimeoutError' ? 'PROVIDER_METADATA_TIMEOUT' : 'PROVIDER_UNREACHABLE', 424); }
-  if (r.status === 401 || r.status === 403) fail('PROVIDER_AUTH_REQUIRED', 424);
+  if (r.status === 401 || r.status === 403) {
+    // Surface the provider's own verdict (e.g. omop invalid_api_key: renew
+    // subscription) instead of a generic auth error the Owner cannot act on.
+    let detail = '';
+    try { const b = JSON.parse(await r.text()); detail = String(b?.error?.message || b?.error?.code || b?.message || '').slice(0, 300); } catch {}
+    throw Object.assign(Error('PROVIDER_KEY_REJECTED'), { status: 424, detail: detail || ('HTTP ' + r.status) });
+  }
   if (!r.ok) fail('PROVIDER_METADATA_HTTP_' + r.status, 424);
   const text = await r.text(); if (text.length > 1 << 20) fail('PROVIDER_METADATA_TOO_LARGE', 424);
   let body; try { body = JSON.parse(text); } catch { fail('PROVIDER_METADATA_INVALID', 424); }
@@ -256,7 +262,7 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     const candidates = key !== undefined ? [key] : [keys.get(id), ...(entries.get(id)?.keyMeta || []).filter(k => k.enabled).map(k => secrets.get(id + '--' + k.kid))].filter(Boolean);
     let ids, last;
     try {
-      for (const k of candidates.length ? candidates : [null]) { try { ids = await fetchModels(url, k); break; } catch (e) { if (e.message !== 'PROVIDER_AUTH_REQUIRED') throw e; last = e; } }
+      for (const k of candidates.length ? candidates : [null]) { try { ids = await fetchModels(url, k); break; } catch (e) { if (e.message !== 'PROVIDER_AUTH_REQUIRED' && e.message !== 'PROVIDER_KEY_REJECTED') throw e; last = e; } }
       if (!ids) throw last;
     } catch (e) {
       if (key === undefined && entries.has(id)) recordSnapshotFailure(id, e);

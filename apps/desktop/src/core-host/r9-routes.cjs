@@ -969,7 +969,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
         return json(202, { success: true, data: { ...view(runs.get(r.runId)), interruptible: r.state === 'ACCEPTED', note: r.state === 'RUNNING' ? 'RUNNING: the provider call finishes, its result is discarded and the run ends CANCELLED' : 'CANCELLED_BEFORE_START_WHEN_DEQUEUED' } });
       }
       return json(404, { success: false, error: 'NOT_FOUND' });
-    } catch (error) { if (res.headersSent) { res.end(); return true; } return json(error.status || 503, { success: false, error: error.status ? error.message : 'R9_UNAVAILABLE' }); }
+    } catch (error) { if (res.headersSent) { res.end(); return true; } return json(error.status || 503, { success: false, error: error.status ? error.message : 'R9_UNAVAILABLE', ...(error.detail ? { detail: String(error.detail).slice(0, 300) } : {}) }); }
   }
   handle.recordTurnUsage = recordTurnUsage;
   handle.usageFor = usageFor;

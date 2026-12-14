@@ -457,6 +457,7 @@
     PROVIDER_CONFIGURATION_CHANGED: ['Provider settings changed since this page loaded.', 'Review the refreshed values and try again.', 'Pengaturan provider berubah sejak halaman dimuat.', 'Periksa nilai terbaru lalu coba lagi.'],
     LIVE_MODEL_NOT_AUTHORIZED: ['This model is not covered by a model grant.', 'Providers > Grant: allow this model or * (all models).', 'Model ini belum tercakup model grant.', 'Provider > Grant: izinkan model ini atau * (semua).'],
     LIVE_INFERENCE_NOT_AUTHORIZED: ['The active provider cannot run yet.', 'Connect it and grant models in Providers, or activate an offline fixture.', 'Provider aktif belum bisa berjalan.', 'Hubungkan dan beri grant di Provider.'],
+    PROVIDER_KEY_REJECTED: ['The provider rejected this API key.', 'Create or renew the key in the provider dashboard, then connect again.', 'Penyedia menolak kunci API ini.', 'Buat atau perpanjang kunci di dashboard penyedia, lalu sambungkan lagi.'],
     PROVIDER_NOT_CONNECTED: ['This provider is not connected.', 'Use Connect… with its endpoint and API key.', 'Provider ini belum terhubung.', 'Gunakan Hubungkan… dengan endpoint dan API key.'],
     MODEL_GRANT_REQUEST_INVALID: ['The grant request is incomplete.', 'Enter an approval reference and a model id or *.', 'Permintaan grant belum lengkap.', 'Isi referensi persetujuan dan model atau *.'],
     MODEL_GRANT_EXPIRY_INVALID: ['The grant expiry is out of range.', 'Choose 1 to 365 days.', 'Masa berlaku grant di luar batas.', 'Pilih 1 sampai 365 hari.'],
@@ -480,7 +481,7 @@
     if (!res || res.ok) return '';
     var e = ERRORS[res.error], s = STATUS_TEXT[res.status] || STATUS_TEXT[Math.floor((res.status || 0) / 100) * 100] || ['Core could not complete this action.', 'Try again.'];
     var text = e ? (LANG === 'id' ? e[2] + ' ' + e[3] : e[0] + ' ' + e[1]) : s[0] + ' ' + s[1];
-    return text + ' (' + (res.error || 'HTTP_' + res.status) + ')';
+    return text + (res.detail ? ' ' + res.detail : '') + ' (' + (res.error || 'HTTP_' + res.status) + ')';
   }
 
   // Model-grant body from the form: '*' or one model, 1-365 days, limits optional (blank = none; any subset).
@@ -511,7 +512,7 @@
     activeView: 'overview', sidebarCollapsed: false, mobileDrawerOpen: false, capabilityFilter: 'Tools',
     core: {}, models: {}, loaded: false, endpoint: '', usage: {}, checkpoints: {}, memory: null, memoryEntries: null, memoryQuery: '', memorySearch: '', settings: null, diagnostics: null, kapabilitas: null,
     skillsRegistry: null, skillsQuery: '', skillsSource: 'all', skillsOffset: 0,
-    modelQuery: '', modelCapFilter: 'all', logFileFilter: 'all',
+    modelQuery: '', modelCapFilter: 'all', logFileFilter: 'all', logLevelFilter: 'all', logQuery: '',
     telemetryHistory: [],
     picker: {
       open: {}, tests: {}, groupMsg: {}, advanced: false,
@@ -2440,59 +2441,72 @@
     return e.text;
   }
 
+  function logLevel(e) {
+    var r = e.row || {};
+    var tag = String(r.status || r.type || '').toUpperCase();
+    if (/FAIL|ERROR|DENIED|SABOTAGE|CRITICAL|REJECT/.test(tag)) return 'ERROR';
+    if (/WARN|PARTIAL|TIMEOUT|STALE|MISSING/.test(tag)) return 'WARN';
+    return 'INFO';
+  }
+
+  // Log segment (Owner 2026-12-15): dense terminal rows, not cards.
+  // Time, level, source, message; level filter, search, copy line.
   function renderLogsView() {
     loadLogs();
     var entries = state.logs || [];
     var byFile = {};
-    var latencyPts = [];
     entries.forEach(function (e) {
       var f = (e.file || 'log').replace('.jsonl', '');
       byFile[f] = (byFile[f] || 0) + 1;
-      if (e.file === 'agent-turns.jsonl' && e.t > 0 && e.row && e.row.type === 'END' && e.row.metrics && typeof e.row.metrics.model_latency_detik === 'number') {
-        latencyPts.push({ t: Number(e.t), v: Number(e.row.metrics.model_latency_detik) });
-      }
     });
     var curFilter = state.logFileFilter || 'all';
+    var curLevel = state.logLevelFilter || 'all';
+    var query = String(state.logQuery || '').toLowerCase();
     var fileKeys = Object.keys(byFile).sort();
-    var filtered = curFilter === 'all' ? entries : entries.filter(function (e) { return (e.file || '').replace('.jsonl', '') === curFilter; });
+    var filtered = entries.filter(function (e) {
+      if (curFilter !== 'all' && (e.file || '').replace('.jsonl', '') !== curFilter) return false;
+      if (curLevel !== 'all' && logLevel(e) !== curLevel) return false;
+      if (query && (logLine(e) + ' ' + (e.file || '')).toLowerCase().indexOf(query) < 0) return false;
+      return true;
+    });
 
     var html = pageHeader('DEVELOPMENT • CORE LOGS', 'Log', 'Catatan jurnal sesi Core ini: giliran agen, diskusi, pemakaian, dan sesi. Data asli dari Core.');
-    html += '<div class="grafana-grid">' +
-      grafanaStatPanel({ span: 3, title: 'Entri Jurnal Sesi', value: fmtInt(entries.length), subtitle: fileKeys.length + ' berkas jurnal aktif', source: 'CORE JOURNALS' }) +
-      grafanaBarGaugePanel({
-        span: 4,
-        title: 'Distribusi Jurnal (.jsonl)',
-        source: 'JOURNAL FILES',
-        rows: fileKeys.map(function (k) { return { label: k, value: byFile[k], displayValue: fmtInt(byFile[k]) }; }),
-        emptyText: 'Belum ada jurnal tercatat.'
-      }) +
-      grafanaTimeSeriesPanel({
-        span: 5,
-        title: 'Latensi Model per Giliran (detik)',
-        source: 'AGENT-TURNS',
-        unit: 'dtk',
-        series: latencyPts.length ? [{ name: 'Latensi model (dtk)', points: latencyPts, color: 'var(--gold-bright)', fill: 'rgba(247,223,148,0.14)' }] : [],
-        emptyText: 'Belum cukup catatan giliran END untuk grafik latensi.'
-      }) +
-      '</div>';
-
-    var filterBar = fileKeys.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;"><div class="segmented-tabs">' +
-      [['all', 'Semua (' + entries.length + ')']].concat(fileKeys.map(function (k) { return [k, k + ' (' + byFile[k] + ')']; })).map(function (pair) {
+    var levelColor = { ERROR: 'var(--status-critical)', WARN: 'var(--status-warning)', INFO: 'var(--status-info)' };
+    var toolbar = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;">' +
+      '<div class="segmented-tabs">' +
+      [['all', 'Semua level'], ['INFO', 'INFO'], ['WARN', 'WARN'], ['ERROR', 'ERROR']].map(function (pair) {
+        return '<button type="button" class="seg-tab' + (curLevel === pair[0] ? ' active' : '') + '" data-log-level="' + pair[0] + '">' + pair[1] + '</button>';
+      }).join('') + '</div>' +
+      '<input type="text" class="input-field" id="logSearchInput" value="' + escapeHtml(state.logQuery || '') + '" placeholder="Cari pesan atau sumber log..." style="min-width:240px;flex:1;" />' +
+      btn('Cari', 'data-log-search="1"', 'btn-ghost') +
+      '<span style="font-size:12px;color:var(--text-muted);">' + fmtInt(filtered.length) + ' / ' + fmtInt(entries.length) + ' baris</span></div>';
+    var sourceBar = fileKeys.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;"><div class="segmented-tabs">' +
+      [['all', 'Semua sumber (' + entries.length + ')']].concat(fileKeys.map(function (k) { return [k, k + ' (' + byFile[k] + ')']; })).map(function (pair) {
         return '<button type="button" class="seg-tab' + (curFilter === pair[0] ? ' active' : '') + '" data-log-filter="' + escapeHtml(pair[0]) + '">' + escapeHtml(pair[1]) + '</button>';
       }).join('') + '</div></div>' : '';
 
-    var cards = filtered.map(function (e) {
-      var shortFile = (e.file || 'log').replace('.jsonl', '');
-      var rowStatus = e.row && (e.row.status || e.row.type) ? String(e.row.status || e.row.type) : 'INFO';
-      return gridCard({
-        titleHtml: '<code class="model-code-pill">' + escapeHtml(shortFile) + '</code>',
-        sub: e.t ? new Date(e.t).toLocaleTimeString('id-ID') : '-',
-        badge: statusBadgeHtml(rowStatus, rowStatus),
-        bodyHtml: '<span style="word-break:break-word;">' + escapeHtml(logLine(e)) + '</span>'
-      });
+    var rows = filtered.map(function (e, idx) {
+      var lvl = logLevel(e);
+      var time = e.t ? new Date(e.t).toLocaleTimeString('id-ID') : '-';
+      var source = (e.file || 'log').replace('.jsonl', '');
+      var msg = logLine(e);
+      return '<tr style="border-bottom:1px solid var(--border-subtle, rgba(255,255,255,0.06));">' +
+        '<td style="padding:4px 8px;white-space:nowrap;color:var(--text-muted);">' + escapeHtml(time) + '</td>' +
+        '<td style="padding:4px 8px;white-space:nowrap;font-weight:700;color:' + levelColor[lvl] + ';">' + lvl + '</td>' +
+        '<td style="padding:4px 8px;white-space:nowrap;color:var(--text-secondary);">' + escapeHtml(source) + '</td>' +
+        '<td style="padding:4px 8px;word-break:break-word;color:var(--text-primary);">' + escapeHtml(msg) + '</td>' +
+        '<td style="padding:4px 8px;white-space:nowrap;"><button type="button" class="btn btn-ghost" style="padding:2px 8px;font-size:11px;" data-log-copy="' + idx + '">Salin</button></td></tr>';
+    }).join('');
+    var emptyMsg = state.logsAt ? 'Belum ada catatan yang cocok pada sesi Core ini.' : 'Memuat log dari Core…';
+    var tableHtml = '<div style="overflow:auto;max-height:65vh;border:1px solid var(--border-subtle, rgba(255,255,255,0.08));border-radius:8px;background:rgba(0,0,0,0.25);">' +
+      '<table style="width:100%;border-collapse:collapse;font-family:var(--font-mono);font-size:12px;line-height:1.45;">' +
+      '<thead><tr style="position:sticky;top:0;background:var(--surface-raised, rgba(20,20,20,0.95));text-align:left;color:var(--text-muted);">' +
+      '<th style="padding:6px 8px;">Waktu</th><th style="padding:6px 8px;">Level</th><th style="padding:6px 8px;">Sumber</th><th style="padding:6px 8px;">Pesan</th><th style="padding:6px 8px;"></th></tr></thead>' +
+      '<tbody>' + (rows || '<tr><td colspan="5" style="padding:14px;color:var(--text-muted);">' + escapeHtml(emptyMsg) + '</td></tr>') + '</tbody></table></div>';
+    state._logRows = filtered.map(function (e) {
+      return (e.t ? new Date(e.t).toLocaleTimeString('id-ID') : '-') + ' ' + logLevel(e) + ' ' + (e.file || 'log').replace('.jsonl', '') + ' ' + logLine(e);
     });
-    var emptyMsg = state.logsAt ? 'Belum ada catatan pada sesi Core ini.' : 'Memuat log dari Core…';
-    return html + panel('Catatan Jurnal (' + filtered.length + ')', filterBar + cardGrid(cards, emptyMsg), { flush: true });
+    return html + panel('Catatan Jurnal (' + filtered.length + ')', toolbar + sourceBar + tableHtml, { flush: true });
   }
 
   function renderUnavailableView(id) {
@@ -3424,6 +3438,20 @@
     'data-log-filter': function (f) {
       state.logFileFilter = f || 'all';
       renderAll();
+    },
+    'data-log-level': function (f) {
+      state.logLevelFilter = f || 'all';
+      renderAll();
+    },
+    'data-log-search': function () {
+      state.logQuery = val('logSearchInput');
+      renderAll();
+    },
+    'data-log-copy': function (idx) {
+      var line = (state._logRows || [])[Number(idx)] || '';
+      if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+        root.navigator.clipboard.writeText(line).then(function () { showToast('Baris log disalin.'); }, function () { showToast(line); });
+      } else { showToast(line); }
     },
     'data-pp-apikey': function (id) {
       state.picker.open[id] = true; renderAll();
