@@ -4238,10 +4238,10 @@
 
         // 3. Transparent Obsidian-Gold Core Sphere
         const sphereGrad = gCtx.createRadialGradient(cx, cy, 0, cx, cy, baseR);
-        sphereGrad.addColorStop(0, "rgba(10, 10, 13, 0.85)");
-        sphereGrad.addColorStop(0.55, "rgba(12, 11, 14, 0.85)");
-        sphereGrad.addColorStop(0.85, themeRgba(themePalette().accent, 0.85));
-        sphereGrad.addColorStop(1, themeRgba(themePalette().accent2, 0.85));
+        sphereGrad.addColorStop(0, "rgba(8, 8, 11, 0.85)");
+        sphereGrad.addColorStop(0.55, "rgba(10, 9, 12, 0.85)");
+        sphereGrad.addColorStop(0.85, "rgba(13, 11, 14, 0.85)");
+        sphereGrad.addColorStop(1, "rgba(16, 13, 16, 0.85)");
         gCtx.fillStyle = sphereGrad;
         gCtx.beginPath();
         gCtx.arc(cx, cy, baseR, 0, Math.PI * 2);
