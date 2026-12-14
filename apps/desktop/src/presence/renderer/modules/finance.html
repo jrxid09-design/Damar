@@ -45,15 +45,15 @@
         <span class="topbar-sub">Personal Informatics 5-Tahap (Li, Dey &amp; Forlizzi, CHI 2010) · Keadaan Kosong Jujur</span>
       </div>
       <div class="topbar-right">
-        <span class="badge muted" id="srcBadge"><span class="dot"></span>Sumber Keuangan: Belum Terhubung</span>
+        <span class="badge muted" id="srcBadge"><span class="dot"></span>Sumber Keuangan: Menunggu Core</span>
         <span class="badge muted" id="freshBadge"><span class="dot"></span>Menunggu Core…</span>
       </div>
     </header>
 
     <section class="panel" style="flex-shrink:0;">
-      <div class="empty">
-        <strong>Belum ada sumber data keuangan yang terhubung di DAMAR Core</strong>
-        <span>Sesuai aturan data asli Damar, tidak ada angka portofolio, saldo, transaksi, atau grafik simulasi yang ditampilkan. Saat sumber keuangan pribadi (rekening/transaksi/portofolio baca-saja) ditambahkan ke Core, kelima tahap di bawah ini akan aktif secara bertahap dari data nyata.</span>
+      <div class="empty" id="financeState">
+        <strong>Menunggu data Finance dari DAMAR Core</strong>
+        <span>Status sumber keuangan hanya ditampilkan sesudah Core menjawab, tidak ditebak.</span>
       </div>
     </section>
 
@@ -82,6 +82,15 @@
       const sb = document.getElementById('srcBadge');
       sb.className = 'badge ' + (m.hasSource ? 'ok' : 'muted');
       sb.innerHTML = `<span class="dot"></span>Sumber Keuangan: ${m.hasSource ? 'Terhubung' : 'Belum Terhubung'}`;
+
+      const stateEl = document.getElementById('financeState');
+      if (m.hasSource) {
+        stateEl.innerHTML = `<strong>Ledger lokal Core terhubung</strong><span>${m.entryCount} entri tercatat. Total hanya dihitung dari entri ledger ini, rekening eksternal belum terhubung dan tidak ada saldo yang dikarang.</span>`;
+        document.getElementById('provSource').textContent = 'Sumber: ledger lokal Core (/api/r9/finance)';
+      } else if (m.connected) {
+        stateEl.innerHTML = '<strong>Belum ada sumber data keuangan yang terhubung di DAMAR Core</strong><span>Tidak ada angka portofolio, saldo, transaksi, atau grafik simulasi yang ditampilkan.</span>';
+        document.getElementById('provSource').textContent = 'Sumber: Core menjawab tanpa sumber keuangan';
+      }
 
       document.getElementById('stagesGrid').innerHTML = m.stages.map(s => `
         <article class="stage-card">

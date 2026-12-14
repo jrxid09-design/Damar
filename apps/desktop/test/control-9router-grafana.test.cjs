@@ -588,7 +588,6 @@ test('CONTROL 3: Seluruh segmen lain di Control mengubah kumpulan item berbentuk
     'cli',
     'runtime',
     'diagnostics',
-    'logs',
     'security',
     'settings',
   ];
@@ -602,6 +601,17 @@ test('CONTROL 3: Seluruh segmen lain di Control mengubah kumpulan item berbentuk
     );
     assert.ok(!html.includes('\u2014'), `View "${v}" tidak boleh memuat karakter em-dash`);
   }
+
+  // Pengecualian owner 2026-12-15: Log bukan kartu. Segmen Log wajib tabel
+  // terminal ringkas Waktu/Level/Sumber/Pesan dengan filter dan salin per baris.
+  const logsHtml = controlMod.renderView('logs', st);
+  assert.ok(logsHtml.includes('<table'), 'Segmen Log wajib merender tabel terminal, bukan kartu');
+  for (const col of ['Waktu', 'Level', 'Sumber', 'Pesan']) {
+    assert.ok(logsHtml.includes('>' + col + '<'), 'Tabel Log wajib punya kolom ' + col);
+  }
+  assert.ok(logsHtml.includes('data-log-level='), 'Log wajib punya filter level');
+  assert.ok(logsHtml.includes('data-log-copy='), 'Log wajib punya tombol salin per baris');
+  assert.ok(!logsHtml.includes('damar-card-grid'), 'Log tidak boleh kembali menjadi grid kartu');
 
   // Juga periksa sub-tab Agents pada Capabilities Hub
   st.capabilityFilter = 'Agents';

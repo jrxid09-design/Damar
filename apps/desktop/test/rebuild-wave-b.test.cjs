@@ -222,6 +222,18 @@ test('Wave B #10 Finance: renders honest 5-stage empty state with zero fabricate
   assert.equal(card.primary, 'Belum terhubung');
   assert.equal(card.tone, 'muted');
 
+  // Core-local ledger connected (GET /api/r9/finance shape), still empty:
+  // the card must say Terhubung, never Belum terhubung.
+  const liveTruth = { status: 'CONNECTED', presence: { asOf: new Date(now - 1000).toISOString() },
+    extras: { finance: { available: true, connected: true, terhubung: true, source: 'core-local-ledger', entryCount: 0, totals: {}, entries: [] } } };
+  const live = mappers.mapFinance(liveTruth, now);
+  assert.equal(live.hasSource, true);
+  assert.equal(live.entryCount, 0);
+  const liveCard = mappers.cardSummaryFinance(liveTruth, now);
+  assert.equal(liveCard.primary, 'Terhubung');
+  assert.equal(liveCard.trend, '0 entri ledger lokal');
+  assert.equal(liveCard.tone, 'ok');
+
   const html = assertHtmlInlineScriptsValid(path.resolve(__dirname, '../src/presence/renderer/modules/finance.html'));
   assert.ok(!html.includes('SIMULASI'), 'Finance must not show SIMULASI');
   assert.equal(rendererFiles.resolve('damar-presence://app/modules/finance.html').status, 200);

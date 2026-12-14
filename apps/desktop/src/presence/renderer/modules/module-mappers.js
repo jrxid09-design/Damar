@@ -1704,13 +1704,17 @@
   function mapFinance(truth, now = Date.now()) {
     const connected = truth?.status === 'CONNECTED';
     const asOf = parseTs(truth?.presence?.asOf);
-    // Audit confirmed: Core currently has no personal finance/portfolio data source.
+    // Finance source is the Core-local ledger served by GET /api/r9/finance
+    // (connected/terhubung true even when the ledger is still empty).
     const rawFin = truth?.extras?.finance || null;
-    const hasSource = Boolean(rawFin && rawFin.available === true);
+    const hasSource = Boolean(rawFin && (rawFin.available === true || rawFin.connected === true || rawFin.terhubung === true));
+    const entryCount = hasSource
+      ? (Number.isSafeInteger(rawFin.entryCount) ? rawFin.entryCount : (Array.isArray(rawFin.entries) ? rawFin.entries.length : 0))
+      : 0;
 
     const stages = [
-      { step: 1, key: 'preparation', title: 'Preparation (Persiapan)', available: hasSource, status: hasSource ? 'Tersambung' : 'Belum terhubung', detail: 'Menentukan akun keuangan, mata uang, dan persetujuan akses baca-saja di Core.' },
-      { step: 2, key: 'collection', title: 'Collection (Pengumpulan)', available: hasSource, status: hasSource ? 'Tersinkron' : 'Belum terhubung', detail: 'Belum ada feed transaksi, rekening, atau portofolio yang tersambung ke DAMAR Core.' },
+      { step: 1, key: 'preparation', title: 'Preparation (Persiapan)', available: hasSource, status: hasSource ? 'Tersambung' : 'Belum terhubung', detail: hasSource ? 'Ledger lokal Core terhubung sebagai sumber keuangan owner.' : 'Menentukan akun keuangan, mata uang, dan persetujuan akses baca-saja di Core.' },
+      { step: 2, key: 'collection', title: 'Collection (Pengumpulan)', available: hasSource, status: hasSource ? 'Tersinkron' : 'Belum terhubung', detail: hasSource ? `${entryCount} entri tercatat di ledger lokal Core. Rekening eksternal belum terhubung.` : 'Belum ada feed transaksi, rekening, atau portofolio yang tersambung ke DAMAR Core.' },
       { step: 3, key: 'integration', title: 'Integration (Integrasi)', available: false, status: 'Menunggu Collection', detail: 'Deduplikasi lintas sumber dan pengelompokan kategori otomatis memerlukan data Collection asli.' },
       { step: 4, key: 'reflection', title: 'Reflection (Refleksi)', available: false, status: 'Menunggu Integrasi', detail: 'Aliran kas & pergeseran kategori hanya digambar dari transaksi nyata, tanpa simulasi.' },
       { step: 5, key: 'action', title: 'Action (Tindakan)', available: false, status: 'Menunggu Refleksi', detail: 'Target anggaran dan misi keuangan aktif setelah sumber data asli terhubung.' },
@@ -1721,6 +1725,11 @@
       asOf,
       ageMs: ageMs(asOf, now),
       hasSource,
+      entryCount,
+      totals: hasSource && rawFin.totals && typeof rawFin.totals === 'object' ? rawFin.totals : {},
+      entries: hasSource && Array.isArray(rawFin.entries) ? rawFin.entries : [],
+      source: hasSource ? (rawFin.source || 'core-local-ledger') : null,
+      note: hasSource ? (rawFin.note || null) : null,
       stages,
     };
   }
@@ -1729,7 +1738,7 @@
     const f = mapFinance(truth, now);
     if (!f.connected) return { primary: '—', trend: truth?.status === 'NOT_CONNECTED' ? 'Core offline' : 'Data telat, cek terakhir belum membuktikan Core mati', status: truth?.status === 'NOT_CONNECTED' ? 'Terputus' : 'Belum diketahui', tone: truth?.status === 'NOT_CONNECTED' ? 'crit' : 'warn' };
     if (!f.hasSource) return { primary: 'Belum terhubung', trend: '0/5 tahap aktif', status: 'Tanpa sumber', tone: 'muted' };
-    return { primary: 'Terhubung', trend: 'Data asli aktif', status: 'Segar', tone: 'ok' };
+    return { primary: 'Terhubung', trend: `${f.entryCount} entri ledger lokal`, status: 'Segar', tone: 'ok' };
   }
 
   // =========================================================================

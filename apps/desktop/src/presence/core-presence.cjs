@@ -528,7 +528,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         dataRoot: dataRoot(),
         settingsFile: path.join(dataRoot(), 'profile', 'core-settings.json'),
       });
-      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity, memGraph, settingsR, kapR, councilProjR] = await Promise.all([
+      const [budget, gateway, sessionsR, mem, mcp, plugins, productivity, memGraph, settingsR, kapR, councilProjR, financeR] = await Promise.all([
         ownerGet('/api/r9/provider/budget').catch(() => null),
         ownerGet('/api/r9/gateway').catch(() => null),
         ownerGet('/api/r9/sessions').catch(() => null),
@@ -540,9 +540,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         ownerGet('/api/r9/settings').catch(() => null),
         ownerGet('/api/r9/kapabilitas').catch(() => null),
         ownerGet('/api/r9/pandawa/projects').catch(() => null),
+        ownerGet('/api/r9/finance').catch(() => null),
       ]);
       const d = r => (r && r.ok && r.body?.success === true ? r.body.data : null);
-      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity), setd = d(settingsR), kapd = d(kapR), councilProjd = d(councilProjR);
+      const b = d(budget), g = d(gateway), memd = d(mem), mcpd = d(mcp), plugd = d(plugins), prod = d(productivity), setd = d(settingsR), kapd = d(kapR), councilProjd = d(councilProjR), find = d(financeR);
       const sessions = d(sessionsR)?.sessions || [];
       const cwds = new Map();
       for (const s2 of sessions) {
@@ -598,6 +599,16 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         },
         projects: projectsList,
         councilProjects: Array.isArray(councilProjd?.projects) ? councilProjd.projects : [],
+        finance: find ? {
+          available: true,
+          connected: find.connected === true || find.terhubung === true,
+          source: typeof find.source === 'string' ? find.source : null,
+          entryCount: Number.isSafeInteger(find.entryCount) ? find.entryCount : (Array.isArray(find.entries) ? find.entries.length : 0),
+          totals: find.totals && typeof find.totals === 'object' ? find.totals : {},
+          entries: Array.isArray(find.entries) ? find.entries.slice(0, 20) : [],
+          note: typeof find.note === 'string' ? find.note.slice(0, 300) : null,
+          generatedAt: find.generatedAt ?? null,
+        } : null,
         codeWorkspaces,
         memory: memd ? { memories: memd.memories?.total ?? null, entities: memd.entities?.total ?? null, documents: memd.documents?.total ?? null, embeddings: !!memd.embeddings?.available } : null,
         memoryGraph: memGraph || null,
