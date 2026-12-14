@@ -4087,7 +4087,7 @@
       function resizeCanvasHiDPI(canvas) {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
-        const dpr = Math.min(window.devicePixelRatio || 1, state.quality === "low" || state.quality === "minimal" ? 1 : 1.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, state.quality === "low" || state.quality === "minimal" ? 1 : 1.25);
         const w = Math.floor(rect.width * dpr);
         const h = Math.floor(rect.height * dpr);
         if (canvas.width !== w || canvas.height !== h) {
@@ -4361,7 +4361,7 @@
           const drawRing = (ring) => {
             gCtx.beginPath();
             let started = false;
-            for (let i = 0; i < ring.length; i++) {
+            for (let i = 0; i < ring.length; i += 2) {
               const r = rotateVec3(latLonToVec3(ring[i][1], ring[i][0]), rotY, rotX);
               if (r.z > 0.02) {
                 const sx = cx + r.x * R;
@@ -4456,17 +4456,25 @@
                 gCtx.lineJoin = "round";
                 gCtx.shadowColor = arcStroke;
                 gCtx.shadowBlur = 0;
+                const buckets = Array.from({ length: 8 }, () => []);
                 for (let s = 1; s < arcPoints.length; s++) {
                   const a = arcPoints[s - 1];
                   const b = arcPoints[s];
                   const depth = Math.max(-1, Math.min(1, (a.z + b.z) / 2));
                   const fade = depth >= 0 ? 0.55 + depth * 0.45 : 0.10 + depth * 0.04;
-                  gCtx.globalAlpha = arcAlpha * Math.max(0.05, fade);
-                  gCtx.beginPath();
-                  gCtx.moveTo(a.sx, a.sy);
-                  gCtx.lineTo(b.sx, b.sy);
-                  gCtx.stroke();
+                  const bucket = Math.max(0, Math.min(7, Math.floor(Math.max(0.05, fade) * 8)));
+                  buckets[bucket].push(a, b);
                 }
+                buckets.forEach((segs, bucket) => {
+                  if (!segs.length) return;
+                  gCtx.globalAlpha = arcAlpha * ((bucket + 0.5) / 8);
+                  gCtx.beginPath();
+                  for (let k = 0; k < segs.length; k += 2) {
+                    gCtx.moveTo(segs[k].sx, segs[k].sy);
+                    gCtx.lineTo(segs[k + 1].sx, segs[k + 1].sy);
+                  }
+                  gCtx.stroke();
+                });
                 gCtx.restore();
                 gCtx.globalAlpha = 1;
 
@@ -4513,10 +4521,7 @@
               const tipX = cx + r.x * R * (1 + colH);
               const tipY = cy - r.y * R * (1 + colH);
 
-              const colGrad = gCtx.createLinearGradient(sx, sy, tipX, tipY);
-              colGrad.addColorStop(0, isBorn ? "#FFF7D6" : col);
-              colGrad.addColorStop(0.55, col);
-              colGrad.addColorStop(1, "rgba(255, 228, 163, 0)");
+              const colGrad = isBorn ? "#FFF7D6" : col;
               gCtx.save();
               gCtx.globalAlpha = Math.min(1, (0.72 + r.z * 0.28) * ageFade);
               gCtx.strokeStyle = colGrad;
