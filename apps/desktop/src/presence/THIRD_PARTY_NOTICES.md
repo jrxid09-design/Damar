@@ -57,3 +57,10 @@ Electron 30.5.1 (MIT), devDependency in `package.json`; its bundled Chromium/Nod
 from the npm package `three`. Vendored locally so the Notch 3D stage and Projects Foundry 3D stage make no
 network request. License:
 https://github.com/mrdoob/three.js/blob/r147/LICENSE (MIT).
+
+## Projects Foundry character meshes and texture atlas
+
+The local asset `renderer/modules/assets/portrait-mesh.js` contains derived head, neck and hand geometry, facial shape keys, and a packed face material. These parts are distributed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- [MakeHuman base mesh](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj) and [morph targets](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/targets), Data Collection AB, Joel Palmius, Jonas Hauquier and contributors. The asset headers record their September 2020 CC0 release. Only head, neck and hand regions are used. Adult proportions are blended per character. The face uses eyelid, brow and mouth targets.
+- [MakeHuman Community Skins 02](https://static.makehumancommunity.org/assets/assetpacks/skins02.html), CC0 pack. Diffuse from MargaretToigo's Light Skin Male Bronze and normal detail from Mindfront's Aksel Skin. Face and neck UV islands were packed locally into WebP textures.

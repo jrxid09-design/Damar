@@ -9,6 +9,10 @@
   <script src="/vendor/GLTFLoader.js"></script>
   <script src="./projects-postprocessing.js"></script>
   <script src="./projects-audio.js"></script>
+  <script src="./assets/portrait-mesh.js"></script>
+  <script src="./projects-portraits.js"></script>
+  <script src="./projects-wardrobe.js"></script>
+  <script src="./projects-motion.js"></script>
   <script src="./projects-icons.js"></script>
   <script src="./assets/foundry_models.js"></script>
   <script src="./assets/pbr_textures.js"></script>
@@ -231,7 +235,7 @@
     </header>
 
     <!-- BOTTOM-LEFT: LIVE STREAM (WERKUDARA ACTIVITY JOURNAL) & COUNCIL COMMAND -->
-    <aside class="pointer-events-auto fixed bottom-3 left-3 z-20 w-[390px] slash-panel flex flex-col">
+    <aside id="project-feed-panel" class="pointer-events-auto fixed bottom-3 left-3 z-20 w-[390px] slash-panel flex flex-col">
       <div class="px-3.5 py-2 border-b border-ember-500/20 flex items-center justify-between text-[10px] font-mono tracking-wider">
         <div class="flex items-center gap-2 text-ember-200">
           <span id="stream-status-dot" class="w-1.5 h-1.5 bg-ember-300 shadow-[0_0_8px_#fde68a]"></span>
@@ -409,7 +413,6 @@
     const { esc: escapeHtmlShell, formatAge, connect: connectModule } = window.DamarModuleShell;
     const {
       mapProjects,
-      formatCaptureFrameStatus,
       lerpAngleShortest,
       createWerkudaraAlertTracker,
       deriveFoundryMotion,
@@ -418,10 +421,6 @@
     } = window.DamarModuleMappers;
     const werkudaraAlertTracker = createWerkudaraAlertTracker({ alertDurationMs: 3400, freshBootWindowMs: 8000 });
     const LS_SEEN_PROJECTS = 'damar:foundry:seenProjectIds';
-    const CAPTURE_MIN_INTERVAL_MS = 4000;
-    const CAPTURE_POLL_MS = 4200;
-    const CAPTURE_SOURCE_IDS = ['damar', 'claudecode', 'codex', 'antigravity', 'opencode', 'hermes'];
-
     const PANDAWA_DEF = [
       { id: 'puntadewa', name: 'Puntadewa', role: 'Strategi, sintesis & arbitrase',       archetype: 'crown',  patrol: false, alcove: { x: -12.4, z: -5.6 }, accent: 0xfef08a, boltHex: 0xfef08a, skin: 0xdca982, scale: 1.05 },
       { id: 'werkudara', name: 'Werkudara', role: 'Keamanan, infrastruktur & resiliensi', archetype: 'heavy',  patrol: true,  alcove: { x: -14.2, z: -1.8 }, accent: 0xf59e0b, boltHex: 0xf59e0b, skin: 0xc28a62, scale: 1.24 },
@@ -475,22 +474,7 @@
       portalIntro: { active: false, t: 0, duration: 2.3 },
       pickerTarget: null,
       accPickedFolders: {},
-      damarTty: {
-        sessionId: 'werkudara-journal',
-        mode: 'MENUNGGU CORE',
-        tool: 'api/r9/werkudara/activity',
-        buffer: ['[--:--:--] Menghubungkan ke jurnal aktivitas terpadu Werkudara...']
-      },
-      screenCaptures: {
-        available: true,
-        blockedReason: null,
-        damar: null,
-        workers: { claudecode: null, codex: null, antigravity: null, opencode: null, hermes: null },
-        epochs: { damar: 0, claudecode: 0, codex: 0, antigravity: 0, opencode: 0, hermes: 0 },
-        lastRequestedBySource: {},
-        inFlight: false,
-        timer: null,
-      },
+      damarTty: { buffer: [], status: 'Menghubungkan', pending: false, timer: null },
       worldLogs: []
     };
 
@@ -654,7 +638,7 @@
       }
     }
     window.__damarTeardownModule = () => {
-      stopFoundryCaptureLoop();
+      stopTerminalLoop();
       silenceAllFoundryAudio({ teardown: true });
     };
 
@@ -838,14 +822,14 @@
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 0.86;
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.physicallyCorrectLights = true;
 
     const scene = new THREE.Scene();
     // Deep Twilight Slate Atmosphere (MechWest Warm-Sunset-Key vs Cool-Twilight-Blue-Fill!)
     scene.background = new THREE.Color(0x0b1220);
-    scene.fog = new THREE.FogExp2(0x0f1828, 0.0115);
+    scene.fog = new THREE.FogExp2(0x182c4e, 0.015);
 
     // Real Poly Haven Golden-Hour Sunset Panorama -> PMREM IBL ONLY (for crisp metallic reflections!)
     // Visible 3D Sky Background -> Razor-Sharp Infinite-Resolution Procedural GLSL Kraton Mountain Twilight Sky!
@@ -915,7 +899,7 @@
             // 1. Crisp MechWest Twilight-Indigo Zenith -> Slate Blue -> Warm Golden-Apricot Horizon
             vec3 colZenith  = vec3(0.025, 0.048, 0.095);
             vec3 colMidSky  = vec3(0.075, 0.135, 0.235);
-            vec3 colHorizon = vec3(0.56,  0.34,  0.17);
+            vec3 colHorizon = vec3(0.57, 0.28, 0.18);
             vec3 colSunGlow = vec3(0.95,  0.64,  0.28);
 
             float hBand = clamp(y * 1.85 + 0.08, 0.0, 1.0);
@@ -975,9 +959,23 @@
             }
 
             // Soft golden valley mist hugging the horizon seam below the floating Kraton
-            float valleyMist = exp(-pow((y + 0.05) * 9.5, 2.0));
-            sky += vec3(0.42, 0.26, 0.12) * valleyMist * 0.28;
+            float valleyMist = exp(-90.0 * (y + 0.05) * (y + 0.05));
+            sky += vec3(0.23, 0.19, 0.27) * valleyMist * 0.56;
 
+            // Distant stepped shrines rise through two banks of drifting valley cloud.
+            float sector = (az / 6.2831853 + .5) * 28.;
+            float seed = hash21(vec2(floor(sector), 7.));
+            float dx = abs(fract(sector)-.5);
+            float height = .065 + .17*seed;
+            float level = (y+.115)/height;
+            float ledge = fract(level*6.);
+            float edge = (.39-.32*level)*(.74+.25*pow(1.-ledge,4.));
+            float tower = (1.-smoothstep(edge-.004,edge+.004,dx))*step(level,1.);
+            float windows = step(.85,fract(dx*22.))*step(.53,ledge)*step(ledge,.77);
+            vec3 stone = vec3(.027,.046,.09)+vec3(.75,.26,.04)*windows*step(.55,seed);
+            sky = mix(sky, stone, tower*smoothstep(-.15,.09,y)*.85);
+            float haze = fbm(vec2(d.x*4.+uTime*.009+d.z*3.,y*14.));
+            sky += vec3(.10,.15,.23)*haze*exp(-80.*(y+.1)*(y+.1));
             gl_FragColor = vec4(sky, 1.0);
           }
         `
@@ -999,19 +997,69 @@
 
     const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 260);
     const camCtrl = {
-      yaw: 0.0, pitch: 0.35, dist: 32.0, target: new THREE.Vector3(0, 3.3, -1.0),
-      goalYaw: 0.0, goalPitch: 0.35, goalDist: 32.0, goalTarget: new THREE.Vector3(0, 3.3, -1.0),
+      yaw: 0.0, pitch: 0.395, dist: 33.0, target: new THREE.Vector3(0, 4.1, -1.0),
+      goalYaw: 0.0, goalPitch: 0.395, goalDist: 33.0, goalTarget: new THREE.Vector3(0, 4.1, -1.0),
       dragging: false, lastX: 0, lastY: 0, moved: false
     };
 
     // Cinematic Optical Bloom (soft high-threshold film halation — zero harsh washout)
-    let composer = null;
+    let composer = null, finishingPass = null;
     try {
       if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass) {
+        const hdr = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float');
         composer = new THREE.EffectComposer(renderer);
         composer.addPass(new THREE.RenderPass(scene, camera));
-        const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.48, 0.90);
+        const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.42, 0.84);
         composer.addPass(bloom);
+        for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+          if (hdr) target.texture.type = THREE.HalfFloatType;
+          if (renderer.capabilities.isWebGL2 && window.innerWidth * window.innerHeight * renderer.getPixelRatio() ** 2 < 2300000)
+            target.samples = Math.min(4, renderer.capabilities.maxSamples);
+        }
+        // r147 renders the scene into a linear target. Apply the display transform once, after bloom.
+        const lens = renderer.capabilities.isWebGL2;
+        if (lens) {
+          // RenderPass and bloom both write into the same buffer. Keep its scene depth for the lens.
+          composer.readBuffer.depthTexture = new THREE.DepthTexture(composer.readBuffer.width,composer.readBuffer.height);
+        }
+        finishingPass = new THREE.ShaderPass({
+          uniforms: { tDiffuse:{value:null}, sceneDepth:{value:null}, focus:{value:0},
+            texel:{value:new THREE.Vector2()}, clipPlanes:{value:new THREE.Vector2(camera.near,camera.far)} },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+          fragmentShader: `varying vec2 vUv;
+            uniform sampler2D tDiffuse, sceneDepth;
+            uniform vec2 texel, clipPlanes;
+            uniform float focus;
+            float distanceAt(vec2 uv) {
+              float z = texture2D(sceneDepth,uv).r;
+              return clipPlanes.x*clipPlanes.y / mix(clipPlanes.y,clipPlanes.x,z);
+            }
+            void main(){
+              vec3 rgb = texture2D(tDiffuse,vUv).rgb;
+              if (focus > 0.) {
+                float d = distanceAt(vUv);
+                float radius = smoothstep(.21,1.35,d-focus)*6.;
+                if (radius > .35) {
+                  vec2 arm=vec2(1.,0.);
+                  float total=1.;
+                  for(int i=0;i<16;i++){
+                    arm=mat2(-.73737,.67549,-.67549,-.73737)*arm;
+                    vec2 uv=vUv+texel*arm*radius*sqrt((float(i)+.5)/16.);
+                    float weight=smoothstep(.13,.45,distanceAt(uv)-focus);
+                    rgb+=texture2D(tDiffuse,uv).rgb*weight;
+                    total+=weight;
+                  }
+                  rgb/=total;
+                }
+              }
+              rgb = max(vec3(0.), rgb - .004);
+              gl_FragColor = vec4(rgb,1.);
+              #include <tonemapping_fragment>
+              #include <encodings_fragment>
+            }`
+        });
+        finishingPass.needsSwap = false;
+        composer.addPass(finishingPass);
       }
     } catch (_) { composer = null; }
 
@@ -1021,25 +1069,28 @@
     resizeFxCanvas();
 
     // MechWest / Pixar Dual-Tone 3-Point Cinema Lighting (Warm Sunset Key + Cool Twilight Blue Fill/Rim!)
-    scene.add(new THREE.HemisphereLight(0x6d99cf, 0x331e10, 0.92));
-    const keyLight = new THREE.DirectionalLight(0xffd79e, 2.55);
-    keyLight.position.set(16, 30, 20);
+    scene.add(new THREE.HemisphereLight(0x91baff, 0x835953, 0.88));
+    const keyLight = new THREE.DirectionalLight(0xffc28b, 2.1);
+    keyLight.position.set(18, 19, -16);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 2; keyLight.shadow.camera.far = 88;
-    const sd = 26;
+    const sd = 22;
     keyLight.shadow.camera.left = -sd; keyLight.shadow.camera.right = sd;
     keyLight.shadow.camera.top = sd; keyLight.shadow.camera.bottom = -sd;
-    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.bias = -0.00016;
+    keyLight.shadow.normalBias = .016;
     scene.add(keyLight);
 
     // Cool Twilight Cerulean Rim Light (carves crisp 3D silhouettes on iron, brass, stone & hair!)
-    const rimLight = new THREE.DirectionalLight(0x6ca4e4, 1.35);
-    rimLight.position.set(-20, 14, -22);
+    const rimLight = new THREE.DirectionalLight(0x759fe6, 1.15);
+    rimLight.position.set(-18, 10, 18);
     scene.add(rimLight);
 
+    const portraitFill = new THREE.DirectionalLight(0xffe1bd, .52);
+    scene.add(portraitFill, portraitFill.target);
     const coreLight = new THREE.PointLight(0xf59e0b, 11, 22, 1.85); coreLight.position.set(0, 4.2, 0); scene.add(coreLight);
-    const throneFireLight = new THREE.PointLight(0xe69530, 8.5, 16, 1.9); throneFireLight.position.set(1.8, 3.4, 9.6); scene.add(throneFireLight);
+    const throneFireLight = new THREE.PointLight(0xff9b58, 4.2, 9, 2); throneFireLight.position.set(-2.1, 3.2, 9.1); scene.add(throneFireLight);
     const portalLight = new THREE.PointLight(0xf59e0b, 13, 24, 1.8); portalLight.position.set(0, 4.4, -12.6); scene.add(portalLight);
 
     // =========================================================================
@@ -1068,7 +1119,7 @@
           float mask = smoothstep(1.0, 0.80, r);
           vec3 col = mix(vec3(0.22, 0.06, 0.01), vec3(0.84, 0.44, 0.06), clamp(n * 1.05 + arms * 0.42, 0.0, 1.0));
           col = mix(col, vec3(0.98, 0.82, 0.46), clamp(core + rim * 0.65 + pow(arms * n2, 2.2) * 0.85, 0.0, 1.0));
-          gl_FragColor = vec4(col, mask * clamp(0.32 + n * 0.55 + core + rim * 0.65, 0.0, 0.88));
+          gl_FragColor = vec4(col, mask * clamp(0.12 + n * 0.38 + core + rim * 0.55, 0.0, 0.88));
         }
       `
     });
@@ -1086,8 +1137,8 @@
           vec2 p = (vUv - 0.5) * 2.0; float r = length(p);
           float ring = smoothstep(0.22, 0.46, r) * (1.0 - smoothstep(0.68, 1.0, r));
           float n = fbm(vUv * 7.5 + vec2(uTime * 0.05, -uTime * 0.035));
-          vec3 col = mix(vec3(0.14, 0.07, 0.02), vec3(0.68, 0.36, 0.07), n);
-          gl_FragColor = vec4(col, ring * n * 0.36);
+          vec3 col = mix(vec3(0.018, 0.04, 0.09), vec3(0.18, 0.27, 0.45), n);
+          gl_FragColor = vec4(col, ring * n * 0.78);
         }
       `
     });
@@ -1118,7 +1169,7 @@
             if (shape < 0.02) discard;
             vec3 col = mix(vec3(0.88, 0.28, 0.03), vec3(0.98, 0.68, 0.14), clamp(shape * 1.15, 0.0, 1.0));
             col = mix(col, vec3(1.0, 0.97, 0.86), clamp(pow(shape, 2.4) * (1.2 - uv.y), 0.0, 1.0));
-            gl_FragColor = vec4(col, shape * 0.88);
+            gl_FragColor = vec4(col, shape * 0.42);
           }
         `
       });
@@ -1191,13 +1242,13 @@
       }
       if (n === 'Mat_Andesite') {
         mat.map = realStoneDiff || pbrAndesite.map;
-        if (realStoneNor) { mat.normalMap = realStoneNor; mat.normalScale = new THREE.Vector2(1.15, 1.15); }
+        if (realStoneNor) { mat.normalMap = realStoneNor; mat.normalScale = new THREE.Vector2(0.48, 0.48); }
         else { mat.bumpMap = pbrAndesite.bump; mat.bumpScale = 0.08; }
         if (realStoneRough) mat.roughnessMap = realStoneRough;
-        mat.color.setHex(0x8c8782); mat.roughness = 0.86; mat.metalness = 0.06; mat.envMapIntensity = 0.65;
+        mat.color.setHex(0x53647a); mat.roughness = 0.86; mat.metalness = 0.06; mat.envMapIntensity = 0.65;
       } else if (n === 'Mat_Obsidian') {
         if (realStoneNor) { mat.normalMap = realStoneNor; mat.normalScale = new THREE.Vector2(0.35, 0.35); }
-        mat.roughness = 0.32; mat.metalness = 0.36; mat.envMapIntensity = 0.85;
+        mat.roughness = 0.46; mat.metalness = 0.26; mat.envMapIntensity = 0.58;
       } else if (n === 'Mat_CastIron' || n === 'Mat_DarkArmor') {
         if (realMetalNor) { mat.normalMap = realMetalNor; mat.normalScale = new THREE.Vector2(0.85, 0.85); }
         if (realMetalRough) mat.roughnessMap = realMetalRough;
@@ -1206,7 +1257,8 @@
         if (realMetalNor) { mat.normalMap = realMetalNor; mat.normalScale = new THREE.Vector2(0.42, 0.42); }
         else { mat.bumpMap = pbrMetalBump; mat.bumpScale = 0.025; }
         if (realMetalRough) mat.roughnessMap = realMetalRough;
-        mat.metalness = 0.90; mat.roughness = n === 'Mat_Gold' ? 0.28 : 0.38; mat.envMapIntensity = 1.45;
+        mat.metalness = 0.78; mat.roughness = n === 'Mat_Gold' ? 0.46 : 0.55; mat.envMapIntensity = .85;
+        mat.color.setHex(n === 'Mat_Gold' ? 0xd89137 : 0x994621).convertSRGBToLinear();
       } else if (n === 'Mat_Velvet' || n === 'Mat_BeskapCloth' || n === 'Mat_InnerSilk') {
         if (realFabricNor) { mat.normalMap = realFabricNor; mat.normalScale = new THREE.Vector2(n === 'Mat_InnerSilk' ? 0.45 : 0.95, n === 'Mat_InnerSilk' ? 0.45 : 0.95); }
         if (realFabricRough) mat.roughnessMap = realFabricRough;
@@ -1279,13 +1331,13 @@
     const pandawaActors = {};
     const shockwaves = [];
     const dispatchBolts = [];
-    let damarRig = null, damarBolt = null, heroMasterScene = null, mcpMasterScene = null;
+    let damarRig = null, damarBolt = null, mcpMasterScene = null;
     let holoCubeOuter = null, holoCubeInner = null, orbitRingA = null, orbitRingB = null;
     let chronoRingOuter = null, chronoRingMid = null, chronoRingInner = null;
     let assetsReady = false;
 
     const damarAI = {
-      pos: THRONE_POS.clone(), target: THRONE_POS.clone(), waypoints: [], speed: 4.4,
+      pos: THRONE_POS.clone(), target: THRONE_POS.clone(), waypoints: [], speed: 1.98,
       isSeated: true, wantsSeat: true, sitBlend: 1.0, channelBlend: 0,
       manualOverride: false, desiredStationKey: 'throne_seat',
       statusText: 'Siaga di Singgasana', speech: '',
@@ -1547,7 +1599,7 @@
 
     const damarScreenCanvas = document.createElement('canvas'); damarScreenCanvas.width = 1024; damarScreenCanvas.height = 512;
     const damarScreenCtx = damarScreenCanvas.getContext('2d');
-    const damarScreenTex = new THREE.CanvasTexture(damarScreenCanvas); damarScreenTex.anisotropy = 8;
+    const damarScreenTex = new THREE.CanvasTexture(damarScreenCanvas); damarScreenTex.anisotropy = 8; damarScreenTex.encoding = THREE.sRGBEncoding;
 
     const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     function drawAnsiTerminalLine(ctx, line, x, y, maxW, fontSize) {
@@ -1585,274 +1637,83 @@
       return lo > 0 ? s.slice(0, lo) + '…' : '';
     }
 
-    function drawCapturedFrameToMonitor(ctx, W, H, cap, opts = {}) {
-      if (!cap || !cap.img || !cap.img.complete || !(cap.img.naturalWidth > 0 && cap.img.naturalHeight > 0)) return false;
-      const fst = formatCaptureFrameStatus(cap.capturedAt, Date.now());
-      if (!fst || !fst.valid) return false;
-
-      const isMain = Boolean(opts.isMain);
-      const topH = isMain ? 36 : 32;
-      const botH = isMain ? 30 : 28;
-      const pad = 4;
-
-      // Monitor bezel & header chrome
-      ctx.fillStyle = '#070a0f';
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#161b22';
-      ctx.fillRect(0, 0, W, topH);
-      ctx.fillStyle = '#30363d';
-      ctx.fillRect(0, topH - 1.5, W, 1.5);
-
-      const dotR = isMain ? 5.5 : 5;
-      const dotY = Math.round(topH / 2);
-      [['#ff5f56', isMain ? 20 : 16], ['#ffbd2e', isMain ? 38 : 32], ['#27c93f', isMain ? 56 : 48]].forEach(([c, cx]) => {
-        ctx.fillStyle = c;
-        ctx.beginPath();
-        ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      // Right status / honest frame age indicator (> 30s never says LIVE!)
-      ctx.font = isMain ? 'bold 12.5px "JetBrains Mono", Consolas, monospace' : 'bold 11.5px "JetBrains Mono", Consolas, monospace';
-      const rightBadge = fst.stale ? `⚠ ${fst.ageLabel}` : `● ${fst.clockText}`;
-      const rightW = ctx.measureText(rightBadge).width;
-      const rightX = W - (isMain ? 14 : 10);
-      if (fst.stale) {
-        const pillPadX = 8, pillH = isMain ? 22 : 20;
-        ctx.fillStyle = 'rgba(217, 119, 6, 0.24)';
-        ctx.fillRect(rightX - rightW - pillPadX, Math.round((topH - pillH) / 2), rightW + pillPadX * 2, pillH);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(rightX - rightW - pillPadX + 0.5, Math.round((topH - pillH) / 2) + 0.5, rightW + pillPadX * 2 - 1, pillH - 1);
-        ctx.fillStyle = '#fde68a';
-      } else {
-        ctx.fillStyle = '#3fb950';
-      }
-      ctx.textAlign = 'right';
-      ctx.fillText(rightBadge, rightX, dotY + 4.5);
-
-      // Source label in title bar
-      const leftStart = isMain ? 76 : 64;
-      const availTitleW = Math.max(80, (rightX - rightW - 24) - leftStart);
-      ctx.font = isMain ? '600 13.5px "JetBrains Mono", Consolas, monospace' : '600 12px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = '#e6edf3';
-      ctx.textAlign = 'left';
-      const rawTitle = opts.headerPrefix ? `${opts.headerPrefix} — ${cap.label}` : String(cap.label || '');
-      ctx.fillText(fitTextWithEllipsis(ctx, rawTitle, availTitleW), leftStart, dotY + 4.5);
-
-      // Fit real screenshot cleanly inside monitor frame (aspect-preserving, zero distortion/crop)
-      const vx = pad, vy = topH + pad, vw = W - pad * 2, vh = H - topH - botH - pad * 2;
-      ctx.fillStyle = '#030508';
-      ctx.fillRect(vx, vy, vw, vh);
-      const iw = cap.img.naturalWidth, ih = cap.img.naturalHeight;
-      const scale = Math.min(vw / iw, vh / ih);
-      const dw = Math.max(1, Math.round(iw * scale));
-      const dh = Math.max(1, Math.round(ih * scale));
-      const dx = vx + Math.round((vw - dw) / 2);
-      const dy = vy + Math.round((vh - dh) / 2);
-      ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(cap.img, dx, dy, dw, dh);
-      ctx.strokeStyle = fst.stale ? 'rgba(245, 158, 11, 0.72)' : 'rgba(253, 230, 138, 0.28)';
-      ctx.lineWidth = 1.25;
-      ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
-      ctx.restore();
-
-      // Bottom footer bar: explicit source label + capture timestamp + honest age
-      const botY = H - botH;
-      ctx.fillStyle = '#161b22';
-      ctx.fillRect(0, botY, W, botH);
-      ctx.fillStyle = '#30363d';
-      ctx.fillRect(0, botY, W, 1);
-      ctx.font = isMain ? '600 12.5px "JetBrains Mono", Consolas, monospace' : '600 11px "JetBrains Mono", Consolas, monospace';
-      const footRight = fst.stale
-        ? `TANGKAP ${fst.clockText} · ${fst.ageLabel}`
-        : `TANGKAP ${fst.clockText} (${fst.ageSec} dtk lalu)`;
-      const footRightW = ctx.measureText(footRight).width;
-      ctx.textAlign = 'right';
-      ctx.fillStyle = fst.stale ? '#fbbf24' : '#93c5fd';
-      ctx.fillText(footRight, W - (isMain ? 14 : 10), H - (isMain ? 9 : 8.5));
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#c9d1d9';
-      const maxSrcW = Math.max(80, W - footRightW - (isMain ? 42 : 32));
-      ctx.fillText(fitTextWithEllipsis(ctx, `SUMBER: ${cap.label}`, maxSrcW), isMain ? 14 : 10, H - (isMain ? 9 : 8.5));
-      return true;
+    function requestTerminal() {
+      const tty = state.damarTty;
+      if (!moduleBridge || document.hidden || !state.simRunning || tty.pending || !tty.timer) return;
+      tty.pending = true;
+      tty.timeout = setTimeout(() => applyTerminal(null), 10000);
+      moduleBridge.postAction('foundry-terminal-get', {});
     }
-
-    function updateDecodedCaptureSlot(slotKey, frameObj) {
-      const sc = state.screenCaptures;
-      const isDamar = slotKey === 'damar';
-      if (!frameObj || typeof frameObj.dataUrl !== 'string' || !frameObj.dataUrl.startsWith('data:image/jpeg;base64,')) {
-        sc.epochs[slotKey] = (sc.epochs[slotKey] || 0) + 1;
-        if (isDamar) sc.damar = null;
-        else sc.workers[slotKey] = null;
-        return;
-      }
-      const prev = isDamar ? sc.damar : sc.workers[slotKey];
-      if (prev && prev.capturedAt === frameObj.capturedAt && prev.dataUrl === frameObj.dataUrl && prev.img) {
-        prev.label = frameObj.label || prev.label;
-        return;
-      }
-      const epoch = (sc.epochs[slotKey] || 0) + 1;
-      sc.epochs[slotKey] = epoch;
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => {
-        if (sc.epochs[slotKey] !== epoch) return;
-        let entrySourceKind = frameObj.sourceKind || null;
-        if (!entrySourceKind) {
-          const rawLbl = String(frameObj.label || '');
-          entrySourceKind = /^Presence\b/i.test(rawLbl) ? 'presence' : 'desktop';
-        }
-        const entry = {
-          sourceId: slotKey,
-          sourceKind: isDamar ? entrySourceKind : 'worker',
-          label: String(frameObj.label || slotKey),
-          windowTitle: frameObj.windowTitle || null,
-          capturedAt: frameObj.capturedAt,
-          width: frameObj.width || img.naturalWidth,
-          height: frameObj.height || img.naturalHeight,
-          dataUrl: frameObj.dataUrl,
-          img,
+    function applyTerminal(rows) {
+      const tty = state.damarTty;
+      clearTimeout(tty.timeout);
+      tty.pending = false;
+      tty.status = !Array.isArray(rows) ? 'Tidak terhubung' : rows.length ? 'Riwayat 15 menit' : 'Menunggu perintah';
+      tty.buffer = [];
+      for (const row of (Array.isArray(rows) ? rows.slice(-16) : [])) {
+        const clock = new Date(row.t).toLocaleTimeString('id-ID', {hour12:false});
+        const label = row.badge === 'shell' ? '$' : '[' + row.badge + ']';
+        const exit = Number.isInteger(row.exitCode) ? ' · exit ' + row.exitCode : '';
+        const header = clock + '  ' + row.actor.toUpperCase() + '  ' + label + exit;
+        const pushText = text => {
+          const chars = Array.from(text);
+          while (chars.length) tty.buffer.push('    ' + chars.splice(0,65).join(''));
         };
-        if (isDamar) sc.damar = entry;
-        else sc.workers[slotKey] = entry;
-      };
-      img.onerror = () => {
-        if (sc.epochs[slotKey] !== epoch) return;
-        if (isDamar) sc.damar = null;
-        else sc.workers[slotKey] = null;
-      };
-      img.src = frameObj.dataUrl;
-    }
-
-    function applyFoundryCapturesBundle(bundle) {
-      const sc = state.screenCaptures;
-      sc.inFlight = false;
-      if (!bundle || typeof bundle !== 'object') return;
-      sc.available = bundle.available !== false;
-      sc.blockedReason = bundle.blockedReason || null;
-      if (bundle.active === false || bundle.available === false) {
-        updateDecodedCaptureSlot('damar', null);
-        for (const wid of ['claudecode', 'codex', 'antigravity', 'opencode', 'hermes']) {
-          updateDecodedCaptureSlot(wid, null);
+        if (header.length + row.command.length < 68) tty.buffer.push(header + ' ' + row.command);
+        else {
+          tty.buffer.push(header);
+          pushText(row.command);
         }
-        return;
+        for (const line of row.output) pushText(line);
       }
-      updateDecodedCaptureSlot('damar', bundle.damar || null);
-      const wMap = bundle.workers && typeof bundle.workers === 'object' ? bundle.workers : {};
-      for (const wid of ['claudecode', 'codex', 'antigravity', 'opencode', 'hermes']) {
-        updateDecodedCaptureSlot(wid, wMap[wid] || null);
+      if (document.getElementById('entity-card').dataset.entity === 'monitor') {
+        document.getElementById('ent-desc').textContent = tty.status;
+        document.getElementById('ent-live-snippet').textContent = tty.buffer.slice(-6).join('\n');
       }
+      drawGiantDamarMonitor();
     }
-
-    function stopFoundryCaptureLoop() {
-      const sc = state.screenCaptures;
-      if (sc.timer) {
-        clearInterval(sc.timer);
-        sc.timer = null;
-      }
-      sc.inFlight = false;
+    function stopTerminalLoop() {
+      const tty = state.damarTty;
+      clearInterval(tty.timer);
+      clearTimeout(tty.timeout);
+      tty.timer = null;
+      tty.pending = false;
     }
-
-    function requestFoundryCaptures() {
-      const sc = state.screenCaptures;
-      if (!moduleBridge || state.portalExit?.active || document.visibilityState === 'hidden' || !state.simRunning) return;
-      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
-      if (sc.inFlight) return;
-      const nowMs = Date.now();
-      const dueSources = CAPTURE_SOURCE_IDS.filter((id) => {
-        const last = sc.lastRequestedBySource[id] || 0;
-        return (nowMs - last) >= CAPTURE_MIN_INTERVAL_MS;
-      });
-      if (!dueSources.length) return;
-      for (const id of dueSources) sc.lastRequestedBySource[id] = nowMs;
-      sc.inFlight = true;
-      clearTimeout(requestFoundryCaptures._guard);
-      requestFoundryCaptures._guard = setTimeout(() => { sc.inFlight = false; }, 5000);
-      moduleBridge.postAction('foundry-captures-get', { sources: dueSources });
+    function startTerminalLoop() {
+      stopTerminalLoop();
+      state.damarTty.timer = setInterval(requestTerminal, 2200);
+      requestTerminal();
     }
-
-    function startFoundryCaptureLoop() {
-      stopFoundryCaptureLoop();
-      requestFoundryCaptures();
-      state.screenCaptures.timer = setInterval(requestFoundryCaptures, CAPTURE_POLL_MS);
-    }
-
-    // DAMAR LIVE TERMINAL above Council Gate — renders real Session 1 desktop capture when available, with honest Werkudara journal terminal fallback!
-    function drawGiantDamarMonitor(clockSec) {
-      const ctx = damarScreenCtx, W = 1024, H = 512, proj = getActiveProject(), tty = state.damarTty;
-      if (state.screenCaptures.damar && drawCapturedFrameToMonitor(ctx, W, H, state.screenCaptures.damar, { isMain: true, headerPrefix: 'DAMAR MONITOR' })) {
-        damarScreenTex.needsUpdate = true;
-        return;
-      }
-      const folderName = proj && proj.folderPath ? (proj.folderPath.split(/[\\/]/).pop() || 'project') : 'council-projects';
-      const spin = SPINNER_FRAMES[Math.floor(clockSec * 10) % SPINNER_FRAMES.length];
-
-      ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#161b22'; ctx.fillRect(0, 0, W, 36);
-      ctx.fillStyle = '#30363d'; ctx.fillRect(0, 35, W, 1.5);
-      [['#ff5f56', 22], ['#ffbd2e', 42], ['#27c93f', 62]].forEach(([c, cx]) => {
-        ctx.fillStyle = c; ctx.beginPath(); ctx.arc(cx, 18, 6, 0, Math.PI * 2); ctx.fill();
-      });
-      ctx.font = '600 14px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = '#8b949e'; ctx.textAlign = 'center';
-      ctx.fillText(`DAMAR LIVE TERMINAL — /api/r9/werkudara/activity (${folderName})`, W / 2, 23);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = state.connected ? '#3fb950' : '#f85149';
-      ctx.fillText(state.connected ? `● CORE ${state.lifecycle}` : '✕ CORE OFFLINE', W - 18, 23);
+    function drawGiantDamarMonitor() {
+      const ctx = damarScreenCtx, tty = state.damarTty;
       ctx.textAlign = 'left';
-
-      ctx.font = '13.5px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = '#6e7681';
-      ctx.fillText(`Jurnal Aktivitas Terpadu Werkudara · ${state.projects.length} project terdaftar · ${state.pendingProposals.length} pengajuan menunggu`, 18, 60);
-
-      let px = 18;
-      ctx.font = 'bold 15px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = state.connected ? '#3fb950' : '#f85149'; ctx.fillText('➜', px, 86); px += 20;
-      ctx.fillStyle = '#58a6ff'; ctx.fillText(folderName, px, 86); px += ctx.measureText(folderName).width + 12;
-      ctx.fillStyle = '#e6edf3'; ctx.fillText(`damar-core --mode="${state.execMode}" --journal=werkudara`, px, 86);
-
-      ctx.font = '14px "JetBrains Mono", Consolas, monospace';
-      const lines = tty.buffer.slice(-14);
-      lines.forEach((ln, i) => {
-        drawAnsiTerminalLine(ctx, ln, 18, 114 + i * 24, W - 36, 14.5);
-      });
-
-      const py = 466;
-      ctx.font = 'bold 14px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = '#e3b341'; ctx.fillText(state.connected ? spin : '○', 18, py);
-      ctx.fillStyle = '#79c0ff'; ctx.fillText(` ${tty.tool}`, 34, py);
-      const curX = 44 + ctx.measureText(` ${tty.tool}`).width;
-      if (Math.floor(clockSec * 2.4) % 2 === 0) {
-        ctx.fillStyle = state.connected ? '#3fb950' : '#6e7681'; ctx.fillRect(curX, py - 13, 9, 16);
-      }
-
-      ctx.fillStyle = '#161b22'; ctx.fillRect(0, H - 30, W, 30);
-      ctx.fillStyle = '#30363d'; ctx.fillRect(0, H - 30, W, 1);
-      ctx.fillStyle = state.connected ? '#238636' : '#6e4012'; ctx.fillRect(0, H - 29, 146, 29);
-      ctx.font = 'bold 12.5px "JetBrains Mono", Consolas, monospace';
-      ctx.fillStyle = '#ffffff'; ctx.fillText(' SUMBER: Terminal', 6, H - 10);
-      ctx.fillStyle = '#e6edf3'; ctx.fillText(`werkudara:journal*  mode:${state.execMode.toUpperCase()}  workers:${state.workers.filter(w=>w.connected).length}/5`, 158, H - 10);
-      ctx.textAlign = 'right'; ctx.fillStyle = '#8b949e';
-      const cpuStr = state.health.cpuLoadPct != null ? `CPU ${state.health.cpuLoadPct}%` : 'CPU —';
-      const ramStr = state.health.ramUsedGb != null ? `MEM ${state.health.ramUsedGb}G` : 'MEM —';
-      ctx.fillText(`${cpuStr} │ ${ramStr} │ ${nowTime()}`, W - 14, H - 10);
+      ctx.fillStyle = '#091321'; ctx.fillRect(0,0,1024,512);
+      ctx.fillStyle = '#142338'; ctx.fillRect(0,0,1024,68);
+      ctx.font = 'bold 27px Consolas, monospace';
+      ctx.fillStyle = '#f7cf84'; ctx.fillText('DAMAR  /  PANDAWA',26,44);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#b5d3e3';
+      ctx.font = '23px Consolas, monospace'; ctx.fillText(tty.status,994,44);
       ctx.textAlign = 'left';
-
+      const lines = tty.buffer.slice(-11);
+      if (lines.length && lines[0].startsWith('    ')) {
+        const previous = tty.buffer.slice(0,-11).reverse().find(line => !line.startsWith('    '));
+        if (previous) lines[0] = previous;
+      }
+      if (!lines.length) {
+        ctx.fillStyle = '#a3b4ce';
+        ctx.fillText('Belum ada cuplikan terminal atau hasil alat.',26,126);
+      }
+      lines.forEach((line,i)=>{
+        ctx.fillStyle = line.startsWith('    ') ? '#e2e9f2' : '#72dfc5';
+        ctx.fillText(fitTextWithEllipsis(ctx,line,974),26,110+i*34);
+      });
+      ctx.font = '19px Consolas, monospace';
+      ctx.fillStyle = '#91a9c6'; ctx.fillText('$  Perintah shell      [alat]  Aktivitas agen',26,492);
       damarScreenTex.needsUpdate = true;
     }
 
-    // Worker Dock Screen — renders real matched worker window capture when available, with honest terminal fallback when unavailable!
     function drawWorkerScreen(w, wm, clockSec) {
       const ctx = wm.screenCtx, W = 640, H = 400, tty = w.tty;
-      const wCap = state.screenCaptures.workers[w.id] || null;
-      if (wCap && drawCapturedFrameToMonitor(ctx, W, H, wCap, { isMain: false })) {
-        wm.screenTex.needsUpdate = true;
-        return;
-      }
       const spin = SPINNER_FRAMES[Math.floor(clockSec * 10) % SPINNER_FRAMES.length];
 
       ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
@@ -1922,9 +1783,11 @@
           arr[i * 3 + 2] = startVec.z + (endVec.z - startVec.z) * u + (Math.random() - 0.5) * spread * env;
         }
         strand.line.geometry.attributes.position.needsUpdate = true;
-        strand.line.material.opacity = op * intensity * (0.65 + Math.random() * 0.35);
+        strand.line.frustumCulled = false;
+        strand.line.material.depthWrite = false;
+        strand.line.material.opacity = THREE.MathUtils.smoothstep(camCtrl.dist, 5, 12) * op * intensity * (0.25 + Math.random() * 0.16);
       };
-      if (intensity > 0.05) {
+      if (intensity > 0.05 && (state.connected || state.cinemaMode || state.portalSurge > 0)) {
         updateStrand(bolt.main, jitterScale * 0.72, 0.98);
         updateStrand(bolt.fork1, jitterScale * 1.45, 0.80);
         updateStrand(bolt.fork2, jitterScale * 1.95, 0.55);
@@ -1956,7 +1819,7 @@
       // Conjugate character-space rotation into exact bone local space (zero twist bugs!)
       _tmpLocalQ.copy(b.userData.charBindInvQ).multiply(_tmpQ).multiply(b.userData.charBindQ);
       _tmpTargetQ.copy(b.userData.restQ).multiply(_tmpLocalQ);
-      b.quaternion.slerp(_tmpTargetQ, slerpAlpha);
+      b.quaternion.slerp(_tmpTargetQ, 1 - Math.pow(1 - slerpAlpha, rig.frameScale ?? 1));
     }
 
     function animateFlowingCloth(rig, t, moveSpeed = 0, updraft = 0, phase = 0) {
@@ -1977,13 +1840,16 @@
       poseBoneCharSpace(rig, 'Sampur_R1', Math.cos(t * freq - 0.8 + phase) * amp * 1.4, 0, Math.sin(t * 2.0 - 0.8 + phase) * 0.08, 0.22);
     }
 
-    function animateNaturalHumanWalk(rig, t, speedRatio, phase = 0) {
+    function animateNaturalHumanWalk(rig, t, distance, phase = 0) {
       // Authentic bipedal human gait: hip bob, pelvic sway, torso counter-twist, knee bend, ankle push-off, curved elbow swing!
-      const cyc = t * (6.8 * Math.max(0.65, speedRatio)) + phase;
-      const s = Math.sin(cyc), c = Math.cos(cyc);
+      // One cycle is two steps. Integrate travelled distance, so animation speed
+      // follows patrol, path corners and the final short step into a station.
+      rig.stride = (rig.stride ?? phase) + (2*Math.PI * distance / (1.40*rig.root.scale.y));
+      const cyc = rig.stride;
+      const s = Math.cos(cyc), c = Math.sin(cyc);
       const hips = rig.bones.Hips;
       if (hips && hips.userData.restPos) {
-        hips.position.y = hips.userData.restPos.y + Math.abs(s) * 0.038;
+        hips.position.y = hips.userData.restPos.y - .02;
         hips.position.x = hips.userData.restPos.x + c * 0.022;
       }
       poseBoneCharSpace(rig, 'Hips',  0.04, -s * 0.12, c * 0.045, 0.24);
@@ -1992,14 +1858,7 @@
       poseBoneCharSpace(rig, 'Neck', -0.04, -s * 0.08, 0, 0.22);
       poseBoneCharSpace(rig, 'Head', -0.02, -s * 0.06 + Math.sin(t * 1.1 + phase) * 0.05, 0, 0.18);
 
-      // Legs: front swing lifts knee, back push extends + flexes ankle cleanly
-      poseBoneCharSpace(rig, 'Thigh_L', -s * 0.52, 0, 0, 0.28);
-      poseBoneCharSpace(rig, 'Shin_L',   Math.max(0, c * 0.68 + 0.14), 0, 0, 0.28);
-      poseBoneCharSpace(rig, 'Foot_L',  -Math.max(0, -s * 0.24), 0, 0, 0.28);
-
-      poseBoneCharSpace(rig, 'Thigh_R',  s * 0.52, 0, 0, 0.28);
-      poseBoneCharSpace(rig, 'Shin_R',   Math.max(0, -c * 0.68 + 0.14), 0, 0, 0.28);
-      poseBoneCharSpace(rig, 'Foot_R',  -Math.max(0, s * 0.24), 0, 0, 0.28);
+      solveStride(rig);
 
       // Relaxed arms lowered from A-pose + natural counter-swing with bent elbows!
       poseBoneCharSpace(rig, 'Shoulder_L', 0, -s * 0.06, -0.06, 0.22);
@@ -2091,8 +1950,8 @@
     }
 
     function animateEyeBlink(rig, t, phase = 0) {
-      // Keep skinned eye geometry locked cleanly inside orbital sockets (no origin-scale shift on SkinnedMesh!)
-      return;
+      const speaker = state.pandawaStates[rig.root.userData.id]?.speaking === true;
+      expressPortrait(rig, t, phase, speaker);
     }
 
     async function createSculptedCharacter({ id, entityType, isDamar, archetype, accentColor, skinColor, beskapColor = null, velvetColor = null, sampurColor = null, scale = 1.0, broadBuild = false }) {
@@ -2105,7 +1964,7 @@
         : (archetype === 'prism' ? 'Regalia_Nakula' : 'Regalia_Sadewa'))));
 
       const bones = {};
-      const eyeParts = [];
+      let skeleton;
       heroScene.updateMatrixWorld(true);
       heroScene.traverse((o) => {
         if (o.isBone) {
@@ -2122,16 +1981,28 @@
           if (o.name && o.name.startsWith('Regalia_')) {
             o.visible = o.name.startsWith(regPrefix);
           }
-          if (o.name && (o.name.startsWith('Hero_EyeW_') || o.name.startsWith('Hero_Iris_') || o.name.startsWith('Hero_Pupil_') || o.name.startsWith('Hero_Glint_'))) {
-            o.userData.baseSy = o.scale.y;
-            eyeParts.push(o);
-          }
+          if (o.isSkinnedMesh) skeleton ||= o.skeleton;
+          if (/^Hero_(BeskapTunic|BeskapLapel|BeskapBtn|Sleeve|Cuff|Leg|Boot|Ankle|Palm|Finger|Thumb|Epaulette|InnerCollar|CollarGold|PendingBelt)/.test(o.name)) o.visible = false;
+          if (/^Hero_(HeadNeck|Brow|EyeW|Iris|Pupil|Glint|Lash|LowerLid|UpperLid|UpperLip|LowerLip|MouthLine|Ear|Sideburn|HairCrown|HairStrand|HairBun|Sumping)|_Mustache_|_Scepter|^Regalia_Damar_(C|Gem|Petal)|^Regalia_Puntadewa_Crown/.test(o.name)) o.visible = false;
+          if (!o.visible) return;
           if (o.material) {
             o.material = o.material.clone();
-            if (skinColor !== null && o.material.name === 'Mat_HeroSkin') o.material.color.setHex(skinColor);
-            if (beskapColor !== null && o.material.name === 'Mat_BeskapCloth') o.material.color.setHex(beskapColor);
+            if (skinColor !== null && o.material.name === 'Mat_HeroSkin') {
+              o.material.color.setHex(skinColor).convertSRGBToLinear().multiplyScalar(1.18);
+              o.material.emissive.copy(o.material.color).multiplyScalar(.085);
+            }
+            if (beskapColor !== null && o.material.name === 'Mat_BeskapCloth') {
+              o.material.color.setHex(beskapColor);
+            }
             if (velvetColor !== null && o.material.name === 'Mat_Velvet') o.material.color.setHex(velvetColor);
             if (sampurColor !== null && o.material.name === 'Mat_SampurSilk') o.material.color.setHex(sampurColor);
+            if (o.material.name === 'Mat_RubyGem') {
+              const enamel = {heavy:0xd95628, crown:0x28a995, archer:0x22b582, prism:0x407edc, shield:0xb65086};
+              o.material.color.setHex(enamel[archetype] || 0xaf2232).convertSRGBToLinear();
+              o.material.emissive.copy(o.material.color).multiplyScalar(.16);
+              o.material.roughness = .19;
+              o.material.metalness = .24;
+            }
             if (accentColor !== null && o.material.name === 'Mat_GoldGlow') o.material.emissive.setHex(accentColor);
           }
           if (o.visible) {
@@ -2140,10 +2011,9 @@
           }
         }
       });
-      if (broadBuild && bones.Chest) {
-        bones.Chest.scale.set(1.13, 1.0, 1.07);
-      }
+      if (broadBuild && bones.Chest) bones.Chest.scale.set(1.045, 1.0, 1.035);
       root.add(heroScene);
+      const portrait = sculptPortrait(bones.Head, archetype, skinColor, root.userData, clickables);
 
       const mandala = new THREE.Mesh(
         new THREE.PlaneGeometry(2.4, 2.4),
@@ -2151,8 +2021,17 @@
       );
       mandala.rotation.x = -Math.PI / 2; mandala.position.y = 0.04;
       root.add(mandala);
+      if (!isDamar) {
+        const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.32,.85),
+          new THREE.MeshBasicMaterial({map:bokehTex, color:0x050309, transparent:true, opacity:.86, depthWrite:false}));
+        contact.rotation.x = -Math.PI/2;
+        contact.position.y = .012;
+        root.add(contact);
+      }
       root.scale.setScalar(scale);
-      return { root, bones, mandala, eyeParts };
+      const rig = { root, bones, mandala, portrait };
+      tailorFigure(rig, skeleton, archetype, {coat:beskapColor,trim:velvetColor,skin:skinColor,weave:realFabricNor}, clickables);
+      return rig;
     }
 
     const matWorkerActiveRing = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 2.35, roughness: 0.16 });
@@ -2178,7 +2057,7 @@
       statusRing.rotation.x = Math.PI / 2; statusRing.position.y = 0.39; grp.add(statusRing);
 
       const sCanvas = document.createElement('canvas'); sCanvas.width = 640; sCanvas.height = 400;
-      const sCtx = sCanvas.getContext('2d'), sTex = new THREE.CanvasTexture(sCanvas); sTex.anisotropy = 8;
+      const sCtx = sCanvas.getContext('2d'), sTex = new THREE.CanvasTexture(sCanvas); sTex.anisotropy = 8; sTex.encoding = THREE.sRGBEncoding;
       const screenPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.28, 2.04), new THREE.MeshBasicMaterial({ map: sTex }));
       screenPlane.position.set(0, 2.84, -0.89); screenPlane.userData = { entityType: 'worker', id: w.id };
       grp.add(screenPlane); clickables.push(screenPlane);
@@ -2235,26 +2114,25 @@
       if (window.location.hash.includes('entry=portal')) {
         document.getElementById('portal-entry-flash').classList.add('flash-in');
       }
-      const [floorGlb, pillarGlb, throneGlb, gateGlb, forgeGlb, mcpGlb, heroGlb] = await Promise.all([
+      const [floorGlb, pillarGlb, throneGlb, gateGlb, forgeGlb, mcpGlb] = await Promise.all([
         parseGlbAsset('floor'), parseGlbAsset('pillar'), parseGlbAsset('throne'),
-        parseGlbAsset('gate'), parseGlbAsset('forge'), parseGlbAsset('mcp'), parseGlbAsset('hero')
+        parseGlbAsset('gate'), parseGlbAsset('forge'), parseGlbAsset('mcp')
       ]);
 
       mcpMasterScene = mcpGlb;
-      heroMasterScene = heroGlb;
 
       // 1. Monumental Candi Floor + Sunken Molten Moat + Surya Majapahit Reliefs
       scene.add(floorGlb);
 
       // 2. Swirling Golden Mist Sea beneath the Sanctum Cliff
       const mistPlane = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), mistShaderMat);
-      mistPlane.rotation.x = -Math.PI / 2; mistPlane.position.y = -2.4; scene.add(mistPlane);
+      mistPlane.rotation.x = -Math.PI / 2; mistPlane.position.y = -0.9; scene.add(mistPlane);
 
       // 3. 10 Sculpted Candi Pillars + Pedupaan Volumetric Fire Braziers + Overhead Arched Colonnade
       const archMat = new THREE.MeshStandardMaterial({ map: pbrAndesite.map, bumpMap: pbrAndesite.bump, bumpScale: 0.06, roughness: 0.8, metalness: 0.12 });
       for (let i = 0; i < 12; i++) {
         const ang = (i / 12) * Math.PI * 2 + Math.PI / 12;
-        if (Math.abs(Math.sin(ang) + 1) < 0.24) continue;
+        if (Math.abs(Math.sin(ang)) > 0.88) continue;
         const px = Math.cos(ang) * 18.2, pz = Math.sin(ang) * 18.2;
         const colClone = pillarGlb.clone(true);
         colClone.position.set(px, 0, pz);
@@ -2279,12 +2157,12 @@
       });
       scene.add(throneGlb);
       const footstoolGrp = new THREE.Group();
-      footstoolGrp.position.set(0, 0.84, 10.34);
+      footstoolGrp.position.set(0, 0.84, 9.92);
       const fsBase = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.34, 0.68), new THREE.MeshStandardMaterial({ map: pbrAndesite.map, color: 0x1a120b, roughness: 0.55, metalness: 0.25 }));
       fsBase.position.y = 0.17; fsBase.castShadow = true; fsBase.receiveShadow = true; footstoolGrp.add(fsBase);
-      const fsRim = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.06, 0.74), new THREE.MeshStandardMaterial({ color: 0xe6a832, bumpMap: pbrMetalBump, metalness: 0.92, roughness: 0.22 }));
+      const fsRim = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.06, 0.74), new THREE.MeshStandardMaterial({ color: 0x855531, bumpMap: pbrMetalBump, bumpScale:.002, metalness: 0.83, roughness: 0.22 }));
       fsRim.position.y = 0.35; footstoolGrp.add(fsRim);
-      const fsPad = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.08, 0.54), new THREE.MeshStandardMaterial({ color: 0x5c1111, roughness: 0.78, metalness: 0.05 }));
+      const fsPad = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.08, 0.54), new THREE.MeshStandardMaterial({ color: 0x16080a, roughness: 0.94, normalMap: realFabricNor, metalness: 0.05 }));
       fsPad.position.y = 0.41; footstoolGrp.add(fsPad);
       scene.add(footstoolGrp);
       const smallBrz = new THREE.MeshStandardMaterial({ color: 0x7c4412, bumpMap: pbrMetalBump, bumpScale: 0.03, metalness: 0.9, roughness: 0.28 });
@@ -2342,7 +2220,7 @@
         nakula:    { skin: 0xab6f4b, beskap: 0x0f2140, velvet: 0x162d59, sampur: 0x28508a, broad: false },
         sadewa:    { skin: 0xab6f4b, beskap: 0x2b1226, velvet: 0x421433, sampur: 0x701e49, broad: false }
       };
-      const matAlc = new THREE.MeshStandardMaterial({ map: realStoneDiff || pbrAndesite.map, normalMap: realStoneNor || undefined, roughnessMap: realStoneRough || undefined, color: 0x8a8580, roughness: 0.82, metalness: 0.08 });
+      const matAlc = new THREE.MeshStandardMaterial({ map: realStoneDiff || pbrAndesite.map, normalMap: realStoneNor || undefined, roughnessMap: realStoneRough || undefined, color: 0x53647a, roughness: 0.82, metalness: 0.08 });
       const matAlcRim = new THREE.MeshStandardMaterial({ color: 0xd99626, normalMap: realMetalNor || undefined, roughnessMap: realMetalRough || undefined, metalness: 0.90, roughness: 0.28 });
       const pandawaRigs = await Promise.all(PANDAWA_DEF.map((pDef) => {
         const pal = HERO_PALETTES[pDef.id] || HERO_PALETTES.janaka;
@@ -2423,7 +2301,7 @@
     }
     function launchReturnToDashboardPortal() {
       if (state.portalExit.active) return;
-      stopFoundryCaptureLoop();
+      stopTerminalLoop();
       if (state.cinemaMode) {
         state.cinemaMode = false;
         document.body.classList.remove('cinema-mode');
@@ -2465,7 +2343,7 @@
     }
     const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
     const emberDust = new THREE.Points(pGeo, new THREE.PointsMaterial({
-      map: bokehTex, color: 0xfde68a, size: 0.44, transparent: true, opacity: 0.85,
+      map: bokehTex, color: 0xfde68a, size: 0.19, transparent: true, opacity: 0.48,
       blending: THREE.AdditiveBlending, depthWrite: false
     }));
     scene.add(emberDust);
@@ -2521,7 +2399,8 @@
     function updateProjectedLabel(key, worldPos, title, sub, type, speechText) {
       const el = ensureTagEl(key, title, sub, type);
       tmpVec.copy(worldPos); tmpVec.project(camera);
-      if (tmpVec.z > 1) { el.style.opacity = '0'; return; }
+      el.style.visibility = ((camCtrl.dist < 8 || state.camPreset === 'monitor') && !speechText) ? 'hidden' : '';
+      if (tmpVec.z > 1 || tmpVec.z < -1 || (camCtrl.dist < 8 && !speechText && worldPos.distanceTo(camCtrl.target) > 2.1)) { el.style.opacity = '0'; return; }
       el.style.left = `${(tmpVec.x * 0.5 + 0.5) * window.innerWidth}px`;
       el.style.top = `${(-tmpVec.y * 0.5 + 0.5) * window.innerHeight}px`;
       el.style.opacity = '1';
@@ -2806,7 +2685,7 @@
 
     function animate(now) {
       requestAnimationFrame(animate);
-      const rawDt = Math.min(0.05, (now - prevTime) / 1000);
+      const rawDt = Math.max(0, Math.min(0.05, (now - prevTime) / 1000));
       prevTime = now;
       const dt = state.simRunning ? rawDt : 0;
       if (state.simRunning) simClockSec += rawDt;
@@ -2880,8 +2759,11 @@
         // Simulation paused via JEDA: hold character & worker kinematics cleanly while keeping camera & UI responsive
       } else {
       if (damarRig && damarRig.bones) {
+        damarRig.frameScale = dt * 60;
         const dPlan = motion.damar;
         damarRig.root.position.copy(damarAI.pos);
+        // Keep shins clear of the front apron of the throne, easing back to the path on stand-up.
+        damarRig.root.position.z -= .51 * damarAI.sitBlend;
         let toDamar = new THREE.Vector3().subVectors(damarAI.target, damarAI.pos);
         let horizDist = Math.hypot(toDamar.x, toDamar.z);
         if (horizDist <= 0.26 && damarAI.waypoints.length > 0) {
@@ -2896,8 +2778,12 @@
           damarAI.channelBlend = Math.max(0, damarAI.channelBlend - dt * 3.4);
           // Graceful human stand-up lift before stepping forward (zero sliding while seated, zero spin!)
           if (damarAI.sitBlend > 0.22) {
-            damarAI.sitBlend = Math.max(0, damarAI.sitBlend - dt * 3.8);
+            damarAI.sitBlend = Math.max(0, damarAI.sitBlend - dt * 1.55);
             animateNaturalHumanIdle(damarRig, t, 0, 0);
+            const lift = Math.sin(damarAI.sitBlend * Math.PI);
+            poseBoneCharSpace(damarRig, 'Spine', .42*lift, -.05*lift, .04*lift, .43);
+            poseBoneCharSpace(damarRig, 'Neck', -.18*lift, 0, 0, .28);
+            restArms(damarRig, damarAI.sitBlend, 0, t);
             animateFlowingCloth(damarRig, t, 0.4, 0, 0);
             damarRig.mandala.rotation.z += dt * 0.42;
             animateEyeBlink(damarRig, t, 0.2);
@@ -2908,7 +2794,7 @@
             const groundY = getFloorHeightAt(damarAI.pos.x, damarAI.pos.z);
             damarAI.pos.y += (groundY - damarAI.pos.y) * 0.24;
             damarRig.root.rotation.y = lerpAngle(damarRig.root.rotation.y, Math.atan2(toDamar.x, toDamar.z), 0.16);
-            animateNaturalHumanWalk(damarRig, t, 1.0, 0);
+            animateNaturalHumanWalk(damarRig, t, step, 0);
             animateFlowingCloth(damarRig, t, damarAI.speed, 0, 0);
             damarRig.mandala.rotation.z += dt * 0.55;
             animateEyeBlink(damarRig, t, 0.2);
@@ -2922,39 +2808,41 @@
             damarRig.root.rotation.y = lerpAngle(damarRig.root.rotation.y, Math.PI, 0.18);
             let angErr = Math.abs((((Math.PI - damarRig.root.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI));
             if (angErr > Math.PI) angErr = Math.PI * 2 - angErr;
-            if (angErr < 0.45) damarAI.sitBlend = Math.min(1, damarAI.sitBlend + dt * 2.8);
-            const s = damarAI.sitBlend;
+            if (angErr < 0.45) damarAI.sitBlend = Math.min(1, damarAI.sitBlend + dt * 1.62);
+            const s = THREE.MathUtils.smootherstep(damarAI.sitBlend,0,1);
+            const lean = Math.sin(.78*t) * .66 + Math.sin(.36*t) * .34;
             const br = Math.sin(t * 1.75);
             const gest = damarAI.gestureTime > 0 ? Math.min(1, damarAI.gestureTime) : 0;
             if (damarAI.gestureTime > 0) damarAI.gestureTime -= dt;
 
             const hips = damarRig.bones.Hips;
             if (hips && hips.userData.restPos) {
-              hips.position.y += (hips.userData.restPos.y + 0.04 * s + br * 0.005 - hips.position.y) * 0.18;
-              hips.position.x += (hips.userData.restPos.x - hips.position.x) * 0.18;
+              hips.position.y += (hips.userData.restPos.y + 0.012 * s + br * 0.005 - hips.position.y) * 0.18;
+              hips.position.x += (hips.userData.restPos.x + lean*.018 - hips.position.x) * 0.18;
             }
             poseBoneCharSpace(damarRig, 'Hips',  -0.06 * s, 0, 0, 0.16);
-            poseBoneCharSpace(damarRig, 'Spine', -0.04 * s + br * 0.015, Math.sin(t * 0.5) * 0.03, 0, 0.15);
-            poseBoneCharSpace(damarRig, 'Chest',  0.03 * s + br * 0.022, 0, 0, 0.15);
-            poseBoneCharSpace(damarRig, 'Neck',   0.04 - br * 0.015, Math.sin(t * 0.65) * 0.09, 0, 0.14);
-            poseBoneCharSpace(damarRig, 'Head',   0.03 + Math.sin(t * 1.05) * 0.04, Math.sin(t * 0.55) * 0.18, Math.cos(t * 0.6) * 0.035, 0.14);
+            poseBoneCharSpace(damarRig, 'Spine', .13 * s + br * .025 + .074*lean, Math.sin(t * 0.5) * 0.03, 0, 0.15);
+            poseBoneCharSpace(damarRig, 'Chest',  .055 * s + br * .016, -.065*s + .11*lean, -.032*s - .04*lean, 0.15);
+            poseBoneCharSpace(damarRig, 'Neck',   -.085 - br * 0.015, Math.sin(t * 0.65) * 0.09, 0, 0.14);
+            poseBoneCharSpace(damarRig, 'Head',   -.032 + Math.sin(t * .77) * .043 - .058*lean, Math.tanh(2*Math.sin(t * .68))*.21, .058*Math.cos(t*.9), 0.14);
 
-            poseBoneCharSpace(damarRig, 'Thigh_L', -1.36 * s,  0.08 * s, -0.06 * s, 0.18);
-            poseBoneCharSpace(damarRig, 'Shin_L',   1.34 * s,  0, 0, 0.18);
+            poseBoneCharSpace(damarRig, 'Thigh_L', -1.43 * s,  .02 * s, .17 * s, 0.18);
+            poseBoneCharSpace(damarRig, 'Shin_L',   1.32 * s,  0, 0, 0.18);
             poseBoneCharSpace(damarRig, 'Foot_L',   0.06 * s,  0, 0, 0.18);
-            poseBoneCharSpace(damarRig, 'Thigh_R', -1.36 * s, -0.08 * s,  0.06 * s, 0.18);
-            poseBoneCharSpace(damarRig, 'Shin_R',   1.34 * s,  0, 0, 0.18);
+            poseBoneCharSpace(damarRig, 'Thigh_R', -1.43 * s, -.02 * s, -.17 * s, 0.18);
+            poseBoneCharSpace(damarRig, 'Shin_R',   1.32 * s,  0, 0, 0.18);
             poseBoneCharSpace(damarRig, 'Foot_R',   0.06 * s,  0, 0, 0.18);
 
             poseBoneCharSpace(damarRig, 'Shoulder_L', 0, 0, -0.05 - br * 0.015, 0.15);
-            poseBoneCharSpace(damarRig, 'UpperArm_L', -0.18 * s,  0.06 * s, -0.56 * s, 0.16);
-            poseBoneCharSpace(damarRig, 'ForeArm_L',  -1.16 * s, -0.18 * s, -0.06 * s, 0.16);
-            poseBoneCharSpace(damarRig, 'Hand_L',      0.14 * s,  0, 0, 0.16);
+            poseBoneCharSpace(damarRig, 'UpperArm_L', -.31 * s, .45 * s, -.88 * s, 0.16);
+            poseBoneCharSpace(damarRig, 'ForeArm_L',  -1.38 * s, -.87 * s, -.19 * s, 0.16);
+            poseBoneCharSpace(damarRig, 'Hand_L',      .24 * s, -.5*s, 1.32*s, 0.16);
 
             poseBoneCharSpace(damarRig, 'Shoulder_R', -0.06 * gest, 0, 0.05 + br * 0.015 + 0.08 * gest, 0.16);
-            poseBoneCharSpace(damarRig, 'UpperArm_R', (-0.22 - 0.44 * gest) * s, -0.06 * s, (0.56 - 0.12 * gest) * s, 0.16);
-            poseBoneCharSpace(damarRig, 'ForeArm_R',  (-1.16 + 0.24 * gest) * s,  0.18 * s,  0.06 * s, 0.16);
-            poseBoneCharSpace(damarRig, 'Hand_R',     (0.16 - 0.18 * gest) * s,  0, 0, 0.16);
+            poseBoneCharSpace(damarRig, 'UpperArm_R', (-.30 - .35 * gest) * s, -.41*s, (.87 - .12 * gest) * s, 0.16);
+            poseBoneCharSpace(damarRig, 'ForeArm_R',  (-1.23 + .24 * gest) * s, .88 * s, .19 * s, 0.16);
+            poseBoneCharSpace(damarRig, 'Hand_R',     (.26 - .18 * gest) * s, .52*s, -1.32*s, 0.16);
+            restArms(damarRig, THREE.MathUtils.smootherstep(s,.12,.96), gest, t);
             animateFlowingCloth(damarRig, t, 0.25, 0, 0);
             damarRig.mandala.material.opacity += (0.42 - damarRig.mandala.material.opacity) * 0.14;
             damarRig.mandala.rotation.z += dt * 0.36;
@@ -3009,6 +2897,7 @@
       // 27-Bone Skinned Pandawa Animations (Core-driven Council Speaking, Channeling, Station Work, Patrol & Vigilant Alert!)
       Object.values(pandawaActors).forEach((actor, idx) => {
         const pos = actor.rig.root.position;
+        actor.rig.frameScale = dt * 60;
         const pPlan = motion.pandawa[actor.def.id] || { mode: 'idle', station: 'alcove', facingTarget: 'forge', channelEnergy: false };
 
         if (pPlan.mode === 'patrol') {
@@ -3037,15 +2926,16 @@
             d = Math.hypot(diff.x, diff.z);
           }
           actor.channelBlend = Math.max(0, actor.channelBlend - dt * 3.2);
+          const patrolStep = Math.min(d, 1.48 * dt);
           if (d > 0.04) {
-            const step = Math.min(d, 3.0 * dt);
+            const step = patrolStep;
             pos.x += (diff.x / d) * step; pos.z += (diff.z / d) * step;
             const gY = getFloorHeightAt(pos.x, pos.z);
             pos.y += (gY - pos.y) * 0.24;
             actor.rig.root.rotation.y = lerpAngle(actor.rig.root.rotation.y, Math.atan2(diff.x, diff.z), 0.14);
           }
-          animateNaturalHumanWalk(actor.rig, t, 0.88, 1.4);
-          animateFlowingCloth(actor.rig, t, 3.0, 0, 1.4);
+          animateNaturalHumanWalk(actor.rig, t, patrolStep, 1.4);
+          animateFlowingCloth(actor.rig, t, 1.48, 0, 1.4);
           actor.rig.mandala.material.opacity += (0.34 - actor.rig.mandala.material.opacity) * 0.14;
           actor.rig.mandala.rotation.z += dt * 0.55;
           animateEyeBlink(actor.rig, t, idx + 1.1);
@@ -3074,13 +2964,13 @@
 
         if (hDist > 0.18 && pPlan.station !== 'current') {
           actor.channelBlend = Math.max(0, actor.channelBlend - dt * 3.5);
-          const step = Math.min(hDist, 3.5 * dt);
+          const step = Math.min(hDist, 1.82 * dt);
           pos.x += (diff.x / hDist) * step; pos.z += (diff.z / hDist) * step;
           const gY = getFloorHeightAt(pos.x, pos.z);
           pos.y += (gY - pos.y) * 0.24;
           actor.rig.root.rotation.y = lerpAngle(actor.rig.root.rotation.y, Math.atan2(diff.x, diff.z), 0.16);
-          animateNaturalHumanWalk(actor.rig, t, 0.95, idx * 1.7);
-          animateFlowingCloth(actor.rig, t, 3.5, 0, idx * 1.7);
+          animateNaturalHumanWalk(actor.rig, t, step, idx * 1.7);
+          animateFlowingCloth(actor.rig, t, 1.82, 0, idx * 1.7);
           actor.rig.mandala.rotation.z += dt * 0.45;
         } else {
           let targetYaw = Math.atan2(-pos.x, -pos.z);
@@ -3109,6 +2999,7 @@
           }
 
           const pose = sampleHeroMotionPose(pPlan.mode, t, idx * 1.35);
+          if (pPlan.mode === 'idle') weightShift(pose, actor.def.id, t, idx*1.35);
           const baseGroundY = getFloorHeightAt(pos.x, pos.z);
           pos.y += ((baseGroundY + pose.floatLift) - pos.y) * 0.14;
           applyHeroMotionPoseToRig(actor.rig, pose, t, dt, idx * 1.35, 0.18, extraHeadYaw);
@@ -3213,7 +3104,13 @@
         }
       } else {
         // Normal / Cinema Smooth Camera
-        camCtrl.yaw += (camCtrl.goalYaw - camCtrl.yaw) * 0.11;
+        if (camCtrl.follow && !state.cinemaMode) {
+          const root = camCtrl.follow;
+          camCtrl.goalTarget.copy(root.position);
+          camCtrl.goalTarget.y += (state.camPreset === 'figure' ? (root === damarRig.root && damarAI.isSeated ? 1.12 : .94) : 1.48) * root.scale.y;
+          camCtrl.goalYaw = root.rotation.y + .32;
+        }
+        camCtrl.yaw = lerpAngle(camCtrl.yaw, camCtrl.goalYaw, .11);
         camCtrl.pitch += (camCtrl.goalPitch - camCtrl.pitch) * 0.11;
         camCtrl.dist += (camCtrl.goalDist - camCtrl.dist) * 0.11;
         camCtrl.target.lerp(camCtrl.goalTarget, 0.11);
@@ -3231,20 +3128,25 @@
         camera.lookAt(camCtrl.target);
       }
 
+      portraitFill.position.copy(camera.position);
+      portraitFill.target.position.copy(camCtrl.target);
+      portraitFill.intensity = .22 + .65 * (1 - THREE.MathUtils.smoothstep(camCtrl.dist, 3, 15));
+      emberDust.visible = state.camPreset !== 'monitor' || state.cinemaMode;
+      if (composer && composer.readBuffer.depthTexture) {
+        const frame = composer.readBuffer;
+        const uniforms = finishingPass.uniforms;
+        uniforms.sceneDepth.value = frame.depthTexture;
+        uniforms.texel.value.set(1/frame.width,1/frame.height);
+        uniforms.focus.value = camCtrl.dist < 5 && !state.portalExit.active && !state.portalIntro.active
+          ? camCtrl.dist - .08 : 0;
+      }
       if (composer) composer.render();
       else renderer.render(scene, camera);
 
       if (assetsReady && !state.portalIntro.active) {
         const proj = getActiveProject();
-        const damarCap = state.screenCaptures.damar;
-        const damarCapStatus = damarCap ? formatCaptureFrameStatus(damarCap.capturedAt, Date.now()) : null;
-        const activeDamarSourceName = damarCap && damarCapStatus?.valid
-          ? (damarCap.sourceKind === 'presence' ? 'Presence' : 'Desktop')
-          : 'Terminal';
-        const monitorTitle = `DAMAR MONITOR · ${activeDamarSourceName.toUpperCase()}`;
-        const monitorSub = damarCap && damarCapStatus?.valid
-          ? (damarCapStatus.stale ? `${damarCap.label} · ${damarCapStatus.ageLabel}` : `${damarCap.label} · ${damarCapStatus.clockText}`)
-          : (state.connected ? 'Terminal · Jurnal Aktivitas Werkudara' : 'Terminal · Core Terputus');
+        const monitorTitle = 'TERMINAL · DAMAR & PANDAWA';
+        const monitorSub = state.damarTty.status;
         updateProjectedLabel('damar', damarAI.pos.clone().add(new THREE.Vector3(0, damarAI.isSeated ? 2.9 : 3.4, 0)), 'DAMAR', damarAI.statusText, 'damar', now < damarAI.speechUntil ? damarAI.speech : '');
         updateProjectedLabel('monitor', new THREE.Vector3(0, 16.0, -14.0), monitorTitle, monitorSub, 'monitor', '');
         updateProjectedLabel('council', new THREE.Vector3(0, 9.2, -14.0), 'PANDAWA COUNCIL GATE', state.pendingProposals.length > 0 ? `${state.pendingProposals.length} Pengajuan Menunggu ACC` : 'Candi Bentar · Portal Waktu', 'council', '');
@@ -3255,11 +3157,7 @@
         });
         state.workers.forEach((w) => {
           const wm = workerMeshes[w.id]; if (!wm) return;
-          const wCap = state.screenCaptures.workers[w.id] || null;
-          const wCapSt = wCap ? formatCaptureFrameStatus(wCap.capturedAt, Date.now()) : null;
-          const wSub = wCap && wCapSt?.valid
-            ? (wCapSt.stale ? `Layar · ${wCapSt.ageLabel}` : `Layar · ${wCapSt.clockText}`)
-            : (w.tty.active ? 'Delegasi Aktif' : (w.connected ? 'Terhubung · Idle' : 'Idle · Belum Terhubung'));
+          const wSub = w.tty.active ? 'Delegasi Aktif' : w.connected ? 'Terhubung · Idle' : 'Idle · Belum Terhubung';
           updateProjectedLabel(w.id, new THREE.Vector3(w.dock.x, 4.4, w.dock.z), w.name, wSub, 'worker', now < wm.speechUntil ? wm.speech : '');
         });
       }
@@ -3272,7 +3170,21 @@
 
     function inspectWorldEntity(type, id) {
       const card = document.getElementById('entity-card'), actions = document.getElementById('ent-actions'), snip = document.getElementById('ent-live-snippet');
+      card.dataset.entity = type;
       actions.innerHTML = ''; snip.classList.add('hidden'); card.classList.remove('hidden');
+      function figureButton(root) {
+        const button = document.createElement('button');
+        button.className = 'blade-btn px-3 py-1 text-[11px] font-bold';
+        button.textContent = 'Seluruh badan';
+        button.onclick = () => {
+          setCameraPreset('figure');
+          camCtrl.follow = root;
+          camCtrl.goalPitch = .105;
+          camCtrl.goalDist = 2.94 * root.scale.y;
+          card.classList.add('hidden');
+        };
+        actions.appendChild(button);
+      }
       if (type === 'throne') {
         document.getElementById('ent-type').textContent = 'SINGGASANA GUNUNGAN DAMAR';
         document.getElementById('ent-name').textContent = 'Singgasana Sovereign Wayang';
@@ -3280,16 +3192,9 @@
         actions.innerHTML = `<button id="act-sit" class="blade-btn px-3 py-1 text-[11px] font-bold">Fokus Singgasana</button>`;
         document.getElementById('act-sit').addEventListener('click', () => { sendDamarToThrone(''); setCameraPreset('throne'); });
       } else if (type === 'monitor') {
-        const dCap = state.screenCaptures.damar;
-        const dSt = dCap ? formatCaptureFrameStatus(dCap.capturedAt, Date.now()) : null;
-        const srcName = dCap && dSt?.valid ? (dCap.sourceKind === 'presence' ? 'Presence' : 'Desktop') : 'Terminal';
-        document.getElementById('ent-type').textContent = dCap && dSt?.valid ? `SUMBER: ${srcName.toUpperCase()} · ${dCap.label}` : 'SUMBER: TERMINAL · /api/r9/werkudara/activity';
-        document.getElementById('ent-name').textContent = dCap && dSt?.valid
-          ? `Monitor Damar (${srcName} · ${dSt.stale ? dSt.ageLabel : 'Tangkap ' + dSt.clockText})`
-          : `Monitor Damar (Terminal · ${state.lifecycle})`;
-        document.getElementById('ent-desc').textContent = dCap && dSt?.valid
-          ? `Menampilkan tangkapan live ${srcName === 'Presence' ? 'jendela aplikasi Presence' : 'layar Desktop Session 1'} (${dCap.width}×${dCap.height} JPEG dalam memori) · diambil pukul ${dSt.clockText}.`
-          : 'Fallback jujur Terminal: menampilkan baris aktivitas asli berstempel waktu dari jurnal terpadu Werkudara.';
+        document.getElementById('ent-type').textContent = 'TERMINAL';
+        document.getElementById('ent-name').textContent = 'Damar & Pandawa';
+        document.getElementById('ent-desc').textContent = state.damarTty.status;
         snip.textContent = state.damarTty.buffer.slice(-6).join('\n'); snip.classList.remove('hidden');
         actions.innerHTML = `<button id="act-zm" class="blade-btn px-3 py-1 text-[11px] font-bold">Fokus Monitor</button>`;
         document.getElementById('act-zm').addEventListener('click', () => setCameraPreset('monitor'));
@@ -3300,21 +3205,30 @@
         document.getElementById('ent-desc').textContent = ps ? `Status Core: ${ps.stateLabel}` : 'Menunggu sinkronisasi Core.';
         actions.innerHTML = `<button id="act-ds" class="blade-btn px-3 py-1 text-[11px] font-bold">Ke Singgasana</button>`;
         document.getElementById('act-ds').addEventListener('click', () => sendDamarToThrone(''));
+        figureButton(damarRig.root);
       } else if (type === 'pandawa') {
         const actor = pandawaActors[id]; if (!actor) return;
         const ps = state.pandawaStates[id];
+        const focus = document.createElement('button');
+        focus.className = 'blade-btn px-3 py-1 text-[11px] font-bold';
+        focus.textContent = 'Fokus ' + actor.def.name;
+        focus.onclick = () => {
+          setCameraPreset('portrait');
+          camCtrl.follow = actor.rig.root;
+          camCtrl.goalPitch = .06;
+          camCtrl.goalDist = 1.53 * camCtrl.follow.scale.y;
+          card.classList.add('hidden');
+        };
+        actions.appendChild(focus);
+        figureButton(actor.rig.root);
         document.getElementById('ent-type').textContent = actor.def.patrol ? 'PENGAWAS SELURUH KEGIATAN' : 'ANGGOTA PANDAWA COUNCIL';
         document.getElementById('ent-name').textContent = `${actor.def.name} · ${actor.def.role}`;
         document.getElementById('ent-desc').textContent = `Status asli: ${ps ? ps.stateLabel : 'Siaga'}${ps && ps.speech ? ' — "' + ps.speech + '"' : ''}`;
       } else if (type === 'worker') {
         const w = state.workers.find((x) => x.id === id); if (!w) return;
-        const wCap = state.screenCaptures.workers[w.id] || null;
-        const wSt = wCap ? formatCaptureFrameStatus(wCap.capturedAt, Date.now()) : null;
-        document.getElementById('ent-type').textContent = `STASIUN WORKER MCP · ${w.tty.sessionId}`;
+        document.getElementById('ent-type').textContent = 'STASIUN WORKER MCP';
         document.getElementById('ent-name').textContent = `${w.name} (${w.tty.active ? 'Delegasi Aktif' : (w.connected ? 'Terhubung · Idle' : 'Idle · Belum Terhubung')})`;
-        document.getElementById('ent-desc').textContent = wCap && wSt?.valid
-          ? `${w.tty.taskTitle} · Tangkapan jendela asli: ${wCap.label} (${wSt.stale ? wSt.ageLabel : wSt.clockText}).`
-          : `${w.tty.taskTitle} · Tidak ada jendela tangkapan aktif (menampilkan terminal teks asli).`;
+        document.getElementById('ent-desc').textContent = w.tty.taskTitle;
         snip.textContent = (w.tty.buffer || []).slice(-6).join('\n'); snip.classList.remove('hidden');
         actions.innerHTML = `<button id="act-mw" class="blade-btn px-3 py-1 text-[11px] font-bold">Lihat Semua Dock</button>`;
         document.getElementById('act-mw').addEventListener('click', openMcpModal);
@@ -3344,11 +3258,13 @@
     function setCameraPreset(preset) {
       state.portalIntro.active = false;
       state.camPreset = preset;
+      document.getElementById('project-feed-panel').style.display = preset === 'monitor' ? 'none' : '';
+      camCtrl.follow = null;
       document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('cam-active', b.dataset.cam === preset));
-      if (preset === 'overview') { camCtrl.goalYaw = 0.0; camCtrl.goalPitch = 0.35; camCtrl.goalDist = 32.0; camCtrl.goalTarget.set(0, 3.3, -1.0); }
-      else if (preset === 'throne') { camCtrl.goalYaw = 2.74; camCtrl.goalPitch = 0.12; camCtrl.goalDist = 6.2; camCtrl.goalTarget.set(0, 2.45, 11.15); }
+      if (preset === 'overview') { camCtrl.goalYaw = 0.0; camCtrl.goalPitch = 0.395; camCtrl.goalDist = 33.0; camCtrl.goalTarget.set(0, 4.1, -1.0); }
+      else if (preset === 'throne') { camCtrl.goalYaw = 2.81; camCtrl.goalPitch = 0.05; camCtrl.goalDist = 2.45; camCtrl.goalTarget.set(0, 2.42, 10.52); }
       else if (preset === 'portal') { camCtrl.goalYaw = 0.0; camCtrl.goalPitch = 0.14; camCtrl.goalDist = 12.2; camCtrl.goalTarget.set(0, 4.6, -13.6); }
-      else if (preset === 'monitor') { camCtrl.goalYaw = 0.0; camCtrl.goalPitch = 0.04; camCtrl.goalDist = 13.0; camCtrl.goalTarget.set(0, 12.85, -13.9); }
+      else if (preset === 'monitor') { camCtrl.goalYaw = 0.0; camCtrl.goalPitch = 0.04; camCtrl.goalDist = Math.max(8.7, 15.6 / camera.aspect); camCtrl.goalTarget.set(0, 12.85, -13.9); }
       else if (preset === 'mcp') { camCtrl.goalYaw = -1.18; camCtrl.goalPitch = 0.25; camCtrl.goalDist = 15.5; camCtrl.goalTarget.set(11.8, 2.6, 0.5); }
     }
 
@@ -3619,16 +3535,6 @@
 
       // Update DAMAR LIVE TERMINAL & LIVE STREAM strictly from Werkudara unified activity journal
       const chrono = mapped.werkudaraLogsChrono;
-      const lastRow = chrono.length ? chrono[chrono.length - 1] : null;
-      state.damarTty.mode = mapped.connected ? `${mapped.execMode.toUpperCase()} · ${mapped.lifecycle}` : 'CORE OFFLINE';
-      state.damarTty.tool = lastRow
-        ? `${lastRow.source}:${lastRow.tool || lastRow.kind}`
-        : (mapped.connected ? 'werkudara:siaga' : 'core:disconnected');
-      state.damarTty.buffer = chrono.length
-        ? chrono.slice(-18).map(r => r.ttyLine)
-        : [mapped.connected
-            ? '[--:--:--] Jurnal aktivitas Werkudara kosong — menunggu aktivitas agen asli.'
-            : '[--:--:--] DAMAR Core belum terjangkau.'];
       state.worldLogs = chrono.slice(-24);
 
       // Update 5 worker stations strictly from real MCP sessions & delegations
@@ -3675,7 +3581,7 @@
     function initEvents() {
       canvas.addEventListener('pointerdown', (e) => {
         if (state.portalIntro.active) state.portalIntro.active = false;
-        camCtrl.dragging = true; camCtrl.moved = false; camCtrl.lastX = e.clientX; camCtrl.lastY = e.clientY;
+        camCtrl.follow = null; camCtrl.dragging = true; camCtrl.moved = false; camCtrl.lastX = e.clientX; camCtrl.lastY = e.clientY;
       });
       window.addEventListener('pointermove', (e) => {
         if (!camCtrl.dragging) return;
@@ -3696,7 +3602,7 @@
       canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
         if (state.portalIntro.active) state.portalIntro.active = false;
-        camCtrl.goalDist = Math.max(7, Math.min(48, camCtrl.goalDist + e.deltaY * 0.018));
+        camCtrl.goalDist = Math.max(1.45, Math.min(48, camCtrl.goalDist + e.deltaY * 0.018));
       }, { passive: false });
 
       document.getElementById('btn-return-dashboard')?.addEventListener('click', (e) => {
@@ -3725,7 +3631,7 @@
       document.getElementById('btn-toggle-sim').addEventListener('click', () => {
         state.simRunning = !state.simRunning;
         document.getElementById('btn-toggle-sim').textContent = state.simRunning ? 'JEDA' : 'LANJUT';
-        if (state.simRunning) requestFoundryCaptures();
+        if (state.simRunning) requestTerminal();
       });
 
       document.getElementById('btn-open-projects').addEventListener('click', openProjectsDrawer);
@@ -3820,15 +3726,14 @@
         const d = ev.data;
         if (!d) return;
         if (d.type === 'damar-module-teardown') {
-          stopFoundryCaptureLoop();
+          stopTerminalLoop();
           silenceAllFoundryAudio({ teardown: true });
           return;
         }
         if (d.type !== 'damar-module-action-result') return;
-        if (d.action === 'foundry-captures-get') {
-          clearTimeout(requestFoundryCaptures._guard);
-          state.screenCaptures.inFlight = false;
-          if (d.ok && d.data) applyFoundryCapturesBundle(d.data);
+        if (d.action === 'foundry-terminal-get') {
+          if (ev.source !== window.parent) return;
+          if (state.damarTty.pending) applyTerminal(d.ok ? d.data : null);
           return;
         }
         if (d.action === 'council-pick-folder') {
@@ -3853,16 +3758,17 @@
       });
 
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') requestFoundryCaptures();
+        if (document.visibilityState === 'visible') requestTerminal();
       });
       const teardownFoundryLifecycle = () => {
-        stopFoundryCaptureLoop();
+        stopTerminalLoop();
         silenceAllFoundryAudio({ teardown: true });
       };
       window.addEventListener('pagehide', teardownFoundryLifecycle);
       window.addEventListener('beforeunload', teardownFoundryLifecycle);
       window.addEventListener('unload', teardownFoundryLifecycle);
-      window.addEventListener('pageshow', () => {
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) startTerminalLoop();
         if (state.portalExit?.active) {
           state.portalExit.active = false;
           state.portalExit.navigated = false;
@@ -3887,7 +3793,7 @@
       updateFoundryStageScale();
       initEvents();
       moduleBridge = connectModule('developer', applyCoreTruth);
-      startFoundryCaptureLoop();
+      startTerminalLoop();
       await buildSanctumWorld();
       checkNewlyApprovedProjectsTeleport();
       requestAnimationFrame(animate);
