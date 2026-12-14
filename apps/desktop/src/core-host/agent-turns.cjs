@@ -308,7 +308,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     // Owner profile, persistent memory, project memory, routed skills and bounded session history (cognitive.cjs).
     const cogMod = require('./cognitive.cjs');
     const persistentMemory = memoryConsolidator
-      ? await memoryConsolidator.recallContext(turn.text, { maxChars: 2200 }).catch(() => null)
+      ? await memoryConsolidator.recallContext(turn.text, { maxChars: 1500 }).catch(() => null)
       : null;
     if (Array.isArray(persistentMemory?.ids) && persistentMemory.ids.length) {
       noteActivity(turn, { type: 'memory_recall', memoryIds: persistentMemory.ids, t: Date.now() });

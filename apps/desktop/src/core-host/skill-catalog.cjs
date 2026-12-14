@@ -15,7 +15,7 @@ const BUILTIN_DIR = path.join(__dirname, '..', '..', 'skills');
 const localLibraryDir = (env = process.env) => env.DAMAR_SKILLS_LIBRARY && path.isAbsolute(env.DAMAR_SKILLS_LIBRARY) ? env.DAMAR_SKILLS_LIBRARY
   : path.join(env.DAMAR_DATA_DIR || path.join(require('node:os').homedir(), '.damar'), 'skill-library');
 const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const MAX_BODY = 20000, MAX_RESULTS = 25;
+const MAX_BODY = 10000, MAX_RESULTS = 10;
 
 // YAML front matter subset used by SKILL.md files: `key: value`, quoted values, and block scalars
 // (`key: >` / `key: |` followed by indented lines). Returns null when there is no front matter.

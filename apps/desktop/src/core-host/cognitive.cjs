@@ -10,7 +10,7 @@
 //    runtime's privacy guard: labelled/prefixed secrets only, never a universal secret detector).
 const selfModel = require('./self-model.cjs');
 
-const DEFAULTS = () => ({ memoryEnabled: true, memoryConsent: 'always', memoryRetentionDays: 0, memoryContextChars: 6000, historyTurns: 20, historyChars: 48000, mind: 'on', v5: true });
+const DEFAULTS = () => ({ memoryEnabled: true, memoryConsent: 'always', memoryRetentionDays: 0, memoryContextChars: 4000, historyTurns: 20, historyChars: 48000, mind: 'on', v5: true });
 const int = (lo, hi) => v => Number.isSafeInteger(v) && v >= lo && v <= hi;
 const RULES = {
   memoryEnabled: v => typeof v === 'boolean',          // project memory given to the model and the memory tool offered
@@ -89,7 +89,7 @@ function contextFor({ settings, projectMemory, persistentMemory = null, root, te
     : { text: projectMemory.context(root), used: null, of: null };
   const memoryNote = memory?.text || null;
   const persistentNote = c.memoryEnabled && persistentMemory?.text ? persistentMemory.text : null;
-  const skillNote = skills.length ? skills.map(s => `Skill ${s.name}: ${s.body}`).join('\n\n').slice(0, 8000) : null;
+  const skillNote = skills.length ? skills.map(s => `Skill ${s.name}: ${s.body}`).join('\n\n').slice(0, 5000) : null;
   // COG-V5: compact self-model/Norma block, only while the Owner switch is on. Fail-open: a broken
   // v5 module contributes nothing and never blocks the turn.
   const cogV5 = cognitionV5 || (c.v5 !== false ? defaultCognition() : null);

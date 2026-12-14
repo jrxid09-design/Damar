@@ -29,7 +29,7 @@ function slimParams(p, depth = 0) {
   if (Array.isArray(p)) return p.map(v => slimParams(v, depth + 1));
   const out = {};
   for (const [k, v] of Object.entries(p)) {
-    if (k === 'description' && typeof v === 'string') out[k] = v.length > 140 ? v.slice(0, 140) + '…' : v;
+    if (k === 'description' && typeof v === 'string') out[k] = v.length > 90 ? v.slice(0, 90) + '…' : v;
     else if (k === 'examples' || k === 'example') continue;
     else out[k] = slimParams(v, depth + 1);
   }
@@ -38,7 +38,7 @@ function slimParams(p, depth = 0) {
 function slimTool(tool) {
   if (!tool || typeof tool !== 'object') return tool;
   const desc = String(tool.description || '');
-  const slimDesc = desc.length > 240 ? desc.slice(0, 240) + '…' : desc;
+  const slimDesc = desc.length > 160 ? desc.slice(0, 160) + '…' : desc;
   const clone = Object.assign(Object.create(Object.getPrototypeOf(tool)), tool, { description: slimDesc });
   if (tool.parameters) clone.parameters = slimParams(tool.parameters);
   return clone;
@@ -61,7 +61,7 @@ function selectTools(tools, text, { max = 16 } = {}) {
   const picked = [...core];
   for (const { t, score } of scored) {
     if (picked.length >= max) break;
-    if (score > 0 || picked.length < Math.min(max, core.length + 4)) picked.push(t);
+    if (score > 0) picked.push(t); // no score-0 filler: irrelevant schemas are pure token burn; tool_search/skill_search stay the discovery door
   }
   return picked.slice(0, max).map(slimTool);
 }

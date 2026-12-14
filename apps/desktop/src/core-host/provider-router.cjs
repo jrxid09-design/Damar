@@ -165,7 +165,7 @@ function compressBody(body, budget = COMPRESSED_CHARS) {
 // tokens over 19 calls. When the serialized body grows past the bound, the
 // SAME model keeps working with a compressed window (system + newest turns,
 // tool descriptions slimmed) instead of waiting for an upstream 503.
-const PROACTIVE_BODY_CHARS = 48000, PROACTIVE_BUDGET_CHARS = 28000;
+const PROACTIVE_BODY_CHARS = 30000, PROACTIVE_BUDGET_CHARS = 18000;
 function slimBodyTools(tools) {
   if (!Array.isArray(tools)) return tools;
   const cap = (v, n) => (typeof v === 'string' && v.length > n ? v.slice(0, n) + '…' : v);
@@ -175,11 +175,24 @@ function slimBodyTools(tools) {
     const out = {};
     for (const [k, val] of Object.entries(v)) {
       if (k === 'examples' || k === 'example') continue;
-      out[k] = k === 'description' ? cap(val, 120) : walk(val, d + 1);
+      out[k] = k === 'description' ? cap(val, 80) : walk(val, d + 1);
     }
     return out;
   };
-  return tools.slice(0, 24).map(t => walk(t));
+  return tools.slice(0, 16).map(t => walk(t));
+}
+// Composition profile of one model-call body (sizes only, never content):
+// system vs conversation vs tool schemas, so token burn is measurable per call.
+function bodyProfile(body) {
+  if (!body || typeof body !== 'object') return null;
+  const msgs = Array.isArray(body.messages) ? body.messages : [];
+  const chars = v => { try { return JSON.stringify(v)?.length || 0; } catch { return 0; } };
+  const system = msgs.filter(m => m?.role === 'system');
+  const rest = msgs.filter(m => m?.role !== 'system');
+  return { totalChars: chars(body), systemChars: system.reduce((n, m) => n + String(m.content || '').length, 0),
+    systemBlocks: system.length, messageChars: rest.reduce((n, m) => n + String(m.content || '').length, 0),
+    messages: rest.length, toolCount: Array.isArray(body.tools) ? body.tools.length : 0,
+    toolChars: Array.isArray(body.tools) ? chars(body.tools) : 0 };
 }
 function maybeCompressBody(body) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return body;
@@ -409,4 +422,4 @@ function createProviderRouter({ registry, budget = null, timeouts = () => ({ pro
   const useBudget = b => { budget = b; };
   return { attempt, installCanonical, dispatch, testKey, testKeys, testModel, useBudget, concurrency, MAX_ATTEMPTS };
 }
-module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, isTimeoutError, compressBody, compressMessages, compressWorthy, maybeCompressBody, slimBodyTools, MAX_ATTEMPTS };
+module.exports = { createProviderRouter, withTarget, upstreamRequest, parseJsonOrSse, isCancelledError, isTimeoutError, compressBody, compressMessages, compressWorthy, maybeCompressBody, slimBodyTools, bodyProfile, MAX_ATTEMPTS };
