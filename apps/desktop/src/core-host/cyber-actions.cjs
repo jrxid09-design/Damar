@@ -717,7 +717,7 @@ $rules=@(Get-NetFirewallRule -DisplayName 'DAMAR-BLOCK-*' | ForEach-Object {
     bundle.sha256 = crypto.createHash('sha256').update(JSON.stringify({ ...bundle, sha256: undefined })).digest('hex');
     fs.writeFileSync(path.join(evidenceDir, bundle.id + '.json'), JSON.stringify(bundle, null, 2));
     stateCache = { at: 0, value: null };
-    return bundle;
+    return { id: bundle.id, label: bundle.label, at: bundle.at, sha256: bundle.sha256, indicators: bundle.indicators, timeline: bundle.timeline, summary: bundle.summary, preservation: bundle.preservation, custody: bundle.custody, accessPolicy: bundle.accessPolicy };
   }
   function getEvidence(id) {
     if (!/^ev_[a-f0-9]{16}$/.test(String(id || ''))) throw fail('ID_BUKTI_TIDAK_VALID');

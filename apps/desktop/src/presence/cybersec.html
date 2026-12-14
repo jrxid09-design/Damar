@@ -4323,12 +4323,11 @@
                 const angular = Math.acos(Math.max(-1, Math.min(1, va.x * vb.x + va.y * vb.y + va.z * vb.z)));
                 const arcPeak = 0.16 + Math.min(0.34, angular * 0.16) + Math.min(0.10, (pct / 25) * 0.08);
 
-                gCtx.beginPath();
-                let started = false;
-                const steps = q === "low" || q === "minimal" ? 28 : 56;
+                const steps = q === "low" || q === "minimal" ? 36 : 72;
                 const flowSpeed = 0.24 + Math.min(0.45, pct * 0.02);
                 const tFlow = (nowSec * flowSpeed + fi * 0.19) % 1;
                 const pktPositions = [];
+                const arcPoints = [];
                 for (let s = 0; s <= steps; s++) {
                   const t = s / steps;
                   const elev = 1 + Math.sin(t * Math.PI) * arcPeak;
@@ -4339,31 +4338,41 @@
                   const p = rotateVec3({ x: (vx / len) * elev, y: (vy / len) * elev, z: (vz / len) * elev }, rotY, rotX);
                   const sx = cx + p.x * R;
                   const sy = cy - p.y * R;
-                  if (p.z > -0.06) {
-                    if (!started) { gCtx.moveTo(sx, sy); started = true; } else gCtx.lineTo(sx, sy);
-                    for (const off of [0, 0.33, 0.66]) { if (Math.abs(t - ((tFlow + off) % 1)) < 0.018) pktPositions.push({ sx, sy }); }
-                  } else {
-                    started = false;
-                  }
+                  arcPoints.push({ sx, sy, z: p.z });
+                  for (const off of [0, 0.33, 0.66]) { if (Math.abs(t - ((tFlow + off) % 1)) < 0.014) pktPositions.push({ sx, sy, z: p.z }); }
                 }
+                // Continuous arc around the globe: back side fades smoothly
+                // for depth, but the line is never cut at the limb.
                 gCtx.save();
                 gCtx.strokeStyle = arcStroke;
-                gCtx.globalAlpha = arcAlpha;
                 gCtx.lineWidth = arcWidth;
                 gCtx.lineCap = "round";
+                gCtx.lineJoin = "round";
                 gCtx.shadowColor = arcStroke;
                 gCtx.shadowBlur = q === "minimal" ? 0 : 7;
-                gCtx.stroke();
+                for (let s = 1; s < arcPoints.length; s++) {
+                  const a = arcPoints[s - 1];
+                  const b = arcPoints[s];
+                  const depth = Math.max(-1, Math.min(1, (a.z + b.z) / 2));
+                  const fade = depth >= 0 ? 0.55 + depth * 0.45 : 0.30 + depth * 0.14;
+                  gCtx.globalAlpha = arcAlpha * Math.max(0.16, fade);
+                  gCtx.beginPath();
+                  gCtx.moveTo(a.sx, a.sy);
+                  gCtx.lineTo(b.sx, b.sy);
+                  gCtx.stroke();
+                }
                 gCtx.restore();
                 gCtx.globalAlpha = 1;
 
                 if (pktPositions.length && !state.globePaused && q !== "minimal") {
                   gCtx.fillStyle = themePalette().pale;
                   for (const pktPos of pktPositions) {
+                    gCtx.globalAlpha = pktPos.z >= 0 ? 1 : 0.35;
                     gCtx.beginPath();
                     gCtx.arc(pktPos.sx, pktPos.sy, 2.0 + Math.min(1.5, pct * 0.07), 0, Math.PI * 2);
                     gCtx.fill();
                   }
+                  gCtx.globalAlpha = 1;
                 }
               }
             }
