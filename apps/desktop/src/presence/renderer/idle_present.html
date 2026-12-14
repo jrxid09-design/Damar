@@ -4259,7 +4259,7 @@
             }
           });
         }
-        const __cybUrl = 'http://127.0.0.1:5199/cybersec';
+        const __cybUrl = 'http://127.0.0.1:5199/cybersec?v=' + Date.now();
         const __cybFrame = stage.querySelector('#cybersecFrame');
         if (!(__cybFrame && __cybFrame.getAttribute('src') === __cybUrl)) {
           stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;"><div style="flex:1;min-height:0;display:flex;"><iframe id="cybersecFrame" src="${__cybUrl}" title="Cybersec" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#050608;"></iframe></div></div></div>`;

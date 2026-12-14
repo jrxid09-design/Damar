@@ -830,12 +830,16 @@
 
 
     .mode-detail-panel {
-      position: absolute; left: 10px; right: 10px; bottom: 34px; z-index: 11;
-      max-height: 46%; overflow: auto; padding: 10px 12px; border-radius: 12px;
+      position: static; flex: 0 1 auto; width: 100%; max-height: min(34vh, 300px);
+      overflow: auto; padding: 10px 12px; margin-top: 6px; border-radius: 12px;
       background: rgba(9, 10, 13, 0.92); border: 1px solid rgba(212,175,55,0.42);
-      box-shadow: 0 16px 38px rgba(0,0,0,0.72); backdrop-filter: blur(14px);
-      font-size: 11px; color: var(--text-secondary);
+      box-shadow: 0 10px 28px rgba(0,0,0,0.55); backdrop-filter: blur(14px);
+      font-size: 11px; color: var(--text-secondary); min-height: 0;
     }
+    .mode-detail-panel.collapsed { max-height: 58px; overflow: hidden; }
+    .mode-detail-panel[hidden] { display: none !important; }
+    .mode-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .mode-detail-tools { display: flex; gap: 5px; flex: 0 0 auto; }
     .mode-detail-panel h3 { margin: 0 0 3px; color: var(--gold-pale); font-size: 13px; }
     .mode-detail-panel .mode-sub { margin-bottom: 8px; color: var(--text-muted); }
     .mode-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 7px; }
@@ -936,6 +940,7 @@
 
     /* Contextual Visualization Mode Bar */
     .globe-mode-bar {
+      position: relative; flex: 0 0 auto;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1935,7 +1940,6 @@
         </aside>
 
         <div class="globe-flow-legend" id="globeFlowLegend" aria-live="polite">Memuat status aliran serangan...</div>
-        <aside class="mode-detail-panel" id="modeDetailPanel" aria-live="polite"></aside>
 
         <aside class="globe-point-card" id="globePointCard" role="dialog" aria-label="Rincian Titik Serangan">
           <div class="gpc-head">
@@ -1962,6 +1966,7 @@
         <button class="mode-chip" data-mode="patrol">Patrol Coverage</button>
         <button class="mode-chip" data-mode="traffic">Traffic Flow</button>
       </div>
+      <aside class="mode-detail-panel" id="modeDetailPanel" aria-live="polite"></aside>
     </section>
 
     <!-- ==================== RIGHT INTELLIGENCE ZONE (30%) ==================== -->
@@ -2417,6 +2422,8 @@
         lastSimulation: null,
         lastInvestigation: null,
         selectedEvidenceId: null,
+        modeDetailCollapsed: false,
+        modeDetailHidden: false,
         zCounter: 55,
         fps: 60
       };
@@ -3281,8 +3288,14 @@
           body = `<div class="mode-grid">${card("Top alamat jauh", agg(c => c.remoteAddress))}${card("Top proses", agg(c => c.process || "tidak dikenal"))}${card("Top port jauh", agg(c => String(c.remotePort)))}${card("Protokol", agg(c => c.protocol || "TCP"))}</div>
             <p>Total koneksi Established: ${data.connections.length}. Listener: ${data.listeners.length}.</p>`;
         }
-        el.innerHTML = `<h3>${escHtml(title)}</h3><div class="mode-sub">${escHtml(sub)}</div>${body}
-          ${state.lastActionResult ? `<div class="cyber-result">${escHtml(JSON.stringify(state.lastActionResult, null, 2).slice(0, 5000))}</div>` : ""}`;
+        el.hidden = state.modeDetailHidden;
+        el.classList.toggle("collapsed", state.modeDetailCollapsed);
+        el.innerHTML = `<div class="mode-detail-head"><div><h3>${escHtml(title)}</h3><div class="mode-sub">${escHtml(sub)}</div></div>
+          <div class="mode-detail-tools"><button class="ember-btn" id="modeDetailToggle">${state.modeDetailCollapsed ? "Buka panel" : "Lipat"}</button><button class="ember-btn" id="modeDetailClose" aria-label="Tutup panel mode">Tutup</button></div></div>
+          ${state.modeDetailCollapsed ? "" : body}
+          ${!state.modeDetailCollapsed && state.lastActionResult ? `<div class="cyber-result">${escHtml(JSON.stringify(state.lastActionResult, null, 2).slice(0, 5000))}</div>` : ""}`;
+        el.querySelector("#modeDetailToggle")?.addEventListener("click", () => { state.modeDetailCollapsed = !state.modeDetailCollapsed; renderModeDetail(); });
+        el.querySelector("#modeDetailClose")?.addEventListener("click", () => { state.modeDetailHidden = true; renderModeDetail(); showToast("Panel mode ditutup. Klik tombol mode untuk membukanya lagi."); });
         el.querySelectorAll("[data-cyber-act]").forEach(btn => btn.addEventListener("click", () => handleCyberActionButton(btn)));
       }
       function handleCyberActionButton(btn) {
@@ -5630,6 +5643,7 @@
 
       function setGlobeMode(mode) {
         state.globeMode = mode;
+        state.modeDetailHidden = false;
         document.querySelectorAll("#globeModeBar .mode-chip").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
         const regionByMode = { global: "GLOBAL", local: "LOCAL-LAN", connections: "HOST-CONNECTIONS", topology: "ASSET-TOPOLOGY", threat: "THREAT-INTEL", incidents: "LOCAL-INCIDENTS", patrol: "PATROL", traffic: "TRAFFIC-FLOW" };
         document.getElementById("gfcRegion").textContent = regionByMode[mode] || mode.toUpperCase();
