@@ -393,6 +393,9 @@ test('cybersec integration: cybersec.html and idle_present.html wiring and scrip
   assert.ok(cyberHtml.includes('ResizeObserver'), 'F2: must observe stage/canvas resize via ResizeObserver');
   assert.ok(cyberHtml.includes('Segoe UI Variable Display'), 'F2: must align typography with Idle Presence');
   assert.ok(cyberHtml.includes('Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar'), 'F3: must include honest Cloudflare Radar legend');
+  assert.ok(cyberHtml.includes('Serangan jaringan'), 'legend must explain network-layer attacks in plain language');
+  assert.ok(cyberHtml.includes('Serangan aplikasi web'), 'legend must explain application-layer attacks in plain language');
+  assert.ok(!cyberHtml.includes('></span>L3</span>') && !cyberHtml.includes('></span>L7</span>'), 'legend must not show unexplained L3/L7 labels');
   assert.ok(cyberHtml.includes('globePointCard'), 'F3: must include clickable point detail card');
   assert.ok(cyberHtml.includes('reconcileLivePointBirths'), 'F3: must track consecutive snapshots for birth animation');
   assert.ok(cyberHtml.includes('Lokasi home belum ditentukan, atur di Control atau berkas cybersec-home.json'), 'must display honest null-home notice in radar panel');

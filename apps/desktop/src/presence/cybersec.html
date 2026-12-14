@@ -3150,8 +3150,8 @@
           if (flows.ok) {
             const pairsCount = Array.isArray(flows.pairs) ? flows.pairs.length : 0;
             el.innerHTML =
-              '<span class="gfl-swatch"><span class="gfl-line" style="background:#f9e498;"></span>L3</span>' +
-              '<span class="gfl-swatch"><span class="gfl-line" style="background:#FF8738;"></span>L7</span>' +
+              '<span class="gfl-swatch" title="Banjir trafik yang menyerang jaringan atau server"><span class="gfl-line" style="background:#f9e498;"></span>Serangan jaringan</span>' +
+              '<span class="gfl-swatch" title="Permintaan web berbahaya ke situs atau aplikasi yang diblokir"><span class="gfl-line" style="background:#FF8738;"></span>Serangan aplikasi web</span>' +
               `<span>Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar (${pairsCount} pasangan)</span>`;
           } else {
             const detail = flows.reason || flows.error || "tidak tersedia";
