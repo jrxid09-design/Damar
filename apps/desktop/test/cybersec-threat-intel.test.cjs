@@ -549,20 +549,25 @@ test('cybersec-home: returns null when all sources fail and threat-intel JSON em
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('cybersec-home: no hardcoded city or coordinate literals remain in bridge or cybersec.html', () => {
+test('cybersec-home: no hardcoded home location in bridge or cybersec.html (generic Indonesian gazetteer allowed)', () => {
   const bridgeSrc = fs.readFileSync(path.resolve(__dirname, '../src/presence/gods-eye-bridge.cjs'), 'utf8');
   const cyberHtml = fs.readFileSync(path.resolve(__dirname, '../src/presence/cybersec.html'), 'utf8');
+  // Owner home must come from cybersec-home.json config, never from code.
+  // A generic city gazetteer for Mata Dewa search (many Indonesian cities,
+  // owner-ordered Indonesia shortcuts) is product data, not a home literal.
   const forbidden = [
-    new RegExp('bo' + 'gor', 'i'),
-    new RegExp('b' + 'gr', 'i'),
-    new RegExp('-6\\.5' + '9'),
-    new RegExp('106\\.7' + '9'),
+    new RegExp('\\b' + 'bgr' + '\\b', 'i'),
+    /homeNode\s*[:=]/,
+    /home\s*[:=]\s*\{[^}]*\b(lat|latitude)\b[^}]*-?\d+\.\d+/i,
+    /homeLat\s*[:=]\s*-?\d/,
+    /homeLon\s*[:=]\s*-?\d/,
   ];
   for (const [name, content] of [['gods-eye-bridge.cjs', bridgeSrc], ['cybersec.html', cyberHtml]]) {
     for (const rx of forbidden) {
       assert.equal(rx.test(content), false, `${name} must not match ${rx}`);
     }
   }
+  assert.equal(new RegExp('bo' + 'gor', 'i').test(cyberHtml), false, 'cybersec.html must not hardcode a home city');
 });
 
 test('cybersec-dock: every mode and dock app has distinct real function, defense offense forensics wired', () => {
