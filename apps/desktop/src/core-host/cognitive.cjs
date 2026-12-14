@@ -65,10 +65,7 @@ function ownerProfileBlock(settings) {
 // local app data profile); the env override also lets tests point it at a temp root. Fail-open throughout.
 let defaultCognitionV5 = null, defaultCognitionV5Root = null;
 function cognitionV5DataRoot() {
-  const path = require('node:path');
-  if (process.env.DAMAR_COGNITION_V5_ROOT) return process.env.DAMAR_COGNITION_V5_ROOT;
-  const localApp = process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local');
-  return path.join(localApp, 'DAMAR', 'profile');
+  return require('./cognition-v5/norma-store.cjs').cognitionV5DataRoot();
 }
 function defaultCognition() {
   try {
@@ -317,4 +314,4 @@ function installMemoryBridge({ memoryService, projectMemory, settings }) {
   return true;
 }
 
-module.exports = { detectLanguage, isIdentityQuestion, identityDirective, agentIdentityDirective, resolveAgentIdentity, PANDAWA_IDENTITY_CATALOG, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge, recordTurnV5 };
+module.exports = { cognitionV5DataRoot, detectLanguage, isIdentityQuestion, identityDirective, agentIdentityDirective, resolveAgentIdentity, PANDAWA_IDENTITY_CATALOG, ownerProfileBlock, DEFAULTS, RULES, sanitize, validate, contextFor, boundHistory, installMind, hasCredential, runScope, languageDirective, installAssemble, installMemoryBridge, recordTurnV5 };

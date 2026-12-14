@@ -39,18 +39,22 @@
   function edit(id) {
     var n = find(id); if (!n) return;
     st.editId = id;
-    if (H) H.refresh();
-    setTimeout(function () {
-      var set = function (i, v) { var el = document.getElementById(i); if (el) el.value = v == null ? '' : v; };
-      set('normaTitle', n.title); set('normaText', n.textFirstPerson);
-      var box = document.getElementById('normaEnabled'); if (box) box.checked = n.enabled !== false;
-      var t = document.getElementById('normaTitle'); if (t && t.focus) t.focus();
-    }, 0);
+    st.draft = { title: n.title, textFirstPerson: n.textFirstPerson, enabled: n.enabled !== false };
+    Promise.resolve(H.refresh()).then(function () {
+      var t = document.getElementById('normaTitle'); if (t && st.editId === id) t.focus();
+    });
   }
   var bound = false;
   function bind() {
     if (bound || typeof document === 'undefined') return;
     bound = true;
+    document.addEventListener('input', function (ev) {
+      if (!st.editId || !st.draft) return;
+      var el = ev.target;
+      if (el.id === 'normaTitle') st.draft.title = el.value;
+      if (el.id === 'normaText') st.draft.textFirstPerson = el.value;
+      if (el.id === 'normaEnabled') st.draft.enabled = el.checked;
+    });
     document.addEventListener('click', function (ev) {
       var el = ev.target && ev.target.closest ? ev.target.closest('[data-norma-action]') : null;
       if (!el) return;
@@ -64,13 +68,14 @@
     });
   }
   function formHtml() {
+    var draft = (st.editId && (st.draft || find(st.editId))) || {};
     var field = 'display:flex;flex-direction:column;gap:4px;font-size:12px;';
     return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">'
       + (st.editId ? '' : '<label style="' + field + '">ID (opsional, mis. N-15)<input id="normaId" type="text" class="input-field" maxlength="32"></label>')
-      + '<label style="' + field + '">Judul<input id="normaTitle" type="text" class="input-field" maxlength="160"></label>'
-      + '<label style="' + field + 'justify-content:flex-end;"><span><input id="normaEnabled" type="checkbox" checked> Aktif di konteks Damar</span></label>'
+      + '<label style="' + field + '">Judul<input id="normaTitle" type="text" class="input-field" maxlength="160" value="' + esc(draft.title) + '"></label>'
+      + '<label style="' + field + 'justify-content:flex-end;"><span><input id="normaEnabled" type="checkbox"' + (draft.enabled === false ? '' : ' checked') + '> Aktif di konteks Damar</span></label>'
       + '</div>'
-      + '<label style="' + field + 'margin-top:10px;">Isi norma (orang pertama)<textarea id="normaText" class="input-field" rows="7" maxlength="8000" style="resize:vertical;"></textarea></label>'
+      + '<label style="' + field + 'margin-top:10px;">Isi norma (orang pertama)<textarea id="normaText" class="input-field" rows="7" maxlength="8000" style="resize:vertical;">' + esc(draft.textFirstPerson) + '</textarea></label>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">'
       + H.btn(st.editId ? 'Simpan perubahan ' + st.editId : 'Tambah norma', 'data-norma-action="save"', 'btn-primary')
       + (st.editId ? H.btn('Batal edit', 'data-norma-action="cancel-edit"') : '')

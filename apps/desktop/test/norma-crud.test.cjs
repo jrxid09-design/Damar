@@ -72,6 +72,34 @@ test('reset mengembalikan konstitusi ratifikasi', () => {
   assert.equal(s.norms.find(n => n.id === 'N-01').title, 'Kejujuran sebagai watak');
 });
 
+test('production profile and cognition read the same file on the very next turn', t => {
+  const env = process.env;
+  const home = path.join(tmp, 'local-app-data');
+  const old = [env.DAMAR_USER_LOCALAPPDATA, env.DAMAR_COGNITION_V5_ROOT];
+  t.after(()=>['DAMAR_USER_LOCALAPPDATA','DAMAR_COGNITION_V5_ROOT'].forEach((k,i)=>{
+    if(old[i]===undefined) delete env[k]; else env[k]=old[i];
+  }));
+  delete env.DAMAR_COGNITION_V5_ROOT;
+  env.DAMAR_USER_LOCALAPPDATA = home;
+  const { contextFor, cognitionV5DataRoot } = require('../src/core-host/cognitive.cjs');
+  const store = createNormaStore();
+  assert.equal(store.file, path.join(home,'DAMAR','profile','cognition-v5','norma.json'));
+  assert.equal(store.file,createCognitionV5({dataRoot:cognitionV5DataRoot()}).normaStore.file);
+  const turn = () => contextFor({text:'halo'}).messages.map(m=>m.content).join(' ');
+  assert.ok(!turn().includes('KENARI731'));
+  store.update('N-01',{textFirstPerson:'Aku menyebut KENARI731.'});
+  assert.match(turn(),/KENARI731/);
+});
+
+test('edit renders saved title, text and disabled state without waiting for a timer', () => {
+  const {def, state}=require('../src/control/views/norma.js');
+  Object.assign(state,{editId:'N-01',lastLoad:Date.now(),data:{norms:[{id:'N-01',title:'Judul lama',textFirstPerson:'Isi lama',enabled:false}]}});
+  const html=def.render({escapeHtml:String,pageHeader:()=>'',panel:(_,body)=>body,btn:()=>'',statusBadgeHtml:()=>''});
+  assert.match(html,/id="normaTitle"[^>]*value="Judul lama"/);
+  assert.match(html,/id="normaText"[^>]*>Isi lama</);
+  assert.doesNotMatch(html,/id="normaEnabled"[^>]*checked/);
+});
+
 test('view Control terdaftar sebagai segmen Norma', () => {
   const view = require('../src/control/views/norma.js');
   assert.equal(view.def.label, 'Norma');

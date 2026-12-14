@@ -21,10 +21,13 @@ const clean = (v, n) => String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f
 
 // Mirrors cognitive.cjs cognitionV5DataRoot so the API store and the turn
 // context always read the same file.
-function defaultNormaFile() {
-  if (process.env.DAMAR_COGNITION_V5_ROOT) return path.join(process.env.DAMAR_COGNITION_V5_ROOT, 'cognition-v5', 'norma.json');
+function cognitionV5DataRoot() {
+  if (process.env.DAMAR_COGNITION_V5_ROOT) return process.env.DAMAR_COGNITION_V5_ROOT;
   const localApp = process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local');
-  return path.join(localApp, 'DAMAR', 'profile', 'cognition-v5', 'norma.json');
+  return path.join(localApp, 'DAMAR', 'profile');
+}
+function defaultNormaFile() {
+  return path.join(cognitionV5DataRoot(), 'cognition-v5', 'norma.json');
 }
 
 function seedNorms() {
@@ -126,4 +129,4 @@ function createNormaStore({ file } = {}) {
   return { status, create, update, remove, reset, file: storeFile };
 }
 
-module.exports = { createNormaStore, defaultNormaFile, seedNorms, normalize };
+module.exports = { cognitionV5DataRoot, createNormaStore, defaultNormaFile, seedNorms, normalize };

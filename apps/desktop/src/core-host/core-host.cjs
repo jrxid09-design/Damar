@@ -342,6 +342,7 @@ async function child(directory, resume, recovered = false) {
   const prodDataRoot = path.resolve(process.env.DAMAR_USER_LOCALAPPDATA || process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'DAMAR').toLowerCase();
   const isProdDataRoot = !DATA_ROOT || path.resolve(DATA_ROOT).toLowerCase() === prodDataRoot;
   if (fixturesEnabled && (process.env.NODE_ENV !== 'test' || PORT === 29623 || isProdDataRoot)) throw Error('FIXTURES_REQUIRE_ISOLATED_TEST_ENVIRONMENT');
+  if (fixturesEnabled) process.env.DAMAR_COGNITION_V5_ROOT = directory;
   const providers = {};
   if (fixturesEnabled) {
     const { createOfflineProvider } = require('./offline-provider.cjs');
@@ -992,7 +993,7 @@ async function child(directory, resume, recovered = false) {
       // Norma constitution: Owner-adjustable CRUD, persisted profile copy
       // seeded from the ratified constitution; same file the cognition
       // layer reads each turn, so Control edits apply on the next turn.
-      norma: require('./cognition-v5/norma-store.cjs').createNormaStore(fixturesEnabled ? { file: path.join(directory, 'norma.json') } : {}),
+      norma: require('./cognition-v5/norma-store.cjs').createNormaStore(),
       // Core-owned MCP server (Fondasi24 WS1): single source of truth on port 29623 (/mcp),
       // using persistent MCP token stored in the main data root.
       mcpWorkers: require('./mcp-workers.cjs').createMcpWorkersBinding({ installRoot: INSTALL_ROOT, coreMcp }),
