@@ -4194,7 +4194,7 @@
 
         // 1. Atmospheric outer Fresnel glow
         const haloR = baseR * 1.46;
-        const outerGrad = gCtx.createRadialGradient(cx, cy, baseR * 0.86, cx, cy, haloR);
+        const outerGrad = gCtx.createRadialGradient(cx, cy, baseR, cx, cy, haloR);
         const haloStops = [
           [0, 0], [0.18, 0.012], [0.30, 0.035], [0.40, 0.075], [0.48, 0.13],
           [0.56, 0.19], [0.63, 0.22], [0.70, 0.20], [0.78, 0.145], [0.86, 0.085],
@@ -4215,10 +4215,11 @@
         if (q !== "minimal") drawOrbitalRing(cx, cy, baseR * 1.24, 0.34, nowSec * 0.18, true);
 
         // 3. Transparent Obsidian-Gold Core Sphere
-        const sphereGrad = gCtx.createRadialGradient(cx - baseR * 0.25, cy - baseR * 0.25, baseR * 0.1, cx, cy, baseR);
-        sphereGrad.addColorStop(0, themeRgba(themePalette().accent, 0.20));
-        sphereGrad.addColorStop(0.7, "rgba(8, 8, 10, 0.78)");
-        sphereGrad.addColorStop(1, themeRgba(themePalette().accent, 0.28));
+        const sphereGrad = gCtx.createRadialGradient(cx, cy, 0, cx, cy, baseR);
+        sphereGrad.addColorStop(0, themeRgba(themePalette().accent, 0.10));
+        sphereGrad.addColorStop(0.55, themeRgba(themePalette().accent, 0.12));
+        sphereGrad.addColorStop(0.85, themeRgba(themePalette().accent2, 0.16));
+        sphereGrad.addColorStop(1, themeRgba(themePalette().accent2, 0.20));
         gCtx.fillStyle = sphereGrad;
         gCtx.beginPath();
         gCtx.arc(cx, cy, baseR, 0, Math.PI * 2);
