@@ -844,6 +844,16 @@
     .globe-float-left:hover { transform: perspective(600px) rotateY(4deg); }
     .globe-float-right:hover { transform: translateY(-2px); }
 
+    .theme-dropdown { position: relative; display: inline-block; }
+    .theme-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; width: 190px; padding: 6px; border-radius: 10px; background: rgba(12,13,16,0.97); border: 1px solid rgba(var(--accent-rgb),0.45); box-shadow: 0 14px 34px rgba(0,0,0,0.55); }
+    .theme-menu[hidden] { display: none; }
+    .theme-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text-primary); font-size: 11.5px; text-align: left; cursor: pointer; }
+    .theme-option:hover, .theme-option.active { background: rgba(var(--accent-rgb),0.16); }
+    .theme-swatch { width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; border: 1px solid rgba(255,255,255,0.35); }
+    .theme-custom-row { display: flex; align-items: center; gap: 6px; padding: 7px 8px 3px; border-top: 1px solid rgba(255,255,255,0.12); margin-top: 4px; }
+    .theme-custom-row[hidden] { display: none; }
+    .theme-custom-row input[type="color"] { width: 34px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+    .theme-custom-row input[type="text"] { width: 76px; min-width: 0; }
     .gfc-title {
       font-size: 9.5px;
       font-weight: 600;
@@ -1987,7 +1997,16 @@
           <option value="low">Grafis: Low</option>
           <option value="minimal">Grafis: Minimal</option>
         </select>
-        <button class="ember-btn" id="btnTheme" title="Pilih tema Cybersec">Theme</button>
+        <span class="theme-dropdown"><button class="ember-btn" id="btnTheme" title="Pilih tema Cybersec" aria-haspopup="menu" aria-expanded="false">Theme</button><span class="theme-menu" id="themeMenu" role="menu" hidden>
+          <button class="theme-option" data-theme-option="emas"><span class="theme-swatch" style="background:#d4af37"></span>Damar Emas</button>
+          <button class="theme-option" data-theme-option="hacker"><span class="theme-swatch" style="background:#00ff66"></span>Hacker</button>
+          <button class="theme-option" data-theme-option="merah"><span class="theme-swatch" style="background:#ff3b30"></span>Merah Serangan</button>
+          <button class="theme-option" data-theme-option="biru"><span class="theme-swatch" style="background:#2ea8ff"></span>Biru Intelijen</button>
+          <button class="theme-option" data-theme-option="ungu"><span class="theme-swatch" style="background:#a855f7"></span>Ungu Forensik</button>
+          <button class="theme-option" data-theme-option="putih"><span class="theme-swatch" style="background:#f5f5f5"></span>Putih Operasi</button>
+          <button class="theme-option" data-theme-option="custom"><span class="theme-swatch" style="background:linear-gradient(135deg,#ff3b30,#d4af37,#2ea8ff)"></span>Custom</button>
+          <span class="theme-custom-row" id="themeCustomRow" hidden><input type="color" id="themeCustomColor" value="#00e5ff" aria-label="Warna aksen custom"><input type="text" id="themeCustomHex" value="#00e5ff" aria-label="Kode warna custom"><button class="ember-btn" id="themeCustomApply">Pakai</button></span>
+        </span></span>
         <button class="ember-btn" id="btnOpenAi" title="Buka DAMAR AI & Werkudara Supervisory">AI Layer</button>
       </div>
 
@@ -5298,7 +5317,6 @@
         { id: "topology", name: "Network Topology", full: "Network Topology", dock: false, icon: `<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><line x1="12" y1="7" x2="6" y2="17"/><line x1="12" y1="7" x2="18" y2="17"/>` },
         { id: "policy", name: "Security Policy", full: "Security Policy & Audit", dock: false, icon: `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>` },
         { id: "reports", name: "Security Reports", full: "Security Reports", dock: false, icon: `<path d="M4 19V5M4 19h16M8 14l3-4 4 3 4-6"/>` },
-        { id: "theme", name: "Theme", full: "Theme Cybersec", dock: false, icon: `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z"/>` },
         { id: "ai", name: "DAMAR AI", full: "DAMAR AI & Werkudara Supervisory", dock: false, icon: `<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/>` }
       ];
 
@@ -6120,7 +6138,44 @@
           try { localStorage.setItem("damar_quality", e.target.value); } catch (_err) {}
           showToast("Profil grafis diatur ke " + e.target.value.toUpperCase() + ".");
         });
-        document.getElementById("btnTheme").addEventListener("click", () => openAppWindow("theme"));
+        const themeMenu = document.getElementById("themeMenu");
+        const themeCustomRow = document.getElementById("themeCustomRow");
+        const syncThemeMenu = () => {
+          document.querySelectorAll("[data-theme-option]").forEach(btn => btn.classList.toggle("active", btn.dataset.themeOption === state.theme));
+          themeCustomRow.hidden = state.theme !== "custom";
+          const color = document.getElementById("themeCustomColor");
+          const hex = document.getElementById("themeCustomHex");
+          if (color && /^#[a-f0-9]{6}$/i.test(state.customAccent)) color.value = state.customAccent;
+          if (hex) hex.value = state.customAccent;
+        };
+        document.getElementById("btnTheme").addEventListener("click", (e) => {
+          e.stopPropagation();
+          themeMenu.hidden = !themeMenu.hidden;
+          e.currentTarget.setAttribute("aria-expanded", String(!themeMenu.hidden));
+          syncThemeMenu();
+        });
+        themeMenu.addEventListener("click", (e) => e.stopPropagation());
+        document.addEventListener("click", () => { themeMenu.hidden = true; });
+        document.querySelectorAll("[data-theme-option]").forEach(btn => btn.addEventListener("click", () => {
+          const name = btn.dataset.themeOption;
+          if (name === "custom") {
+            themeCustomRow.hidden = false;
+            applyTheme("custom", document.getElementById("themeCustomColor").value);
+          } else {
+            applyTheme(name);
+            themeMenu.hidden = true;
+          }
+          syncThemeMenu();
+        }));
+        document.getElementById("themeCustomColor").addEventListener("input", (e) => {
+          document.getElementById("themeCustomHex").value = e.target.value;
+          applyTheme("custom", e.target.value);
+        });
+        document.getElementById("themeCustomApply").addEventListener("click", () => {
+          const value = document.getElementById("themeCustomHex").value.trim();
+          if (/^#[a-f0-9]{6}$/i.test(value)) applyTheme("custom", value);
+          syncThemeMenu();
+        });
         document.getElementById("btnOpenAi").addEventListener("click", () => openAppWindow("ai"));
         document.getElementById("btnSatellites").addEventListener("click", (e) => {
           state.satellitesOn = !state.satellitesOn;
