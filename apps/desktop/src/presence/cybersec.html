@@ -3534,6 +3534,16 @@
         if (state.dataMode === "LIVE") { syncLiveView(); refreshActionState(false); }
       });
 
+      window.DAMAR_CYBERSEC = {
+        get state() { return state; },
+        refreshActionState,
+        cyberAction,
+        actionData,
+        openAppWindow,
+        setGlobeMode,
+        renderModeDetail,
+      };
+
       // Expose clean structured adapter contract for DAMAR backend integration
       window.DAMAR_API = {
         version: "2.1.0-ember-live",

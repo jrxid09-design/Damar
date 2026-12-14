@@ -612,6 +612,7 @@ test('cybersec-dock: every mode and dock app has distinct real function, defense
   assert.ok(cyberHtml.indexOf('id="globeModeBar"') < cyberHtml.indexOf('id="modeDetailPanel"'), 'mode detail panel must sit below mode buttons, not overlay globe');
   assert.equal(cyberHtml.includes('.mode-detail-panel {\n      position: absolute'), false, 'mode detail panel must not overlay globe or mode buttons');
   assert.ok(cyberHtml.includes('modeDetailToggle') && cyberHtml.includes('modeDetailClose'), 'mode detail panel must collapse and close');
+  assert.ok(cyberHtml.includes('window.DAMAR_CYBERSEC'), 'panel API must be exposed for live verification');
   assert.ok(cyberHtml.includes('Tidak ada hack back'), 'hack-back boundary must be explicit');
   assert.ok(cyberHtml.includes('getActiveIncidents().forEach(inc => cmds.push('), 'Command Palette must list active incidents');
 });
