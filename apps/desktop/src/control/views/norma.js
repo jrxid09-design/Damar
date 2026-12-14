@@ -113,7 +113,7 @@
       { span: 12, badge: H.statusBadgeHtml('READY', 'Tersimpan di profil · CRUD penuh') });
     return html + '</div>';
   }
-  var def = { label: 'Norma', group: 'Workspace', icon: '<path d="M12 3v18M5 7l7-4 7 4M5 7v6a3.5 3.5 0 0 0 7 0V7M12 7v6a3.5 3.5 0 0 0 7 0V7"/>', render: render };
+  var def = { label: 'Norma', group: 'Damar Mind', icon: '<path d="M12 3v18M5 7l7-4 7 4M5 7v6a3.5 3.5 0 0 0 7 0V7M12 7v6a3.5 3.5 0 0 0 7 0V7"/>', render: render };
   if (root.DamarControl && root.DamarControl.registerView) root.DamarControl.registerView('norma', def);
   if (typeof module !== 'undefined' && module.exports) module.exports = { def: def, state: st };
 })(typeof window !== 'undefined' ? window : globalThis);

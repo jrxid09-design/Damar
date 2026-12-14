@@ -254,7 +254,7 @@
   if (root.DamarControl && typeof root.DamarControl.registerView === 'function') {
     root.DamarControl.registerView('damar-notch', {
       label: 'Damar Notch',
-      group: 'Workspace',
+      group: 'Damar Organs',
       icon: '<rect x="5" y="4" width="14" height="5" rx="2.5"/><rect x="3" y="12" width="18" height="8" rx="2"/>',
       render: render,
     });

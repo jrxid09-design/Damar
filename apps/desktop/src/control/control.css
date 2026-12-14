@@ -345,6 +345,7 @@ body {
 
 .sidebar-nav {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--sp-3) 10px;
   display: flex;
@@ -396,6 +397,11 @@ body {
   position: relative;
 }
 
+.nav-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nav-item-left {
   display: flex;
   align-items: center;

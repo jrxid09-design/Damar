@@ -170,7 +170,7 @@
   // Interface language: Core setting cli.language (shared by the CLI and Control). Indonesian is the product default.
   var LANG = 'id';
   var ID = {
-    'Workspace': 'Ruang kerja', 'Overview': 'Ikhtisar', 'Sessions': 'Sesi', 'Usage': 'Pemakaian', 'Automations': 'Otomasi', 'AI Infrastructure': 'Infrastruktur AI',
+    'Workspace': 'Ruang kerja', 'Summary': 'Ringkasan', 'Damar Mind': 'Pikiran Damar', 'Damar Organs': 'Organ Damar', 'Models & Providers': 'Model dan Provider', 'Tools & Capabilities': 'Kemampuan', 'System': 'Sistem', 'Security': 'Keamanan', 'Overview': 'Ikhtisar', 'Sessions': 'Sesi', 'Usage': 'Pemakaian', 'Automations': 'Otomasi', 'AI Infrastructure': 'Infrastruktur AI',
     'Capabilities Hub': 'Pusat Kapabilitas', 'Models': 'Model', 'Providers': 'Provider', 'Skills': 'Skill', 'Plugins': 'Plugin', 'MCP Servers': 'Server MCP',
     'DAMAR Intelligence': 'Kecerdasan DAMAR', 'Memory & Continuity': 'Memori & Kontinuitas', 'Development': 'Pengembangan', 'Runtime': 'Runtime', 'Logs': 'Log',
     'Diagnostics': 'Diagnostik', 'Administration': 'Administrasi', 'Security & Governance': 'Keamanan & Tata Kelola', 'Settings': 'Pengaturan', 'Damar CLI': 'Damar CLI',
@@ -974,36 +974,45 @@
   // 4. NAVIGATION (prototype groups; labels map to real Core data)
   // ==========================================================================
   var NAV_GROUPS = [
-    { group: 'Workspace', items: [
+    { group: 'Summary', items: [
       { id: 'overview', label: 'Overview', icon: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>' },
       { id: 'activity', label: 'Sessions', icon: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>', badgeFn: function () { var d = LIVE.d('sessions'); return d ? d.sessions.length : null; } },
-      { id: 'tasks', label: 'Usage', icon: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>' },
-      { id: 'automations', label: 'Automations', icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/>' }
+      { id: 'tasks', label: 'Usage', icon: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>' }
     ] },
-    { group: 'AI Infrastructure', items: [
-      { id: 'capabilities', label: 'Capabilities Hub', icon: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>', badgeFn: function () { var d = LIVE.d('tools'); return d ? d.total : null; } },
-      { id: 'models', label: 'Models', icon: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>' },
-      { id: 'providers', label: 'Providers', icon: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>', badgeFn: function () { var d = LIVE.d('provider'); return d ? d.providers.filter(function (p) { return p.executable; }).length + ' exec' : null; }, badgeClass: 'badge-warn' },
-      { id: 'skills', label: 'Skills', icon: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>' },
-      { id: 'plugins', label: 'Plugins', icon: '<path d="M12 2v4m-4-2v4m8-4v4M6 6h12a2 2 0 0 1 2 2v5a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6V8a2 2 0 0 1 2-2zm4 13v3m4-3v3"/>' },
-      { id: 'mcp', label: 'MCP Servers', icon: '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>' }
-    ] },
-    { group: 'DAMAR Intelligence', items: [
+    { group: 'Damar Mind', items: [
+      { id: 'norma', label: 'Norma', icon: '<path d="M12 3v18M5 7l7-4 7 4M5 7v6a3.5 3.5 0 0 0 7 0V7M12 7v6a3.5 3.5 0 0 0 7 0V7"/>' },
+      { id: 'memory', label: 'Memory & Continuity', icon: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>' },
       { id: 'discussions', label: 'Discussions', icon: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', badgeFn: function () { var d = LIVE.d('discussions'); return d ? d.discussions.filter(function (x) { return x.state === 'RUNNING'; }).length + ' live' : null; } },
+      { id: 'pandawa', label: 'Pandawa', icon: '<circle cx="12" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><line x1="10.5" y1="8.5" x2="7.5" y2="15.5"/><line x1="13.5" y1="8.5" x2="16.5" y2="15.5"/><line x1="9" y1="18" x2="15" y2="18"/>', badgeFn: function () { var d = LIVE.d('runs'); return d ? d.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length + ' active' : null; } }
+    ] },
+    { group: 'Damar Organs', items: [
       { id: 'projects', label: 'Projects', icon: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
-      { id: 'pandawa', label: 'Pandawa', icon: '<circle cx="12" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><line x1="10.5" y1="8.5" x2="7.5" y2="15.5"/><line x1="13.5" y1="8.5" x2="16.5" y2="15.5"/><line x1="9" y1="18" x2="15" y2="18"/>', badgeFn: function () { var d = LIVE.d('runs'); return d ? d.runs.filter(function (r) { return TERMINAL.indexOf(r.state) < 0; }).length + ' active' : null; } },
+      { id: 'automations', label: 'Automations', icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/>' },
+      { id: 'damar-notch', label: 'Damar Notch', icon: '<rect x="5" y="4" width="14" height="5" rx="2.5"/><rect x="3" y="12" width="18" height="8" rx="2"/>' },
       { id: 'matadewa', label: 'Mata Dewa', icon: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>' },
       { id: 'cyber', label: 'Damar Cyber', icon: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
-      { id: 'memory', label: 'Memory & Continuity', icon: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>' }
+      { id: 'finance', label: 'Finance', icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.3-3 2.3-1.4 0-2.6-.6-3.2-1.7"/>' }
     ] },
-    { group: 'Development', items: [
-      { id: 'cli', label: 'Damar CLI', icon: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
+    { group: 'Models & Providers', items: [
+      { id: 'providers', label: 'Providers', icon: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>', badgeFn: function () { var d = LIVE.d('provider'); return d ? d.providers.filter(function (p) { return p.executable; }).length + ' exec' : null; }, badgeClass: 'badge-warn' },
+      { id: 'models', label: 'Models', icon: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>' }
+    ] },
+    { group: 'Tools & Capabilities', items: [
+      { id: 'capabilities', label: 'Capabilities Hub', icon: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>', badgeFn: function () { var d = LIVE.d('tools'); return d ? d.total : null; } },
+      { id: 'skills', label: 'Skills', icon: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>' },
+      { id: 'plugins', label: 'Plugins', icon: '<path d="M12 2v4m-4-2v4m8-4v4M6 6h12a2 2 0 0 1 2 2v5a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6V8a2 2 0 0 1 2-2zm4 13v3m4-3v3"/>' },
+      { id: 'mcp', label: 'MCP Servers', icon: '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>' },
+      { id: 'mcp-harnesses', label: 'Katalog Harness (MCP)', icon: '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.6" y1="7.5" x2="10.7" y2="15.2"/><line x1="15.4" y1="7.5" x2="13.3" y2="15.2"/>' },
+      { id: 'mcp-productivity', label: 'Produktivitas (MCP)', icon: '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>' }
+    ] },
+    { group: 'System', items: [
       { id: 'runtime', label: 'Runtime', icon: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>' },
       { id: 'logs', label: 'Logs', icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>' },
-      { id: 'diagnostics', label: 'Diagnostics', icon: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>' }
+      { id: 'diagnostics', label: 'Diagnostics', icon: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>' },
+      { id: 'cli', label: 'Damar CLI', icon: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' }
     ] },
-    { group: 'Administration', items: [
-      { id: 'security', label: 'Security & Governance', icon: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', badgeFn: function () { var d = LIVE.d('safety'); return d ? (d.stopped ? 'STOP' : d.risk.destructive + ' destr.') : null; }, badgeClass: 'badge-crit' },
+    { group: 'Security', items: [
+      { id: 'security', label: 'Security & Governance', icon: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', badgeFn: function () { var d = LIVE.d('safety'); return d ? (d.stopped ? 'STOP' : d.risk ? d.risk.destructive + ' destr.' : null) : null; }, badgeClass: 'badge-crit' },
       { id: 'settings', label: 'Settings', icon: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
     ] }
   ];
@@ -3865,7 +3874,7 @@
     });
   }
   function updateHeader() {
-    var groupName = 'Workspace', label = 'Overview';
+    var groupName = 'Summary', label = 'Overview';
     NAV_GROUPS.forEach(function (g) { g.items.forEach(function (i) { if (i.id === state.activeView) { groupName = g.group; label = i.label; } }); });
     document.getElementById('breadcrumbGroup').textContent = L(groupName);
     document.getElementById('breadcrumbTitle').textContent = L(label);
@@ -4071,7 +4080,7 @@
     VIEWS[id] = function () { return def.render(helpers); };
     var found = false;
     NAV_GROUPS.forEach(function (g) { g.items.forEach(function (it) { if (it.id === id) { found = true; if (def.label) it.label = def.label; if (def.icon) it.icon = def.icon; delete it.badgeFn; } }); });
-    if (!found) { var g = NAV_GROUPS.filter(function (x) { return x.group === def.group; })[0] || NAV_GROUPS[2]; g.items.push({ id: id, label: def.label || id, icon: def.icon || '<circle cx="12" cy="12" r="9"/>' }); }
+    if (!found) { var g = NAV_GROUPS.filter(function (x) { return x.group === def.group; })[0] || NAV_GROUPS.filter(function (x) { return x.group === 'Tools & Capabilities'; })[0] || NAV_GROUPS[0]; g.items.push({ id: id, label: def.label || id, icon: def.icon || '<circle cx="12" cy="12" r="9"/>' }); }
     if (typeof document !== 'undefined' && document.getElementById('dashboardShell')) renderAll();
   }
   var helpers = { escapeHtml: escapeHtml, statusBadgeHtml: statusBadgeHtml, pageHeader: pageHeader, panel: panel, table: table, cardTable: cardTable, cardGrid: cardGrid, gridCard: gridCard,

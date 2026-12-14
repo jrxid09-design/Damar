@@ -124,7 +124,7 @@
       { span: 12, flush: true, badge: H.statusBadgeHtml('READY', 'Terhubung · ledger lokal') });
     return html + '</div>';
   }
-  var def = { label: 'Finance', group: 'Workspace', icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.3-3 2.3-1.4 0-2.6-.6-3.2-1.7"/>', render: render };
+  var def = { label: 'Finance', group: 'Damar Organs', icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.3-3 2.3-1.4 0-2.6-.6-3.2-1.7"/>', render: render };
   if (root.DamarControl && root.DamarControl.registerView) root.DamarControl.registerView('finance', def);
   if (typeof module !== 'undefined' && module.exports) module.exports = { def: def, state: fin };
 })(typeof window !== 'undefined' ? window : globalThis);

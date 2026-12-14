@@ -21,7 +21,7 @@ function makeHelpers() {
 
 test('ADDENDUM-15: view Control mcp-harnesses merender seluruh katalog data-driven, ikon asli, dan bebas em-dash', () => {
   assert.equal(viewMod.def.label, 'Katalog Harness (MCP)');
-  assert.equal(viewMod.def.group, 'AI Infrastructure');
+  assert.equal(viewMod.def.group, 'Tools & Capabilities');
 
   const catalog = resolveHarnessCatalog({
     endpoint: 'http://127.0.0.1:3000/mcp',

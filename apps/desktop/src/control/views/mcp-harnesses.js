@@ -381,7 +381,7 @@
 
   var def = {
     label: 'Katalog Harness (MCP)',
-    group: 'AI Infrastructure',
+    group: 'Tools & Capabilities',
     icon: '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.6" y1="7.5" x2="10.7" y2="15.2"/><line x1="15.4" y1="7.5" x2="13.3" y2="15.2"/>',
     render: render,
   };

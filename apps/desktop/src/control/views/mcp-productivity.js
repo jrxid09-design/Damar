@@ -196,7 +196,7 @@
     });
   }
 
-  var def = { label: 'Produktivitas (MCP)', group: 'AI Infrastructure', icon: '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>', render: render };
+  var def = { label: 'Produktivitas (MCP)', group: 'Tools & Capabilities', icon: '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>', render: render };
   if (root.DamarControl && root.DamarControl.registerView) root.DamarControl.registerView('mcp-productivity', def);
   if (typeof module !== 'undefined' && module.exports) module.exports = { def: def, state: mp };
 })(typeof window !== 'undefined' ? window : globalThis);
