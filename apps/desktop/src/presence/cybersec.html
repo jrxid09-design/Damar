@@ -819,12 +819,30 @@
     }
 
     .globe-float-right {
-      right: 2px;
-      transform: perspective(600px) rotateY(-14deg);
+      right: 6px;
+      width: 172px;
+      max-width: calc(100% - 12px);
+      box-sizing: border-box;
+      overflow: hidden;
+      transform: none;
+    }
+    .globe-float-right .gfc-actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .globe-float-right .gfc-actions .ember-btn {
+      min-width: 0;
+      padding: 3px 2px;
+      font-size: 9.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .globe-float-left:hover { transform: perspective(600px) rotateY(4deg); }
-    .globe-float-right:hover { transform: perspective(600px) rotateY(-4deg); }
+    .globe-float-right:hover { transform: translateY(-2px); }
 
     .gfc-title {
       font-size: 9.5px;
@@ -1990,10 +2008,10 @@
           <div class="gfc-title">Telemetri 3D</div>
           <div class="gfc-row"><span>FPS</span><span class="gfc-val mono" id="gfcFps">60</span></div>
           <div class="gfc-row"><span>Buffer</span><span class="gfc-val mono" id="gfcBuffer">128/256</span></div>
-          <div style="display:flex;gap:4px;margin-top:6px;">
-            <button class="ember-btn" id="btnGlobeReset" style="flex:1;padding:2px 4px;font-size:9.5px;">Reset</button>
-            <button class="ember-btn" id="btnGlobePause" style="flex:1;padding:2px 4px;font-size:9.5px;">Jeda</button>
-            <button class="ember-btn active" id="btnSatellites" style="flex:1;padding:2px 4px;font-size:9.5px;" title="Satelit live CelesTrak SGP4">Satelit</button>
+          <div class="gfc-actions">
+            <button class="ember-btn" id="btnGlobeReset" >Reset</button>
+            <button class="ember-btn" id="btnGlobePause" >Jeda</button>
+            <button class="ember-btn active" id="btnSatellites"  title="Satelit live CelesTrak SGP4">Satelit</button>
           </div>
         </aside>
 
@@ -4069,7 +4087,7 @@
       function resizeCanvasHiDPI(canvas) {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
-        const dpr = Math.min(window.devicePixelRatio || 1, state.quality === "low" || state.quality === "minimal" ? 1 : 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, state.quality === "low" || state.quality === "minimal" ? 1 : 1.5);
         const w = Math.floor(rect.width * dpr);
         const h = Math.floor(rect.height * dpr);
         if (canvas.width !== w || canvas.height !== h) {
@@ -4134,18 +4152,30 @@
       }
       function renderSatellites(cx, cy, baseR, rotY, rotX) {
         if (!state.satellitesOn || !state.satellites.length || !window.satellite?.propagate) return;
-        const now = new Date();
-        const gmst = window.satellite.gstime(now);
+        const nowMs = Date.now();
+        if (!state._satCache || nowMs - state._satCacheAt >= 125) {
+          state._satCacheAt = nowMs;
+          state._satCache = [];
+          const cacheDate = new Date(nowMs);
+          const gmstCache = window.satellite.gstime(cacheDate);
+          for (const sat of state.satellites) {
+            try {
+              const pv = window.satellite.propagate(sat.satrec, cacheDate);
+              if (!pv?.position) continue;
+              const geo = window.satellite.eciToGeodetic(pv.position, gmstCache);
+              state._satCache.push({ name: sat.name, lat: window.satellite.degreesLat(geo.latitude), lon: window.satellite.degreesLong(geo.longitude), altKm: geo.height, at: cacheDate.toISOString() });
+            } catch {}
+          }
+          if (state._satCache[0]) state.satelliteSample = { ...state._satCache[0] };
+        }
+        const now = new Date(nowMs);
         const palette = themePalette();
         let drawn = 0;
-        for (const sat of state.satellites) {
+        for (const sat of state._satCache) {
           try {
-            const pv = window.satellite.propagate(sat.satrec, now);
-            if (!pv?.position) continue;
-            const geo = window.satellite.eciToGeodetic(pv.position, gmst);
-            const lat = window.satellite.degreesLat(geo.latitude);
-            const lon = window.satellite.degreesLong(geo.longitude);
-            const altKm = Math.max(0, geo.height || 0);
+            const lat = sat.lat;
+            const lon = sat.lon;
+            const altKm = sat.altKm;
             const radius = 1.06 + Math.min(0.30, altKm / 30000);
             const v = latLonToVec3(lat, lon);
             const r = rotateVec3({ x: v.x * radius, y: v.y * radius, z: v.z * radius }, rotY, rotX);
@@ -4238,7 +4268,7 @@
         gCtx.strokeStyle = themeRgba(themePalette().accent2, 0.42);
         gCtx.lineWidth = 1.1;
         gCtx.shadowColor = themePalette().accent2;
-        gCtx.shadowBlur = 18;
+        gCtx.shadowBlur = 0;
         gCtx.beginPath();
         gCtx.arc(cx, cy, baseR, 0, Math.PI * 2);
         gCtx.stroke();
@@ -4425,7 +4455,7 @@
                 gCtx.lineCap = "round";
                 gCtx.lineJoin = "round";
                 gCtx.shadowColor = arcStroke;
-                gCtx.shadowBlur = q === "minimal" ? 0 : 7;
+                gCtx.shadowBlur = 0;
                 for (let s = 1; s < arcPoints.length; s++) {
                   const a = arcPoints[s - 1];
                   const b = arcPoints[s];
@@ -6247,8 +6277,11 @@
         if (document.visibilityState === "visible") {
           const nowSec = ts * 0.001;
           renderGlobe(nowSec);
-          renderRadar(nowSec);
-          renderThreatMap(nowSec);
+          if (!state._lastSideRender || ts - state._lastSideRender >= 66) {
+            state._lastSideRender = ts;
+            renderRadar(nowSec);
+            renderThreatMap(nowSec);
+          }
 
           frameCount++;
           if (ts - lastFpsTime >= 1000) {
