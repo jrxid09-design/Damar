@@ -429,6 +429,9 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       if (remember !== undefined && typeof remember !== 'boolean') fail('CONNECT_REQUEST_INVALID', 400);
       // Rename / allowance changes on an existing connection touch no endpoint (no /models fetch).
       const metadataOnly = !!existing && baseUrl === undefined && apiKey === undefined && model === undefined && remember === undefined;
+      // Remote https endpoints need a key (new or already stored); fail clearly instead of probing /models
+      // unauthenticated and surfacing a generic upstream 401. Model stays optional at connect time.
+      if (!metadataOnly && /^https:\/\//.test(url) && apiKey === undefined && !hasAnyKey(id)) fail('PROVIDER_AUTH_REQUIRED', 424);
       const models = metadataOnly ? null : withCatalog(existing || { extraModels: [], aliases: {} }, await fetchFor(id, url, apiKey));
       checkVersion(expectedVersion);
       if (model !== undefined && !authorization(id, url, model)) fail('LIVE_MODEL_NOT_AUTHORIZED', 403);
