@@ -2,6 +2,15 @@
 const test=require('node:test'), assert=require('node:assert/strict');
 const path=require('node:path'), fs=require('node:fs'), os=require('node:os');
 const {spawnSync}=require('node:child_process');
+test('one-shot chat distinguishes a real reply from stream errors and empty output',async()=>{
+  const {chat}=require('../../../src/cli/commands.js');
+  const run=events=>chat({messages:[],client:{streamChat:async(_,emit)=>events.forEach(emit)}},'halo');
+  const chunk={event:'chunk',data:{delta:'Selamat'}};
+  assert.equal(await run([]),false);
+  assert.equal(await run([chunk,{event:'error',data:{message:'no model'}}]),false);
+  assert.equal(await run([chunk]),true);
+});
+
 test('Windows launcher uses system Node in a clone without the packaged executable',{skip:process.platform!=='win32'},t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'damar clone '));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

@@ -48,6 +48,7 @@ async function chat(session, text) {
 
     let answer = "";
     let printedHeader = false;
+    let failed = false;
 
     // Label aktor gaya agent-CLI: amber = Damar (identitas).
     const label = `${c.amber("◆")} ${c.amber.bold("Damar")}`;
@@ -79,6 +80,7 @@ async function chat(session, text) {
                 }
 
                 else if (event === "error") {
+                    failed = true;
                     console.log(`\n  ${symbols.err} ${c.danger(data.message)}`);
                 }
 
@@ -88,9 +90,9 @@ async function chat(session, text) {
 
         process.stdout.write("\n");
 
-        if (answer) {
-            session.messages.push({ role: "assistant", content: answer });
-        }
+        if (failed || !answer.trim()) return false;
+        session.messages.push({ role: "assistant", content: answer });
+        return true;
 
     }
 
@@ -103,6 +105,7 @@ async function chat(session, text) {
             console.log(`  ${symbols.err} ${c.danger(error.message)}`);
         }
 
+        return false;
     }
 
     finally {
