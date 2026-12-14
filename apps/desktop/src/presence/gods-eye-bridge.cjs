@@ -7483,7 +7483,7 @@ function createGodsEyeBridge(opts = {}) {
       : [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'];
     const targetUrl = `http://127.0.0.1:${port}`;
     try {
-      const childEnv = { ...process.env, RADIO_PRIORITY_COUNTRIES: 'ID', CCTV_MAX_SOURCES: '8000', CCTV_QUEBEC_ENABLED: '0', CCTV_WORLD_CAMERAS_ENABLED: '0' };
+      const childEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1', RADIO_PRIORITY_COUNTRIES: 'ID', CCTV_MAX_SOURCES: '8000', CCTV_QUEBEC_ENABLED: '0', CCTV_WORLD_CAMERAS_ENABLED: '0' };
       const idCctvFile = path.join(__dirname, 'gev-id-cameras.json');
       if (fs.existsSync(idCctvFile)) {
         childEnv.CCTV_SOURCES_FILE = idCctvFile;

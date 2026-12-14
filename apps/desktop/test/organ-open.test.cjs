@@ -57,6 +57,28 @@ describe('Perintah buka organ Damar', () => {
     assert.equal(organAction('cybersec', 'ui-1').id, 'ui-1');
   });
 
+  it('Mata Dewa opens monitoring immediately and starts the globe once across renders', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '../src/presence/renderer/idle_present.html'), 'utf8');
+    const start = html.indexOf("if (key === 'matadewa') {");
+    const body = html.slice(start, html.indexOf('const connectedNow', start));
+    let starts = 0;
+    const stage = {querySelector:()=>null};
+    const presenceTruth = {matadewa:{areas:[{name:'Jakarta'}]}};
+    const context = {window:{},stage,presenceTruth,currentWorkspace:'matadewa',esc:String,key:'matadewa',
+      renderWorkspaceContent:()=>{},canonicalAdapter:{request:(url,method)=>{
+        if(method==='POST') starts++;
+        return new Promise(()=>{});
+      }}};
+    const run = () => require('node:vm').runInNewContext('(function(){'+body+'})()',context);
+    run();run();
+    assert.match(stage.innerHTML,/Jakarta/);
+    assert.doesNotMatch(stage.innerHTML,/Jalankan Mata Dewa/);
+    assert.equal(starts,1);
+    presenceTruth.godsEye={running:true,url:'http://127.0.0.1:5199'};
+    run();
+    assert.match(stage.innerHTML,/id="godsEyeFrame"/);
+  });
+
   it('jalur aksi UI terpasang di Presence, Core, dan tool Damar', () => {
     const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     const main = read('src/presence/main.cjs');

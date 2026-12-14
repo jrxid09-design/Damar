@@ -3758,6 +3758,7 @@
       if (currentWorkspace === key) { returnToOrb(); return; }
       if (currentWorkspace === 'developer' && key !== 'developer') teardownDeveloperModuleFrame();
       currentWorkspace = key;
+      if (key === 'matadewa') window.__geFailed = false;
       canonicalAdapter.refresh();
       document.querySelectorAll('.interactive-card').forEach(c => c.classList.remove('active-card'));
       if (cardEl) cardEl.classList.add('active-card');
@@ -4414,27 +4415,31 @@
           if (g?.running && g?.url) {
             return `<div style="flex:1;min-height:0;display:flex;"><iframe id="godsEyeFrame" src="${esc(g.url)}" title="Mata Dewa 3D" style="width:100%;height:100%;flex:1;border:none;border-radius:12px;background:#050608;" allow="geolocation"></iframe></div>`;
           }
-          if (g?.reason === 'REPO_NOT_FOUND') {
-            return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><div class="mdw-note">Repositori Mata Dewa belum ditemukan di perangkat.</div></div>`;
-          }
-          if (g?.reason === 'DEPENDENCIES_NOT_INSTALLED') {
-            return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><div class="mdw-note">Dependensi Mata Dewa belum dipasang di folder repositori.</div></div>`;
-          }
-          return `<div style="flex:1;display:flex;align-items:center;justify-content:center;"><button class="gold-btn" style="padding:10px 22px;font-size:14px;" onclick="window.__geStart()">Jalankan Mata Dewa</button></div>`;
+          const m = presenceTruth.matadewa;
+          const areas = (m?.areas || []).map(a => esc(a.name)).join(', ');
+          const quakes = (m?.earthquakes?.items || []).map(q => '<li>' + esc(q.source) + ' · M' + esc(q.mag) + ' · ' + esc(q.place) + '</li>').join('');
+          const hint = g?.reason === 'REPO_NOT_FOUND' ? 'Repositori globe 3D belum ditemukan.'
+            : g?.reason === 'DEPENDENCIES_NOT_INSTALLED' ? 'Dependensi globe 3D belum dipasang.'
+            : window.__geFailed ? 'Globe 3D belum tersedia.' : 'Memuat globe 3D…';
+          return `<section style="padding:20px;overflow:auto"><h2>Mata Dewa</h2><p>Wilayah pantauan · ${areas || 'Belum tersedia'}</p>
+            <h3>Gempa terkini</h3>${quakes ? '<ul>' + quakes + '</ul>' : '<p>Data gempa belum tersedia.</p>'}
+            <p role="status">${hint}</p>${window.__geFailed ? '<button class="gold-btn" onclick="window.__geStart()">Coba lagi</button>' : ''}</section>`;
         };
         window.__geStart = async () => {
-          const r = await canonicalAdapter.request('/api/ui/presence/gods-eye/start', 'POST').catch(() => null);
-          if (r && r.ok && r.data?.data) { presenceTruth.godsEye = r.data.data; if (currentWorkspace === 'matadewa') renderWorkspaceContent('matadewa'); }
-          for (let i = 0; i < 24; i++) {
-            if (presenceTruth.godsEye?.running) break;
-            await new Promise(res => setTimeout(res, 4000));
-            const s = await canonicalAdapter.request('/api/ui/presence/gods-eye').catch(() => null);
-            if (s && s.ok && s.data?.data) {
-              presenceTruth.godsEye = s.data.data;
-              if (s.data.data.running && currentWorkspace === 'matadewa') { renderWorkspaceContent('matadewa'); break; }
-            }
+          if (window.__geStarting) return;
+          window.__geStarting = true;
+          window.__geFailed = false;
+          try {
+            const r = await canonicalAdapter.request('/api/ui/presence/gods-eye/start', 'POST');
+            if (r?.ok && r.data?.data) presenceTruth.godsEye = r.data.data;
+          } catch { /* keep Core monitoring available */ }
+          finally {
+            window.__geStarting = false;
+            window.__geFailed = !presenceTruth.godsEye?.running;
+            if (currentWorkspace === 'matadewa') renderWorkspaceContent('matadewa');
           }
         };
+        if (!ge?.running && !window.__geFailed && !window.__geStarting) window.__geStart();
         /* Mata Dewa stage guard: a data refresh re-renders the open workspace
            (canonicalAdapter.refresh), but rebuilding this stage destroys the
            gods-eye iframe and restarts the Cesium app before it can finish
@@ -4446,6 +4451,7 @@
         if (!(__geFrame && __geWantUrl && __geFrame.getAttribute('src') === __geWantUrl)) {
           stage.innerHTML = `<div class="mod-content" style="margin-top:0;"><div class="mdw-grid graf" style="flex:1;display:flex;flex-direction:column;min-height:0;gap:0;">${renderGodsEyeStage(ge)}</div></div>`;
         }
+        if (window.__geStarting) return;
         canonicalAdapter.request('/api/ui/presence/gods-eye').then(r => {
           if (currentWorkspace !== 'matadewa' || !r?.ok || !r.data?.data) return;
           const nextGe = r.data.data;
@@ -4454,7 +4460,7 @@
             const grid = stage.querySelector('.mdw-grid');
             if (grid) grid.innerHTML = renderGodsEyeStage(nextGe);
           }
-          if (!nextGe.running && nextGe.reason !== 'REPO_NOT_FOUND' && nextGe.reason !== 'DEPENDENCIES_NOT_INSTALLED' && !window.__geAutoStarted) { window.__geAutoStarted = true; window.__geStart(); }
+          if (nextGe.running) window.__geFailed = false;
         }).catch(() => {});
         return;
       }
