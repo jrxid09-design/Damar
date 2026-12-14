@@ -167,7 +167,7 @@ describe('COREFIX2: core-presence single-probe unreachable gate & watchCore over
 
 describe('COREFIX2: frozen canonicalAdapter retry coalescing & main.cjs 401 cooldown', () => {
   it('idle_present.html canonicalAdapter schedules at most one retry timer across repeated failures and coalesces concurrent refreshes', async () => {
-    const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'presence', 'renderer', 'idle_present.html'), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'presence', 'renderer', 'idle_present.html'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(!html.includes('this._retry'), 'canonicalAdapter must not mutate this._retry on an Object.freeze() object');
     assert.ok(html.includes('_canonicalRetryTimer'), 'canonicalAdapter must track retry timer in closure state');
     assert.ok(html.includes('_canonicalRefreshInFlight'), 'canonicalAdapter must coalesce concurrent refresh() calls');

@@ -36,6 +36,12 @@ jobs:
         & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 --skip-voice
         if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed with exit code $LASTEXITCODE" }
 
+    - name: Verify desktop snapshot source hash
+      run: node apps/desktop/scripts/build-core-snapshot.cjs src
+
+    - name: Desktop Core, Control and Presence contracts
+      run: npm test
+
     - name: Boot smoke (wait for the listening banner)
       shell: pwsh
       run: |
@@ -70,7 +76,7 @@ jobs:
     # with its no-model response ("Berkas model tidak ditemukan"), which is
     # what the CLI assertion keys on: it proves CLI -> daemon reachability
     # plus token auth without any provider. The assertion keys on output
-    # content; the CLI's exit code is not reliable for this.
+    # content and the nonzero exit for a failed one-shot request.
     - name: First-run flow (stats auth probe + CLI reaches daemon)
       shell: pwsh
       run: |
@@ -106,6 +112,7 @@ jobs:
           if ($noAuth -ne 401) { throw "stats without a token returned $noAuth, expected 401" }
           $env:DAMAR_URL = $base
           $cliOut = ("halo" | damar 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 1) { throw 'Expected CLI exit 1 for a missing model.' }
           Write-Host $cliOut
           if ($cliOut -match 'Unauthorized') { throw 'CLI was rejected as Unauthorized: the setup-seeded token did not carry through to the CLI.' }
           if ($cliOut -notmatch 'Berkas model tidak ditemukan') { throw 'CLI did not receive the daemon no-model response; it may not have reached the daemon.' }

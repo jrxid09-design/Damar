@@ -13,7 +13,9 @@ const MANIFEST = path.join(OUT, 'SNAPSHOT_MANIFEST.json');
 const aggregate = files => crypto.createHash('sha256').update(files.map(f => `${f.path}|${f.bytes}|${f.sha256}`).join('\n')).digest('hex');
 const [phase, ...traces] = process.argv.slice(2);
 
-if (phase === 'src') {
+// A clean checkout has no snapshot. Never replace an installed or running one.
+if (phase === 'test' && fs.existsSync(MANIFEST)) process.exit(0);
+if (phase === 'src' || phase === 'test') {
   if (!fs.existsSync(path.join(CANONICAL, 'src'))) throw Error('REPO_SRC_MISSING: use the pinned core-snapshot');
   if (fs.existsSync(OUT)) throw Error('SNAPSHOT_EXISTS');
   fs.mkdirSync(OUT);

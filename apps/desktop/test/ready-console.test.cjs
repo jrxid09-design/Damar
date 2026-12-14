@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
-const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const fs = require('node:fs'), path = require('node:path');
 const { spawn } = require('node:child_process');
 const sleep = require('node:timers/promises').setTimeout;
 const root = path.resolve(__dirname, '..');
@@ -8,7 +8,8 @@ test('READY admits the seven authenticated Control console reads', {
   skip: !fs.existsSync(path.join(root,'core-snapshot/SNAPSHOT_MANIFEST.json')) && 'build the desktop snapshot first',
   timeout: 90000
 }, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'damar-console-'));
+  // The source-only CI snapshot resolves packages from the checkout's node_modules.
+  const dir = fs.mkdtempSync(path.join(root,'core-snapshot','damar-console-'));
   const session = path.join(dir,'session');
   const socket = require('node:net').createServer();
   await new Promise(resolve => socket.listen(0,'127.0.0.1',resolve));
@@ -16,6 +17,7 @@ test('READY admits the seven authenticated Control console reads', {
   await new Promise(resolve => socket.close(resolve));
   const child = spawn(process.execPath,[path.join(root,'src/core-host/core-host.cjs'),session],{
     windowsHide:true, stdio:'ignore', env:{...process.env, NODE_ENV:'test', DAMAR_CORE_TEST_FIXTURES:'1',
+      DAMAR_CYBER_DAEMON_URL:'http://127.0.0.1:1', LOCALAPPDATA:dir, APPDATA:dir,
       DAMAR_CORE_PORT:String(port), DAMAR_DATA_ROOT:dir, DAMAR_EGRESS:'loopback', DAMAR_CORE_HOST_CHILD:'0',
       DAMAR_CORE_SNAPSHOT:path.join(root,'core-snapshot')}});
   t.after(async () => {
