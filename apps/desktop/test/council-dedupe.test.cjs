@@ -133,7 +133,7 @@ test('COUNCIL2-T2 & T3: Behavioral verification — two occurrences at different
     capturedPrompts.push({ phase, messages: body.messages });
     const sys = body.messages[0]?.content || '';
     const isMod = sys.includes('DAMAR (lead)');
-    const content = isMod
+    const content = body.messages.some(m=>m.content.includes('Nilai keadaan substantif')) ? 'PUTUSAN: KONVERGEN' : isMod
       ? (phase === 1
         ? 'Keputusan: Pasang batas pengulangan baca CSV.\nDasar utama: Bukti kemunculan pertama terkonfirmasi.\nSisa perbedaan: tidak ada.'
         : 'Keputusan: Pasang circuit breaker baca berkas dan probe tunggal.\nDasar utama: Kasus muncul kembali pada kejadian kedua dengan bukti baru.\nSisa perbedaan: tidak ada.')
@@ -153,8 +153,8 @@ test('COUNCIL2-T2 & T3: Behavioral verification — two occurrences at different
   let engine;
   const team = createPandawaTeam({
     registry: makeFakeRegistry(),
-    // Intentionally set maxRounds: 1 so we ALSO prove reopening is not blocked by prior cycle count!
-    settings: { pandawa: () => ({ models: {}, discussion: { maxRounds: 1, tokenBudget: 50000, callTimeoutSec: 30 } }) },
+    // Two occurrences, each with one opening and one rebuttal. Both spend the same lifetime budget.
+    settings: { pandawa: () => ({ models: {}, discussion: { maxRounds: 4, tokenBudget: 50000, callTimeoutSec: 30 } }) },
     file: path.join(dir, 'discussions.jsonl'),
     appendDurable,
     readJsonl,
@@ -193,6 +193,7 @@ test('COUNCIL2-T2 & T3: Behavioral verification — two occurrences at different
   const discAfter1 = await waitForDiscussionSettled(team, tick1.discussionId);
   assert.equal(discAfter1.state, 'COMPLETED');
   assert.equal(discAfter1.occurrenceCount, 1);
+  assert.equal(discAfter1.events.find(e=>e.type==='final').reason, 'CONSENSUS', 'first case must resolve before hitting the lifetime ceiling');
 
   const pendingAfter1 = engine.pendingProposals();
   assert.equal(pendingAfter1.length, 1);
@@ -225,6 +226,8 @@ test('COUNCIL2-T2 & T3: Behavioral verification — two occurrences at different
   const discAfter2 = await waitForDiscussionSettled(team, tick2.discussionId);
   assert.equal(discAfter2.state, 'COMPLETED');
   assert.equal(discAfter2.occurrenceCount, 2);
+  assert.equal(discAfter2.events.filter(e=>e.type==='round').length, 4);
+  assert.throws(()=>team.reopenCase(tick1.discussionId), /DISCUSSION_CEILING_REACHED/);
   assert.equal(Array.isArray(discAfter2.occurrences) && discAfter2.occurrences.length, 2);
   assert.match(discAfter2.occurrences[0].evidence, /Kejadian Pertama/);
   assert.match(discAfter2.occurrences[1].evidence, /Kejadian Kedua Berbeda/);
