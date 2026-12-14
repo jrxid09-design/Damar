@@ -229,7 +229,8 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         }
       } catch {}
       let cyber = null;
-      try { const cy = await ownerGet('/api/r9/cyber'); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
+      try { const cy = await ownerGet('/api/r9/cyber', 25000); if (cy.ok && cy.body?.success === true) cyber = cy.body.data; } catch {}
+      if (!cyber && slowPollCache.cyber) cyber = slowPollCache.cyber;
       let otomasi = null;
       try { const ot = await ownerGet('/api/r9/otomasi'); if (ot.ok && ot.body?.success === true) otomasi = ot.body.data; } catch {}
       slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi };

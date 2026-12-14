@@ -479,7 +479,7 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
           jaringanMenit: Number.isSafeInteger(loopState.jaringan?.intervalMs) ? Math.round(loopState.jaringan.intervalMs / 60000) : null,
           sistemBerikutnya: Number.isSafeInteger(loopState.sistem?.nextRunAt) ? loopState.sistem.nextRunAt : null,
           jaringanBerikutnya: Number.isSafeInteger(loopState.jaringan?.nextRunAt) ? loopState.jaringan.nextRunAt : null } : null;
-        const actionState = cyberActions ? await cyberActions.state().catch(() => null) : null;
+        const actionState = cyberActions ? await Promise.race([cyberActions.state().catch(() => null), new Promise(resolve => setTimeout(() => resolve(null), 2500))]) : null;
         return json(200, { success: true, data: {
           connections: actionState?.connections || [],
           listeners: actionState?.listeners || [],
