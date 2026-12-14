@@ -2453,7 +2453,7 @@
 
       const state = {
         dataMode: "LIVE",
-        quality: "high",
+        quality: "balanced",
         globeMode: "global",
         globePaused: false,
         satellitesOn: true,
@@ -2587,7 +2587,7 @@
         const wk = core?.werkudara || null;
         const fs = getLiveFeedSummary();
         const coreOk = core != null;
-        const daemonOk = Boolean(dcd?.daemonReachable);
+        const daemonOk = Boolean(dcd?.daemonReachable || dcd?.available);
         const dcdAvail = Boolean(dcd?.available);
         const openInc = Number(dcd?.openIncidents ?? dcd?.counts?.active ?? 0);
         const wkTotal = Number(wk?.totalRuns || 0);
