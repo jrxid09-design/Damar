@@ -613,6 +613,13 @@ test('cybersec-dock: every mode and dock app has distinct real function, defense
   assert.equal(cyberHtml.includes('.mode-detail-panel {\n      position: absolute'), false, 'mode detail panel must not overlay globe or mode buttons');
   assert.ok(cyberHtml.includes('modeDetailToggle') && cyberHtml.includes('modeDetailClose'), 'mode detail panel must collapse and close');
   assert.ok(cyberHtml.includes('window.DAMAR_CYBERSEC'), 'panel API must be exposed for live verification');
+  assert.ok(cyberHtml.includes('id="btnTheme"'), 'Theme button must replace Ctrl+K button');
+  assert.equal(cyberHtml.includes('>Ctrl+K</button>'), false, 'Ctrl+K button must be gone');
+  assert.ok(cyberHtml.includes('(e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k"'), 'Ctrl+K shortcut must still work');
+  for (const theme of ['Damar Emas','Hacker','Merah Serangan','Biru Intelijen','Ungu Forensik','Putih Operasi','Warna aksen custom']) {
+    assert.ok(cyberHtml.includes(theme), `theme missing: ${theme}`);
+  }
+  assert.ok(cyberHtml.includes('damar_cybersec_theme') && cyberHtml.includes('damar_cybersec_accent'), 'theme choice must persist');
   assert.ok(cyberHtml.includes('Tidak ada hack back'), 'hack-back boundary must be explicit');
   assert.ok(cyberHtml.includes('getActiveIncidents().forEach(inc => cmds.push('), 'Command Palette must list active incidents');
 });
