@@ -122,6 +122,7 @@ function createCyberActions({
   const reportsDir = path.join(root, 'reports');
   const honeypots = new Map();
   let stateCache = { at: 0, value: null };
+  let stateInFlight = null;
 
   function ensureDirs() {
     fs.mkdirSync(quarantineDir, { recursive: true });
@@ -181,17 +182,24 @@ function createCyberActions({
     }
     const script = `
 $ErrorActionPreference='SilentlyContinue'
+$rawConns=@(Get-NetTCPConnection -State Established | Select-Object -First 200)
+$rawListeners=@(Get-NetTCPConnection -State Listen | Select-Object -First 300)
+$rawUdp=@(Get-NetUDPEndpoint | Select-Object -First 100)
+$pids=@($rawConns.OwningProcess + $rawListeners.OwningProcess + $rawUdp.OwningProcess | Sort-Object -Unique)
 $procs=@{}
-Get-CimInstance Win32_Process | ForEach-Object { $procs[[int]$_.ProcessId]=[pscustomobject]@{pid=[int]$_.ProcessId;name=$_.Name;path=$_.ExecutablePath;commandLine=$_.CommandLine;parentPid=[int]$_.ParentProcessId;sessionId=[int]$_.SessionId;startedAt=if($_.CreationDate){$_.CreationDate.ToUniversalTime().ToString('o')}else{$null}} }
-$conns=@(Get-NetTCPConnection -State Established | Select-Object -First 200 | ForEach-Object {
+foreach ($pidValue in $pids) {
+  $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$pidValue" -ErrorAction SilentlyContinue
+  if ($proc) { $procs[[int]$proc.ProcessId]=[pscustomobject]@{pid=[int]$proc.ProcessId;name=$proc.Name;path=$proc.ExecutablePath;commandLine=$proc.CommandLine;parentPid=[int]$proc.ParentProcessId;sessionId=[int]$proc.SessionId;startedAt=if($proc.CreationDate){$proc.CreationDate.ToUniversalTime().ToString('o')}else{$null}} }
+}
+$conns=@($rawConns | ForEach-Object {
   $p=$procs[[int]$_.OwningProcess]
   [pscustomobject]@{protocol='TCP';state=[string]$_.State;localAddress=[string]$_.LocalAddress;localPort=[int]$_.LocalPort;remoteAddress=[string]$_.RemoteAddress;remotePort=[int]$_.RemotePort;pid=[int]$_.OwningProcess;process=if($p){$p.name}else{$null};processPath=if($p){$p.path}else{$null};startedAt=if($p){$p.startedAt}else{$null}}
 })
-$listeners=@(Get-NetTCPConnection -State Listen | Select-Object -First 300 | ForEach-Object {
+$listeners=@($rawListeners | ForEach-Object {
   $p=$procs[[int]$_.OwningProcess]
   [pscustomobject]@{protocol='TCP';state='Listen';localAddress=[string]$_.LocalAddress;localPort=[int]$_.LocalPort;remoteAddress=[string]$_.RemoteAddress;remotePort=[int]$_.RemotePort;pid=[int]$_.OwningProcess;process=if($p){$p.name}else{$null};processPath=if($p){$p.path}else{$null};startedAt=if($p){$p.startedAt}else{$null}}
 })
-$udp=@(Get-NetUDPEndpoint | Select-Object -First 100 | ForEach-Object {
+$udp=@($rawUdp | ForEach-Object {
   $p=$procs[[int]$_.OwningProcess]
   [pscustomobject]@{protocol='UDP';state='Listen';localAddress=[string]$_.LocalAddress;localPort=[int]$_.LocalPort;remoteAddress='';remotePort=0;pid=[int]$_.OwningProcess;process=if($p){$p.name}else{$null};processPath=if($p){$p.path}else{$null};startedAt=if($p){$p.startedAt}else{$null}}
 })
@@ -213,7 +221,7 @@ $rules=@(Get-NetFirewallRule -DisplayName 'DAMAR-BLOCK-*' | ForEach-Object {
       processes: arr(parsed.processes),
     };
   }
-  async function state({ fresh = false } = {}) {
+  async function buildState({ fresh = false } = {}) {
     if (!fresh && stateCache.value && now() - stateCache.at < 10000) return stateCache.value;
     let host;
     try { host = await hostSnapshot(); }
@@ -243,6 +251,13 @@ $rules=@(Get-NetFirewallRule -DisplayName 'DAMAR-BLOCK-*' | ForEach-Object {
     };
     stateCache = { at: now(), value };
     return value;
+  }
+
+  async function state(options = {}) {
+    if (!options.fresh && stateCache.value && now() - stateCache.at < 10000) return stateCache.value;
+    if (stateInFlight) return stateInFlight;
+    stateInFlight = buildState(options).finally(() => { stateInFlight = null; });
+    return stateInFlight;
   }
 
   async function firewall(ip, block) {

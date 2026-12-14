@@ -3265,16 +3265,21 @@
           window.parent.postMessage({ type: "damar-cyber-action-state", id }, "*");
         });
       }
+      let actionStateInFlight = null;
       async function refreshActionState(force = false) {
         if (!force && state.actionState && Date.now() - state.actionStateAt < 8000) return state.actionState;
-        try {
-          state.actionState = await cyberActionState();
-          state.actionStateAt = Date.now();
-        } catch (e) {
-          state.actionState = { hostAvailable: false, hostReason: e.message, connections: [], listeners: [], assets: [], firewallRules: [], quarantine: [], targets: [], journal: [], evidence: [], honeypots: [] };
-        }
-        renderModeDetail();
-        return state.actionState;
+        if (actionStateInFlight) return actionStateInFlight;
+        actionStateInFlight = (async () => {
+          try {
+            state.actionState = await cyberActionState();
+            state.actionStateAt = Date.now();
+          } catch (e) {
+            if (!state.actionState) state.actionState = { hostAvailable: false, hostReason: e.message, connections: [], listeners: [], assets: [], firewallRules: [], quarantine: [], targets: [], journal: [], evidence: [], honeypots: [] };
+          }
+          renderModeDetail();
+          return state.actionState;
+        })().finally(() => { actionStateInFlight = null; });
+        return actionStateInFlight;
       }
       function confirmCyberAction({ title, desc, scope, payload, after }) {
         requestHumanApproval({
@@ -3348,7 +3353,7 @@
         if (mode === "global") {
           title = "Global Network: aliran serangan antarnegara";
           sub = "Hanya busur Cloudflare Radar 24 jam. Titik indikator tidak dicampur di mode ini.";
-          const rows = flows.slice(0, 12).map(f => `<tr><td>${escHtml(f.originCountry || f.origin || "-")}</td><td>${escHtml(f.targetCountry || f.target || "-")}</td><td>${escHtml(f.layer === "L7" ? "Serangan aplikasi web" : "Serangan jaringan")}</td><td>${escHtml(f.valuePct != null ? Number(f.valuePct).toFixed(2) + "%" : "-")}</td></tr>`);
+          const rows = flows.slice(0, 12).map(f => `<tr><td>${escHtml(f.originCountryName || f.originCountry || f.originCc || f.origin || "-")}</td><td>${escHtml(f.targetCountryName || f.targetCountry || f.targetCc || f.target || "-")}</td><td>${escHtml(f.layer === "L7" ? "Serangan aplikasi web" : "Serangan jaringan")}</td><td>${escHtml(f.valuePct != null ? Number(f.valuePct).toFixed(2) + "%" : "-")}</td></tr>`);
           body = `<table class="mode-table"><thead><tr><th>Asal</th><th>Tujuan</th><th>Jenis</th><th>Porsi</th></tr></thead><tbody>${modeRows(rows, "Aliran global belum tersedia dari Cloudflare Radar.")}</tbody></table>`;
         } else if (mode === "local") {
           title = "Local Network: host dan segmen Damar";

@@ -151,8 +151,8 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       body: JSON.stringify(payload) });
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
-  async function ownerGet(route) {
-    const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
+  async function ownerGet(route, timeout = 8000) {
+    const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeout),
       headers: { accept: 'application/json', authorization: 'Bearer ' + token('owner') } });
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
@@ -1141,7 +1141,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       return { ok: true, status: 200, data: r.body.data, message: label };
     },
     async cyberActionState() {
-      const r = await ownerGet('/api/r9/cyber/actions/state').catch(() => null);
+      const r = await ownerGet('/api/r9/cyber/actions/state', 30000).catch(() => null);
       if (!r?.ok || r.body?.success !== true) return { ok: false, error: r?.body?.error || 'CYBER_ACTION_STATE_FAILED', detail: r?.body?.detail || null };
       return { ok: true, data: r.body.data };
     },
