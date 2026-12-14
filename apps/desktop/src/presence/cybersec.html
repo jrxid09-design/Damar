@@ -672,7 +672,8 @@
       margin-top: 6px;
       padding-top: 6px;
       border-top: 1px solid rgba(var(--accent-rgb), 0.12);
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      width: fit-content;
     }
 
     /* =========================================================================
@@ -3358,7 +3359,7 @@
         let title = "", sub = "", body = "";
         if (mode === "global") {
           title = "Global Network: aliran serangan antarnegara";
-          sub = "Busur Cloudflare Radar 24 jam dan titik indikator ancaman padat seperti tampilan sebelumnya.";
+          sub = `Sumber Cloudflare Radar agregat 24 jam, ${flows.length} pasangan. ${state.satellitesOn ? state.satelliteStatus : "Satelit dimatikan."}`;
           const rows = flows.slice(0, 12).map(f => `<tr><td>${escHtml(f.originCountryName || f.originCountry || f.originCc || f.origin || "-")}</td><td>${escHtml(f.targetCountryName || f.targetCountry || f.targetCc || f.target || "-")}</td><td>${escHtml(f.layer === "L7" ? "Serangan aplikasi web" : "Serangan jaringan")}</td><td>${escHtml(f.valuePct != null ? Number(f.valuePct).toFixed(2) + "%" : "-")}</td></tr>`);
           body = `<table class="mode-table"><thead><tr><th>Asal</th><th>Tujuan</th><th>Jenis</th><th>Porsi</th></tr></thead><tbody>${modeRows(rows, "Aliran global belum tersedia dari Cloudflare Radar.")}</tbody></table>`;
         } else if (mode === "local") {
@@ -3523,35 +3524,15 @@
       function syncGlobeFlowLegend() {
         const el = document.getElementById("globeFlowLegend");
         if (!el) return;
-        if (state.dataMode === "LIVE") {
-          if (state.globeMode === "threat") {
-            el.textContent = "Titik indikator threat intel feed publik. Investigasi dan blokir tersedia di panel mode.";
-            return;
-          }
-          if (state.globeMode === "connections") { el.textContent = "Koneksi Established host owner dan aksi defense per koneksi."; return; }
-          if (state.globeMode === "local") { el.textContent = "Segmen lokal Damar: Core, daemon, Presence, patroli, bridge."; return; }
-          if (state.globeMode === "topology") { el.textContent = "Aset proses pemilik listener dan port berisiko di host owner."; return; }
-          if (state.globeMode === "incidents") { el.textContent = "Insiden lokal DCD dan patroli saja. Feed publik tidak dihitung insiden lokal."; return; }
-          if (state.globeMode === "patrol") { el.textContent = "Cakupan, jadwal, riwayat, dan kontrol patroli Werkudara."; return; }
-          if (state.globeMode === "traffic") { el.textContent = "Agregat koneksi host: top alamat jauh, proses, port, protokol."; return; }
-          const flows = state.live.intel?.flows;
-          if (!flows) {
-            el.textContent = "Aliran serangan antarnegara (Cloudflare Radar): memuat...";
-            return;
-          }
-          if (flows.ok) {
-            const pairsCount = Array.isArray(flows.pairs) ? flows.pairs.length : 0;
-            el.innerHTML =
-              '<span class="gfl-swatch" title="Banjir trafik yang menyerang jaringan atau server"><span class="gfl-line" style="background:${themePalette().network};"></span>Serangan jaringan</span>' +
-              '<span class="gfl-swatch" title="Permintaan web berbahaya ke situs atau aplikasi yang diblokir"><span class="gfl-line" style="background:${themePalette().web};"></span>Serangan aplikasi web</span>' +
-              `<span>Aliran serangan antarnegara, agregat 24 jam, Cloudflare Radar (${pairsCount} pasangan)</span><span>${escHtml(state.satellitesOn ? state.satelliteStatus : "Satelit dimatikan")}</span>`;
-          } else {
-            const detail = flows.reason || flows.error || "tidak tersedia";
-            el.textContent = `Aliran serangan antarnegara (Cloudflare Radar): ${detail}`;
-          }
-        } else {
-          el.textContent = `Mode ${state.dataMode}: busur simulasi prototype (bukan data live)`;
+        if (state.dataMode !== "LIVE" || state.globeMode !== "global") {
+          el.style.display = "none";
+          el.textContent = "";
+          return;
         }
+        el.style.display = "inline-flex";
+        el.innerHTML =
+          `<span class="gfl-swatch" title="Banjir trafik yang menyerang jaringan atau server"><span class="gfl-line" style="background:${themePalette().network};"></span>Serangan jaringan</span>` +
+          `<span class="gfl-swatch" title="Permintaan web berbahaya ke situs atau aplikasi yang diblokir"><span class="gfl-line" style="background:${themePalette().web};"></span>Serangan aplikasi web</span>`;
       }
 
       function openGlobePointCard(node) {
