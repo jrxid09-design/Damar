@@ -32,6 +32,12 @@ test('READY admits the seven authenticated Control console reads', {
   }
   const { address } = read('core-host');
   assert.equal(address,'http://127.0.0.1:'+port);
+  fs.mkdirSync(path.join(dir,'state'),{recursive:true});
+  fs.writeFileSync(path.join(dir,'state/last-core.json'),JSON.stringify({session}));
+  const cli = require('node:child_process').spawnSync(process.execPath,
+    [path.join(root,'src/cli/w5-main.cjs'),'--profile',path.join(dir,'profile'),'sessions'],
+    {windowsHide:true,timeout:10000,encoding:'utf8',env:{...process.env,DAMAR_DATA_ROOT:dir,DAMAR_CORE_URL:address}});
+  assert.equal(cli.status,0,cli.stdout+cli.stderr);
   const routes = ['tools','plugins','mcp/servers','agents','safety','memory/stats','context'];
   const statuses = {};
   for(const route of routes){
