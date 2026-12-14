@@ -4231,7 +4231,7 @@
         }));
         return;
       }
-      if (key === 'dcd' && presenceTruth.cyber != null) {
+      if (key === 'dcd') { // live panel first: the frame loads the pantauan langsung; Core data is pushed into it on load and on every refresh
         if (!window.__damarCyberBridgeBound) {
           window.__damarCyberBridgeBound = true;
           window.addEventListener('message', ev => {
