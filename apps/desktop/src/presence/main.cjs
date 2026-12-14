@@ -380,6 +380,18 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
       return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: msg } };
     }
   }
+  if (method === 'GET' && route === '/api/ui/presence/cyber-actions/state') {
+    if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    const r = await core.cyberActionState();
+    return r.ok ? { ok: true, status: 200, data: { success: true, data: r.data } }
+      : { ok: false, error: { kind: r.error, status: 502, message: r.detail || r.error } };
+  }
+  if (method === 'POST' && route === '/api/ui/presence/cyber-actions') {
+    if (!core) return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'DAMAR Core tidak terjangkau.' } };
+    const r = await core.cyberAction(request?.body || {});
+    return r.ok ? { ok: true, status: 200, data: { success: true, data: r.data } }
+      : { ok: false, error: { kind: r.error, status: r.status || 502, message: r.detail || r.error } };
+  }
   if (method === 'GET' && route === '/api/ui/presence/host') {
     try { const m = await hostMetrics(); return { ok: true, status: 200, data: { success: true, data: m } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Metrik host tidak terbaca.' } }; }

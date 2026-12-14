@@ -4236,6 +4236,22 @@
           window.__damarCyberBridgeBound = true;
           window.addEventListener('message', ev => {
             if (ev.origin !== 'http://127.0.0.1:5199') return;
+            if (ev.data && ev.data.type === 'damar-cyber-action') {
+              const target = ev.source || document.getElementById('cybersecFrame')?.contentWindow;
+              const id = typeof ev.data.id === 'string' ? ev.data.id.slice(0, 80) : null;
+              canonicalAdapter.request('/api/ui/presence/cyber-actions', 'POST', ev.data.payload || {})
+                .then(r => target?.postMessage({ type: 'damar-cyber-action-result', id, ok: r.ok === true, data: r.data?.data || null, error: r.error?.kind || r.error?.message || null, detail: r.error?.message || null }, 'http://127.0.0.1:5199'))
+                .catch(e => target?.postMessage({ type: 'damar-cyber-action-result', id, ok: false, error: String(e?.message || e) }, 'http://127.0.0.1:5199'));
+              return;
+            }
+            if (ev.data && ev.data.type === 'damar-cyber-action-state') {
+              const target = ev.source || document.getElementById('cybersecFrame')?.contentWindow;
+              const id = typeof ev.data.id === 'string' ? ev.data.id.slice(0, 80) : null;
+              canonicalAdapter.request('/api/ui/presence/cyber-actions/state')
+                .then(r => target?.postMessage({ type: 'damar-cyber-action-result', id, ok: r.ok === true, data: r.data?.data || null, error: r.error?.kind || r.error?.message || null, detail: r.error?.message || null }, 'http://127.0.0.1:5199'))
+                .catch(e => target?.postMessage({ type: 'damar-cyber-action-result', id, ok: false, error: String(e?.message || e) }, 'http://127.0.0.1:5199'));
+              return;
+            }
             if (!ev.data || ev.data.type !== 'damar-cyber-request') return;
             const target = ev.source || document.getElementById('cybersecFrame')?.contentWindow;
             if (target && typeof target.postMessage === 'function') {

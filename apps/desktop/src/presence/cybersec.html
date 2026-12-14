@@ -828,6 +828,27 @@
       border-radius: 2px;
     }
 
+
+    .mode-detail-panel {
+      position: absolute; left: 10px; right: 10px; bottom: 34px; z-index: 11;
+      max-height: 46%; overflow: auto; padding: 10px 12px; border-radius: 12px;
+      background: rgba(9, 10, 13, 0.92); border: 1px solid rgba(212,175,55,0.42);
+      box-shadow: 0 16px 38px rgba(0,0,0,0.72); backdrop-filter: blur(14px);
+      font-size: 11px; color: var(--text-secondary);
+    }
+    .mode-detail-panel h3 { margin: 0 0 3px; color: var(--gold-pale); font-size: 13px; }
+    .mode-detail-panel .mode-sub { margin-bottom: 8px; color: var(--text-muted); }
+    .mode-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 7px; }
+    .mode-card { border: 1px solid rgba(212,175,55,0.22); border-radius: 9px; padding: 8px; background: rgba(255,255,255,0.025); min-width: 0; }
+    .mode-card b { color: var(--text-primary); }
+    .mode-table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    .mode-table th, .mode-table td { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.07); text-align: left; vertical-align: top; word-break: break-word; }
+    .mode-table th { color: var(--gold-ember); font-weight: 600; }
+    .cyber-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .cyber-input { min-width: 170px; flex: 1; padding: 7px 9px; border-radius: 8px; border: 1px solid rgba(212,175,55,0.32); background: rgba(0,0,0,0.42); color: var(--text-primary); }
+    .cyber-result { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; padding: 8px; border-radius: 8px; background: rgba(0,0,0,0.42); color: var(--text-primary); font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; }
+    .cyber-boundary { border-left: 3px solid var(--gold-ember); padding: 7px 9px; margin: 8px 0; background: rgba(212,175,55,0.07); color: var(--text-primary); }
+
     .globe-point-card {
       position: absolute;
       top: 10px;
@@ -1914,6 +1935,7 @@
         </aside>
 
         <div class="globe-flow-legend" id="globeFlowLegend" aria-live="polite">Memuat status aliran serangan...</div>
+        <aside class="mode-detail-panel" id="modeDetailPanel" aria-live="polite"></aside>
 
         <aside class="globe-point-card" id="globePointCard" role="dialog" aria-label="Rincian Titik Serangan">
           <div class="gpc-head">
@@ -2063,7 +2085,7 @@
   <div class="modal-backdrop" id="approvalBackdrop" role="dialog" aria-modal="true" aria-label="Konfirmasi Catatan Lokal">
     <div class="approval-box">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-        <span class="status-pill monitoring">CATATAN LOKAL</span>
+        <span class="status-pill monitoring">KONFIRMASI OWNER</span>
         <span class="mono" style="font-size:11px;color:var(--text-muted);" id="approvalFlowTag">Status Lokal -> Log Audit Sesi</span>
       </div>
       <h3 style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:6px;" id="approvalTitle">Konfirmasi Catatan Lokal</h3>
@@ -2071,7 +2093,7 @@
       <div class="kv-card" style="margin-bottom:12px;font-size:11px;color:var(--gold-pale);" id="approvalScope"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button class="ember-btn" id="btnApprovalCancel">Batalkan</button>
-        <button class="ember-btn active" id="btnApprovalConfirm">Simpan Catatan Lokal</button>
+        <button class="ember-btn active" id="btnApprovalConfirm">Jalankan dengan konfirmasi owner</button>
       </div>
     </div>
   </div>
@@ -2386,6 +2408,15 @@
         liveStatusOverrides: new Map(),
         auditLog: [],
         windows: new Map(),
+        actionState: null,
+        actionStateAt: 0,
+        actionBusy: false,
+        lastActionResult: null,
+        lastScan: null,
+        lastSandbox: null,
+        lastSimulation: null,
+        lastInvestigation: null,
+        selectedEvidenceId: null,
         zCounter: 55,
         fps: 60
       };
@@ -3095,6 +3126,220 @@
         }
       }
 
+
+      const cyberActionWaiters = new Map();
+      function cyberAction(payload, timeoutMs = 190000) {
+        return new Promise((resolve, reject) => {
+          if (!window.parent || window.parent === window) return reject(new Error("Panel tidak terhubung ke Presence/Core."));
+          const id = "cya_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 9);
+          const timer = setTimeout(() => { cyberActionWaiters.delete(id); reject(new Error("Aksi Cybersec timeout.")); }, timeoutMs);
+          cyberActionWaiters.set(id, { resolve, reject, timer });
+          window.parent.postMessage({ type: "damar-cyber-action", id, payload }, "*");
+        });
+      }
+      function cyberActionState() {
+        return new Promise((resolve, reject) => {
+          if (!window.parent || window.parent === window) return reject(new Error("Panel tidak terhubung ke Presence/Core."));
+          const id = "cys_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 9);
+          const timer = setTimeout(() => { cyberActionWaiters.delete(id); reject(new Error("State Cybersec timeout.")); }, 30000);
+          cyberActionWaiters.set(id, { resolve, reject, timer });
+          window.parent.postMessage({ type: "damar-cyber-action-state", id }, "*");
+        });
+      }
+      async function refreshActionState(force = false) {
+        if (!force && state.actionState && Date.now() - state.actionStateAt < 8000) return state.actionState;
+        try {
+          state.actionState = await cyberActionState();
+          state.actionStateAt = Date.now();
+        } catch (e) {
+          state.actionState = { hostAvailable: false, hostReason: e.message, connections: [], listeners: [], assets: [], firewallRules: [], quarantine: [], targets: [], journal: [], evidence: [], honeypots: [] };
+        }
+        renderModeDetail();
+        return state.actionState;
+      }
+      function confirmCyberAction({ title, desc, scope, payload, after }) {
+        requestHumanApproval({
+          title, desc, scope,
+          onApprove: async () => {
+            try {
+              state.actionBusy = true;
+              const out = await cyberAction({ ...payload, confirm: true });
+              state.lastActionResult = out;
+              showToast(title + " selesai dan terjurnal.");
+              await refreshActionState(true);
+              if (after) after(out);
+              renderModeDetail();
+              for (const rec of state.windows.values()) populateWindowContent(rec.id, rec.body, rec.payload);
+            } catch (e) {
+              state.lastActionResult = { ok: false, error: e.message };
+              showToast("Gagal: " + e.message);
+              renderModeDetail();
+            } finally { state.actionBusy = false; }
+          },
+        });
+      }
+      async function runCyberAction(payload, after) {
+        try {
+          state.actionBusy = true;
+          const out = await cyberAction(payload);
+          state.lastActionResult = out;
+          if (after) after(out);
+          await refreshActionState(true);
+          renderModeDetail();
+          for (const rec of state.windows.values()) populateWindowContent(rec.id, rec.body, rec.payload);
+          return out;
+        } catch (e) {
+          state.lastActionResult = { ok: false, error: e.message };
+          showToast("Gagal: " + e.message);
+          renderModeDetail();
+          throw e;
+        } finally { state.actionBusy = false; }
+      }
+      function actionData() {
+        const core = state.live.core || {};
+        const a = state.actionState || {};
+        return {
+          connections: a.connections || core.connections || [],
+          listeners: a.listeners || core.listeners || [],
+          assets: a.assets || core.assets || [],
+          firewallRules: a.firewallRules || core.defense?.firewallRules || [],
+          quarantine: a.quarantine || core.defense?.quarantine || [],
+          targets: a.targets || core.defense?.targets || [],
+          journal: a.journal || core.defense?.journal || [],
+          evidence: a.evidence || [],
+          honeypots: a.honeypots || [],
+          boundary: a.boundary || core.defense?.boundary || "Offense hanya target milik owner, berizin tertulis, atau lab lokal/privat.",
+        };
+      }
+      function modeRows(rows, empty) {
+        return rows.length ? rows.join("") : `<tr><td colspan="8">${escHtml(empty)}</td></tr>`;
+      }
+      function renderModeDetail() {
+        const el = document.getElementById("modeDetailPanel");
+        if (!el) return;
+        const mode = state.globeMode;
+        const core = state.live.core || {};
+        const intel = state.live.intel || {};
+        const data = actionData();
+        const flows = Array.isArray(intel.flows?.pairs) ? intel.flows.pairs : [];
+        const points = Array.isArray(intel.points) ? intel.points : [];
+        const incidents = getActiveIncidents().filter(i => i.isLocal);
+        const patrol = getLivePatrolView();
+        let title = "", sub = "", body = "";
+        if (mode === "global") {
+          title = "Global Network: aliran serangan antarnegara";
+          sub = "Hanya busur Cloudflare Radar 24 jam. Titik indikator tidak dicampur di mode ini.";
+          const rows = flows.slice(0, 12).map(f => `<tr><td>${escHtml(f.originCountry || f.origin || "-")}</td><td>${escHtml(f.targetCountry || f.target || "-")}</td><td>${escHtml(f.layer === "L7" ? "Serangan aplikasi web" : "Serangan jaringan")}</td><td>${escHtml(f.valuePct != null ? Number(f.valuePct).toFixed(2) + "%" : "-")}</td></tr>`);
+          body = `<table class="mode-table"><thead><tr><th>Asal</th><th>Tujuan</th><th>Jenis</th><th>Porsi</th></tr></thead><tbody>${modeRows(rows, "Aliran global belum tersedia dari Cloudflare Radar.")}</tbody></table>`;
+        } else if (mode === "local") {
+          title = "Local Network: host dan segmen Damar";
+          sub = "Komponen Core, daemon, Presence, patroli, bridge, dan listener lokal.";
+          const nodes = getLiveLocalTopology();
+          body = `<div class="mode-grid">${nodes.map(n => `<div class="mode-card"><b>${escHtml(n.label)}</b><br/>Segmen ${escHtml(n.segment)}<br/>Status ${escHtml(n.status)}</div>`).join("")}</div>
+            <p>Listener lokal: ${data.listeners.length}. Koneksi keluar aktif: ${data.connections.length}.</p>`;
+        } else if (mode === "connections") {
+          title = "Active Connections: koneksi host saat ini";
+          sub = "Proses, PID, alamat lokal, alamat jauh, dan aksi defense per koneksi.";
+          const rows = data.connections.slice(0, 30).map((c, i) => `<tr><td>${escHtml(c.process || "-")}<br/>PID ${escHtml(c.pid ?? "-")}</td><td>${escHtml(c.localAddress)}:${escHtml(c.localPort)}</td><td>${escHtml(c.remoteAddress)}:${escHtml(c.remotePort)}</td><td>${escHtml(c.protocol || "TCP")}</td><td><button class="ember-btn" data-cyber-act="block-conn" data-index="${i}">Blokir IP</button> <button class="ember-btn" data-cyber-act="disconnect-conn" data-index="${i}">Putus</button> <button class="ember-btn" data-cyber-act="forensic-conn" data-index="${i}">Forensik</button></td></tr>`);
+          body = `<div class="cyber-actions"><button class="ember-btn" data-cyber-act="refresh-state">Muat ulang koneksi</button></div><table class="mode-table"><thead><tr><th>Proses</th><th>Lokal</th><th>Jauh</th><th>Proto</th><th>Defense</th></tr></thead><tbody>${modeRows(rows, "Tidak ada koneksi Established yang terbaca dari host.")}</tbody></table>`;
+        } else if (mode === "topology") {
+          title = "Asset Topology: aset dan layanan yang mendengarkan";
+          sub = "Berbeda dari Local Network: ini inventaris proses pemilik port, alamat bind, dan port berisiko.";
+          const rows = data.assets.slice(0, 30).map(a => `<tr><td><b>${escHtml(a.name)}</b><br/>PID ${escHtml(a.pid)}</td><td>${escHtml((a.addresses || []).join(", "))}</td><td>${(a.ports || []).map(p => `${escHtml(p.protocol)} ${escHtml(p.port)}${p.risky ? " (" + escHtml(p.risky) + ")" : ""}`).join("<br/>")}</td><td>${escHtml(a.path || "-")}</td></tr>`);
+          body = `<table class="mode-table"><thead><tr><th>Aset proses</th><th>Alamat</th><th>Port listener</th><th>Path</th></tr></thead><tbody>${modeRows(rows, "Inventaris aset belum terbaca dari host.")}</tbody></table>`;
+        } else if (mode === "threat") {
+          title = "Threat Intel: indikator reputasi buruk";
+          sub = "Hanya titik indikator feed publik. Busur aliran global tidak dicampur di mode ini.";
+          const rows = points.slice(0, 20).map((pt, i) => `<tr><td>${escHtml(pt.ip)}</td><td>${escHtml([pt.city, pt.country].filter(Boolean).join(", ") || "-")}</td><td>${escHtml((pt.categories || []).join(", ") || "-")}</td><td>${escHtml(pt.severity || "-")}</td><td><button class="ember-btn" data-cyber-act="investigate-point" data-index="${i}">Investigasi</button> <button class="ember-btn" data-cyber-act="block-point" data-index="${i}">Blokir IP</button></td></tr>`);
+          body = `<table class="mode-table"><thead><tr><th>IP</th><th>Lokasi indikatif</th><th>Kategori</th><th>Severity</th><th>Aksi</th></tr></thead><tbody>${modeRows(rows, "Indikator threat intel belum tersedia.")}</tbody></table>`;
+        } else if (mode === "incidents") {
+          title = "Incidents: insiden lokal saja";
+          sub = "Feed publik tidak dihitung sebagai insiden lokal. Respon dan forensik dimulai dari sini.";
+          const rows = incidents.slice(0, 20).map(inc => `<tr><td><b>${escHtml(inc.title)}</b><br/>${escHtml(inc.summary || "")}</td><td>${escHtml(inc.sevLabel)}</td><td>${escHtml(inc.source)}</td><td>${escHtml(inc.status)}</td><td><button class="ember-btn" data-cyber-act="open-response">Response</button> <button class="ember-btn" data-cyber-act="open-forensics">Forensik</button></td></tr>`);
+          body = `<table class="mode-table"><thead><tr><th>Insiden</th><th>Level</th><th>Sumber</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${modeRows(rows, "Tidak ada insiden lokal terbuka.")}</tbody></table>`;
+        } else if (mode === "patrol") {
+          title = "Patrol Coverage: cakupan dan jadwal patroli";
+          sub = "Status daemon, riwayat siklus, temuan terakhir, dan kontrol aktif/nonaktif nyata.";
+          const enabled = core.modePatroli === "berkala";
+          body = `<div class="mode-grid">
+              <div class="mode-card"><b>Status</b><br/>${escHtml(patrol.modeLabel)}</div>
+              <div class="mode-card"><b>Riwayat</b><br/>${escHtml(patrol.taskSummary)}</div>
+              <div class="mode-card"><b>Temuan terakhir</b><br/>${escHtml(patrol.findingsCount)}</div>
+              <div class="mode-card"><b>Jadwal</b><br/>${escHtml(patrol.etaText)}</div>
+            </div>
+            <div class="cyber-actions"><button class="ember-btn" data-cyber-act="patrol-toggle" data-enabled="${enabled ? "false" : "true"}">${enabled ? "Nonaktifkan patroli" : "Aktifkan patroli"}</button><button class="ember-btn" data-cyber-act="open-logs">Lihat jurnal</button></div>
+            ${patrol.timeline.map(t => `<div>${escHtml(t.time)} ${escHtml(t.task)} <b>${escHtml(t.status)}</b></div>`).join("")}`;
+        } else if (mode === "traffic") {
+          title = "Traffic Flow: agregat koneksi host";
+          sub = "Top talker, proses, port jauh, dan protokol dari koneksi host nyata, bukan busur threat intel.";
+          const agg = (keyFn) => {
+            const map = new Map();
+            data.connections.forEach(c => { const k = keyFn(c); map.set(k, (map.get(k) || 0) + 1); });
+            return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+          };
+          const card = (label, rows) => `<div class="mode-card"><b>${label}</b>${rows.map(([k, v]) => `<div>${escHtml(k)}: ${v}</div>`).join("") || "<div>Tidak ada data</div>"}</div>`;
+          body = `<div class="mode-grid">${card("Top alamat jauh", agg(c => c.remoteAddress))}${card("Top proses", agg(c => c.process || "tidak dikenal"))}${card("Top port jauh", agg(c => String(c.remotePort)))}${card("Protokol", agg(c => c.protocol || "TCP"))}</div>
+            <p>Total koneksi Established: ${data.connections.length}. Listener: ${data.listeners.length}.</p>`;
+        }
+        el.innerHTML = `<h3>${escHtml(title)}</h3><div class="mode-sub">${escHtml(sub)}</div>${body}
+          ${state.lastActionResult ? `<div class="cyber-result">${escHtml(JSON.stringify(state.lastActionResult, null, 2).slice(0, 5000))}</div>` : ""}`;
+        el.querySelectorAll("[data-cyber-act]").forEach(btn => btn.addEventListener("click", () => handleCyberActionButton(btn)));
+      }
+      function handleCyberActionButton(btn) {
+        const act = btn.dataset.cyberAct;
+        const data = actionData();
+        const idx = Number(btn.dataset.index);
+        if (act === "refresh-state") return refreshActionState(true);
+        if (act === "open-response") return openAppWindow("response");
+        if (act === "open-forensics") return openAppWindow("forensics");
+        if (act === "open-logs") return openAppWindow("logs");
+        if (act === "patrol-toggle") {
+          const enabled = btn.dataset.enabled === "true";
+          return confirmCyberAction({
+            title: enabled ? "Aktifkan patroli" : "Nonaktifkan patroli",
+            desc: enabled ? "Patroli Werkudara akan berjalan berkala lagi." : "Patroli berkala Werkudara akan berhenti. Pemantauan manual tetap bisa dibuka.",
+            scope: "Pengaturan Core dan daemon Cybersec",
+            payload: { action: "patrol-set", enabled },
+          });
+        }
+        if (act === "block-conn" || act === "disconnect-conn" || act === "forensic-conn") {
+          const c = data.connections[idx];
+          if (!c) return;
+          if (act === "forensic-conn") {
+            return runCyberAction({ action: "forensic-capture", label: "Koneksi " + c.remoteAddress, connection: c, pid: c.pid, notes: `Koneksi ${c.process || ""} PID ${c.pid} ke ${c.remoteAddress}:${c.remotePort}` },
+              out => { state.selectedEvidenceId = out.result.id; openAppWindow("forensics"); });
+          }
+          if (act === "block-conn") {
+            return confirmCyberAction({
+              title: "Blokir alamat di firewall",
+              desc: `Windows Firewall akan memblokir masuk dan keluar untuk ${c.remoteAddress}. UAC owner akan diminta. Aturan bisa dibuka lagi dari Response.`,
+              scope: c.remoteAddress,
+              payload: { action: "firewall-block", ip: c.remoteAddress },
+            });
+          }
+          return confirmCyberAction({
+            title: "Putus koneksi berbahaya",
+            desc: `Proses ${c.process || "-"} PID ${c.pid} pemilik koneksi ke ${c.remoteAddress}:${c.remotePort} akan dihentikan. Pekerjaan proses itu bisa hilang.`,
+            scope: `PID ${c.pid} ${c.process || ""}`,
+            payload: { action: "disconnect-connection", localAddress: c.localAddress, localPort: c.localPort, remoteAddress: c.remoteAddress, remotePort: c.remotePort, method: "kill-process" },
+          });
+        }
+        if (act === "investigate-point" || act === "block-point") {
+          const pt = (state.live.intel?.points || [])[idx];
+          if (!pt) return;
+          if (act === "investigate-point") {
+            return runCyberAction({ action: "investigate-indicator", indicator: pt.ip },
+              out => { state.lastInvestigation = out.result; openAppWindow("forensics"); });
+          }
+          return confirmCyberAction({
+            title: "Blokir indikator threat intel",
+            desc: `Windows Firewall akan memblokir masuk dan keluar untuk ${pt.ip}. UAC owner akan diminta.`,
+            scope: pt.ip,
+            payload: { action: "firewall-block", ip: pt.ip },
+          });
+        }
+      }
+
       function syncLiveView() {
         updateLiveBadge();
         updateRadarStatsDom();
@@ -3123,6 +3368,7 @@
           }
         }
         syncGlobeFlowLegend();
+        renderModeDetail();
         renderDock();
       }
 
@@ -3142,6 +3388,16 @@
         const el = document.getElementById("globeFlowLegend");
         if (!el) return;
         if (state.dataMode === "LIVE") {
+          if (state.globeMode === "threat") {
+            el.textContent = "Titik indikator threat intel feed publik. Investigasi dan blokir tersedia di panel mode.";
+            return;
+          }
+          if (state.globeMode === "connections") { el.textContent = "Koneksi Established host owner dan aksi defense per koneksi."; return; }
+          if (state.globeMode === "local") { el.textContent = "Segmen lokal Damar: Core, daemon, Presence, patroli, bridge."; return; }
+          if (state.globeMode === "topology") { el.textContent = "Aset proses pemilik listener dan port berisiko di host owner."; return; }
+          if (state.globeMode === "incidents") { el.textContent = "Insiden lokal DCD dan patroli saja. Feed publik tidak dihitung insiden lokal."; return; }
+          if (state.globeMode === "patrol") { el.textContent = "Cakupan, jadwal, riwayat, dan kontrol patroli Werkudara."; return; }
+          if (state.globeMode === "traffic") { el.textContent = "Agregat koneksi host: top alamat jauh, proses, port, protokol."; return; }
           const flows = state.live.intel?.flows;
           if (!flows) {
             el.textContent = "Aliran serangan antarnegara (Cloudflare Radar): memuat...";
@@ -3250,10 +3506,19 @@
 
       window.addEventListener("message", (ev) => {
         const d = ev && ev.data;
+        if (d && d.type === "damar-cyber-action-result") {
+          const waiter = cyberActionWaiters.get(d.id);
+          if (!waiter) return;
+          cyberActionWaiters.delete(d.id);
+          clearTimeout(waiter.timer);
+          if (d.ok) waiter.resolve(d.data);
+          else waiter.reject(new Error(d.detail || d.error || "Aksi Cybersec gagal."));
+          return;
+        }
         if (!d || d.type !== "damar-cyber-data") return;
         state.live.core = d.cyber || null;
         state.live.coreReceivedAt = d.sentAt || Date.now();
-        if (state.dataMode === "LIVE") syncLiveView();
+        if (state.dataMode === "LIVE") { syncLiveView(); refreshActionState(false); }
       });
 
       // Expose clean structured adapter contract for DAMAR backend integration
@@ -3566,16 +3831,17 @@
           pill.className = lv.pillClass;
           txt.textContent = lv.modeLabel;
 
-          // Loop patroli dikelola daemon; tidak ada rute kontrol dari Core.
+          const patrolEnabled = state.live.core?.modePatroli === "berkala";
           modeSel.disabled = true;
-          btnStart.disabled = true;
-          btnPause.disabled = true;
-          btnStop.disabled = true;
-          btnStart.textContent = "Dikelola Daemon";
-          btnPause.textContent = "Jeda (N/A)";
-          btnStop.textContent = "Henti (N/A)";
-          const tip = "Loop patroli berjalan di daemon Damar dan tidak memiliki kontrol mulai/jeda/henti dari Core.";
-          btnStart.title = tip; btnPause.title = tip; btnStop.title = tip;
+          btnStart.disabled = patrolEnabled;
+          btnPause.disabled = !patrolEnabled;
+          btnStop.disabled = !patrolEnabled;
+          btnStart.textContent = "Aktifkan";
+          btnPause.textContent = "Jeda";
+          btnStop.textContent = "Nonaktifkan";
+          btnStart.title = "Aktifkan patroli berkala Werkudara lewat Core dan daemon.";
+          btnPause.title = "Jeda patroli berkala. Ini menonaktifkan jadwal sampai diaktifkan lagi.";
+          btnStop.title = "Nonaktifkan patroli berkala Werkudara.";
 
           if (!lv.timeline.length) {
             tl.innerHTML = `<div class="timeline-row"><span class="tl-time mono">--:--</span><span class="tl-task">${lv.connected ? "Belum ada catatan patroli pada sesi Core ini." : "Menunggu data patroli dari Core..."}</span><span class="tl-stat" style="color:var(--sec-offline);">-</span></div>`;
@@ -3898,7 +4164,7 @@
           const refNowMs = Date.parse(state.live.intel?.generatedAt || "") || Date.now();
           const FEED_WINDOW_MS = 48 * 3600 * 1000;
 
-          if (state.globeMode !== "incidents") {
+          if (state.globeMode === "global") {
             // 1) Cloudflare Radar inter-country attack flow arcs (ONLY when flows.ok === true)
             const flows = state.live.intel?.flows;
             if (flows && flows.ok && Array.isArray(flows.pairs) && flows.pairs.length > 0) {
@@ -3953,7 +4219,7 @@
             }
 
             // 2) Live geolocated threat-intel points: vertical light column + expanding pulse ring + birth flash + staleness fade
-            const pts = Array.isArray(state.live.intel?.points) ? state.live.intel.points : [];
+            const pts = state.globeMode === "threat" && Array.isArray(state.live.intel?.points) ? state.live.intel.points : [];
             for (let i = 0; i < pts.length; i++) {
               const pt = pts[i];
               const vBase = latLonToVec3(pt.lat, pt.lon);
@@ -4189,7 +4455,13 @@
           gCtx.stroke();
         });
 
-        const topoNodes = getActiveLocalTopology();
+        const topoNodes = state.globeMode === "topology"
+          ? (actionData().assets.slice(0, 14).map((a, i) => {
+              const angle = (i / Math.max(1, Math.min(14, actionData().assets.length))) * Math.PI * 2;
+              const risky = (a.ports || []).some(x => x.risky);
+              return { id: a.id, label: a.name, segment: "PID " + a.pid, status: risky ? "suspicious" : "secure", x: Math.cos(angle) * 0.82, y: Math.sin(angle) * 0.55, z: Math.sin(angle * 2) * 0.35 };
+            }))
+          : getActiveLocalTopology();
         const pts = topoNodes.map(n => {
           const r = rotateVec3(n, rotY, rotX);
           return { n, sx: cx + r.x * R * 0.88, sy: cy - r.y * R * 0.88, z: r.z };
@@ -4757,13 +5029,14 @@
 
         windowLayer.appendChild(winEl);
         const body = winEl.querySelector(".win-body");
-        const rec = { id: appId, el: winEl, body, maximized: false, prevRect: null };
+        const rec = { id: appId, el: winEl, body, payload: contextPayload, maximized: false, prevRect: null };
         state.windows.set(appId, rec);
         focusWindow(appId);
         renderDock();
 
         // Populate module UI
         populateWindowContent(appId, body, contextPayload);
+        refreshActionState(false).then(() => { if (state.windows.has(appId)) populateWindowContent(appId, body, contextPayload); });
 
         // Window focus & controls
         winEl.addEventListener("mousedown", () => focusWindow(appId));
@@ -4857,7 +5130,7 @@
       document.getElementById("btnApprovalCancel").addEventListener("click", () => {
         document.getElementById("approvalBackdrop").classList.remove("open");
         pendingApprovalCb = null;
-        showToast("Catatan lokal dibatalkan.");
+        showToast("Aksi dibatalkan owner.");
       });
 
       document.getElementById("btnApprovalConfirm").addEventListener("click", () => {
@@ -4871,559 +5144,324 @@
          ======================================================================= */
       function populateWindowContent(appId, container, payload) {
         if (appId === "terminal") {
+          const data = actionData();
           container.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;flex-wrap:wrap;">
-              <span class="mono" style="font-size:11px;color:var(--gold-imperial);">Session #1 | Kebijakan: Read-Only Scoped Execution</span>
-              <div style="display:flex;gap:5px;">
-                <button class="ember-btn" id="termCopyBtn">Salin Output</button>
-                <button class="ember-btn" id="termClearBtn">Bersihkan</button>
-              </div>
-            </div>
+            <div class="cyber-boundary">Terminal Cybersec terotorisasi. Perintah membaca data Core/host dan jurnal. Shell arbitrer tidak dibuka dari panel.</div>
             <div class="term-output" id="termOut">
-              <div style="color:var(--gold-ember);">DAMAR Cyber Terminal (Simulation Contract v2.0)</div>
-              <div style="color:var(--text-secondary);">Batas izin aktif: eksekusi shell arbitrer diblokir. Ketik 'help' untuk perintah terotorisasi.</div>
+              <div style="color:var(--gold-ember);">DAMAR Cyber Terminal</div>
+              <div>Ketik help. netstat menampilkan koneksi host nyata, bukan threat intel.</div>
             </div>
             <form id="termForm" style="display:flex;gap:6px;margin-top:8px;">
-              <input class="app-input mono" id="termInput" style="flex:1;" placeholder="Ketik: help, status, patrol, netstat, incidents, assets, whoami..." autocomplete="off"/>
+              <input class="app-input mono" id="termInput" style="flex:1;" placeholder="help, status, netstat, assets, incidents, journal, evidence, whoami" autocomplete="off"/>
               <button class="ember-btn active" type="submit">Jalankan</button>
+              <button class="ember-btn" type="button" id="termClearBtn">Bersihkan</button>
             </form>`;
           const out = container.querySelector("#termOut");
           const inp = container.querySelector("#termInput");
-          const appendLine = (txt, color) => {
-            const d = document.createElement("div");
-            d.style.color = color || "var(--text-primary)";
-            d.textContent = txt;
-            out.appendChild(d);
-            out.scrollTop = out.scrollHeight;
-          };
-          container.querySelector("#termForm").addEventListener("submit", (e) => {
-            e.preventDefault();
-            const cmd = inp.value.trim();
-            if (!cmd) return;
-            inp.value = "";
-            appendLine("> " + cmd, "var(--gold-imperial)");
-            const low = cmd.toLowerCase();
-            if (low === "help") {
-              appendLine("Perintah terotorisasi: status | patrol | netstat | incidents | assets | whoami | clear", "var(--sec-monitoring)");
-            } else if (low === "status") {
-              const p = computeSecurityPosture();
-              const incs = getActiveIncidents();
-              appendLine(`[OK] DataMode=${state.dataMode} Posture=${p.score ?? "--"}% Status=${p.label} Incidents=${incs.length}`, "var(--sec-secure)");
-            } else if (low === "patrol") {
-              if (state.dataMode === "LIVE") {
-                const lv = getLivePatrolView();
-                appendLine(`[PATROL] Mode=${lv.modeLabel} Progress=${lv.progress}% ${lv.taskSummary} Findings=${lv.findingsCount}`, "var(--gold-pale)");
-              } else {
-                appendLine(`[PATROL] Mode=${state.patrol.mode} State=${state.patrol.status} Progress=${state.patrol.progress}% Scope=${state.patrol.scope}`, "var(--gold-pale)");
-              }
-            } else if (low === "netstat") {
-              if (state.dataMode === "LIVE") {
-                const pts = (state.live.intel?.latest || []).slice(0, 8);
-                if (!pts.length) appendLine("Belum ada data indikator threat-intel.", "var(--text-muted)");
-                pts.forEach(n => appendLine(`${(n.severity || "low").toUpperCase().padEnd(8)} ${n.ip.padEnd(16)} ${(n.categories || []).join(",")} [${(n.feeds || []).join(",")}]`));
-              } else {
-                NETWORK_NODES.slice(0, 5).forEach(n => appendLine(`TCP  ${n.ip.padEnd(16)}  ${n.id.padEnd(14)}  ${n.status.toUpperCase()}  ${n.trafficGbps} Gbps`));
-              }
-            } else if (low === "incidents") {
-              getActiveIncidents().slice(0, 12).forEach(i => appendLine(`${i.eventId} [${i.severity.toUpperCase()}] ${i.title} (${i.status})`));
-            } else if (low === "assets") {
-              getActiveLocalTopology().forEach(a => appendLine(`${a.id.padEnd(14)} ${a.segment.padEnd(10)} ${a.status.toUpperCase()}`));
-            } else if (low === "whoami") {
-              appendLine("operator@damar-cybersec (role: soc-analyst, boundary: read-only-default)", "var(--sec-secure)");
-            } else if (low === "clear") {
-              out.innerHTML = "";
-            } else {
-              appendLine(`[DITOLAK] Perintah '${cmd}' tidak termasuk dalam kontrak eksekusi terotorisasi DAMAR.`, "var(--sec-critical)");
-            }
-          });
-          container.querySelector("#termCopyBtn").addEventListener("click", () => {
-            copyTextSafe(out.innerText);
-            showToast("Output terminal disalin.");
-          });
+          const line = (txt, color) => { const d = document.createElement("div"); d.style.color = color || "var(--text-primary)"; d.textContent = txt; out.appendChild(d); out.scrollTop = out.scrollHeight; };
           container.querySelector("#termClearBtn").addEventListener("click", () => { out.innerHTML = ""; });
+          container.querySelector("#termForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const cmd = inp.value.trim(); if (!cmd) return; inp.value = "";
+            line("> " + cmd, "var(--gold-imperial)");
+            const low = cmd.toLowerCase();
+            if (low === "help") line("status | patrol | netstat | assets | incidents | journal | evidence | whoami | clear", "var(--sec-monitoring)");
+            else if (low === "status") { const p = computeSecurityPosture(); line(`Mode=${state.dataMode} Postur=${p.score ?? "--"}% ${p.label} Koneksi=${data.connections.length} Listener=${data.listeners.length} AturanBlokir=${data.firewallRules.length}`); }
+            else if (low === "patrol") { const lv = getLivePatrolView(); line(`Patroli=${lv.modeLabel} ${lv.taskSummary} Temuan=${lv.findingsCount} ${lv.etaText}`); }
+            else if (low === "netstat") {
+              await refreshActionState(true);
+              const rows = actionData().connections;
+              if (!rows.length) line("Tidak ada koneksi Established terbaca.");
+              rows.slice(0, 40).forEach(c => line(`TCP ${c.localAddress}:${c.localPort} -> ${c.remoteAddress}:${c.remotePort} PID=${c.pid} ${c.process || "-"}`));
+            }
+            else if (low === "assets") actionData().assets.slice(0, 40).forEach(a => line(`${a.name} PID=${a.pid} port=${(a.ports || []).map(p => p.protocol + "/" + p.port).join(",")}`));
+            else if (low === "incidents") getActiveIncidents().filter(i => i.isLocal).slice(0, 20).forEach(i => line(`${i.eventId} [${i.severity}] ${i.title} (${i.status})`));
+            else if (low === "journal") actionData().journal.slice(0, 30).forEach(j => line(`${j.at} ${j.action} ok=${j.ok} target=${j.target || "-"} role=${j.actorRole || "owner"}`));
+            else if (low === "evidence") actionData().evidence.slice(0, 30).forEach(ev => line(`${ev.id} ${ev.label} sha256=${ev.sha256}`));
+            else if (low === "whoami") line("owner@damar-cybersec role=owner boundary=defense-host, offense-target-berotorisasi, tanpa hack back");
+            else if (low === "clear") out.innerHTML = "";
+            else line(`Perintah '${cmd}' tidak terotorisasi di terminal Cybersec.`, "var(--sec-critical)");
+          });
         } else if (appId === "packet") {
-          if (state.dataMode === "LIVE") {
-            const snap = getLiveHostConnections();
-            if (snap.rows.length > 0) {
-              const stamp = snap.at ? `${formatWibClock(snap.at)} WIB` : "waktu tidak tersedia";
-              container.innerHTML = `
-                <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-                  <span class="status-pill secure">Sumber: ${escHtml(snap.source || "Core Cyber")} · ${escHtml(stamp)}</span>
-                  <input class="app-input" id="pktFilter" placeholder="Filter alamat / protokol / status..." style="flex:1;"/>
-                  <button class="ember-btn active" id="pktExport">Ekspor JSON</button>
-                </div>
-                <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Snapshot koneksi host dari proyeksi Core (bukan penangkapan paket mentah).</div>
-                <table class="app-table">
-                  <thead><tr><th>Waktu</th><th>Lokal</th><th>Remote</th><th>Protokol</th><th>Status</th><th>Keterangan</th></tr></thead>
-                  <tbody id="pktBody"></tbody>
-                </table>`;
-              let currentRows = snap.rows.slice();
-              const renderLiveConns = (q) => {
-                currentRows = snap.rows.filter(p => !q || JSON.stringify(p).toLowerCase().includes(q.toLowerCase()));
-                container.querySelector("#pktBody").innerHTML = currentRows.length
-                  ? currentRows.map(p => `
-                      <tr><td class="mono">${escHtml(p.time)}</td><td class="mono">${escHtml(p.local)}</td><td class="mono">${escHtml(p.remote)}</td><td><span class="status-pill monitoring">${escHtml(p.proto)}</span></td><td class="mono">${escHtml(p.state)}</td><td>${escHtml(p.info)}</td></tr>
-                    `).join("")
-                  : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Tidak ada koneksi yang cocok dengan filter.</td></tr>`;
-              };
-              renderLiveConns("");
-              container.querySelector("#pktFilter").addEventListener("input", (e) => renderLiveConns(e.target.value));
-              container.querySelector("#pktExport").addEventListener("click", () => {
-                downloadJson("damar-host-connections-live.json", { dataMode: "LIVE", source: snap.source, capturedAt: snap.at, connections: currentRows });
-                showToast("Snapshot koneksi host diekspor.");
-              });
-            } else {
-              const uniqueIps = Number(state.live.intel?.totals?.uniqueIps || 0);
-              const latestCount = Array.isArray(state.live.intel?.latest) ? state.live.intel.latest.length : 0;
-              const intelAt = state.live.intel?.generatedAt ? `${formatWibClock(state.live.intel.generatedAt)} WIB` : "belum dimuat";
-              const patrolView = getLivePatrolView();
-              container.innerHTML = `
-                <div class="kv-grid">
-                  <div class="kv-card"><div class="kv-label">Penangkapan Paket</div><div class="kv-value" style="color:var(--text-secondary);">Tidak tersedia</div></div>
-                  <div class="kv-card"><div class="kv-label">Indikator Threat Intel</div><div class="kv-value mono">${uniqueIps > 0 ? uniqueIps.toLocaleString("id-ID") : latestCount} IP</div></div>
-                  <div class="kv-card"><div class="kv-label">Catatan Patroli Core</div><div class="kv-value mono">${patrolView.findingsList.length} Catatan</div></div>
-                </div>
-                <div class="kv-card" style="margin-bottom:10px;">
-                  <div class="kv-label">Status Data LIVE</div>
-                  <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
-                    Damar tidak menangkap paket jaringan mentah (packet capture) dan proyeksi Core saat ini tidak mengirim daftar koneksi host terstruktur.
-                  </p>
-                  <p style="font-size:11px;margin-top:6px;color:var(--text-secondary);line-height:1.5;">
-                    Ringkasan yang tersedia saat ini: ${uniqueIps > 0 ? uniqueIps.toLocaleString("id-ID") : latestCount} indikator Threat Intel publik (per ${escHtml(intelAt)}) serta ${patrolView.findingsList.length} catatan patroli dari Core.
-                  </p>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button class="ember-btn active" id="btnPktOpenIntel">Buka Threat Intel</button>
-                  <button class="ember-btn" id="btnPktOpenFindings">Buka Temuan Patroli</button>
-                </div>`;
-              container.querySelector("#btnPktOpenIntel").addEventListener("click", () => openAppWindow("intel"));
-              container.querySelector("#btnPktOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
-            }
-          } else {
-            // SIMULATION mode only
-            const packets = [
-              { time: "13:40:38.112", src: "10.20.1.1", dst: "172.16.8.4", proto: "TLSv1.3", size: "1,284 B", info: "Telemetry Sync (Metadata Only)" },
-              { time: "13:40:37.904", src: "185.220.101.8", dst: "10.20.2.21", proto: "SSH", size: "96 B", info: "Auth Retry Blocked by Firewall" },
-              { time: "13:40:36.418", src: "10.20.2.15", dst: "198.51.100.22", proto: "TCP", size: "512 B", info: "Outbound Port 8443 Anomaly" },
-              { time: "13:40:35.022", src: "10.20.4.12", dst: "198.51.100.22", proto: "DNS", size: "78 B", info: "Standard Query A newly-reg.example" },
-              { time: "13:40:34.775", src: "10.20.1.9", dst: "10.20.3.20", proto: "UDP", size: "420 B", info: "Immutable Log Replication" }
-            ];
-            container.innerHTML = `
-              <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-                <span class="status-pill warning">SIMULASI</span>
-                <select class="ember-select" id="pktIface"><option>eth0 (Authorized DMZ)</option><option>wg0 (Encrypted Mesh)</option></select>
-                <input class="app-input" id="pktFilter" placeholder="Filter protokol / IP..." style="flex:1;"/>
-                <button class="ember-btn active" id="pktExport">Ekspor JSON</button>
-              </div>
-              <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Data pratinjau simulasi (bukan tangkapan paket live).</div>
-              <table class="app-table">
-                <thead><tr><th>Waktu</th><th>Sumber</th><th>Tujuan</th><th>Protokol</th><th>Ukuran</th><th>Ringkasan</th></tr></thead>
-                <tbody id="pktBody"></tbody>
-              </table>`;
-            let currentRows = packets.slice();
-            const renderPkts = (q) => {
-              currentRows = packets.filter(p => !q || JSON.stringify(p).toLowerCase().includes(q.toLowerCase()));
-              container.querySelector("#pktBody").innerHTML = currentRows.map(p => `
-                <tr><td class="mono">${p.time}</td><td class="mono">${p.src}</td><td class="mono">${p.dst}</td><td><span class="status-pill monitoring">${p.proto}</span></td><td class="mono">${p.size}</td><td>${p.info}</td></tr>
-              `).join("");
-            };
-            renderPkts("");
-            container.querySelector("#pktFilter").addEventListener("input", (e) => renderPkts(e.target.value));
-            container.querySelector("#pktExport").addEventListener("click", () => {
-              downloadJson("damar-packet-metadata-sim.json", { dataMode: state.dataMode, packets: currentRows });
-              showToast("Metadata paket simulasi diekspor.");
-            });
-          }
-        } else if (appId === "vuln") {
-          if (state.dataMode === "LIVE") {
-            const liveFindings = getLiveRiskyPortFindings();
-            if (liveFindings.length > 0) {
-              container.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:11.5px;color:var(--text-secondary);">Temuan port/risiko asli dari catatan patroli Core (${liveFindings.length} temuan). Belum ada pemindai CVE terintegrasi.</span>
-                  <button class="ember-btn" id="btnVulnOpenFindings">Buka Temuan Patroli</button>
-                </div>
-                <table class="app-table">
-                  <thead><tr><th>Waktu</th><th>Sumber</th><th>Kategori</th><th>Severity</th><th>Ringkasan Temuan</th></tr></thead>
-                  <tbody>${liveFindings.map(v => `
-                    <tr>
-                      <td class="mono">${escHtml(formatWibClock(v.at))} WIB</td>
-                      <td class="mono">${escHtml(v.source)}</td>
-                      <td>${escHtml(v.category)}</td>
-                      <td><span class="status-pill ${v.severity === "critical" ? "critical" : (v.severity === "high" ? "suspicious" : (v.severity === "medium" ? "warning" : "monitoring"))}">${escHtml(v.sevLabel)}</span></td>
-                      <td>${escHtml(v.summary)}</td>
-                    </tr>
-                  `).join("")}</tbody>
-                </table>`;
-              container.querySelector("#btnVulnOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
-            } else {
-              container.innerHTML = `
-                <div class="kv-grid">
-                  <div class="kv-card"><div class="kv-label">Pemindai Kerentanan</div><div class="kv-value" style="color:var(--text-secondary);">Belum terintegrasi</div></div>
-                  <div class="kv-card"><div class="kv-label">Temuan Port Berisiko (Patroli)</div><div class="kv-value mono">0</div></div>
-                </div>
-                <div class="kv-card" style="margin-bottom:10px;">
-                  <div class="kv-label">Status Data LIVE</div>
-                  <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
-                    Belum ada pemindai kerentanan (CVE scanner) terintegrasi di Damar, dan tidak ada temuan port berisiko pada catatan patroli jaringan Core saat ini.
-                  </p>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                  <button class="ember-btn" disabled title="Pemindai kerentanan belum terintegrasi">Audit Pasif (Belum Tersedia)</button>
-                  <button class="ember-btn active" id="btnVulnOpenFindings">Buka Temuan Patroli</button>
-                </div>`;
-              container.querySelector("#btnVulnOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
-            }
-          } else {
-            // SIMULATION mode only
-            const vulns = [
-              { cve: "CVE-2026-1042", asset: "SRV-AUTH-02", cvss: "7.8", sev: "high", fix: "Perbarui paket OpenSSH ke versi 9.9p2" },
-              { cve: "CVE-2026-0819", asset: "SRV-DB-03", cvss: "6.4", sev: "medium", fix: "Nonaktifkan cipher TLS lama pada listener 8443" },
-              { cve: "CVE-2025-9411", asset: "GW-CORE-01", cvss: "4.3", sev: "info", fix: "Terapkan header pembatasan HTTP/2 stream" }
-            ];
-            container.innerHTML = `
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:11.5px;color:var(--text-secondary);"><span class="status-pill warning" style="margin-right:6px;">SIMULASI</span>Cakupan Pratinjau: <strong style="color:var(--gold-pale);">10.20.0.0/16 (Non-Exploitative Audit)</strong></span>
-                <button class="ember-btn" disabled title="Mode simulasi — tidak menjalankan pemindaian nyata">Audit Pasif (Simulasi)</button>
-              </div>
-              <table class="app-table">
-                <thead><tr><th>Referensi CVE</th><th>Aset</th><th>CVSS</th><th>Severity</th><th>Rekomendasi Remediasi</th></tr></thead>
-                <tbody>${vulns.map(v => `
-                  <tr><td class="mono" style="color:var(--gold-imperial);">${v.cve}</td><td class="mono">${v.asset}</td><td class="mono">${v.cvss}</td><td><span class="status-pill ${v.sev === "high" ? "suspicious" : (v.sev === "medium" ? "warning" : "monitoring")}">${v.sev}</span></td><td>${v.fix}</td></tr>
-                `).join("")}</tbody>
-              </table>`;
-          }
-        } else if (appId === "intel") {
-          const iocs = state.dataMode === "LIVE"
-            ? (state.live.intel?.latest || []).map(x => ({
-                indicator: x.ip,
-                type: "IPv4",
-                rep: x.severity === "critical" ? "C2 / Kritis" : (x.severity === "high" ? "Tinggi" : (x.severity === "medium" ? "Sedang" : "Rendah")),
-                feed: (x.feeds || []).join(", "),
-                conf: x.reports != null ? `${x.reports} lap.` : (x.categories || []).join(", "),
-                fresh: state.live.intel?.generatedAt ? `per ${formatWibClock(state.live.intel.generatedAt)} WIB` : "-"
-              }))
-            : [
-                { indicator: "185.220.101.8", type: "IPv4", rep: "Suspicious", feed: "DAMAR Threat Feed", conf: "91%", fresh: "12m lalu" },
-                { indicator: "114.114.219.44", type: "IPv4", rep: "High Risk Probe", feed: "Regional Sensor", conf: "84%", fresh: "4m lalu" },
-                { indicator: "newly-reg.example", type: "Domain", rep: "Observation", feed: "Passive DNS", conf: "76%", fresh: "28m lalu" },
-                { indicator: "e3b0c44298fc1c14...", type: "SHA-256", rep: "Clean", feed: "Hash Registry", conf: "99%", fresh: "1j lalu" }
-              ];
-          const feedsBanner = state.dataMode === "LIVE" && state.live.intel?.feeds
-            ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${state.live.intel.feeds.map(f => `<span class="status-pill ${f.ok ? "secure" : "critical"}" title="${escHtml(f.error || "")}">${escHtml(f.id)}: ${f.ok ? f.count : escHtml(f.error || "DOWN")}</span>`).join("")}</div>`
-            : "";
+          const data = actionData();
+          const rows = [
+            ...data.connections.map(c => ({ kind: "Established", local: `${c.localAddress}:${c.localPort}`, remote: `${c.remoteAddress}:${c.remotePort}`, proto: c.protocol || "TCP", process: c.process || "-", pid: c.pid })),
+            ...data.listeners.map(c => ({ kind: "Listener", local: `${c.localAddress}:${c.localPort}`, remote: "-", proto: c.protocol || "TCP", process: c.process || "-", pid: c.pid })),
+          ];
           container.innerHTML = `
-            ${feedsBanner}
-            <div style="display:flex;gap:8px;margin-bottom:10px;">
-              <input class="app-input mono" id="iocSearch" style="flex:1;" placeholder="Cari IP, feed, atau kategori..."/>
-            </div>
-            <table class="app-table">
-              <thead><tr><th>Indikator (IoC)</th><th>Tipe</th><th>Reputasi</th><th>Sumber</th><th>Detail</th><th>Kesegaran</th></tr></thead>
-              <tbody id="iocBody"></tbody>
-            </table>`;
-          const draw = (q) => {
-            const rows = iocs.filter(x => !q || (x.indicator + " " + x.feed + " " + x.conf).toLowerCase().includes(q.toLowerCase()));
-            container.querySelector("#iocBody").innerHTML = rows.length ? rows.map(x => `
-              <tr><td class="mono">${escHtml(x.indicator)}</td><td>${escHtml(x.type)}</td><td><span class="status-pill ${x.rep === "Clean" ? "secure" : (x.rep.includes("Kritis") ? "critical" : "suspicious")}">${escHtml(x.rep)}</span></td><td>${escHtml(x.feed)}</td><td class="mono">${escHtml(x.conf)}</td><td class="mono">${escHtml(x.fresh)}</td></tr>
-            `).join("") : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Belum ada indikator tersedia.</td></tr>`;
+            <div class="cyber-boundary">Packet Lab memeriksa flow koneksi dan listener host nyata. Ini bukan tangkapan paket mentah dan tidak mengklaim payload paket.</div>
+            <div class="cyber-actions"><input class="cyber-input" id="pktFilter" placeholder="Filter proses, alamat, port, protokol"/><button class="ember-btn" id="pktRefresh">Muat ulang flow</button><button class="ember-btn active" id="pktExport">Ekspor JSON</button></div>
+            <div class="mode-grid"><div class="mode-card"><b>Established</b><br/>${data.connections.length}</div><div class="mode-card"><b>Listener</b><br/>${data.listeners.length}</div><div class="mode-card"><b>Proses unik</b><br/>${new Set(rows.map(r => r.pid)).size}</div></div>
+            <table class="app-table"><thead><tr><th>Jenis</th><th>Lokal</th><th>Jauh</th><th>Proto</th><th>Proses</th></tr></thead><tbody id="pktBody"></tbody></table>`;
+          let shown = rows;
+          const draw = q => {
+            shown = rows.filter(r => !q || JSON.stringify(r).toLowerCase().includes(q.toLowerCase()));
+            container.querySelector("#pktBody").innerHTML = shown.length ? shown.slice(0, 120).map(r => `<tr><td>${escHtml(r.kind)}</td><td class="mono">${escHtml(r.local)}</td><td class="mono">${escHtml(r.remote)}</td><td>${escHtml(r.proto)}</td><td>${escHtml(r.process)} PID ${escHtml(r.pid)}</td></tr>`).join("") : `<tr><td colspan="5">Tidak ada flow cocok.</td></tr>`;
           };
           draw("");
-          container.querySelector("#iocSearch").addEventListener("input", (e) => draw(e.target.value));
+          container.querySelector("#pktFilter").addEventListener("input", e => draw(e.target.value));
+          container.querySelector("#pktRefresh").addEventListener("click", () => refreshActionState(true));
+          container.querySelector("#pktExport").addEventListener("click", () => downloadJson("damar-packet-flow.json", { exportedAt: new Date().toISOString(), flows: shown }));
+        } else if (appId === "vuln") {
+          const data = actionData();
+          container.innerHTML = `
+            <div class="cyber-boundary">Offense hanya target milik owner, target berizin tertulis, atau lab loopback/privat. Simulasi serangan hanya lab loopback/privat. Tidak ada serangan ke pihak ketiga tanpa otorisasi.</div>
+            <h3>Target berotorisasi</h3>
+            <div class="cyber-actions">
+              <input class="cyber-input" id="targetHost" placeholder="Host target, contoh 127.0.0.1"/>
+              <input class="cyber-input" id="targetName" placeholder="Nama target"/>
+              <input class="cyber-input" id="targetRef" placeholder="Referensi izin tertulis untuk target publik"/>
+              <label><input type="checkbox" id="targetAttest"/> Saya pemiliknya atau punya izin tertulis</label>
+              <button class="ember-btn" id="targetSave">Simpan target</button>
+            </div>
+            <table class="app-table"><thead><tr><th>Target</th><th>Jenis</th><th>Referensi</th><th>Aksi</th></tr></thead><tbody>
+              ${data.targets.length ? data.targets.map(t => `<tr><td>${escHtml(t.name)}<br/><span class="mono">${escHtml(t.host)}</span></td><td>${t.lab ? "Lab lokal/privat" : "Publik berizin"}</td><td>${escHtml(t.authorizationRef || "-")}</td><td><button class="ember-btn" data-scan-target="${escHtml(t.id)}">Pindai</button> <button class="ember-btn" data-delete-target="${escHtml(t.id)}">Hapus</button></td></tr>`).join("") : `<tr><td colspan="4">Belum ada target tersimpan. Lab 127.0.0.1 bisa langsung dipindai di bawah.</td></tr>`}
+            </tbody></table>
+            <h3>Pemindaian kerentanan aktif</h3>
+            <div class="cyber-actions"><input class="cyber-input" id="scanHost" value="127.0.0.1"/><input class="cyber-input" id="scanPorts" placeholder="Port opsional, contoh 80,443,3389"/><button class="ember-btn active" id="scanRun">Pindai target</button></div>
+            <h3>Simulasi serangan terkendali lab</h3>
+            <div class="cyber-actions"><input class="cyber-input" id="simHost" value="127.0.0.1"/><input class="cyber-input" id="simPort" placeholder="Port lab"/><input class="cyber-input" id="simCount" value="50"/><button class="ember-btn" id="simRun">Jalankan simulasi lab</button></div>
+            ${state.lastScan ? `<h3>Hasil pindai terakhir</h3><div class="cyber-result">${escHtml(JSON.stringify(state.lastScan, null, 2))}</div>` : ""}
+            ${state.lastSimulation ? `<h3>Hasil simulasi terakhir</h3><div class="cyber-result">${escHtml(JSON.stringify(state.lastSimulation, null, 2))}</div>` : ""}`;
+          container.querySelector("#targetSave").addEventListener("click", () => runCyberAction({
+            action: "target-save",
+            host: container.querySelector("#targetHost").value,
+            name: container.querySelector("#targetName").value,
+            authorizationRef: container.querySelector("#targetRef").value,
+            ownerAttestation: container.querySelector("#targetAttest").checked,
+          }));
+          container.querySelectorAll("[data-scan-target]").forEach(btn => btn.addEventListener("click", () => runCyberAction({ action: "vuln-scan", targetId: btn.dataset.scanTarget }, out => { state.lastScan = out.result; })));
+          container.querySelectorAll("[data-delete-target]").forEach(btn => btn.addEventListener("click", () => confirmCyberAction({ title: "Hapus target berotorisasi", desc: "Target akan dihapus dari daftar offense Damar.", scope: btn.dataset.deleteTarget, payload: { action: "target-delete", targetId: btn.dataset.deleteTarget } })));
+          container.querySelector("#scanRun").addEventListener("click", () => {
+            const ports = container.querySelector("#scanPorts").value.split(/[,\s]+/).map(Number).filter(Boolean);
+            runCyberAction({ action: "vuln-scan", host: container.querySelector("#scanHost").value, ports }, out => { state.lastScan = out.result; });
+          });
+          container.querySelector("#simRun").addEventListener("click", () => confirmCyberAction({
+            title: "Simulasi serangan lab",
+            desc: "Permintaan terbatas akan dikirim hanya ke target loopback/privat yang dipilih, maksimum 200 permintaan dan 15 detik.",
+            scope: container.querySelector("#simHost").value + ":" + container.querySelector("#simPort").value,
+            payload: { action: "attack-simulation", host: container.querySelector("#simHost").value, port: Number(container.querySelector("#simPort").value), count: Number(container.querySelector("#simCount").value) || 50, concurrency: 5 },
+            after: out => { state.lastSimulation = out.result; },
+          }));
+        } else if (appId === "intel") {
+          const points = state.live.intel?.points || [];
+          const latest = state.live.intel?.latest || [];
+          const rows = (points.length ? points : latest).slice(0, 60);
+          container.innerHTML = `
+            <div class="cyber-boundary">Intelijen ancaman global dari feed publik. Investigasi memperkaya DNS, ASN, RDAP, sertifikat, passive DNS, dan jejak publik tanpa data pribadi tertutup.</div>
+            <div class="cyber-actions"><input class="cyber-input" id="intelIndicator" placeholder="IP, domain, URL, atau SHA-256"/><button class="ember-btn active" id="intelInvestigate">Investigasi indikator</button><input class="cyber-input" id="iocSearch" placeholder="Filter tabel"/></div>
+            <table class="app-table"><thead><tr><th>Indikator</th><th>Lokasi/kategori</th><th>Severity</th><th>Feed</th><th>Aksi</th></tr></thead><tbody id="iocBody"></tbody></table>
+            ${state.lastInvestigation ? `<h3>Investigasi terakhir</h3><div class="cyber-result">${escHtml(JSON.stringify(state.lastInvestigation, null, 2).slice(0, 9000))}</div>` : ""}`;
+          const draw = q => {
+            const shown = rows.filter(x => !q || JSON.stringify(x).toLowerCase().includes(q.toLowerCase()));
+            container.querySelector("#iocBody").innerHTML = shown.length ? shown.map((x, i) => `<tr><td class="mono">${escHtml(x.ip)}</td><td>${escHtml([x.city, x.country, (x.categories || []).join(", ")].filter(Boolean).join(" | "))}</td><td>${escHtml(x.severity || "-")}</td><td>${escHtml((x.feeds || []).join(", "))}</td><td><button class="ember-btn" data-intel-investigate="${escHtml(x.ip)}">Investigasi</button> <button class="ember-btn" data-intel-block="${escHtml(x.ip)}">Blokir</button></td></tr>`).join("") : `<tr><td colspan="5">Indikator belum tersedia.</td></tr>`;
+            container.querySelectorAll("[data-intel-investigate]").forEach(btn => btn.addEventListener("click", () => runCyberAction({ action: "investigate-indicator", indicator: btn.dataset.intelInvestigate }, out => { state.lastInvestigation = out.result; })));
+            container.querySelectorAll("[data-intel-block]").forEach(btn => btn.addEventListener("click", () => confirmCyberAction({ title: "Blokir indikator", desc: `Firewall Windows akan memblokir ${btn.dataset.intelBlock} masuk dan keluar. UAC owner diminta.`, scope: btn.dataset.intelBlock, payload: { action: "firewall-block", ip: btn.dataset.intelBlock } })));
+          };
+          draw("");
+          container.querySelector("#iocSearch").addEventListener("input", e => draw(e.target.value));
+          container.querySelector("#intelInvestigate").addEventListener("click", () => runCyberAction({ action: "investigate-indicator", indicator: container.querySelector("#intelIndicator").value }, out => { state.lastInvestigation = out.result; }));
         } else if (appId === "forensics") {
-          if (state.dataMode === "LIVE") {
-            const patrolView = getLivePatrolView();
-            container.innerHTML = `
-              <div class="kv-grid">
-                <div class="kv-card"><div class="kv-label">Katalog Bukti Forensik</div><div class="kv-value" style="color:var(--text-secondary);">Belum tersedia</div></div>
-                <div class="kv-card"><div class="kv-label">Catatan Patroli Asli</div><div class="kv-value mono">${patrolView.findingsList.length} Catatan</div></div>
-              </div>
-              <div class="kv-card" style="margin-bottom:10px;">
-                <div class="kv-label">Status Data LIVE</div>
-                <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
-                  Damar belum memiliki katalog bukti forensik atau akuisisi artefak terhash pada versi ini. Catatan asli yang tersedia saat ini berasal dari riwayat Temuan Patroli Core.
-                </p>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="ember-btn active" id="btnForensicsOpenFindings">Buka Temuan Patroli</button>
-              </div>`;
-            container.querySelector("#btnForensicsOpenFindings").addEventListener("click", () => openAppWindow("patrolFindings", { title: "Temuan Patroli Core" }));
-          } else {
-            // SIMULATION mode only
-            container.innerHTML = `
-              <div style="margin-bottom:8px;"><span class="status-pill warning">SIMULASI</span> <span style="font-size:11px;color:var(--text-secondary);">Katalog bukti pratinjau simulasi (bukan artefak live).</span></div>
-              <div class="kv-grid">
-                <div class="kv-card"><div class="kv-label">Mode Akuisisi</div><div class="kv-value" style="color:var(--sec-secure);">Read-Only (Simulasi)</div></div>
-                <div class="kv-card"><div class="kv-label">Bukti Terkatalog</div><div class="kv-value mono">3 Artefak (Simulasi)</div></div>
-                <div class="kv-card"><div class="kv-label">Verifikasi Hash</div><div class="kv-value" style="color:var(--sec-warning);">Simulasi</div></div>
-              </div>
-              <table class="app-table">
-                <thead><tr><th>ID Bukti</th><th>Artefak</th><th>SHA-256 (Ringkas)</th><th>Chain of Custody</th></tr></thead>
-                <tbody>
-                  <tr><td class="mono">EVD-SSH-9941</td><td>auth.log snapshot</td><td class="mono">9f86d081884c...</td><td>Tersegel (13:38 WIB · Simulasi)</td></tr>
-                  <tr><td class="mono">EVD-NET-4410</td><td>netflow-db03.json</td><td class="mono">4b227777d4dd...</td><td>Tersegel (13:34 WIB · Simulasi)</td></tr>
-                  <tr><td class="mono">EVD-DNS-2091</td><td>dns-resolver.log</td><td class="mono">ef2d127de37b...</td><td>Tersegel (13:13 WIB · Simulasi)</td></tr>
-                </tbody>
-              </table>`;
-          }
+          const data = actionData();
+          const selected = data.evidence.find(e => e.id === state.selectedEvidenceId) || data.evidence[0] || null;
+          container.innerHTML = `
+            <div class="cyber-boundary">Forensik mengawetkan log, koneksi, proses, berkas, hash, indikator, linimasa, dan chain of custody. Sampel tidak dieksekusi di host. Investigasi hanya jejak publik dan infrastruktur, tanpa NIK atau data pribadi tertutup, tanpa hack back.</div>
+            <h3>Tangkap bukti insiden</h3>
+            <div class="cyber-actions">
+              <input class="cyber-input" id="evLabel" placeholder="Label insiden"/>
+              <input class="cyber-input" id="evPath" placeholder="Path berkas opsional untuk di-hash"/>
+              <input class="cyber-input" id="evNotes" placeholder="Catatan dan indikator"/>
+              <button class="ember-btn active" id="evCapture">Tangkap dan awetkan bukti</button>
+            </div>
+            <h3>Investigasi lawan dan infrastruktur</h3>
+            <div class="cyber-actions"><input class="cyber-input" id="forIndicator" placeholder="IP, domain, URL, atau SHA-256"/><button class="ember-btn" id="forInvestigate">Perkaya indikator</button><button class="ember-btn" id="forTakedown">Buat paket takedown</button></div>
+            <h3>Honeypot jaringan owner</h3>
+            <div class="cyber-actions">
+              <select class="ember-select" id="hpBind"><option value="127.0.0.1">127.0.0.1 lab lokal</option><option value="0.0.0.0">0.0.0.0 jaringan owner</option></select>
+              <input class="cyber-input" id="hpPort" placeholder="Port opsional di atas 1024"/>
+              <button class="ember-btn" id="hpStart">Mulai honeypot 10 menit</button>
+            </div>
+            ${data.honeypots.length ? `<table class="app-table"><thead><tr><th>Honeypot</th><th>Bind</th><th>Hit</th><th>Aksi</th></tr></thead><tbody>${data.honeypots.map(h => `<tr><td>${escHtml(h.id)}</td><td>${escHtml(h.bindAddress)}:${escHtml(h.port)}</td><td>${escHtml(h.hits.length)}</td><td><button class="ember-btn" data-hp-stop="${escHtml(h.id)}">Hentikan</button></td></tr>`).join("")}</tbody></table>` : "<p>Belum ada honeypot aktif.</p>"}
+            <h3>Katalog bukti</h3>
+            <table class="app-table"><thead><tr><th>Bukti</th><th>Waktu</th><th>Indikator</th><th>Hash manifest</th><th>Aksi</th></tr></thead><tbody>
+              ${data.evidence.length ? data.evidence.map(ev => `<tr><td><b>${escHtml(ev.label)}</b><br/><span class="mono">${escHtml(ev.id)}</span></td><td>${escHtml(ev.at)}</td><td>${escHtml((ev.indicators || []).join(", "))}</td><td class="mono">${escHtml(String(ev.sha256 || "").slice(0, 24))}...</td><td><button class="ember-btn" data-ev-open="${escHtml(ev.id)}">Buka dan catat akses</button></td></tr>`).join("") : `<tr><td colspan="5">Belum ada bukti. Tangkap bukti insiden pertama di atas.</td></tr>`}
+            </tbody></table>
+            ${selected ? `<h3>Bukti terpilih: ${escHtml(selected.label)}</h3><div class="cyber-result">${escHtml(JSON.stringify(selected, null, 2).slice(0, 9000))}</div>` : ""}
+            ${state.lastInvestigation ? `<h3>Atribusi dan batas keyakinan</h3><div class="cyber-result">${escHtml(JSON.stringify({ attribution: state.lastInvestigation.attribution, clusters: state.lastInvestigation.clusters, asn: state.lastInvestigation.asn, rdap: state.lastInvestigation.rdap, passiveDns: state.lastInvestigation.passiveDns, publicFootprint: state.lastInvestigation.publicFootprint, certificate: state.lastInvestigation.certificate }, null, 2).slice(0, 9000))}</div>` : ""}`;
+          container.querySelector("#evCapture").addEventListener("click", () => runCyberAction({
+            action: "forensic-capture",
+            label: container.querySelector("#evLabel").value || "Insiden Cybersec",
+            path: container.querySelector("#evPath").value || undefined,
+            notes: container.querySelector("#evNotes").value,
+            actorRole: "owner",
+          }, out => { state.selectedEvidenceId = out.result.id; }));
+          container.querySelector("#forInvestigate").addEventListener("click", () => runCyberAction({
+            action: "investigate-indicator",
+            indicator: container.querySelector("#forIndicator").value,
+            evidenceId: selected?.id,
+            actorRole: "owner",
+          }, out => { state.lastInvestigation = out.result; }));
+          container.querySelector("#forTakedown").addEventListener("click", () => runCyberAction({
+            action: "takedown-package", evidenceId: selected?.id, investigation: state.lastInvestigation, actorRole: "owner",
+          }, out => downloadJson("damar-takedown-package.json", out.result)));
+          container.querySelector("#hpStart").addEventListener("click", () => confirmCyberAction({
+            title: "Mulai honeypot jaringan owner",
+            desc: "Listener honeypot akan dibuka hanya di alamat owner yang dipilih selama 10 menit dan mencatat metadata koneksi masuk.",
+            scope: container.querySelector("#hpBind").value,
+            payload: { action: "honeypot-start", bindAddress: container.querySelector("#hpBind").value, port: Number(container.querySelector("#hpPort").value) || 0, durationMs: 600000 },
+          }));
+          container.querySelectorAll("[data-hp-stop]").forEach(btn => btn.addEventListener("click", () => confirmCyberAction({ title: "Hentikan honeypot", desc: "Listener honeypot akan ditutup dan hit yang tercatat tetap di jurnal.", scope: btn.dataset.hpStop, payload: { action: "honeypot-stop", id: btn.dataset.hpStop } })));
+          container.querySelectorAll("[data-ev-open]").forEach(btn => btn.addEventListener("click", () => runCyberAction({ action: "forensic-get", evidenceId: btn.dataset.evOpen, actorRole: "owner" }, out => { state.selectedEvidenceId = out.result.id; })));
         } else if (appId === "sandbox") {
-          if (state.dataMode === "LIVE") {
-            const sb = state.live.core?.sandbox || null;
-            const isoStatus = sb && sb.status ? String(sb.status) : "Belum tersedia";
-            const netStatus = sb && sb.network ? String(sb.network) : "Belum tersedia";
-            container.innerHTML = `
-              <div class="kv-grid">
-                <div class="kv-card"><div class="kv-label">Status Isolasi</div><div class="kv-value" style="color:var(--text-secondary);">${escHtml(isoStatus)}</div></div>
-                <div class="kv-card"><div class="kv-label">Jaringan Sandbox</div><div class="kv-value" style="color:var(--text-secondary);">${escHtml(netStatus)}</div></div>
-              </div>
-              <div class="kv-card">
-                <div class="kv-label">Status Data LIVE</div>
-                <p style="font-size:12px;margin-top:6px;color:var(--text-primary);line-height:1.5;">
-                  Data isolasi sandbox belum tersedia pada proyeksi Core saat ini. Damar tidak menjalankan analisis artefak di host OS dan tidak menampilkan log simulasi pada mode LIVE.
-                </p>
-              </div>`;
-          } else {
-            // SIMULATION mode only
-            container.innerHTML = `
-              <div style="margin-bottom:8px;"><span class="status-pill warning">SIMULASI</span> <span style="font-size:11px;color:var(--text-secondary);">Konten pratinjau simulasi (bukan eksekusi sandbox live).</span></div>
-              <div class="kv-grid">
-                <div class="kv-card"><div class="kv-label">Status Isolasi</div><div class="kv-value" style="color:var(--sec-warning);">MicroVM Terisolasi (Simulasi)</div></div>
-                <div class="kv-card"><div class="kv-label">Jaringan Sandbox</div><div class="kv-value">Air-Gapped Virtual (Simulasi)</div></div>
-                <div class="kv-card"><div class="kv-label">Batas Resource</div><div class="kv-value mono">2 vCPU / 1 GB RAM</div></div>
-              </div>
-              <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:10px;">Host OS tidak pernah digunakan sebagai pengganti sandbox. Eksekusi artefak memerlukan isolasi terverifikasi.</div>
-              <div class="kv-card">
-                <div class="kv-label">Analisis Terakhir: sample-script-04.ps1 (Simulated)</div>
-                <div class="mono" style="font-size:11px;margin-top:6px;color:var(--text-primary);line-height:1.6;">
-                  [00:00.12] Process Spawn: pwsh.exe (PID 1042) -> Read-only probe<br/>
-                  [00:00.48] Filesystem: 0 perubahan permanen pada direktori sistem<br/>
-                  [00:01.05] Network Attempt: Blocked outbound TCP 8443 (Air-gap policy)<br/>
-                  [00:01.20] Verdict: Suspicious Behavior (Confidence 0.82)
-                </div>
-              </div>`;
-          }
-        } else if (appId === "patrolFindings") {
-          const lv = getLivePatrolView();
-          const list = lv.findingsList || [];
+          const data = actionData();
           container.innerHTML = `
-            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:10px;">Temuan dan ringkasan asli dari catatan patroli Werkudara / Daemon DCD (${list.length} catatan).</div>
-            <table class="app-table">
-              <thead><tr><th>Waktu</th><th>Jenis</th><th>Mesin</th><th>Temuan / Ringkasan</th></tr></thead>
-              <tbody>${list.length ? list.map(f => `
-                <tr><td class="mono">${escHtml(formatWibClock(f.at))}</td><td>${escHtml(f.kind)}</td><td class="mono">${escHtml(f.engine === "llm" ? ("LLM · " + (f.model || "")) : "Deterministik")}</td><td>${escHtml(f.text)}</td></tr>
-              `).join("") : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Belum ada temuan patroli tercatat pada sesi Core ini.</td></tr>`}</tbody>
-            </table>`;
+            <div class="cyber-boundary">Sandbox Lab memvalidasi temuan di layanan loopback terisolasi dan menganalisis sampel karantina secara statis. Sampel tidak dieksekusi di host OS.</div>
+            <div class="cyber-actions"><button class="ember-btn active" id="sandboxRun">Validasi deteksi di lab terisolasi</button><button class="ember-btn" id="sandboxOpenVuln">Buka Vuln Scanner</button></div>
+            <h3>Sampel karantina</h3>
+            <table class="app-table"><thead><tr><th>Berkas</th><th>Status</th><th>SHA-256</th><th>Aksi</th></tr></thead><tbody>
+              ${data.quarantine.length ? data.quarantine.map(q => `<tr><td>${escHtml(q.name)}<br/><span class="mono">${escHtml(q.originalPath)}</span></td><td>${escHtml(q.status)}</td><td class="mono">${escHtml(String(q.sha256).slice(0, 24))}...</td><td>${q.status === "quarantined" ? `<button class="ember-btn" data-sandbox-validate="${escHtml(q.id)}">Analisis statis</button> <button class="ember-btn" data-quarantine-restore="${escHtml(q.id)}">Pulihkan</button>` : "-"}</td></tr>`).join("") : `<tr><td colspan="4">Belum ada sampel karantina.</td></tr>`}
+            </tbody></table>
+            ${state.lastSandbox ? `<h3>Hasil validasi terakhir</h3><div class="cyber-result">${escHtml(JSON.stringify(state.lastSandbox, null, 2))}</div>` : ""}`;
+          container.querySelector("#sandboxRun").addEventListener("click", () => runCyberAction({ action: "sandbox-validate" }, out => { state.lastSandbox = out.result; }));
+          container.querySelector("#sandboxOpenVuln").addEventListener("click", () => openAppWindow("vuln"));
+          container.querySelectorAll("[data-sandbox-validate]").forEach(btn => btn.addEventListener("click", () => runCyberAction({ action: "sandbox-validate", quarantineId: btn.dataset.sandboxValidate }, out => { state.lastSandbox = out.result; })));
+          container.querySelectorAll("[data-quarantine-restore]").forEach(btn => btn.addEventListener("click", () => confirmCyberAction({ title: "Pulihkan berkas karantina", desc: "Berkas akan dikembalikan ke path asal setelah hash diverifikasi.", scope: btn.dataset.quarantineRestore, payload: { action: "quarantine-restore", id: btn.dataset.quarantineRestore } })));
         } else if (appId === "response") {
-          const activeIncs = getActiveIncidents();
-          const inc = (payload && payload.incident) || activeIncs[0];
-          if (!inc) {
-            container.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:12px;">Belum ada insiden yang dapat diinvestigasi saat ini.</div>`;
-            return;
-          }
-          const statuses = ["Detected", "Triaged", "Investigating", "Confirmed", "Contained", "Resolved", "False Positive"];
+          const data = actionData();
+          const inc = (payload && payload.incident) || getActiveIncidents().find(i => i.isLocal) || getActiveIncidents()[0] || null;
+          const patrolEnabled = state.live.core?.modePatroli === "berkala";
           container.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-              <div>
-                <div class="mono" style="font-size:11px;color:var(--gold-imperial);">${inc.eventId} | Bukti: ${inc.evidenceRef}</div>
-                <h3 style="font-size:15px;font-weight:600;margin-top:2px;">${inc.title}</h3>
-              </div>
-              <select class="ember-select" id="respStatusSel">
-                ${statuses.map(s => `<option value="${s}" ${inc.status === s ? "selected" : ""}>Status: ${s}</option>`).join("")}
-              </select>
+            <div class="cyber-boundary">Response adalah defense dan respon aktif sah di host/jaringan owner: blokir, putus, isolasi koneksi, karantina, honeypot, patroli, forensik, dan paket takedown. Tidak ada hack back.</div>
+            ${inc ? `<div class="kv-card"><div class="kv-label">Insiden terpilih</div><p><b>${escHtml(inc.title)}</b><br/>${escHtml(inc.summary || "")}<br/>Sumber ${escHtml(inc.source)} status ${escHtml(inc.status)}</p></div>` : "<p>Tidak ada insiden lokal terpilih. Defense host tetap tersedia di bawah.</p>"}
+            <h3>Firewall Windows</h3>
+            <div class="cyber-actions"><input class="cyber-input" id="respIp" placeholder="Alamat IP yang diblokir"/><button class="ember-btn active" id="respBlock">Blokir IP</button><button class="ember-btn" id="respUnblock">Buka blokir IP</button></div>
+            <table class="app-table"><thead><tr><th>Aturan Damar</th><th>Arah</th><th>Alamat jauh</th><th>Status</th></tr></thead><tbody>
+              ${data.firewallRules.length ? data.firewallRules.map(r => `<tr><td class="mono">${escHtml(r.name)}</td><td>${escHtml(r.direction)}</td><td>${escHtml([].concat(r.remoteAddress || []).join(", "))}</td><td>${escHtml(r.enabled)}</td></tr>`).join("") : `<tr><td colspan="4">Belum ada aturan DAMAR-BLOCK.</td></tr>`}
+            </tbody></table>
+            <h3>Koneksi dan proses berbahaya</h3>
+            <table class="app-table"><thead><tr><th>Proses</th><th>Koneksi</th><th>Aksi</th></tr></thead><tbody>
+              ${data.connections.length ? data.connections.slice(0, 30).map((c, i) => `<tr><td>${escHtml(c.process || "-")}<br/>PID ${escHtml(c.pid)}</td><td class="mono">${escHtml(c.localAddress)}:${escHtml(c.localPort)} -> ${escHtml(c.remoteAddress)}:${escHtml(c.remotePort)}</td><td><button class="ember-btn" data-resp-disconnect="${i}">Putus proses</button> <button class="ember-btn" data-resp-isolate="${i}">Isolasi via firewall</button> <button class="ember-btn" data-resp-forensic="${i}">Forensik</button></td></tr>`).join("") : `<tr><td colspan="3">Tidak ada koneksi Established terbaca.</td></tr>`}
+            </tbody></table>
+            <h3>Karantina berkas</h3>
+            <div class="cyber-actions"><input class="cyber-input" id="respFile" placeholder="Path absolut berkas yang dikarantina"/><button class="ember-btn" id="respQuarantine">Karantina berkas</button></div>
+            <h3>Patroli dan honeypot</h3>
+            <div class="cyber-actions">
+              <button class="ember-btn" id="respPatrol">${patrolEnabled ? "Nonaktifkan patroli" : "Aktifkan patroli"}</button>
+              <button class="ember-btn" id="respHoneypot">Mulai honeypot lokal</button>
+              <button class="ember-btn" id="respForensics">Buka Forensik Suite</button>
+              <button class="ember-btn" id="respLogs">Buka jurnal</button>
             </div>
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Aset Terdampak</div><div class="kv-value mono">${inc.assetId}</div></div>
-              <div class="kv-card"><div class="kv-label">Sumber</div><div class="kv-value mono">${inc.source}</div></div>
-              <div class="kv-card"><div class="kv-label">Confidence</div><div class="kv-value mono">${Math.round(inc.confidence * 100)}%</div></div>
-            </div>
-            <div class="kv-card" style="margin-bottom:10px;">
-              <div class="kv-label">Ringkasan Observasi</div>
-              <p style="font-size:12px;margin-top:4px;color:var(--text-primary);">${inc.summary}</p>
-              <div class="kv-label" style="margin-top:8px;">Rekomendasi Mitigasi</div>
-              <p style="font-size:12px;margin-top:4px;color:var(--gold-pale);">${inc.recommendedAction}</p>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="ember-btn active" id="btnContainAction">Tandai Contained (catatan lokal)</button>
-              <button class="ember-btn" id="btnOpenAiFromResp">Analisis dengan DAMAR AI</button>
-            </div>`;
-          container.querySelector("#respStatusSel").addEventListener("change", (e) => {
-            inc.status = e.target.value;
-            if (state.dataMode === "LIVE") state.liveStatusOverrides.set(inc.eventId, inc.status);
-            renderIncidents();
-            computeAndRenderGauge();
-            renderDock();
-            state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator (Catatan Lokal)", action: `Ubah status lokal ${inc.eventId} -> ${inc.status}`, result: "Local Note" });
-            showToast(`Status lokal ${inc.eventId} diperbarui menjadi ${inc.status}.`);
-          });
-          container.querySelector("#btnContainAction").addEventListener("click", () => {
-            requestHumanApproval({
-              title: "Tandai Contained (Catatan Lokal): " + inc.eventId,
-              desc: "Tindakan ini hanya menandai status insiden sebagai Contained di catatan lokal halaman dan log audit sesi ini. Tidak ada perubahan firewall atau sistem eksternal yang dijalankan.",
-              scope: `Catatan lokal sesi (${state.dataMode}) | ${inc.eventId}`,
-              onApprove: () => {
-                inc.status = "Contained";
-                if (state.dataMode === "LIVE") state.liveStatusOverrides.set(inc.eventId, "Contained");
-                renderIncidents();
-                computeAndRenderGauge();
-                renderDock();
-                state.auditLog.unshift({ time: new Date().toTimeString().slice(0, 8), actor: "Operator (Catatan Lokal)", action: `Tandai Contained (catatan lokal) untuk ${inc.eventId} — tanpa tindakan eksternal`, result: "Local Note" });
-                populateWindowContent("response", container, { incident: inc });
-                showToast(`${inc.eventId} ditandai Contained sebagai catatan lokal operator (tanpa tindakan eksternal).`);
-              }
-            });
-          });
-          container.querySelector("#btnOpenAiFromResp").addEventListener("click", () => openAppWindow("ai", { incident: inc }));
+            ${state.lastActionResult ? `<div class="cyber-result">${escHtml(JSON.stringify(state.lastActionResult, null, 2).slice(0, 5000))}</div>` : ""}`;
+          const ipValue = () => container.querySelector("#respIp").value;
+          container.querySelector("#respBlock").addEventListener("click", () => confirmCyberAction({ title: "Blokir IP di firewall", desc: `Firewall Windows akan memblokir ${ipValue()} masuk dan keluar. UAC owner diminta.`, scope: ipValue(), payload: { action: "firewall-block", ip: ipValue() } }));
+          container.querySelector("#respUnblock").addEventListener("click", () => confirmCyberAction({ title: "Buka blokir IP", desc: `Aturan DAMAR-BLOCK untuk ${ipValue()} akan dihapus. UAC owner diminta.`, scope: ipValue(), payload: { action: "firewall-unblock", ip: ipValue() } }));
+          container.querySelectorAll("[data-resp-disconnect]").forEach(btn => btn.addEventListener("click", () => {
+            const c = data.connections[Number(btn.dataset.respDisconnect)];
+            confirmCyberAction({ title: "Putus koneksi", desc: `Proses ${c.process || "-"} PID ${c.pid} akan dihentikan untuk memutus koneksi ke ${c.remoteAddress}:${c.remotePort}.`, scope: `PID ${c.pid}`, payload: { action: "disconnect-connection", localAddress: c.localAddress, localPort: c.localPort, remoteAddress: c.remoteAddress, remotePort: c.remotePort, method: "kill-process" } });
+          }));
+          container.querySelectorAll("[data-resp-isolate]").forEach(btn => btn.addEventListener("click", () => {
+            const c = data.connections[Number(btn.dataset.respIsolate)];
+            confirmCyberAction({ title: "Isolasi koneksi via firewall", desc: `Alamat ${c.remoteAddress} akan diblokir masuk dan keluar tanpa menghentikan proses. UAC owner diminta.`, scope: c.remoteAddress, payload: { action: "disconnect-connection", localAddress: c.localAddress, localPort: c.localPort, remoteAddress: c.remoteAddress, remotePort: c.remotePort, method: "firewall" } });
+          }));
+          container.querySelectorAll("[data-resp-forensic]").forEach(btn => btn.addEventListener("click", () => {
+            const c = data.connections[Number(btn.dataset.respForensic)];
+            runCyberAction({ action: "forensic-capture", label: "Response " + c.remoteAddress, connection: c, pid: c.pid, notes: `Koneksi ${c.process || ""} ke ${c.remoteAddress}:${c.remotePort}`, actorRole: "owner" }, out => { state.selectedEvidenceId = out.result.id; openAppWindow("forensics"); });
+          }));
+          container.querySelector("#respQuarantine").addEventListener("click", () => confirmCyberAction({ title: "Karantina berkas", desc: "Berkas akan dipindah ke vault karantina Damar, di-hash, dan bisa dipulihkan dari Sandbox Lab.", scope: container.querySelector("#respFile").value, payload: { action: "quarantine-file", path: container.querySelector("#respFile").value } }));
+          container.querySelector("#respPatrol").addEventListener("click", () => confirmCyberAction({ title: patrolEnabled ? "Nonaktifkan patroli" : "Aktifkan patroli", desc: "Pengaturan patroli Core dan daemon akan diubah dan terjurnal.", scope: "Patroli Werkudara", payload: { action: "patrol-set", enabled: !patrolEnabled } }));
+          container.querySelector("#respHoneypot").addEventListener("click", () => confirmCyberAction({ title: "Mulai honeypot lokal", desc: "Honeypot loopback 10 menit untuk validasi deteksi dan pencatatan hit.", scope: "127.0.0.1", payload: { action: "honeypot-start", bindAddress: "127.0.0.1", durationMs: 600000 } }));
+          container.querySelector("#respForensics").addEventListener("click", () => openAppWindow("forensics"));
+          container.querySelector("#respLogs").addEventListener("click", () => openAppWindow("logs"));
         } else if (appId === "logs") {
-          if (state.dataMode === "LIVE") {
-            const liveLogs = getLiveLogEntries();
-            container.innerHTML = `
-              <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
-                <input class="app-input" id="logSearch" style="flex:1;" placeholder="Cari log audit operator & catatan patroli..."/>
-                <button class="ember-btn active" id="logExport">Ekspor Log</button>
-              </div>
-              <div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:8px;">Menampilkan log audit aksi operator sesi ini dan catatan patroli asli Core (${liveLogs.length} entri).</div>
-              <table class="app-table">
-                <thead><tr><th>Timestamp</th><th>Severity</th><th>Sumber</th><th>Pesan Terstruktur</th></tr></thead>
-                <tbody id="logBody"></tbody>
-              </table>`;
-            let displayedLogs = liveLogs.slice();
-            const drawLiveLogs = (q) => {
-              displayedLogs = liveLogs.filter(l => !q || (l.msg + " " + l.src + " " + l.sev).toLowerCase().includes(q.toLowerCase()));
-              container.querySelector("#logBody").innerHTML = displayedLogs.length
-                ? displayedLogs.map(l => `
-                    <tr><td class="mono">${escHtml(l.ts)}</td><td><span class="status-pill ${l.sev === "critical" ? "critical" : (l.sev === "high" ? "suspicious" : (l.sev === "medium" ? "warning" : "monitoring"))}">${escHtml(l.sev)}</span></td><td class="mono">${escHtml(l.src)}</td><td class="mono" style="font-size:11px;">${escHtml(l.msg)}</td></tr>
-                  `).join("")
-                : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Belum ada log audit operator atau catatan patroli pada sesi ini.</td></tr>`;
-            };
-            drawLiveLogs("");
-            container.querySelector("#logSearch").addEventListener("input", (e) => drawLiveLogs(e.target.value));
-            container.querySelector("#logExport").addEventListener("click", () => {
-              downloadJson("damar-logs-live.json", { dataMode: "LIVE", exportedAt: new Date().toISOString(), count: displayedLogs.length, logs: displayedLogs });
-              showToast(`Log yang ditampilkan (${displayedLogs.length} entri) diekspor.`);
-            });
-          } else {
-            // SIMULATION mode only
-            const logs = [
-              { ts: "13:40:38", sev: "info", src: "DAMAR-CORE", msg: "Telemetry ring buffer healthy (128/256 frames)" },
-              { ts: "13:38:12", sev: "critical", src: "SSHD-AUTH", msg: "Failed password for [REDACTED_USER] from 185.220.101.8 port 49122" },
-              { ts: "13:33:45", sev: "high", src: "NET-FLOW", msg: "Unexpected egress connection SRV-DB-03 -> 198.51.100.22:8443" },
-              { ts: "13:25:04", sev: "info", src: "PATCH-MGR", msg: "Security advisory CVE-2026-1042 matched 8 Linux hosts" },
-              { ts: "13:12:51", sev: "medium", src: "DNS-MON", msg: "Query for newly registered domain from 10.20.4.12" }
-            ];
-            container.innerHTML = `
-              <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
-                <span class="status-pill warning">SIMULASI</span>
-                <input class="app-input" id="logSearch" style="flex:1;" placeholder="Cari log simulasi..."/>
-                <button class="ember-btn active" id="logExport">Ekspor Log</button>
-              </div>
-              <table class="app-table">
-                <thead><tr><th>Timestamp</th><th>Severity</th><th>Sumber</th><th>Pesan Terstruktur</th></tr></thead>
-                <tbody id="logBody"></tbody>
-              </table>`;
-            let displayedLogs = logs.slice();
-            const draw = (q) => {
-              displayedLogs = logs.filter(l => !q || (l.msg + l.src + l.sev).toLowerCase().includes(q.toLowerCase()));
-              container.querySelector("#logBody").innerHTML = displayedLogs.map(l => `
-                <tr><td class="mono">${l.ts}</td><td><span class="status-pill ${l.sev === "critical" ? "critical" : (l.sev === "high" ? "suspicious" : (l.sev === "medium" ? "warning" : "monitoring"))}">${l.sev}</span></td><td class="mono">${l.src}</td><td class="mono" style="font-size:11px;">${l.msg}</td></tr>
-              `).join("");
-            };
-            draw("");
-            container.querySelector("#logSearch").addEventListener("input", (e) => draw(e.target.value));
-            container.querySelector("#logExport").addEventListener("click", () => {
-              downloadJson("damar-logs-sim.json", { dataMode: state.dataMode, count: displayedLogs.length, logs: displayedLogs });
-              showToast(`Log simulasi yang ditampilkan (${displayedLogs.length} entri) diekspor.`);
-            });
-          }
+          const data = actionData();
+          const patrolLogs = getLivePatrolView().findingsList.map(f => ({ at: f.at, kind: "patrol", action: f.kind, ok: true, target: f.engine, evidence: f.text, actorRole: "werkudara" }));
+          const logs = [...data.journal, ...patrolLogs];
+          container.innerHTML = `
+            <div class="cyber-boundary">Jurnal bukti defense, offense berotorisasi, forensik, investigasi, honeypot, takedown, akses bukti, dan patroli. Setiap aksi sukses atau gagal tercatat.</div>
+            <div class="cyber-actions"><input class="cyber-input" id="logSearch" placeholder="Cari aksi, target, peran, hasil"/><button class="ember-btn" id="logRefresh">Muat ulang</button><button class="ember-btn active" id="logExport">Ekspor jurnal</button></div>
+            <table class="app-table"><thead><tr><th>Waktu</th><th>Aksi</th><th>Peran</th><th>Target</th><th>Hasil dan bukti</th></tr></thead><tbody id="logBody"></tbody></table>`;
+          let shown = logs;
+          const draw = q => {
+            shown = logs.filter(l => !q || JSON.stringify(l).toLowerCase().includes(q.toLowerCase()));
+            container.querySelector("#logBody").innerHTML = shown.length ? shown.slice(0, 120).map(l => `<tr><td class="mono">${escHtml(l.at || "-")}</td><td>${escHtml(l.action)}</td><td>${escHtml(l.actorRole || "owner")}</td><td class="mono">${escHtml(l.target || "-")}</td><td>${l.ok ? "OK" : "GAGAL"} ${escHtml(JSON.stringify(l.evidence || l.error || "").slice(0, 260))}</td></tr>`).join("") : `<tr><td colspan="5">Jurnal kosong untuk filter ini.</td></tr>`;
+          };
+          draw("");
+          container.querySelector("#logSearch").addEventListener("input", e => draw(e.target.value));
+          container.querySelector("#logRefresh").addEventListener("click", () => refreshActionState(true));
+          container.querySelector("#logExport").addEventListener("click", () => downloadJson("damar-cybersec-journal.json", { exportedAt: new Date().toISOString(), logs: shown }));
         } else if (appId === "assets") {
-          const topo = getActiveLocalTopology();
-          const seenAt = state.dataMode === "LIVE" ? (state.live.core?.generatedAt ? formatWibClock(state.live.core.generatedAt) + " WIB" : "Menunggu Core") : "13:40 WIB";
+          const data = actionData();
           container.innerHTML = `
-            <table class="app-table">
-              <thead><tr><th>ID Aset</th><th>Nama</th><th>Segmen</th><th>Status</th><th>Terakhir Terlihat</th></tr></thead>
-              <tbody>${topo.map(a => `
-                <tr><td class="mono" style="color:var(--gold-imperial);">${escHtml(a.id)}</td><td>${escHtml(a.label)}</td><td>${escHtml(a.segment)}</td><td><span class="status-pill ${a.status}">${escHtml(a.status)}</span></td><td class="mono">${escHtml(seenAt)}</td></tr>
-              `).join("")}</tbody>
-            </table>`;
+            <div class="cyber-boundary">Asset Discovery adalah inventaris proses pemilik listener di host owner, lengkap dengan alamat bind, port, risiko, dan path.</div>
+            <div class="cyber-actions"><button class="ember-btn" id="assetsRefresh">Pindai ulang aset host</button><button class="ember-btn" id="assetsTopology">Lihat relasi topology</button></div>
+            <table class="app-table"><thead><tr><th>Aset</th><th>Alamat bind</th><th>Port</th><th>Path</th></tr></thead><tbody>
+              ${data.assets.length ? data.assets.map(a => `<tr><td><b>${escHtml(a.name)}</b><br/>PID ${escHtml(a.pid)}</td><td>${escHtml((a.addresses || []).join(", "))}</td><td>${(a.ports || []).map(p => `${escHtml(p.protocol)} ${escHtml(p.port)}${p.risky ? " - " + escHtml(p.risky) : ""}`).join("<br/>")}</td><td class="mono">${escHtml(a.path || "-")}</td></tr>`).join("") : `<tr><td colspan="4">Aset listener belum terbaca.</td></tr>`}
+            </tbody></table>`;
+          container.querySelector("#assetsRefresh").addEventListener("click", () => refreshActionState(true));
+          container.querySelector("#assetsTopology").addEventListener("click", () => openAppWindow("topology"));
         } else if (appId === "topology") {
-          const topo = getActiveLocalTopology();
+          const data = actionData();
           container.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <span style="font-size:11.5px;color:var(--text-secondary);">Visualisasi grafis segmen lokal terhubung ke Globe 3D (Mode Local Network).</span>
-              <button class="ember-btn active" id="btnSwitchLocalGlobe">Fokuskan di Globe 3D</button>
-            </div>
-            <div class="kv-grid">
-              ${topo.map(n => `
-                <div class="kv-card">
-                  <div class="kv-label">${escHtml(n.segment)}</div>
-                  <div class="kv-value" style="font-size:13px;">${escHtml(n.label)}</div>
-                  <div style="margin-top:4px;"><span class="status-pill ${n.status}">${escHtml(n.status)}</span></div>
-                </div>`).join("")}
-            </div>`;
-          container.querySelector("#btnSwitchLocalGlobe").addEventListener("click", () => {
-            setGlobeMode("local");
-            showToast("Globe 3D dialihkan ke mode Topologi Jaringan Lokal.");
-          });
+            <div class="cyber-boundary">Network Topology menunjukkan relasi proses ke port listener dan proses ke alamat jauh. Ini berbeda dari inventaris Asset Discovery dan segmen Local Network.</div>
+            <div class="cyber-actions"><button class="ember-btn active" id="topoGlobe">Fokus Asset Topology di globe</button><button class="ember-btn" id="topoLocal">Fokus Local Network</button></div>
+            <h3>Relasi aset ke listener</h3>
+            ${data.assets.slice(0, 30).map(a => `<div class="mode-card" style="margin-bottom:6px;"><b>${escHtml(a.name)} PID ${escHtml(a.pid)}</b> -> ${(a.ports || []).map(p => `${escHtml(p.address)}:${escHtml(p.port)}/${escHtml(p.protocol)}`).join(", ")}</div>`).join("") || "<p>Belum ada relasi listener.</p>"}
+            <h3>Relasi proses ke koneksi jauh</h3>
+            ${data.connections.slice(0, 30).map(c => `<div class="mode-card" style="margin-bottom:6px;"><b>${escHtml(c.process || "-")} PID ${escHtml(c.pid)}</b> ${escHtml(c.localAddress)}:${escHtml(c.localPort)} -> ${escHtml(c.remoteAddress)}:${escHtml(c.remotePort)}</div>`).join("") || "<p>Belum ada koneksi Established.</p>"}`;
+          container.querySelector("#topoGlobe").addEventListener("click", () => setGlobeMode("topology"));
+          container.querySelector("#topoLocal").addEventListener("click", () => setGlobeMode("local"));
         } else if (appId === "policy") {
-          const auditRows = state.dataMode === "LIVE" ? state.auditLog : [...state.auditLog, ...SIM_AUDIT_LOG];
+          const data = actionData();
+          const patrolEnabled = state.live.core?.modePatroli === "berkala";
           container.innerHTML = `
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Default Mode</div><div class="kv-value" style="color:var(--sec-secure);">Read-Only Passive</div></div>
-              <div class="kv-card"><div class="kv-label">Mutasi Otomatis</div><div class="kv-value" style="color:var(--sec-warning);">Fail-Closed</div></div>
-              <div class="kv-card"><div class="kv-label">Audit Record</div><div class="kv-value mono">${auditRows.length} Entri</div></div>
+            <div class="cyber-boundary">Kebijakan: defense di host/jaringan owner, offense hanya target milik owner atau berizin tertulis, simulasi hanya lab, investigasi jejak publik tanpa data pribadi tertutup, tanpa hack back. Aksi destruktif wajib konfirmasi owner dan terjurnal.</div>
+            <div class="mode-grid">
+              <div class="mode-card"><b>Peran akses</b><br/>Owner penuh. Analis dan pihak berwenang nanti menerima bukti lewat serah terima owner, bukan akses diam-diam.</div>
+              <div class="mode-card"><b>Jurnal akses</b><br/>${data.journal.length} entri terakhir, termasuk peran dan hasil.</div>
+              <div class="mode-card"><b>Target berotorisasi</b><br/>${data.targets.length} target tersimpan.</div>
+              <div class="mode-card"><b>Patroli</b><br/>${patrolEnabled ? "Aktif berkala" : "Tidak aktif berkala"}</div>
             </div>
-            <table class="app-table">
-              <thead><tr><th>Waktu</th><th>Aktor</th><th>Aktivitas Otorisasi</th><th>Hasil</th></tr></thead>
-              <tbody>${auditRows.length
-                ? auditRows.map(a => `<tr><td class="mono">${escHtml(a.time)}</td><td>${escHtml(a.actor)}</td><td>${escHtml(a.action)}</td><td><span class="status-pill secure">${escHtml(a.result)}</span></td></tr>`).join("")
-                : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Belum ada catatan audit operator pada sesi ini.</td></tr>`
-              }</tbody>
-            </table>`;
+            <div class="cyber-actions"><button class="ember-btn" id="policyPatrol">${patrolEnabled ? "Nonaktifkan patroli" : "Aktifkan patroli"}</button><button class="ember-btn" id="policyLogs">Audit jurnal akses</button><button class="ember-btn" id="policyTargets">Kelola target offense</button></div>
+            <table class="app-table"><thead><tr><th>Waktu</th><th>Peran</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead><tbody>
+              ${data.journal.length ? data.journal.slice(0, 30).map(j => `<tr><td class="mono">${escHtml(j.at)}</td><td>${escHtml(j.actorRole || "owner")}</td><td>${escHtml(j.action)}</td><td class="mono">${escHtml(j.target || "-")}</td><td>${j.ok ? "OK" : "GAGAL"}</td></tr>`).join("") : `<tr><td colspan="5">Belum ada jurnal akses.</td></tr>`}
+            </tbody></table>`;
+          container.querySelector("#policyPatrol").addEventListener("click", () => confirmCyberAction({ title: patrolEnabled ? "Nonaktifkan patroli" : "Aktifkan patroli", desc: "Kebijakan patroli Core dan daemon akan diubah.", scope: "Patroli Werkudara", payload: { action: "patrol-set", enabled: !patrolEnabled } }));
+          container.querySelector("#policyLogs").addEventListener("click", () => openAppWindow("logs"));
+          container.querySelector("#policyTargets").addEventListener("click", () => openAppWindow("vuln"));
         } else if (appId === "reports") {
+          const data = actionData();
           const p = computeSecurityPosture();
-          const fs = getLiveFeedSummary();
-          const coreConn = state.live.core != null;
-          const dcdReach = Boolean(state.live.core?.dcd?.daemonReachable);
-          const statusDesc = state.dataMode === "LIVE"
-            ? `Mode LIVE aktif. Core Damar: ${coreConn ? "Terhubung (per " + formatWibClock(state.live.core.generatedAt) + " WIB)" : "Menunggu data Presence"}. Daemon DCD: ${coreConn ? (dcdReach ? "Terjangkau" : "Tidak terjangkau") : "Belum diketahui"}. Feed ancaman publik: ${fs.total ? `${fs.okCount}/${fs.total} feed OK` : (state.live.intelError || "Memuat...")}${state.live.intel?.generatedAt ? " (per " + formatWibClock(state.live.intel.generatedAt) + " WIB)" : ""}.`
-            : `Mode ${state.dataMode} aktif (data pratinjau lokal, bukan telemetri live). Alihkan ke Mode: Live untuk data asli Core Damar dan feed ancaman publik.`;
           container.innerHTML = `
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Postur Keamanan</div><div class="kv-value mono">${p.score != null ? p.score + "%" : "--"}</div></div>
-              <div class="kv-card"><div class="kv-label">FPS Rendering</div><div class="kv-value mono">${state.fps} FPS</div></div>
-              <div class="kv-card"><div class="kv-label">Mode Data</div><div class="kv-value">${escHtml(state.dataMode)}</div></div>
+            <div class="cyber-boundary">Laporan menggabungkan postur, koneksi, aset, aturan blokir, karantina, bukti, investigasi, jurnal, dan paket takedown. Paket takedown adalah draft untuk dikirim owner, bukan pengiriman otomatis.</div>
+            <div class="mode-grid">
+              <div class="mode-card"><b>Postur</b><br/>${p.score ?? "--"}% ${escHtml(p.label)}</div>
+              <div class="mode-card"><b>Koneksi / listener</b><br/>${data.connections.length} / ${data.listeners.length}</div>
+              <div class="mode-card"><b>Bukti / jurnal</b><br/>${data.evidence.length} / ${data.journal.length}</div>
+              <div class="mode-card"><b>Blokir / karantina</b><br/>${data.firewallRules.length} / ${data.quarantine.filter(q => q.status === "quarantined").length}</div>
             </div>
-            <p style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">Ekspor ringkasan operasional patroli, insiden, dan status koneksi asli dalam format JSON.</p>
-            <button class="ember-btn active" id="btnExportFullReport">Ekspor Laporan JSON</button>
-            <div class="kv-card" style="margin-top:12px;">
-              <div class="kv-label">Status Koneksi Asli</div>
-              <p style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${escHtml(statusDesc)}</p>
-            </div>`;
-          container.querySelector("#btnExportFullReport").addEventListener("click", () => {
-            downloadJson("damar-cybersec-report.json", window.DAMAR_API.getSnapshot());
-            showToast("Laporan keamanan berhasil diekspor.");
-          });
+            <div class="cyber-actions"><button class="ember-btn active" id="reportExport">Ekspor laporan lengkap</button><button class="ember-btn" id="reportTakedown">Buat paket takedown dari bukti terakhir</button><button class="ember-btn" id="reportForensics">Buka forensik</button></div>
+            <div class="cyber-result">${escHtml(JSON.stringify({ posture: p, patrol: getLivePatrolView(), evidence: data.evidence, journal: data.journal.slice(0, 10), investigation: state.lastInvestigation }, null, 2).slice(0, 9000))}</div>`;
+          container.querySelector("#reportExport").addEventListener("click", () => downloadJson("damar-cybersec-report.json", {
+            exportedAt: new Date().toISOString(), posture: p, patrol: getLivePatrolView(),
+            connections: data.connections, listeners: data.listeners, assets: data.assets,
+            firewallRules: data.firewallRules, quarantine: data.quarantine, evidence: data.evidence,
+            journal: data.journal, investigation: state.lastInvestigation,
+          }));
+          container.querySelector("#reportTakedown").addEventListener("click", () => runCyberAction({ action: "takedown-package", evidenceId: data.evidence[0]?.id, investigation: state.lastInvestigation, actorRole: "owner" }, out => downloadJson("damar-takedown-package.json", out.result)));
+          container.querySelector("#reportForensics").addEventListener("click", () => openAppWindow("forensics"));
         } else if (appId === "ai") {
-          const inc = (payload && payload.incident) || getActiveIncidents()[0];
-          if (!inc) {
-            container.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:12px;">Belum ada insiden untuk dianalisis.</div>`;
-            return;
-          }
+          const data = actionData();
+          const inc = (payload && payload.incident) || getActiveIncidents().find(i => i.isLocal) || getActiveIncidents()[0] || null;
+          const inv = state.lastInvestigation;
           container.innerHTML = `
-            <div class="kv-grid">
-              <div class="kv-card"><div class="kv-label">Supervisory Layer</div><div class="kv-value" style="font-size:13px;color:var(--gold-imperial);">Werkudara (Event-Driven)</div></div>
-              <div class="kv-card"><div class="kv-label">Otoritas Eksekusi AI</div><div class="kv-value" style="font-size:13px;color:var(--sec-warning);">Advisory Only</div></div>
-            </div>
-            <div class="kv-card" style="margin-bottom:8px;">
-              <div class="kv-label" style="color:var(--sec-monitoring);">Observed Fact (Fakta Teramati)</div>
-              <p style="font-size:12px;margin-top:3px;">Insiden ${escHtml(inc.eventId)} mencatat ${escHtml(inc.summary)} Sumber: ${escHtml(inc.source)}, target/lokasi: ${escHtml(inc.assetId)}.</p>
-            </div>
-            <div class="kv-card" style="margin-bottom:8px;">
-              <div class="kv-label" style="color:var(--gold-imperial);">Inferred Conclusion (Kesimpulan Analisis | Confidence ${Math.round((inc.confidence || 0) * 100)}%)</div>
-              <p style="font-size:12px;margin-top:3px;">Sumber: ${escHtml(inc.evidenceRef || inc.source)}. Geolokasi IP bersifat indikatif dan tidak menyimpulkan atribusi pasti.</p>
-            </div>
-            <div class="kv-card">
-              <div class="kv-label" style="color:var(--sec-secure);">Recommendation (Rekomendasi Terotorisasi)</div>
-              <p style="font-size:12px;margin-top:3px;">${escHtml(inc.recommendedAction)} Persetujuan operator tetap wajib sebelum mutasi firewall.</p>
-            </div>`;
+            <div class="cyber-boundary">DAMAR AI dan Werkudara menganalisis fakta, bukti, dan investigasi. Mutasi defense tetap wajib konfirmasi owner. Atribusi orang tidak diklaim dari IP/domain saja.</div>
+            <div class="kv-card"><div class="kv-label">Fakta teramati</div><p>${inc ? `<b>${escHtml(inc.title)}</b><br/>${escHtml(inc.summary || "")}<br/>Sumber ${escHtml(inc.source)}` : "Tidak ada insiden lokal terpilih."}<br/>Koneksi ${data.connections.length}, listener ${data.listeners.length}, bukti ${data.evidence.length}, jurnal ${data.journal.length}.</p></div>
+            <div class="kv-card"><div class="kv-label">Kesimpulan dan keyakinan</div><p>${inv ? escHtml(inv.attribution?.statement || "") + "<br/>Keyakinan: " + escHtml(inv.attribution?.confidence || "-") + "<br/>Batas: " + escHtml((inv.attribution?.limits || []).join(" ")) : "Belum ada investigasi indikator. Jalankan investigasi dari Threat Intel atau Forensik Suite."}</p></div>
+            <div class="kv-card"><div class="kv-label">Rekomendasi respon sah</div><p>${inc ? escHtml(inc.recommendedAction || "Tangkap bukti, investigasi indikator, lalu blokir atau isolasi bila terbukti berbahaya.") : "Tangkap bukti berkala, periksa koneksi dan listener, investigasi indikator mencurigakan."}</p></div>
+            <div class="cyber-actions"><button class="ember-btn" id="aiForensics">Tangkap bukti dan investigasi</button><button class="ember-btn" id="aiResponse">Buka Response</button><button class="ember-btn" id="aiIntel">Buka Threat Intel</button></div>`;
+          container.querySelector("#aiForensics").addEventListener("click", () => openAppWindow("forensics"));
+          container.querySelector("#aiResponse").addEventListener("click", () => openAppWindow("response", { incident: inc }));
+          container.querySelector("#aiIntel").addEventListener("click", () => openAppWindow("intel"));
         } else if (appId === "diagnostic") {
           const ind = payload?.indicator || getActiveIndicators()[0];
           container.innerHTML = `
@@ -5562,7 +5600,6 @@
         const label = document.getElementById("dataModeLabel");
         document.getElementById("dataModeSelect").value = mode;
         if (mode === "LIVE") {
-          if (state.globeMode === "global") setGlobeMode("threat");
           closeGlobePointCard();
           syncLiveView();
           showToast("Mode sumber data diubah ke LIVE (data asli Core & feed publik).");
@@ -5594,7 +5631,11 @@
       function setGlobeMode(mode) {
         state.globeMode = mode;
         document.querySelectorAll("#globeModeBar .mode-chip").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
-        document.getElementById("gfcRegion").textContent = mode === "local" ? "LOCAL-LAN" : (state.dataMode === "LIVE" ? getLiveRegionLabel() : (state.selectedNode?.id || "ID-JKT"));
+        const regionByMode = { global: "GLOBAL", local: "LOCAL-LAN", connections: "HOST-CONNECTIONS", topology: "ASSET-TOPOLOGY", threat: "THREAT-INTEL", incidents: "LOCAL-INCIDENTS", patrol: "PATROL", traffic: "TRAFFIC-FLOW" };
+        document.getElementById("gfcRegion").textContent = regionByMode[mode] || mode.toUpperCase();
+        syncGlobeFlowLegend();
+        renderModeDetail();
+        refreshActionState(false);
       }
 
       function resetGlobeCamera() {
@@ -5643,16 +5684,19 @@
           renderPatrol();
         });
         document.getElementById("btnPatrolStart").addEventListener("click", () => {
+          if (state.dataMode === "LIVE") return confirmCyberAction({ title: "Aktifkan patroli", desc: "Patroli Werkudara akan berjalan berkala lagi.", scope: "Core dan daemon Cybersec", payload: { action: "patrol-set", enabled: true } });
           if (state.dataMode === "OFFLINE") return showToast("Backend Offline: patroli tidak dapat dimulai.");
           state.patrol.status = "RUNNING";
           renderPatrol();
           showToast("Patroli " + state.patrol.mode + " aktif (Read-Only Passive).");
         });
         document.getElementById("btnPatrolPause").addEventListener("click", () => {
+          if (state.dataMode === "LIVE") return confirmCyberAction({ title: "Jeda patroli", desc: "Jadwal patroli berkala akan dijeda dengan menonaktifkannya sampai owner mengaktifkan lagi.", scope: "Core dan daemon Cybersec", payload: { action: "patrol-set", enabled: false } });
           state.patrol.status = state.patrol.status === "PAUSED" ? "RUNNING" : "PAUSED";
           renderPatrol();
         });
         document.getElementById("btnPatrolStop").addEventListener("click", () => {
+          if (state.dataMode === "LIVE") return confirmCyberAction({ title: "Nonaktifkan patroli", desc: "Patroli berkala Werkudara akan berhenti. Panel dan forensik manual tetap tersedia.", scope: "Core dan daemon Cybersec", payload: { action: "patrol-set", enabled: false } });
           state.patrol.status = "IDLE";
           state.patrol.progress = 0;
           state.patrol.completed = 0;
@@ -5691,7 +5735,7 @@
         });
         document.getElementById("btnCmdPalette").addEventListener("click", openCmdPalette);
         document.getElementById("btnOpenAi").addEventListener("click", () => openAppWindow("ai"));
-        document.getElementById("btnGlobeReset").addEventListener("click", resetGlobeCamera);
+        document.getElementById("btnGlobeReset").addEventListener("click", () => { resetGlobeCamera(); renderModeDetail(); showToast("Kamera globe direset ke posisi awal."); });
         document.getElementById("btnGlobePause").addEventListener("click", (e) => {
           state.globePaused = !state.globePaused;
           e.target.textContent = state.globePaused ? "Putar" : "Jeda";

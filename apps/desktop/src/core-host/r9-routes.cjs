@@ -63,7 +63,7 @@ const tokenEq = (a, b) => typeof a === 'string' && typeof b === 'string' && cryp
 const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, ' ').slice(0, n);
 const cleanMultiline = (s, n) => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '').slice(0, n);
 
-function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, otomasi = null, finance = null, norma = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
+function createR9Routes({ directory, discussionsFile = null, credentials, hub, registry, canonicalUsageToday, turns = null, sandbox = () => null, checkpoints = null, memory = null, settings = null, budget = null, lifecycle = null, jobSnapshot = () => null, modelGrants = null, mataDewa = null, team = null, council = null, providerAdmin = null, media = null, oauthLogin = null, onboardingChat = null, cyber = null, cyberActions = null, otomasi = null, finance = null, norma = null, mcpWorkers = null, mcpProductivity = null, kapabilitas = null, voiceTts = null, voiceStt = null, skillCatalog = null, restoreNotice = null, parallelRuns = 3, activityJournal = null, werkudaraReview = null, keyStore = null, sabotage = null, toolContexts = null, turnContext = null, subagentTools = null }) {
   if (!Number.isSafeInteger(parallelRuns) || parallelRuns < 1 || parallelRuns > 3) throw Error('PANDAWA_PARALLEL_INVALID');
   const runsFile = path.join(directory, 'pandawa-runs.jsonl'), receiptsFile = path.join(directory, 'usage-receipts.jsonl');
   const runs = new Map(), byRequest = new Map(), receipts = new Map();
@@ -417,6 +417,34 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
       // detection engine. The desktop Core composes no second engine.
       // Owner only, like the other posture reads. Categories without real
       // records stay empty here and render as honest empty states.
+      // Cybersec defense/offense actions: owner only. Defense acts on the
+      // owner's host; offense is bounded inside cyber-actions.cjs to owned,
+      // written-authorized, or loopback/private lab targets.
+      if (p === '/api/r9/cyber/actions/state' || p === '/api/r9/cyber/actions') {
+        if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
+        if (!cyberActions) return json(503, { success: false, error: 'CYBER_ACTIONS_UNAVAILABLE' });
+        try {
+          if (p.endsWith('/state')) {
+            if (req.method !== 'GET' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+            return json(200, { success: true, data: await cyberActions.state() });
+          }
+          if (req.method !== 'POST' || url.search) return json(405, { success: false, error: 'METHOD_NOT_ALLOWED' });
+          const input = await body(req, 16384);
+          if (input?.action === 'patrol-set') {
+            if (input.confirm !== true) return json(428, { success: false, error: 'KONFIRMASI_OWNER_WAJIB' });
+            if (!settings || !cyber?.setPatrolEnabled) return json(503, { success: false, error: 'PATROL_CONTROL_UNAVAILABLE' });
+            const enabled = input.enabled === true;
+            const data = settings.update({ automation: { werkudaraPatrol: enabled } });
+            const patrol = await cyber.setPatrolEnabled(data.automation.werkudaraPatrol).catch(() => ({ ok: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }));
+            const entry = cyberActions.recordExternal('patrol-set', patrol.ok === true, { enabled, patrol });
+            return json(patrol.ok ? 200 : 502, { success: patrol.ok === true, data: { enabled, automation: data.automation, patrol, journalId: entry.id }, ...(patrol.ok ? {} : { error: 'PATROL_SYNC_FAILED' }) });
+          }
+          const out = await cyberActions.execute(input || {});
+          return json(200, { success: true, data: out });
+        } catch (e) {
+          return json(e.status || 500, { success: false, error: e.code || e.message || 'CYBER_ACTION_FAILED', detail: e.detail || null });
+        }
+      }
       if (p === '/api/r9/cyber' && req.method === 'GET' && !url.search) {
         if (who !== 'owner') return json(403, { success: false, error: 'OWNER_REQUIRED' });
         const wk = [...runs.values()].filter(r => r.worker === 'werkudara')
@@ -451,7 +479,18 @@ function createR9Routes({ directory, discussionsFile = null, credentials, hub, r
           jaringanMenit: Number.isSafeInteger(loopState.jaringan?.intervalMs) ? Math.round(loopState.jaringan.intervalMs / 60000) : null,
           sistemBerikutnya: Number.isSafeInteger(loopState.sistem?.nextRunAt) ? loopState.sistem.nextRunAt : null,
           jaringanBerikutnya: Number.isSafeInteger(loopState.jaringan?.nextRunAt) ? loopState.jaringan.nextRunAt : null } : null;
+        const actionState = cyberActions ? await cyberActions.state().catch(() => null) : null;
         return json(200, { success: true, data: {
+          connections: actionState?.connections || [],
+          listeners: actionState?.listeners || [],
+          assets: actionState?.assets || [],
+          defense: actionState ? {
+            firewallRules: actionState.firewallRules,
+            quarantine: actionState.quarantine,
+            targets: actionState.targets,
+            journal: actionState.journal,
+            boundary: actionState.boundary,
+          } : null,
           werkudara: { runs: wk.slice(0, 20).map(row), totalRuns: wk.length,
             completed: wk.filter(r => r.state === 'COMPLETED').length,
             failed: wk.filter(r => r.state === 'FAILED').length,

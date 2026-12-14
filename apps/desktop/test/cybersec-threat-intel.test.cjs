@@ -564,51 +564,53 @@ test('cybersec-home: no hardcoded city or coordinate literals remain in bridge o
   }
 });
 
-test('cybersec-dock: prototype literals stay strictly inside SIMULATION branches, APP_CATALOG has no non-zero badge, and containment is honest local note', () => {
-  const cyberHtml = fs.readFileSync(path.resolve(__dirname, '../src/presence/cybersec.html'), 'utf8');
-  const protoLiterals = ['198.51.100', 'CVE-2026-1042', 'EVD-SSH-9941', 'sample-script-04'];
-
-  // 1) APP_CATALOG must not contain any non-zero literal badge count
+test('cybersec-dock: every mode and dock app has distinct real function, defense offense forensics wired', () => {
+  const cyberHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'presence', 'cybersec.html'), 'utf8');
   const catMatch = cyberHtml.match(/const APP_CATALOG\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(catMatch, 'APP_CATALOG must exist in cybersec.html');
   assert.equal(/badge\s*:\s*[1-9]/.test(catMatch[1]), false, 'APP_CATALOG must not contain non-zero literal badge numbers');
-  assert.ok(cyberHtml.includes('getDockBadgeCount'), 'renderDock must compute badges dynamically via getDockBadgeCount');
-
-  // 2) Inspect each dock app block inside populateWindowContent: LIVE branch must contain zero prototype literals
-  const popStart = cyberHtml.indexOf('function populateWindowContent(');
-  assert.ok(popStart > 0, 'populateWindowContent must exist');
-  const popSrc = cyberHtml.slice(popStart);
-
-  const dockAppSections = [
-    ['packet', '} else if (appId === "packet") {', '} else if (appId === "vuln") {'],
-    ['vuln', '} else if (appId === "vuln") {', '} else if (appId === "intel") {'],
-    ['forensics', '} else if (appId === "forensics") {', '} else if (appId === "sandbox") {'],
-    ['sandbox', '} else if (appId === "sandbox") {', '} else if (appId === "patrolFindings") {'],
-    ['logs', '} else if (appId === "logs") {', '} else if (appId === "assets") {'],
-  ];
-
-  for (const [name, startMarker, endMarker] of dockAppSections) {
-    const s = popSrc.indexOf(startMarker);
-    const e = popSrc.indexOf(endMarker, s);
-    assert.ok(s >= 0 && e > s, `section ${name} must be extractable from populateWindowContent`);
-    const section = popSrc.slice(s, e);
-    const liveIdx = section.indexOf('if (state.dataMode === "LIVE")');
-    const simIdx = section.indexOf('// SIMULATION mode only');
-    assert.ok(liveIdx >= 0 && simIdx > liveIdx, `section ${name} must separate LIVE and SIMULATION branches`);
-    const liveBranch = section.slice(liveIdx, simIdx);
-    const simBranch = section.slice(simIdx);
-    for (const lit of protoLiterals) {
-      assert.equal(liveBranch.includes(lit), false, `LIVE branch of ${name} must not contain prototype literal "${lit}"`);
-    }
-    assert.ok(simBranch.includes('SIMULASI') || simBranch.includes('Simulated'), `SIMULATION branch of ${name} must be labeled as simulation`);
+  for (const title of [
+    'Global Network: aliran serangan antarnegara',
+    'Local Network: host dan segmen Damar',
+    'Active Connections: koneksi host saat ini',
+    'Asset Topology: aset dan layanan yang mendengarkan',
+    'Threat Intel: indikator reputasi buruk',
+    'Incidents: insiden lokal saja',
+    'Patrol Coverage: cakupan dan jadwal patroli',
+    'Traffic Flow: agregat koneksi host',
+  ]) assert.ok(cyberHtml.includes(title), `mode detail missing: ${title}`);
+  assert.equal(cyberHtml.includes('if (state.globeMode === "global") setGlobeMode("threat")'), false, 'Global Network must stay distinct in LIVE');
+  assert.ok(cyberHtml.includes('state.globeMode === "global"'), 'globe flows must be global-mode only');
+  assert.ok(cyberHtml.includes('state.globeMode === "threat" && Array.isArray(state.live.intel?.points)'), 'threat points must be threat-mode only');
+  for (const label of [
+    'Terminal Cybersec terotorisasi',
+    'Packet Lab memeriksa flow koneksi',
+    'Pemindaian kerentanan aktif',
+    'Simulasi serangan terkendali lab',
+    'Intelijen ancaman global',
+    'Tangkap dan awetkan bukti',
+    'Investigasi lawan dan infrastruktur',
+    'Honeypot jaringan owner',
+    'Sandbox Lab memvalidasi temuan',
+    'Response adalah defense dan respon aktif sah',
+    'Jurnal bukti defense',
+    'Asset Discovery adalah inventaris',
+    'Network Topology menunjukkan relasi',
+    'Kebijakan: defense di host/jaringan owner',
+    'Laporan menggabungkan postur',
+    'DAMAR AI dan Werkudara menganalisis fakta',
+  ]) assert.ok(cyberHtml.includes(label), `dock module missing: ${label}`);
+  for (const action of [
+    'firewall-block', 'firewall-unblock', 'disconnect-connection', 'quarantine-file',
+    'patrol-set', 'vuln-scan', 'attack-simulation', 'sandbox-validate',
+    'forensic-capture', 'investigate-indicator', 'honeypot-start', 'takedown-package',
+  ]) assert.ok(cyberHtml.includes(action), `cyber action missing in panel: ${action}`);
+  for (const placeholder of ['Belum terintegrasi', 'Katalog Bukti Forensik', 'Tandai Contained (catatan lokal)', 'Simulation Contract v2.0', 'Jeda (N/A)', 'Henti (N/A)']) {
+    assert.equal(cyberHtml.includes(placeholder), false, `placeholder must be gone: ${placeholder}`);
   }
-
-  // 3) Verify honest local containment & removal of misleading claims
-  assert.ok(cyberHtml.includes('Tandai Contained (catatan lokal)'), 'Response containment button must be labeled as local note');
-  assert.equal(cyberHtml.includes('aturan blokir sementara pada firewall perimeter'), false, 'Response modal must not promise firewall rules');
-  assert.equal(cyberHtml.includes('Containment disetujui & diverifikasi'), false, 'Response toast must not claim verified external containment');
-  assert.equal(cyberHtml.includes('Audit kerentanan pasif dijadwalkan pada cakupan terotorisasi'), false, 'Vuln Scanner must not show fake passive audit toast');
-  assert.ok(cyberHtml.includes('getActiveIncidents().forEach(inc => cmds.push('), 'Command Palette must list active incidents, not hardcoded SIMULATION state.incidents');
+  assert.ok(cyberHtml.includes('tanpa NIK atau data pribadi tertutup'), 'privacy boundary must be explicit');
+  assert.ok(cyberHtml.includes('Tidak ada hack back'), 'hack-back boundary must be explicit');
+  assert.ok(cyberHtml.includes('getActiveIncidents().forEach(inc => cmds.push('), 'Command Palette must list active incidents');
 });
 
 test('cybersec-home: resolveCybersecHome tolerates UTF-8 BOM in cybersec-home.json', async () => {

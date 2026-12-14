@@ -979,6 +979,9 @@ async function child(directory, resume, recovered = false) {
       // canonical daemon (the single detection-engine owner). Composition
       // only; the engine itself is never composed here.
       cyber: cyberBinding,
+      cyberActions: require('./cyber-actions.cjs').createCyberActions({
+        root: fixturesEnabled ? path.join(directory, 'cyber-actions') : path.join(path.dirname(settingsFile), 'cyber-actions'),
+      }),
       // Otomasi binding (F10): read-only status projection of the daemon's
       // single automation service (the daily WhatsApp brief). Composition
       // only; the service itself is never composed here.

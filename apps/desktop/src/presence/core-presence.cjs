@@ -1140,6 +1140,16 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const label = decision === 'approve' ? 'Pengajuan disetujui dan masuk ke daftar Project.' : (decision === 'revise' ? 'Pengajuan dikembalikan untuk kajian ulang.' : 'Pengajuan ditolak.');
       return { ok: true, status: 200, data: r.body.data, message: label };
     },
+    async cyberActionState() {
+      const r = await ownerGet('/api/r9/cyber/actions/state').catch(() => null);
+      if (!r?.ok || r.body?.success !== true) return { ok: false, error: r?.body?.error || 'CYBER_ACTION_STATE_FAILED', detail: r?.body?.detail || null };
+      return { ok: true, data: r.body.data };
+    },
+    async cyberAction(payload) {
+      const r = await ownerPost('/api/r9/cyber/actions', payload || {}, 180000).catch(() => null);
+      if (!r?.ok || r.body?.success !== true) return { ok: false, status: r?.status || 502, error: r?.body?.error || 'CYBER_ACTION_FAILED', detail: r?.body?.detail || null, data: r?.body?.data || null };
+      return { ok: true, data: r.body.data };
+    },
     async automationSettings(values = null) {
       let cliSession;
       try { cliSession = await this.ensureChatSession(); } catch { return { ok: false, error: 'CORE_UNREACHABLE' }; }
