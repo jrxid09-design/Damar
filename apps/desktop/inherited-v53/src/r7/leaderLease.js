@@ -27,7 +27,7 @@ function processIdentity(pid = process.pid) {
       for (const command of commands) {
         if (ticks) break;
         try {
-          ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+          ticks = execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
         } catch (error) {
           if (error.status === 1) return 'dead';
           processIdentity.lastError = String(error.stderr || error.message || error).slice(0, 300);

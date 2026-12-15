@@ -431,7 +431,11 @@ function runShell(line, cwd, signal, timeoutMs) {
 // One approved file write through the separate writer process (see workspace-writer.cjs). before: 'absent' | sha256.
 // The writer runs inside the same AppContainer: even a junction swapped into the workspace at the last instant cannot
 // make it write outside, because the kernel refuses it (the sandbox SID has no write right anywhere else).
-function writeFile({ node, root, rel, content, before, protectedRoots, remove = false, requireAppContainer = false }) {
+function writeFile({ node, root: rootIn, rel, content, before, protectedRoots, remove = false, requireAppContainer = false }) {
+  // Resolve 8.3 short names (RUNNER~1) or the writer's reparse check
+  // false-positives on a plain profile temp path.
+  let root = rootIn;
+  try { root = fs.realpathSync.native(rootIn); } catch {}
   return new Promise((resolve, reject) => {
     if (!sandbox.python || !sandbox.ledger) return reject(Error('CONTAINMENT_UNAVAILABLE'));
     const allowJobFallback = !requireAppContainer && process.env.DAMAR_SANDBOX_REQUIRE_APPCONTAINER !== '1';
