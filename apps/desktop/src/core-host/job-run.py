@@ -291,8 +291,9 @@ def main() -> int:
         os.environ["TEMP"] = os.environ["TMP"] = folder.value
 
     # 3. Start the command in the container (no capabilities), inheriting stdio, cwd and environment.
-    # lpDesktop="" + CREATE_NO_WINDOW prevents user32.dll initialization inside the no-capability AppContainer from
-    # failing with STATUS_DLL_INIT_FAILED (0xC0000142) when the parent runs on a restricted/non-interactive desktop.
+    # lpDesktop="WinSta0\\Default" + CREATE_NO_WINDOW: an empty desktop makes Node exit -1 with no output inside
+    # the no-capability AppContainer (verified 2026-12-15, node --version/-p both died), while the default
+    # window station lets Node, Python and cmd all start; CREATE_NO_WINDOW keeps any window from appearing.
     attribute_security_capabilities = 0x00020009
     extended_startupinfo_present, create_no_window, startf_usestdhandles = 0x00080000, 0x08000000, 0x100
     size = ctypes.c_size_t()
@@ -306,7 +307,7 @@ def main() -> int:
         return fail("SANDBOX_UNAVAILABLE")
     startup = StartupInfoEx()
     startup.StartupInfo.cb = ctypes.sizeof(startup)
-    startup.StartupInfo.lpDesktop = ""
+    startup.StartupInfo.lpDesktop = "WinSta0\\Default"
     startup.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
     startup.StartupInfo.dwFlags = startf_usestdhandles
     kernel32.GetStdHandle.restype = w.HANDLE
