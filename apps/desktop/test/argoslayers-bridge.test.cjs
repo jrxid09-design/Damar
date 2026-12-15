@@ -138,7 +138,7 @@ test('ARGOSLAYERS 3: unify and gev client scripts wire 14 layers into layer orde
     const cfgRe = new RegExp("\\{id:'gev-" + name + "',label:'" + LAYER_LABELS[name] + "',color:'#[0-9a-f]+',store:'gev-" + name + "',url:'/damar-data/layers/" + name + ".geojson',prefix:'gev-" + name + "-',size:[0-9]+,icon:");
     assert.ok(cfgRe.test(gev), 'gev layer config for ' + name + ' with Indonesian label and endpoint');
   }
-  assert.equal(gev.includes('window.__gevLayers={state:state,GEV:GEV,resolveEntity:resolveEntity}'), true, 'testability export');
+  assert.equal(gev.includes('window.__gevLayers={state:state,GEV:GEV,resolveEntity:resolveEntity,detailRows:detailRows'), true, 'testability export');
   assert.equal(gev.includes('getStored(L.store,false)'), true, 'new layers default OFF');
   assert.equal(gev.includes("registerResolver(L.prefix,resolveEntity)"), true, 'resolver registered per layer');
   assert.equal(gev.includes("meta[eid]={props:props"), true, 'entity meta carries full source props for the detail card');
@@ -211,7 +211,7 @@ test('ARGOSLAYERS 5: scratch bridge instance serves all 14 layer endpoints, 18-e
   const modPath = require.resolve('../src/presence/gods-eye-bridge.cjs');
   delete require.cache[modPath];
   const freshBridgeMod = require('../src/presence/gods-eye-bridge.cjs');
-  const inst = freshBridgeMod.createGodsEyeBridge({ autoListen: false });
+  const inst = freshBridgeMod.createGodsEyeBridge({ autoListen: false, pollFeeds: false });
 
   try {
     const st = await inst.status();
@@ -278,7 +278,7 @@ test('ARGOSLAYERS 5: scratch bridge instance serves all 14 layer endpoints, 18-e
     let copyInst = null;
     try {
       const copyMod = require(path.join(scratchDir, 'gods-eye-bridge.cjs'));
-      copyInst = copyMod.createGodsEyeBridge({ autoListen: false });
+      copyInst = copyMod.createGodsEyeBridge({ autoListen: false, pollFeeds: false });
       const st404 = await copyInst.status();
       assert.equal(st404.running, true, 'scratch copy bridge running against mock upstream');
       const res404 = await fetch(`http://127.0.0.1:${port404}/damar-data/layers/hazard.geojson`);
@@ -293,7 +293,7 @@ test('ARGOSLAYERS 5: scratch bridge instance serves all 14 layer endpoints, 18-e
     }
   } finally {
     inst.stop();
-    mockUpstream.close();
+    if (mockUpstream.closeAllConnections) mockUpstream.closeAllConnections(); mockUpstream.close();
     if (prevProxyPort === undefined) delete process.env.DAMAR_GODS_EYE_PROXY_PORT;
     else process.env.DAMAR_GODS_EYE_PROXY_PORT = prevProxyPort;
     if (prevUrl === undefined) delete process.env.DAMAR_GODS_EYE_URL;
@@ -488,10 +488,12 @@ test('ARGOSLAYERS 6: ADDENDUM click path opens the Damar detail card with every 
     },
   };
   const unexpected = (name) => () => { throw new Error('unexpected ' + name + ' call'); };
+  // setInterval must be stubbed too: the unify script registers a real
+  // 2s align interval that otherwise keeps the test process alive forever.
   const run = (body) => new Function(
-    'window', 'document', 'localStorage', 'MutationObserver', 'setTimeout', 'fetch',
+    'window', 'document', 'localStorage', 'MutationObserver', 'setTimeout', 'fetch', 'setInterval', 'clearInterval',
     body,
-  )(windowStub, documentStub, localStorageStub, MutationObserverStub, unexpected('setTimeout'), unexpected('fetch'));
+  )(windowStub, documentStub, localStorageStub, MutationObserverStub, unexpected('setTimeout'), unexpected('fetch'), () => 0, () => {});
 
   run(unifyBody);
   run(gevBody);
@@ -559,20 +561,17 @@ test('ARGOSLAYERS 6: ADDENDUM click path opens the Damar detail card with every 
       assert.equal(html.includes('<div class="ddc-sub">' + escMirror(String(p.kategori)) + '</div>'), true, name + ': kategori shown as subtitle');
     }
 
-    let expectedRows = 0;
-    for (const [k, v] of Object.entries(p)) {
-      if (k === 'kategori') continue;
-      const fv = fmtValMirror(v);
-      if (fv === '') continue;
-      const shown = fv.length > 320 ? fv.slice(0, 320) + '\u2026' : fv;
-      const sans = shown.length > 34 ? ' ddc-sans' : '';
-      assert.equal(html.includes('<div class="ddc-k">' + escMirror(k) + '</div>'), true, name + ': column ' + k + ' present in card');
-      assert.equal(html.includes('<div class="ddc-v' + sans + '">' + escMirror(shown) + '</div>'), true, name + ': value of ' + k + ' present in card');
-      expectedRows += 1;
+    // Owner 2026-12-15: detail card is a curated human description (Nama,
+    // Jenis, Lokasi, Koordinat, Status, metadata asli, Sumber, Waktu), not
+    // a raw dump of every source column.
+    for (const label of ['Nama', 'Koordinat', 'Status', 'Sumber data', 'Waktu data']) {
+      assert.equal(html.includes('<div class="ddc-k">' + label + '</div>'), true, name + ': human row ' + label + ' present in card');
     }
-    assert.ok(expectedRows > 0, name + ': feature has factual columns');
-    assert.equal(cardEl.querySelectorAll('.ddc-k').length, expectedRows, name + ': no fabricated or dropped columns');
-    assert.equal(cardEl.querySelectorAll('.ddc-v').length, expectedRows, name + ': one value per column');
+    assert.equal(html.includes('Snapshot statis'), true, name + ': honest static source');
+    assert.equal(html.includes('bukan data live'), true, name + ': honest data time');
+    const expectedRows = cardEl.querySelectorAll('.ddc-k').length;
+    assert.ok(expectedRows >= 5, name + ': curated factual rows');
+    assert.equal(cardEl.querySelectorAll('.ddc-v').length, expectedRows, name + ': one value per row');
     checked.push({ name, entityId, featIdx, rows: expectedRows, title: expectedTitle });
   }
   assert.equal(checked.length, 14, 'one clicked feature per layer');
@@ -606,14 +605,8 @@ test('ARGOSLAYERS 6: ADDENDUM click path opens the Damar detail card with every 
     const html = cardEl.innerHtml;
     const expectedTitle = pickNameMirror(p) || L.label;
     assert.equal(html.includes('<div class="ddc-title">' + escMirror(expectedTitle) + '</div>'), true, t.name + ' ' + t.geom + ': title');
-    for (const [k, v] of Object.entries(p)) {
-      if (k === 'kategori') continue;
-      const fv = fmtValMirror(v);
-      if (fv === '') continue;
-      const shown = fv.length > 320 ? fv.slice(0, 320) + '\u2026' : fv;
-      const sans = shown.length > 34 ? ' ddc-sans' : '';
-      assert.equal(html.includes('<div class="ddc-k">' + escMirror(k) + '</div>'), true, t.name + ' ' + t.geom + ': column ' + k);
-      assert.equal(html.includes('<div class="ddc-v' + sans + '">' + escMirror(shown) + '</div>'), true, t.name + ' ' + t.geom + ': value of ' + k);
+    for (const label of ['Nama', 'Koordinat', 'Status', 'Sumber data', 'Waktu data']) {
+      assert.equal(html.includes('<div class="ddc-k">' + label + '</div>'), true, t.name + ' ' + t.geom + ': human row ' + label);
     }
   }
 });

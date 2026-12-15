@@ -7928,11 +7928,16 @@ function createGodsEyeBridge(opts = {}) {
     });
     proxy.on('error', () => { proxy = null; proxyTargetPort = null; });
     proxy.listen(PROXY_PORT, '127.0.0.1');
-    bandungPack.start();
-    flightsFeed.start();
-    vesselsFeed.start(() => proxyTargetPort);
-    firmsFeed.start();
-    quakesFeed.start();
+    // Tests create scratch bridges against a mock upstream; real feed
+    // polling there would hit the public internet and hold the test process
+    // open on keep-alive sockets. Production keeps polling by default.
+    if (opts.pollFeeds !== false) {
+      bandungPack.start();
+      flightsFeed.start();
+      vesselsFeed.start(() => proxyTargetPort);
+      firmsFeed.start();
+      quakesFeed.start();
+    }
   }
 
   async function detectRunning() {
@@ -8043,6 +8048,9 @@ function createGodsEyeBridge(opts = {}) {
       child = null; childUrl = null;
     }
     if (proxy) {
+      // close() alone waits for keep-alive sockets (feed-status fetches) and
+      // keeps the host process alive; drop them so stop() really stops.
+      try { if (proxy.closeAllConnections) proxy.closeAllConnections(); } catch {}
       try { proxy.close(); } catch {}
       proxy = null; proxyTargetPort = null;
     }
