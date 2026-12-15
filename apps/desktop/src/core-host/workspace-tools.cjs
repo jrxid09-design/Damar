@@ -314,9 +314,29 @@ const NODE_NO_REALPATH = ['--preserve-symlinks', '--preserve-symlinks-main'];
 const sandbox = { python: null, ledger: null, scratch: null };
 function configureSandbox({ python, ledger, scratch }) { sandbox.python = python || null; sandbox.ledger = ledger || null; sandbox.scratch = scratch || null; }
 // job-run.py arguments: Modify on the workspace only; Read+Execute on the interpreter's folder (and extra read dirs).
+// Node reads the nearest package.json scope by walking every ancestor of the
+// main module; in a fresh clone those ancestors carry no AppContainer ACE, so
+// the writer died in package_json_reader before printing a result. Grant RX
+// on each ancestor (never the drive root) of the interpreter and read dirs.
+function ancestorPackageJsons(dir) {
+  // Only the package.json files Node's scope walk reads, granted flat (no
+  // inheritance): a recursive grant on a repo root makes icacls crawl the
+  // whole tree and the writer times out.
+  const out = [];
+  let cur = path.dirname(path.resolve(dir));
+  while (cur !== path.parse(cur).root) {
+    const pkg = path.join(cur, 'package.json');
+    try { if (fs.existsSync(pkg)) out.push(pkg); } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return out;
+}
 const sandboxArgs = (workspace, exe, read = [], { allowJobFallback = false, modeFile = null } = {}) => [
   '-I', JOB_RUN, '--ledger', sandbox.ledger, '--grant-rw', workspace,
-  ...[path.dirname(exe), ...read].flatMap(dir => ['--grant-rx', dir]),
+  ...[...new Set([path.dirname(exe), ...read])].flatMap(dir => ['--grant-rx', dir]),
+  ...[...new Set([path.dirname(exe), ...read].flatMap(ancestorPackageJsons))].flatMap(file => ['--grant-rx-flat', file]),
   ...(allowJobFallback ? ['--allow-job-fallback'] : []),
   ...(modeFile ? ['--mode-file', modeFile] : []),
   '--',
@@ -417,7 +437,7 @@ function writeFile({ node, root, rel, content, before, protectedRoots, remove = 
       let r;
       try { r = JSON.parse(out.trim().split('\n').pop()); }
       catch {
-        const detail = err.trim().replace(/\s+/g, ' ').slice(0, 80);
+        const detail = err.trim().replace(/\s+/g, ' ').slice(0, 400);
         return reject(Error(detail ? 'WRITER_NO_RESULT: ' + detail : 'WRITER_NO_RESULT'));
       }
       if (r.ok) resolve({ ...r, ...cFields }); else reject(Error(String(r.error || 'WRITE_FAILED').slice(0, 60)));

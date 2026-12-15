@@ -82,7 +82,7 @@ def parse(argv):
         return None
     sep = argv.index("--")
     opts, command = argv[:sep], argv[sep + 1:]
-    ledger, rw, rx = None, [], []
+    ledger, rw, rx, rx_flat = None, [], [], []
     allow_job_fallback = False
     mode_file = None
     i = 0
@@ -92,21 +92,23 @@ def parse(argv):
             allow_job_fallback = True
             i += 1
             continue
-        if i + 1 >= len(opts) or key not in ("--ledger", "--grant-rw", "--grant-rx", "--mode-file"):
+        if i + 1 >= len(opts) or key not in ("--ledger", "--grant-rw", "--grant-rx", "--grant-rx-flat", "--mode-file"):
             return None
         value = os.path.abspath(opts[i + 1])
         if key == "--ledger":
             ledger = value
         elif key == "--grant-rw":
             rw.append(value)
+        elif key == "--grant-rx-flat":
+            rx_flat.append(value)
         elif key == "--mode-file":
             mode_file = value
         else:
             rx.append(value)
         i += 2
-    if not ledger or len(rw) != 1 or not command or not all(os.path.isdir(p) for p in rw + rx):
+    if not ledger or len(rw) != 1 or not command or not all(os.path.isdir(p) for p in rw + rx) or not all(os.path.exists(p) for p in rx_flat):
         return None
-    return ledger, rw[0], rx, command, allow_job_fallback, mode_file
+    return ledger, rw[0], rx, command, allow_job_fallback, mode_file, rx_flat
 
 
 def write_mode(mode_file, payload):
@@ -161,7 +163,7 @@ def has_acl_rights(path, sid_text, rights):
     return sid_allow or pkg_allow
 
 
-def grant(ledger, sid_text, path, rights):
+def grant(ledger, sid_text, path, rights, inherit=True):
     """Idempotent: icacls merges an existing ACE, so the grant is applied when needed and recorded once per
     (sid, path, rights) until a revocation row follows it. If the folder ALREADY grants the container SID (or, for
     read-only interpreter dirs, ALL APPLICATION PACKAGES) the required rights, skip mutating its DACL so medium-
@@ -182,7 +184,8 @@ def grant(ledger, sid_text, path, rights):
                     continue
     except OSError:
         pass
-    result = subprocess.run(["icacls", path, "/grant", "*%s:(OI)(CI)%s" % (sid_text, rights), "/Q"], capture_output=True, text=True)
+    ace = "*%s:(OI)(CI)%s" % (sid_text, rights) if inherit else "*%s:%s" % (sid_text, rights)
+    result = subprocess.run(["icacls", path, "/grant", ace, "/Q"], capture_output=True, text=True)
     if result.returncode != 0:
         # The caller may not hold WRITE_DAC on the folder (e.g. a bundled runtime created by an elevated installer or a
         # drive root owned by Administrators while Core runs at medium integrity: icacls answers "Access is denied").
@@ -232,7 +235,7 @@ def main() -> int:
     parsed = parse(sys.argv[1:])
     if not parsed:
         return fail("SANDBOX_ARGUMENTS_INVALID")
-    ledger, workspace, readable, command, allow_job_fallback, mode_file = parsed
+    ledger, workspace, readable, command, allow_job_fallback, mode_file, readable_flat = parsed
     if os.environ.get("DAMAR_SANDBOX_REQUIRE_APPCONTAINER") == "1":
         allow_job_fallback = False
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -278,7 +281,7 @@ def main() -> int:
     if not sid:
         return fail("SANDBOX_UNAVAILABLE")
     ws_granted = grant(ledger, sid_text, workspace, "(M)")
-    rx_granted = ws_granted and all(grant(ledger, sid_text, p, "(RX)") for p in readable)
+    rx_granted = ws_granted and all(grant(ledger, sid_text, p, "(RX)") for p in readable) and all(grant(ledger, sid_text, p, "(RX)", inherit=False) for p in readable_flat)
     if not ws_granted or not rx_granted:
         reason = "SANDBOX_GRANT_DENIED_WORKSPACE" if not ws_granted else "SANDBOX_GRANT_DENIED_READABLE"
         if allow_job_fallback:

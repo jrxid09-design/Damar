@@ -15,8 +15,10 @@ test('READY admits the seven authenticated Control console reads', {
   await new Promise(resolve => socket.listen(0,'127.0.0.1',resolve));
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
+  const errFile = path.join(dir,'core-stderr.log');
+  const errFd = fs.openSync(errFile,'w');
   const child = spawn(process.execPath,[path.join(root,'src/core-host/core-host.cjs'),session],{
-    windowsHide:true, stdio:'ignore', env:{...process.env, NODE_ENV:'test', DAMAR_CORE_TEST_FIXTURES:'1',
+    windowsHide:true, stdio:['ignore',errFd,errFd], env:{...process.env, NODE_ENV:'test', DAMAR_CORE_TEST_FIXTURES:'1',
       DAMAR_CYBER_DAEMON_URL:'http://127.0.0.1:1', LOCALAPPDATA:dir, APPDATA:dir,
       DAMAR_CORE_PORT:String(port), DAMAR_DATA_ROOT:dir, DAMAR_EGRESS:'loopback', DAMAR_CORE_HOST_CHILD:'0',
       DAMAR_CORE_SNAPSHOT:path.join(root,'core-snapshot')}});
@@ -30,7 +32,7 @@ test('READY admits the seven authenticated Control console reads', {
   });
   function read(name){return JSON.parse(fs.readFileSync(path.join(session,name+'.json'),'utf8'));}
   for(let i=0;i<600 && !fs.existsSync(path.join(session,'core-host.json'));i++){
-    assert.equal(child.exitCode,null,'Core exited before READY');await sleep(100);
+    assert.equal(child.exitCode,null,'Core exited before READY: '+(fs.existsSync(errFile)?fs.readFileSync(errFile,'utf8').slice(-2000):''));await sleep(100);
   }
   const { address } = read('core-host');
   assert.equal(address,'http://127.0.0.1:'+port);
