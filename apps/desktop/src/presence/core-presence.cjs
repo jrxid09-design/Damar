@@ -128,10 +128,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   // through it. Core owns the turns; this cache only lets the page re-read what it already sent and received.
   const CHAT_CLIENT = 'damar-presence';
   const chatState = { sessionId: null, attachedAt: 0, activeTurnId: null, lastTurnId: null, history: [] };
-  async function get(route) {
+  async function get(route, credential = token(), timeout = 4000) {
     if (!readAllowed(route)) throw Error('PRESENCE_ROUTE_DENIED');
-    const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
-      headers: { accept: 'application/json', authorization: 'Bearer ' + token() } });
+    const response = await transport(endpoint + route, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: { accept: 'application/json', authorization: 'Bearer ' + credential } });
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
   // Binary read for the dated satellite chip (JPEG); same allowlist + requester token.
@@ -169,7 +169,23 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     return { ok: response.ok, status: response.status, body: await boundedResponse(response).catch(() => null) };
   }
   let lastCoreSettings = null;
-  let lastReachable = false;
+  // Optional surfaces have independent clocks. Never gate connectivity on Windows media.
+  const mediaCache = { at: 0, pending: false, data: null, error: null };
+  const reason = e => {
+    const code = e?.cause?.code || e?.code || e?.message;
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'TIMEOUT';
+    if (e instanceof SyntaxError || code === 'ENOENT') return 'SESSION_READ_FAILED';
+    return ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','SESSION_ENDPOINT_MISMATCH','INVALID_PRIVATE_CREDENTIAL'].includes(code) ? code : 'TRANSPORT_ERROR';
+  };
+  function pollMedia(credential) {
+    if (mediaCache.pending || Date.now() - mediaCache.at < 3500) return;
+    mediaCache.pending = true;
+    get('/api/r9/media', credential, 10000).then(r => {
+      mediaCache.error = r.ok && r.body?.success ? null : 'HTTP_' + r.status;
+      if (!mediaCache.error) mediaCache.data = r.body.data;
+    }).catch(e => { mediaCache.error = reason(e); })
+      .finally(() => { mediaCache.pending = false; mediaCache.at = Date.now(); });
+  }
   let extrasCache = { at: 0, value: null };
   let projectsLiveCache = { at: 0, value: null };
   let slowPollCache = { at: 0, mataDewa: null, cyber: null, otomasi: null,
@@ -179,12 +195,6 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
   // Status truth (Owner 2026-12-14): a late, empty, or timed-out source read is
   // UNKNOWN/STALE with its check time, never Offline. Only a direct refusal
   // from the source itself may read as offline. Last valid data is retained.
-  const reason = e => {
-    const code = e?.cause?.code || e?.code || e?.message;
-    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'TIMEOUT';
-    if (e instanceof SyntaxError || code === 'ENOENT') return 'SESSION_READ_FAILED';
-    return ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','SESSION_ENDPOINT_MISMATCH','INVALID_PRIVATE_CREDENTIAL'].includes(code) ? code : 'TRANSPORT_ERROR';
-  };
   const sourceMeta = (prev, ok, error) => { const now = new Date().toISOString();
     return ok ? { state: 'ok', checkedAt: now, lastOkAt: now, error: null }
       : { state: prev?.lastOkAt ? 'stale' : 'unknown', checkedAt: now, lastOkAt: prev?.lastOkAt || null, error: error || 'DATA_TELAT' }; };
@@ -257,7 +267,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!otomasi && slowPollCache.otomasi) otomasi = slowPollCache.otomasi;
       const prevMeta = slowPollCache.meta || {};
       slowPollCache = { at: Date.now(), mataDewa, cyber, otomasi, meta: {
-        mataDewa: sourceMeta(prevMeta.mataDewa, Boolean(mataDewa), mataDewa ? null : 'DATA_TELAT'),
+        mataDewa: sourceMeta(prevMeta.mataDewa, Boolean(mataDewa) && mataDewa !== prevMeta._mataDewaRef, mataDewa ? null : 'DATA_TELAT'),
         cyber: sourceMeta(prevMeta.cyber, !cyberErr, cyberErr),
         otomasi: sourceMeta(prevMeta.otomasi, !otomasiErr, otomasiErr) } };
     })().catch(() => {}).finally(() => { slowPollInFlight = false; });
@@ -266,21 +276,34 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     endpoint,
     async snapshot() {
       try {
-        // COREFIX2: when Core was previously unreachable (starting/restarting/auth-stale), probe only
-        // /api/r9/lifecycle first instead of fanning out 6 parallel requests every tick and saturating
-        // Core's loopback TCP listen backlog with CloseWait sockets.
-        let life, sessions, runs, activity, media, provider;
-        if (!lastReachable) {
-          life = await get('/api/r9/lifecycle');
-          if (!life.ok || life.body?.success !== true || !life.body.data) { lastReachable = false; return { reachable: false, coreState: 'unknown', checkedAt: new Date().toISOString(), status: life.status, reason: life.ok ? 'INVALID_RESPONSE' : 'HTTP_' + life.status, sourceMeta: slowPollCache.meta }; }
-          [sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
-        } else {
-          [life, sessions, runs, activity, media, provider] = await Promise.all(['/api/r9/lifecycle', '/api/r9/sessions', '/api/r9/pandawa/runs', '/api/r9/activity?from=' + activityFrom, '/api/r9/media', '/api/r9/provider'].map(get));
-          if (!life.ok || life.body?.success !== true || !life.body.data) { lastReachable = false; return { reachable: false, coreState: 'unknown', checkedAt: new Date().toISOString(), status: life.status, reason: life.ok ? 'INVALID_RESPONSE' : 'HTTP_' + life.status, sourceMeta: slowPollCache.meta }; }
+        const credential = token();
+        const life = await get('/api/r9/lifecycle', credential);
+        if (!life.ok || life.body?.success !== true || !life.body.data) {
+          // Core answered HTTP but unusable, or refused the read: that is not
+          // proof Core is dead. Unknown until a direct refusal proves offline.
+          return { reachable: false, coreState: 'unknown', checkedAt: new Date().toISOString(),
+            status: life.status, reason: life.ok ? 'INVALID_RESPONSE' : 'HTTP_' + life.status,
+            sourceMeta: slowPollCache.meta };
         }
-        lastReachable = true;
+        pollMedia(credential);
+        const issues = {};
+        async function optional(key, route) {
+          try {
+            const r = await get(route, credential);
+            if (r.ok && r.body?.success) return r;
+            issues[key] = r.ok ? 'INVALID_RESPONSE' : 'HTTP_' + r.status;
+          } catch (e) { issues[key] = reason(e); }
+          return { ok: false };
+        }
+        const [sessions, runs, activity, provider] = await Promise.all([
+          optional('sessions', '/api/r9/sessions'), optional('runs', '/api/r9/pandawa/runs'),
+          optional('activity', '/api/r9/activity?from=' + activityFrom), optional('provider', '/api/r9/provider')
+        ]);
+        if (mediaCache.error) issues.media = mediaCache.error;
         const fresh = activity.ok && activity.body?.success === true ? activity.body.data : null;
         if (fresh) {
+          if (fresh.gap || fresh.next < activityFrom) activityLog.clear();
+          if (fresh.hasMore) issues.activity = 'CATCHING_UP';
           for (const e of fresh.events || []) activityLog.set(e.seq, e);
           for (const k of [...activityLog.keys()].sort((a, b) => a - b).slice(0, Math.max(0, activityLog.size - 200))) activityLog.delete(k);
           activityFrom = Number.isSafeInteger(fresh.next) ? fresh.next : activityFrom;
@@ -289,15 +312,16 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         if (slowPollCache.at === 0 || nowMs - slowPollCache.at >= 15000) triggerSlowPoll();
         if (councilCache.at === 0 || nowMs - councilCache.at >= 4000) triggerCouncilPoll();
         const { mataDewa, cyber, otomasi } = slowPollCache;
-        return { reachable: true, coreState: 'online', checkedAt: new Date().toISOString(), sourceMeta: slowPollCache.meta, asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
+        return { reachable: true, coreState: 'online', checkedAt: new Date().toISOString(), sourceMeta: slowPollCache.meta,
+          asOf: new Date().toISOString(), lifecycle: life.body.data, mataDewa, cyber, otomasi,
           councilCases: councilCache.cases, councilProposals: councilCache.proposals, councilProjects: councilCache.projects, councilDiscussions: councilCache.discussions,
           sessions: sessions.ok ? sessions.body?.data?.sessions || [] : null, runs: runs.ok ? runs.body?.data?.runs || [] : null,
-          media: media.ok && media.body?.success === true ? media.body.data : null,
+          media: mediaCache.data, issues,
           providers: provider.ok && provider.body?.success === true ? provider.body.data : null,
           activity: [...activityLog.values()], activityAvailable: !!fresh,
           activityActiveTurns: Number.isSafeInteger(fresh?.activeTurns) ? fresh.activeTurns : 0,
           activityPendingPermissions: Number.isSafeInteger(fresh?.pendingPermissions) ? fresh.pendingPermissions : 0 };
-      } catch (e) { lastReachable = false; const r = reason(e);
+      } catch (e) { const r = reason(e);
         return { reachable: false, coreState: r === 'ECONNREFUSED' ? 'offline' : 'unknown',
           checkedAt: new Date().toISOString(), status: 0, reason: r, sourceMeta: slowPollCache.meta }; }
     },
@@ -314,7 +338,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
     // requests with their answers from the owner activity feed: what was
     // asked, which turn raised it, the decision, and when.
     async approvalHistory() {
-      const r = await ownerGet('/api/r9/activity');
+      const r = await ownerGet('/api/r9/activity?approvals=1');
       const events = r.body?.data?.events || [];
       const answers = new Map();
       for (const e of events) if (e.kind === 'permission_answer') answers.set(e.permissionId, e);
@@ -332,9 +356,14 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       return rows.slice(-12).reverse();
     },
     async permissionDetail(permissionId) {
-      const r = await ownerGet('/api/r9/activity');
-      const events = r.body?.data?.events || [];
-      const ev = events.find(e => e.kind === 'permission' && e.permissionId === permissionId);
+      let from = 0, ev;
+      for (let page = 0; page < 5 && !ev; page++) {
+        const r = await ownerGet('/api/r9/activity?from=' + from);
+        const data = r.body?.data;
+        ev = data?.events?.find(e => e.kind === 'permission' && e.permissionId === permissionId);
+        if (!data?.hasMore || !(data.next > from)) break;
+        from = data.next;
+      }
       return ev && typeof ev.detail === 'string' ? ev.detail.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 1200) : null;
     },
     // DAMAR gateway admin view (owner read): settings + key metadata and
@@ -478,10 +507,10 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       }
       return { ok: true, execMode: saved.execMode, updatedAt: saved.updatedAt };
     },
-    foundryWorkerSessions() {
-      return Array.isArray(projectsLiveCache.value?.mcpWorkers?.sessions)
-        ? projectsLiveCache.value.mcpWorkers.sessions
-        : [];
+    async terminalTail() {
+      const r = await ownerGet('/api/r9/terminal-tail');
+      if (!r.ok || !Array.isArray(r.body?.data)) throw Error('TERMINAL_UNAVAILABLE');
+      return r.body.data;
     },
     // Notch file drop intake (Owner 2026-11-28, Coucou drop parity): the
     // main process reads the dropped files over its fixed IPC (validated,
@@ -764,7 +793,9 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       const parsed = await boundedResponse(response).catch(() => null);
       if (!response.ok || parsed?.success !== true) return { ok: false, status: response.status, error: parsed?.error || 'VOICE_TRANSCRIBE_FAILED' };
       const d = parsed.data || {};
-      return { ok: true, status: 200, data: { text: String(d.text || '').slice(0, 4000), engine: d.engine, model: d.model, language: d.language, audioMs: d.audioMs, sttMs: d.sttMs, totalMs: d.totalMs } };
+      const avgLogprob = typeof d.avgLogprob === 'number' && Number.isFinite(d.avgLogprob) ? d.avgLogprob : null;
+      const noSpeechProb = typeof d.noSpeechProb === 'number' && Number.isFinite(d.noSpeechProb) ? d.noSpeechProb : null;
+      return { ok: true, status: 200, data: { text: String(d.text || '').slice(0, 4000), engine: d.engine, model: d.model, language: d.language, audioMs: d.audioMs, sttMs: d.sttMs, totalMs: d.totalMs, avgLogprob, noSpeechProb } };
     },
     // First-run onboarding: save the confirmed answers. The client shapes the body to the route's allowlist;
     // Core composes the settings update and sets presence.onboardingCompleted itself (the flag is never sent).
@@ -887,6 +918,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         if (Date.now() - (chatState.attachedAt || 0) < 8000) return chatState.sessionId;
         const attached = await ownerPost('/api/r9/sessions/' + chatState.sessionId + '/attach', { client: CHAT_CLIENT });
         if (attached.ok) { chatState.attachedAt = Date.now(); return chatState.sessionId; }
+        if (attached.status !== 404 && attached.body?.error !== 'SESSION_CLOSED') throw Error('PRESENCE_SESSION_ATTACH_FAILED');
         chatState.sessionId = null; chatState.attachedAt = 0;
       }
       // Reuse an existing session for this client when Core still knows one
@@ -894,14 +926,16 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       // launch piled up identical 'Damar Presence' sessions in the registry.
       try {
         const list = await ownerGet('/api/r9/sessions');
+        if (!list.ok || !Array.isArray(list.body?.data?.sessions)) throw Error('PRESENCE_SESSION_LIST_FAILED');
         const rows = Array.isArray(list.body?.data?.sessions) ? list.body.data.sessions : [];
-        const prior = rows.find(s => s && s.client === CHAT_CLIENT && !s.closed && typeof (s.sessionId || s.id) === 'string');
+        const prior = rows.find(s => s && (s.surface === 'presence' || s.client === CHAT_CLIENT) && !s.closed && typeof (s.sessionId || s.id) === 'string');
         const priorId = prior && (prior.sessionId || prior.id);
         if (priorId) {
           const re = await ownerPost('/api/r9/sessions/' + priorId + '/attach', { client: CHAT_CLIENT });
           if (re.ok) { chatState.sessionId = priorId; chatState.attachedAt = Date.now(); return priorId; }
+          if (re.status !== 404 && re.body?.error !== 'SESSION_CLOSED') throw Error('PRESENCE_SESSION_ATTACH_FAILED');
         }
-      } catch {}
+      } catch { throw Error('PRESENCE_SESSION_UNAVAILABLE'); }
       const created = await ownerPost('/api/r9/sessions', { client: CHAT_CLIENT, cwd, title: 'Damar Presence' });
       const id = created.body?.data?.sessionId;
       if (!created.ok || typeof id !== 'string') throw Error('PRESENCE_SESSION_CREATE_FAILED');
@@ -941,7 +975,11 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       catch (err) { return { ok: false, status: 503, error: err?.message || 'CORE_CONNECTING', rebindNeeded: true }; }
       let started;
       try { started = await ownerPost('/api/r9/turns', { cliSession, client: CHAT_CLIENT, text: turnText, cwd }, 30000); }
-      catch (err) { return { ok: false, status: 503, error: err?.code || err?.message || 'CORE_CONNECTING', rebindNeeded: true }; }
+      // A missing response does not prove that Core rejected the POST. Never replay it.
+      catch {
+        return { ok:false, status:503, error:'TURN_OUTCOME_UNKNOWN',
+          notice:'Konfirmasi dari Core terputus. Periksa aktivitas sebelum mengirim ulang pesan.' };
+      }
       if (started.status === 401 || started.status === 403) return { ok: false, status: started.status, error: 'CORE_AUTH_STALE', rebindNeeded: true };
       if (!started.ok && ['SESSION_NOT_ATTACHED', 'SESSION_NOT_FOUND', 'SESSION_CLOSED'].includes(started.body?.error)) {
         chatState.sessionId = null; chatState.attachedAt = 0;
@@ -985,22 +1023,29 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       // SSE stream, which Core reads as CLIENT_DISCONNECTED and kills the
       // turn - a Presence-side timeout must never poison a working turn.
       const deadline = Date.now() + 900000;
+      let renewing = false;
+      const renew = setInterval(async () => {
+        if (renewing || Date.now() - chatState.attachedAt < 4500) return;
+        renewing = true;
+        try {
+          const r = await ownerPost('/api/r9/sessions/' + cliSession + '/events', { client: CHAT_CLIENT, events: [] }, 4000);
+          if (r.ok) chatState.attachedAt = Date.now();
+        } catch {} finally { renewing = false; }
+      }, 2500);
+      const cursor = { next: 0, text: '' };
       // Progressive path first: consume the turn's SSE event stream so the
       // surface renders the reply as it is produced (delta events), not only
       // when it completes. Any stream failure falls back to the status poll.
       try {
-        const cursor = { next: 0, text: '' };
         for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
           try {
             const streamed = await this._streamTurn(turnId, text, deadline, onDelta, cliSession, onPhase, emitStep, cursor, onUiAction);
             if (streamed) return streamed.ok ? streamed : failWith(streamed.error, streamed.status, streamed.errorKind);
           } catch {}
         }
-        let lastAttach = Date.now();
         const pollDeadline = Date.now() + 300000;
         while (Date.now() < pollDeadline) {
           await new Promise(r => setTimeout(r, 800));
-          if (Date.now() - lastAttach > 10000) { lastAttach = Date.now(); try { await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT }); } catch {} }
           const st = await ownerGet('/api/r9/turns/' + turnId);
           const fin = st.body?.data?.final;
           if (fin) {
@@ -1014,6 +1059,7 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
         }
         return failWith('TURN_TIMEOUT', 504);
       } finally {
+        clearInterval(renew);
         if (chatState.activeTurnId === turnId) chatState.activeTurnId = null;
       }
     },
@@ -1040,18 +1086,9 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
       if (!response.ok || !response.body?.getReader) return null;
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buf = '', acc = '', lastAttach = Date.now(), reasonBuf = '';
-      const keepAlive = async () => {
-        if (Date.now() - lastAttach <= 10000) return;
-        lastAttach = Date.now();
-        try {
-          const r = await ownerPost('/api/r9/sessions/' + cliSession + '/attach', { client: CHAT_CLIENT });
-          if (r.ok) chatState.attachedAt = Date.now();
-        } catch {}
-      };
+      let buf = '', acc = cursor.text, reasonBuf = '';
       while (Date.now() < deadline) {
-        const chunk = await Promise.race([reader.read(), new Promise(r => setTimeout(() => r(null), 5000))]);
-        if (!chunk) { await keepAlive(); continue; }
+        const chunk = await reader.read();
         if (chunk.done) break;
         buf += decoder.decode(chunk.value, { stream: true });
         let idx;
@@ -1060,7 +1097,8 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
           const line = rawEv.split('\n').find(l => l.startsWith('data:'));
           if (!line) continue;
           let ev; try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
-          if (ev.type === 'delta' && typeof ev.text === 'string') { acc += ev.text; if (onDelta) { try { onDelta(acc); } catch {} } }
+          if (Number.isSafeInteger(ev.seq)) cursor.next = ev.seq + 1;
+          if (ev.type === 'delta' && typeof ev.text === 'string') { acc += ev.text; cursor.text = acc; if (onDelta) { try { onDelta(acc); } catch {} } }
           // Progress phases for the surface's single status statement and its
           // silence watchdog: tool steps mean the turn is acting, reasoning
           // means it is still thinking. Neither carries answer text.
@@ -1088,7 +1126,6 @@ function createCorePresence({ sessionDirectory, transport = fetch, endpoint = co
             return { ok: false, status: 502, error: ev.error || ('TURN_' + (ev.status || 'FAILED')), errorKind: ev.errorKind || null };
           }
         }
-        await keepAlive();
       }
       try { reader.cancel(); } catch {}
       return null;

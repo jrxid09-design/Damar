@@ -255,29 +255,38 @@ test('formatCaptureFrameStatus: marks frames > 30s old honestly (e.g. "bingkai 4
   assert.equal(invalid.valid, false);
 });
 
-test('Presence bridge & Foundry 3D wiring: foundry-captures gated to Foundry 3D only, drawImage + terminal fallback intact', () => {
-  const mainSrc = fs.readFileSync(mainPath, 'utf8');
-  const idleSrc = fs.readFileSync(idlePresentPath, 'utf8');
-  const dashSrc = fs.readFileSync(dashboardPath, 'utf8');
-  const f3dSrc = fs.readFileSync(foundry3dPath, 'utf8');
+test('Foundry terminal is restricted to the open project frame and never requests screenshots', () => {
+  const [main, idle, dashboard, foundry] = [mainPath, idlePresentPath, dashboardPath, foundry3dPath].map(p => fs.readFileSync(p, 'utf8'));
+  for (const source of [main, idle, dashboard, foundry]) assert.ok(!source.includes('foundry-captures'));
+  assert.ok(main.includes('if (!isFoundry3dPageOpen())'));
+  assert.ok(main.includes('core.terminalTail()'));
+  assert.ok(idle.includes('ev.source !== fr.contentWindow'));
+  assert.ok(idle.includes("framePath.endsWith('/damar_project_3d.html')"));
+  assert.ok(idle.includes('/api/ui/presence/terminal-tail'));
+  assert.ok(foundry.includes('foundry-terminal-get'));
+  assert.ok(foundry.includes('IDLE · TIDAK ADA DELEGASI AKTIF'));
+  assert.ok(!foundry.includes('screenCaptures'));
+});
 
-  // 1. main.cjs serves /api/ui/presence/foundry-captures and checks damar_project_3d.html frame
-  assert.ok(mainSrc.includes('/api/ui/presence/foundry-captures'), 'main.cjs must serve /api/ui/presence/foundry-captures');
-  assert.ok(mainSrc.includes('damar_project_3d.html'), 'main.cjs must verify damar_project_3d.html is open before capturing');
-
-  // 2. Dashboard 2D never requests screen captures
-  assert.ok(!dashSrc.includes('foundry-captures'), '2D Dashboard must not request Foundry screen captures');
-
-  // 3. idle_present.html forwards foundry-captures-get ONLY when developer iframe is on damar_project_3d.html
-  assert.ok(idleSrc.includes('foundry-captures-get'), 'idle_present.html must handle foundry-captures-get action');
-  assert.ok(idleSrc.includes('/api/ui/presence/foundry-captures'), 'idle_present.html must request /api/ui/presence/foundry-captures on demand');
-
-  // 4. damar_project_3d.html draws real captures with drawImage, shows capturedAt & label, uses formatCaptureFrameStatus, and preserves terminal fallback
-  assert.ok(f3dSrc.includes('foundry-captures-get'), 'Foundry 3D must request captures via foundry-captures-get');
-  assert.ok(f3dSrc.includes('.drawImage('), 'Foundry 3D must render captures onto screen canvases using drawImage');
-  assert.ok(f3dSrc.includes('formatCaptureFrameStatus'), 'Foundry 3D must use formatCaptureFrameStatus for >30s honest age badge');
-  assert.ok(f3dSrc.includes('DAMAR LIVE TERMINAL — /api/r9/werkudara/activity'), 'Foundry 3D must preserve Damar terminal fallback');
-  assert.ok(f3dSrc.includes('IDLE · TIDAK ADA DELEGASI AKTIF'), 'Foundry 3D must preserve Worker terminal fallback');
+test('Terminal tail separates tools from process output, strips controls and never persists output', () => {
+  const persisted = [];
+  const journal = require('../src/core-host/activity-journal.cjs').createActivityJournal({
+    file: 'unused', appendDurable: (_, row) => persisted.push(row), readJsonl: () => []
+  });
+  journal.terminalEvent({type:'run', target:'node --test apps/desktop/test/projects-motion-foundry.test.cjs', output:'\x1b[32mpass\x1b[0m\nTOKEN=private', exitCode:0});
+  journal.terminalEvent({type:'tool', actor:'janaka', badge:'READ', target:'src/app.js'});
+  journal.terminalEvent({type:'run', target:'echo $PASSWORD', output:'should not appear'});
+  journal.terminalEvent({type:'agent', output:'private chat'});
+  assert.equal(persisted.length,0);
+  journal.record({source:'pandawa', actor:'nakula', kind:'tool_step', tool:'workspace_list', detail:'files'});
+  const rows = journal.terminalTail();
+  assert.deepEqual(rows.map(r=>r.actor), ['damar','janaka','damar','nakula']);
+  assert.deepEqual(rows[0].output,['pass','[disamarkan]']);
+  assert.equal(rows[0].exitCode,0);
+  assert.deepEqual(rows[2].output,[]);
+  assert.equal(rows[3].badge,'workspace_list');
+  for(let i=0;i<60;i++)journal.terminalEvent({type:'tool',target:String(i)});
+  assert.equal(journal.terminalTail().length,16);
 });
 
 test('foundry-screen-capture: rejects minimized/cloaked windows and drops back to null honestly when a worker window closes', async () => {

@@ -561,7 +561,7 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
     note({ type: 'END', turnId: turn.id, status: finalStatus, continuations, verdict, escalatedTo, escalationError, redispatches, reason: turn.interruptReason || null, error: turn.error ? String(turn.error).slice(0, 300) : null,
       ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category, deniedTool: lastDenial.tool } : {}), metrics, artifacts });
     // Atomic synchronous publication: final event (carrying complete text) lands BEFORE turn.status flips from RUNNING.
-    push(turn, { type: 'final', status: finalStatus, text, error: turn.error || null, errorKind: finalStatus === 'FAILED' ? providerErrorKind(turn.error) : null,
+    push(turn, { type: 'final', status: finalStatus, ...(turn.interruptReason ? { reason: turn.interruptReason } : {}), text, error: turn.error || null, errorKind: finalStatus === 'FAILED' ? providerErrorKind(turn.error) : null,
       usage: { inputTokens: entries.reduce((n, e) => n + (e.promptTokens || 0), 0), outputTokens: entries.reduce((n, e) => n + (e.completionTokens || 0), 0), modelCalls: entries.length }, metrics, artifacts,
       ...(turn.error === 'POLICY_DENIED' && lastDenial ? { deniedCategory: lastDenial.category } : {}) });
     turn.status = finalStatus;
@@ -570,10 +570,17 @@ function createAgentTurns({ aiRuntime, isProtectedRoot, recordUsage, activeProvi
 
   const api = {
     broker,
+    recentApprovals() {
+      if (!approvalFile) return [];
+      return require('./r9-routes.cjs').readJsonlTail(approvalFile).slice(-200).map(
+        ({ at, kind, permissionId, decision, mode, tool, surface }) =>
+          ({ at, kind, permissionId, decision, mode, tool, surface }));
+    },
     activity(from, role) {
       const rows = activityLog.filter(a => a.seq >= from).slice(0, 200);
       const c = api.counts();
-      return { next: activitySeq, activeTurns: c.running, pendingPermissions: c.pendingPermissions, events: role === 'owner' ? rows : rows.map(({ detail, ...a }) => a) };
+      const next = rows.length ? rows.at(-1).seq + 1 : activitySeq;
+      return { next, hasMore: next < activitySeq, gap: from > activitySeq || from < (activityLog[0]?.seq ?? 0), activeTurns: c.running, pendingPermissions: c.pendingPermissions, events: role === 'owner' ? rows : rows.map(({ detail, ...a }) => a) };
     },
     // External activity rows (Pandawa discussions: kind 'discussion', ids/round/state only, never text).
     noteActivity(a) { activityLog.push({ seq: activitySeq++, turnId: null, file: null, added: null, removed: null, at: Date.now(), detail: null, ...a }); if (activityLog.length > 1000) activityLog.shift(); },

@@ -25,6 +25,30 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
   if (!file || typeof appendDurable !== 'function' || typeof readJsonl !== 'function') {
     throw Error('ACTIVITY_JOURNAL_DEPS_REQUIRED');
   }
+  // Session-only monitor. Never append command lines or stdout to the durable journal.
+  const terminal = [];
+  function terminalEvent(event) {
+    try {
+      if (!['run','tool','diff','tool_step'].includes(event?.type)) return;
+      const actor = event.actor || 'damar';
+      if (!['damar','puntadewa','werkudara','janaka','nakula','sadewa'].includes(actor)) return;
+      const clean = value => {
+        const text = String(value || '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+          .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+        if (/(?:password|passwd|secret|credential|api[-_ ]?key|authorization|bearer|token|private key|cookie|\.env\b|https?:\/\/\S+@|[a-z0-9+_=-]{36,}|(?=[a-z0-9+/]{0,80}[0-9])[a-z0-9+/]{40,}={0,2})/i.test(text)) return '[disamarkan]';
+        return text.slice(0,180);
+      };
+      const run = event.type === 'run';
+      const command = clean(event.target || event.path || event.detail);
+      if (!command && !run) return;
+      const output = run && command !== '[disamarkan]' ? String(event.output || '').slice(-4000)
+        .split(/\r?\n/).filter(line => line.trim()).slice(-5).map(clean) : [];
+      const badge = run ? 'shell' : clean(event.badge || event.tool || event.type);
+      terminal.push({ t: Date.now(), actor, badge, command, output,
+        exitCode: run && Number.isInteger(event.exitCode) ? event.exitCode : null });
+      if (terminal.length > 40) terminal.shift();
+    } catch { /* monitor failures cannot affect command execution */ }
+  }
   let cachedSize = -1;
   let cachedTail = [];
   let carry = '';
@@ -71,6 +95,7 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
         if (v === undefined || v === null) continue;
         out[k] = typeof v === 'string' && TEXT_FIELDS.includes(k) ? v.slice(0, MAX_TEXT) : v;
       }
+      if (out.source === 'pandawa' && out.kind === 'tool_step') terminalEvent({ ...out, type: 'tool_step' });
       appendDurable(file, out);
       // The next recent() picks this row up through the incremental read; do not mutate the
       // cache here or the row would be counted twice.
@@ -83,7 +108,7 @@ function createActivityJournal({ file, appendDurable, readJsonl } = {}) {
       return cachedTail.slice(-n);
     } catch { return []; }
   }
-  return { record, recent, file };
+  return { record, recent, file, terminalEvent, terminalTail: () => terminal.filter(e => Date.now() - e.t < 900000).slice(-16) };
 }
 
 module.exports = { createActivityJournal };

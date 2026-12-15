@@ -424,6 +424,7 @@ test('Foundry 3D HTML: wires deriveFoundryMotion & Werkudara alert tracker witho
   assert.ok(!f3dHtml.includes('runAutonomousChoreography'), 'Foundry 3D must not contain autonomous fake choreography timers');
 
   // PROJECTS2 screen-capture loop & fallback intact
-  assert.ok(f3dHtml.includes('startFoundryCaptureLoop'), 'PROJECTS2 capture loop must remain intact');
-  assert.ok(f3dHtml.includes('drawCapturedFrameToMonitor'), 'PROJECTS2 captured frame renderer must remain intact');
+  assert.ok(f3dHtml.includes('startTerminalLoop'));
+  assert.ok(f3dHtml.includes('drawGiantDamarMonitor'));
+  assert.ok(!f3dHtml.includes('drawCapturedFrameToMonitor'));
 });

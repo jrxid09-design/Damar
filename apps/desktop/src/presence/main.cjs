@@ -5,7 +5,7 @@
 // here in main with the owner credential: a decision on a pending permission from the notch (IPC 'permission-decision')
 // and the first-run onboarding writes (IPC 'damar-onboarding-*'); the renderer never sees a credential.
 // Usage: electron src/presence [--session "<Core session dir>"] [--profile "<CLI profile dir>"]
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session, dialog, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, globalShortcut, nativeImage, protocol, shell, session, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -23,7 +23,6 @@ const werkudaraUi = require('./werkudara-ui-recovery.cjs');
 const { parseOpenOrganCommand, organAction } = require('../core-host/organ-open.cjs');
 const { createGodsEyeBridge } = require('./gods-eye-bridge.cjs');
 const godsEye = createGodsEyeBridge();
-const { createFoundryScreenCapturer } = require('./foundry-screen-capture.cjs');
 const { project, statusLine, pendingPermission, activityRows, projectWorkers, projectWorkerNotifications } = require('./projection.cjs');
 
 const SELFTEST = process.env.DAMAR_PRESENCE_SELFTEST === '1'; // hidden window, prints security probe, exits
@@ -46,7 +45,7 @@ let permDetail = { id: null, detail: null }; // owner-credential command detail 
 let histCache = { at: 0, rows: [] }; // approval history for the Authority surface (owner read, 10 s cache)
 let workersCache = { at: 0, rows: [] }; // notch worker rows: Pandawa runs (snapshot) + gateway agents (owner read, 5 s cache)
 const fromMain = event => win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
-const pending = () => (projection.presence?.activity.pendingPermissions ? pendingPermission(coreState?.activity || []) : null);
+const pending = () => (coreState?.activityAvailable && !coreState.issues?.activity && projection.presence?.activity.pendingPermissions ? pendingPermission(coreState?.activity || []) : null);
 const message = () => {
   const p = pending(), rows = activityRows((coreState?.activity || []).filter(a => activityBaseline !== null && a.seq >= activityBaseline), config.notificationPrivacy);
   const prov = projection.providers;
@@ -56,7 +55,7 @@ const message = () => {
     label: activeProv?.label || (typeof prov.active === 'string' ? prov.active : null),
     model: prov.model || activeProv?.model || null,
   } : null;
-  return { config, view: { statusLine: statusLine(projection), status: projection.status, lifecycle: projection.presence?.lifecycle || null, lang,
+  return { config, view: { issues: Object.keys(coreState?.issues || {}), connectionReason: coreState?.reason || (coreState?.status ? 'HTTP_' + coreState.status : null), statusLine: statusLine(projection), status: projection.status, lifecycle: projection.presence?.lifecycle || null, lang,
     activity: { ...(projection.presence?.activity || {}), events: rows },
     sessionPills: projection.presence?.sessionPills || [], workers: workersCache.rows, workerNotifications: workersCache.notifications || [], media: projection.presence?.media || null, provider: providerSummary, pcActivity: pcActivitySnapshot(),
     // permissionId only; turnId stays in main (the renderer cannot target another turn).
@@ -117,13 +116,8 @@ function scheduleRebind() {
   rebind.timer.unref?.();
   rebind.delayMs = Math.min(60000, rebind.delayMs * 2);
 }
-function logBridgeFailure(entry) {
-  try {
-    const file = path.join(dataRoot(), 'presence-bridge.log');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', 'utf8');
-  } catch {}
-}
+const bridgeLog = require('./bridge-log.cjs').createBridgeLog(path.join(dataRoot(), 'presence-bridge.log'));
+const logBridgeFailure = bridgeLog.failure;
 // Core wake-up helper: asks the product supervisor (release/damar.cjs) to ensure Core is running
 // when Presence cannot reach it. Never spawns during shutdown, never duplicates an already-serving
 // Core on the target port, and respects AUDIT5-001 fixture isolation.
@@ -191,7 +185,11 @@ function bindCore(force = false) {
       // unchanged. After >10 s unreachable, force a full rebind (fresh core-presence instance with
       // re-read session.json/credentials.json) instead of only rescheduling: this is what previously
       // left the bridge stuck on 503 while the restarted Core answered on the same endpoint.
-      if (Date.now() - rebind.unreachableSince > 10000) return bindCore(true);
+      if (Date.now() - rebind.unreachableSince > 10000) {
+        ensureCoreRunning('rebind-timeout').catch(() => {});
+        scheduleRebind();
+        return false;
+      }
       scheduleRebind();
     }
     return true;
@@ -207,6 +205,14 @@ function bindCore(force = false) {
   watcher = watchCore(core, {
     onState: s => {
       const wasReachable = Boolean(coreState?.reachable);
+      const lifeRoute = '/api/r9/lifecycle';
+      if (s.reachable) bridgeLog.recovered(lifeRoute);
+      else logBridgeFailure({route:lifeRoute, method:'GET', code:s.reason || (s.status ? 'HTTP_' + s.status : 'UNAVAILABLE'), status:s.status});
+      for (const key of ['runs','activity','sessions','provider','media']) {
+        const route = '/api/r9/' + (key === 'runs' ? 'pandawa/runs' : key);
+        if (s.issues?.[key]) logBridgeFailure({route, method:'GET', code:s.issues[key], status:0});
+        else if (s.reachable) bridgeLog.recovered(route);
+      }
       // COREFIX / COREFIX2: rebind on auth failure (stale credentials after session rotation), but enforce
       // a minimum cooldown so a transiently-mismatched last-core.json never causes a tight 401->bindCore(true)
       // storm, and return early without firing owner reads on an unreachable binding.
@@ -362,22 +368,13 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     try { const pl = await core.projectsLive(); return { ok: true, status: 200, data: { success: true, data: pl } }; }
     catch { return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: 'Data Projects tidak terbaca dari Core.' } }; }
   }
-  if (method === 'GET' && route.startsWith('/api/ui/presence/foundry-captures')) {
+  if (method === 'GET' && route === '/api/ui/presence/terminal-tail') {
+    if (!isFoundry3dPageOpen()) return { ok: false, error: { status: 403, message: 'FOUNDRY_NOT_OPEN' } };
     try {
-      let sources = null;
-      const qIdx = route.indexOf('?sources=');
-      if (qIdx >= 0) {
-        sources = decodeURIComponent(route.slice(qIdx + 9)).split(',').map(s => s.trim()).filter(Boolean);
-      }
-      const cap = await foundryCapturer.capture({ sources });
-      if (cap.available === false && cap.blockedReason) {
-        logBridgeFailure({ route: '/api/ui/presence/foundry-captures', method: 'GET', status: 503, code: 'DESKTOP_CAPTURER_UNAVAILABLE', message: cap.blockedReason });
-      }
-      return { ok: true, status: 200, data: { success: true, data: cap } };
-    } catch (e) {
-      const msg = String(e?.message || 'CAPTURE_FAILED');
-      logBridgeFailure({ route: '/api/ui/presence/foundry-captures', method: 'GET', status: 500, code: 'CAPTURE_FAILED', message: msg });
-      return { ok: false, error: { kind: 'UNAVAILABLE', status: 503, message: msg } };
+      const data = await core.terminalTail();
+      return { ok: true, status: 200, data: { success: true, data } };
+    } catch {
+      return { ok: false, error: { status: 503, message: 'TERMINAL_UNAVAILABLE' } };
     }
   }
   if (method === 'GET' && route === '/api/ui/presence/cyber-actions/state') {
@@ -478,6 +475,7 @@ ipcMain.handle('damar-runtime-request', async (event, request) => {
     return { ok: true, status: 200, data: { success: true, data: { turns: core.conversationHistory() } } };
   }
   const resp = uiResponse(request, projection);
+  if (resp.ok) bridgeLog.recovered(route);
   if (!resp.ok && resp.error?.status >= 500) logBridgeFailure({ route, method, status: resp.error.status, code: resp.error.kind, message: resp.error.message });
   return resp;
 });
@@ -1069,33 +1067,6 @@ function isFoundry3dPageOpen() {
     return false;
   }
 }
-const foundryCapturer = createFoundryScreenCapturer({
-  desktopCapturer,
-  isFoundryOpen: isFoundry3dPageOpen,
-  getPresenceWindowInfo: () => {
-    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return null;
-    let sourceId = null, title = 'DAMAR Presence';
-    try { sourceId = win.getMediaSourceId(); } catch {}
-    try { title = win.getTitle() || 'DAMAR Presence'; } catch {}
-    return { sourceId, pid: process.pid, title };
-  },
-  capturePresenceWindow: async () => {
-    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || isStandbySurface) return null;
-    try { return await win.webContents.capturePage(); } catch { return null; }
-  },
-  getExcludeSourceIds: () => {
-    const ids = [];
-    try { if (win && !win.isDestroyed()) ids.push(win.getMediaSourceId()); } catch {}
-    try { if (dropWin && !dropWin.isDestroyed()) ids.push(dropWin.getMediaSourceId()); } catch {}
-    return ids;
-  },
-  getTargetDisplayId: () => {
-    try { return String(targetDisplay().id); } catch { return null; }
-  },
-  getMcpSessions: () => {
-    try { return core?.foundryWorkerSessions ? core.foundryWorkerSessions() : []; } catch { return []; }
-  },
-});
 function applyWindowZOrder(standby) {
   isStandbySurface = Boolean(standby);
   if (!win || win.isDestroyed()) return;

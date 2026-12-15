@@ -260,7 +260,7 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
       const dynAudioCtx = Math.min(1500, Math.max(256, Math.ceil((((durationMs || 4000) / 20) + 64) / 64) * 64));
       // Single-pass deterministic greedy decoding (temperature=0.0, temperature_inc=0.0) prevents multi-pass >5s socket timeouts and stochastic wake hallucinations; cleanWhisperTranscript collapses any decoder repetition in <0.1ms.
       const fields = {
-        'response_format': 'json',
+        'response_format': 'verbose_json',
         'language': language,
         'temperature': '0.0',
         'temperature_inc': '0.0',
@@ -269,7 +269,19 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
       if (prompt) fields.prompt = prompt;
       const t0 = Date.now();
       const data = await postMultipartClose(srv.port, wavBuffer, fields, 45000);
-      return { text: cleanWhisperTranscript(data?.text), ms: Date.now() - t0 };
+      let avgLogprob = null;
+      let noSpeechProb = null;
+      if (Array.isArray(data?.segments) && data.segments.length) {
+        const lps = data.segments
+          .filter(s => s && typeof s.avg_logprob === 'number' && Number.isFinite(s.avg_logprob))
+          .map(s => s.avg_logprob);
+        if (lps.length) avgLogprob = +(lps.reduce((a, b) => a + b, 0) / lps.length).toFixed(4);
+        const nsps = data.segments
+          .filter(s => s && typeof s.no_speech_prob === 'number' && Number.isFinite(s.no_speech_prob))
+          .map(s => s.no_speech_prob);
+        if (nsps.length) noSpeechProb = +(nsps.reduce((a, b) => a + b, 0) / nsps.length).toFixed(4);
+      }
+      return { text: cleanWhisperTranscript(data?.text), ms: Date.now() - t0, avgLogprob, noSpeechProb };
     };
     const p = inferQueue.then(run, run);
     inferQueue = p.catch(() => {});
@@ -317,8 +329,10 @@ function createVoiceStt({ engines, log = voiceLog, useWarmServer = process.env.D
           out = await engines.transcribeWav(wav, cliOpts);
         }
         const text = cleanWhisperTranscript(out?.text || '');
-        const result = { text, engine: 'whisper.cpp', model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, sttMs: out?.ms ?? null, totalMs: Date.now() - t0 };
-        log('STT', { ok: true, engine: result.engine, model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, wavBytes: wav.length, wavSha256: sha256(wav).slice(0, 16), sttMs: result.sttMs, totalMs: result.totalMs, chars: text.length });
+        const avgLogprob = typeof out?.avgLogprob === 'number' && Number.isFinite(out.avgLogprob) ? out.avgLogprob : null;
+        const noSpeechProb = typeof out?.noSpeechProb === 'number' && Number.isFinite(out.noSpeechProb) ? out.noSpeechProb : null;
+        const result = { text, engine: 'whisper.cpp', model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, sttMs: out?.ms ?? null, totalMs: Date.now() - t0, avgLogprob, noSpeechProb };
+        log('STT', { ok: true, engine: result.engine, model, language, audioMs: info.durationMs, sampleRate: info.sampleRate, wavBytes: wav.length, wavSha256: sha256(wav).slice(0, 16), sttMs: result.sttMs, totalMs: result.totalMs, chars: text.length, ...(avgLogprob != null ? { avgLogprob } : {}) });
         return result;
       } catch (e) {
         log('STT', { ok: false, engine: 'whisper.cpp', model, error: String(e?.message || e).slice(0, 160) });

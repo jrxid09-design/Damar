@@ -13,8 +13,34 @@
   'use strict';
   const TARGET_RATE = 16000;
   // Balanced contrastive vocabulary prompt: places lookalikes first ("kamar", "padam", "gemar", "omar", "Damarwulan")
-  // alongside "Halo Damar", "Mar", and "dumb" WITHOUT standalone 3-letter "Dam", "Semar", or "Damaris" bias.
-  const WAKE_PROMPT = 'kamar, padam, redam, gemar, lamar, omar, umar, Damarwulan, Halo Damar, Mar, dumb.';
+  // alongside "Halo Damar", "Mar", "damn", and "dumb" WITHOUT standalone 3-letter "Dam", "Semar", or "Damaris" bias.
+  const WAKE_PROMPT = 'kamar, padam, redam, gemar, lamar, omar, umar, Damarwulan, Halo Damar, Mar, damn, dumb.';
+  const DAM_DISAMBIG_PROMPT = 'damn, dumb, dam, Damar, Mar.';
+  const WAKE_MIN_AVG_LOGPROB = -1.15;
+  const DAMAR_DISAMBIG_MAX_LOGPROB = -0.65;
+
+  function isWakeConfidenceAccepted(avgLogprob, minLogprob = WAKE_MIN_AVG_LOGPROB) {
+    if (typeof avgLogprob !== 'number' || !Number.isFinite(avgLogprob)) return true;
+    return avgLogprob >= minLogprob;
+  }
+
+  function needsDamEnglishDisambiguation(match, avgLogprob, lang = 'id') {
+    if (!match || !match.detected || match.inlineCommand || lang !== 'id') return false;
+    if (match.wakeWord === 'dam') return true;
+    if (match.wakeWord === 'damar' && typeof avgLogprob === 'number' && Number.isFinite(avgLogprob) && avgLogprob < DAMAR_DISAMBIG_MAX_LOGPROB) {
+      return true;
+    }
+    return false;
+  }
+
+  // Phonetic disambiguation for bare 1-syllable "Dam" vs English lookalikes ("Damn", "Dumb", "Dan", "Done"):
+  // Indonesian STT (language=id) maps English /dæm/ ("Damn") to "Dam." because "Damn" is out-of-vocabulary.
+  // A fast English-mode check cleanly outputs "Damn." for English "Damn" and keeps "Dam." for Indonesian "Dam".
+  function isBareDamEnglishLookalike(enTranscript) {
+    const cleaned = String(enTranscript ?? '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!cleaned || isWhisperWakeHallucination(enTranscript, cleaned)) return true;
+    return !/^[\s,.\-!?:;'"]*(?:dam+ar|damm?)(?:[\s,.\-!?:;'"]+(?:dam+ar|damm?))?[\s,.\-!?:;'"]*$/i.test(cleaned);
+  }
 
   function downsample(input, inRate, outRate = TARGET_RATE) {
     if (!input || !input.length) return new Float32Array(0);
@@ -96,12 +122,18 @@
     //    (e.g. "Damar, Damar, Damar.", "Maksa, Damar, Damar, Damar...", "Halo Damar, Halo Damar, Halo Damar.")
     const wakeTokens = normalized.match(/(?:^|[^a-z0-9])(?:(?:halo|hello)[\s,.\-!?:;]+dam+ar|dam+ar|dam|mar)(?=$|[^a-z0-9])/gi) || [];
     if (wakeTokens.length >= 3) return true;
+    // 3. General Whisper repetition-loop hallucinations in trailing text:
+    //    - any 1-4 word phrase repeated >= 3 times (e.g. "mana, mana, mana" or "terima kasih, terima kasih, terima kasih")
+    //    - any 2-4 word phrase repeated twice followed by a 3rd truncated/prefix copy (e.g. "Mar, ini kena, ini kena, ini k")
+    if (/\b([a-z0-9]+(?:\s+[a-z0-9]+){0,3})(?:[\s,.\-!?:;]+\1){2,}(?=$|[^a-z0-9])/i.test(normalized)) return true;
+    const partialLoop = /\b([a-z0-9]+(?:\s+[a-z0-9]+){1,3})[\s,.\-!?:;]+\1[\s,.\-!?:;]+([a-z0-9]+(?:\s+[a-z0-9]+){0,2})/i.exec(normalized);
+    if (partialLoop && partialLoop[1].startsWith(partialLoop[2])) return true;
     return false;
   }
 
-  const DAMAR_NON_VOCATIVE_FOLLOW_RE = /^[\s,.\-!?:;'"]*(?:wulan|ulan|bulan|ulang|is|damaris|damarwulan|damarulan|kurung|getah|pohon|kayu|hutan|lampu|pelita|obor|batu)\b/i;
+  const DAMAR_NON_VOCATIVE_FOLLOW_RE = /^[\s,.\-!?:;'"]*(?:wulan|ulan|bulan|ulang|is|d[aei]maris|damarwulan|damarulan|kurung|getah|pohon|kayu|hutan|lampu|pelita|obor|batu)\b/i;
   const DAM_NOUN_CONTEXT_FOLLOW_RE = /^[\s,.\-!?:;'"]*(?:bendungan|mendungan|pendungan|tanggul|sungai|air|irigasi|waduk|desa|tua|baru|besar|kecil|itu|ini|yang|tersebut|di(?!\s+mana\b)|rusak|jebol|bocor|pembangkit|raksasa|utama|lama)\b/i;
-  const SHORT_VOCATIVE_DIRECTIVE_START_RE = /^(?:tolong|coba|bisa|minta|bantu|buka|tutup|cek|periksa|cari|putar|mainkan|hentikan|matikan|nyalakan|jalankan|sebutkan|jelaskan|ceritakan|hitung|buatkan|tulis|kirim|baca|bacakan|ringkas|rangkum|apa|apakah|siapa|kapan|berapa|gimana|bagaimana|kenapa|mengapa|dimana|di\s+mana|jam|hari|tanggal|cuaca|status)\b/i;
+  const SHORT_VOCATIVE_DIRECTIVE_START_RE = /^(?:tolong|coba|bisa|minta|bantu|buka|bukakan|tutup|cek|cekkan|periksa|cari|carikan|putar|mainkan|hentikan|stop|berhenti|tunggu|lanjut|lanjutkan|diam|mulai|ulang|ulangi|ingat|ingatkan|catat|simpan|hapus|ubah|ganti|tambah|tambahkan|lihat|tampilkan|tunjukkan|jawab|kasih|beri|berikan|matikan|nyalakan|jalankan|sebutkan|jelaskan|ceritakan|hitung|buatkan|tulis|kirim|kirimkan|baca|bacakan|ringkas|rangkum|tes|test|apa|apakah|siapa|kapan|berapa|gimana|bagaimana|kenapa|mengapa|dimana|di\s+mana|jam|hari|tanggal|cuaca|status)\b/i;
 
   // Wake phrase matcher strictly restricted to Owner-approved wake words at the start of an utterance:
   //   - "Halo Damar" (including Whisper phonetic spellings of "Halo Damar")
@@ -118,7 +150,7 @@
     }
 
     // 1. "Halo Damar" at leading vocative position (including Whisper's acoustic spellings of "Halo Damar")
-    const haloDamarRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello|halu|hao|hau|alo|al)[\s,.\-!?:;]+d[ae]m+ar|(?:haod[ae]m+ar|haud[ae]m+ar|aud[ae]m+ar))(?=$|[^a-z0-9])(.*)$/i;
+    const haloDamarRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello|halu|hao|hau|alo|alu|al)[\s,.\-!?:;]+d[ae]m+ar|(?:haod[ae]m+ar|haud[ae]m+ar|aud[ae]m+ar))(?=$|[^a-z0-9])(.*)$/i;
     const mHalo = haloDamarRe.exec(original);
     if (mHalo) {
       const tailRaw = mHalo[1] || '';
@@ -149,8 +181,8 @@
       };
     }
 
-    // 3. "Dam" or "Mar" (including elongated vowel "Maar") at leading vocative position (only bare or preceded by "halo"/"hello")
-    const shortVocativeRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello)[\s,.\-!?:;]+)?(dam|ma+r)(?=$|[^a-z0-9])(.*)$/i;
+    // 3. "Dam" or "Mar" (including elongated "Damm"/"Maar") at leading vocative position (only bare or preceded by "halo"/"hello")
+    const shortVocativeRe = /^[\s,.\-!?:;'"]*(?:(?:halo|hello)[\s,.\-!?:;]+)?(dam+|ma+r)(?=$|[^a-z0-9])(.*)$/i;
     const mShort = shortVocativeRe.exec(original);
     if (mShort) {
       const rawToken = mShort[1].toLowerCase();
@@ -161,14 +193,14 @@
       }
       const inlineCommand = cleanInlineCommand(tailRaw);
       const rawTailTrimmed = tailRaw.trim();
-      // If there are trailing words after 1-syllable "Dam"/"Mar", require either explicit vocative punctuation ("Dam, ...")
-      // or a clear assistant directive/question opener ("Dam tolong ...", "Mar cek ..."), rejecting declarative noun sentences.
-      if (rawTailTrimmed && /[a-z0-9]/i.test(rawTailTrimmed)) {
-        const hasVocativePunct = /^[,.\-!?:;]+/.test(rawTailTrimmed);
-        if (!inlineCommand) {
-          return { detected: false, wakeWord: null, inlineCommand: '', normalized };
-        }
-        if (!hasVocativePunct && !SHORT_VOCATIVE_DIRECTIVE_START_RE.test(inlineCommand)) {
+      const sameWakeSingleEchoRe = wakeToken === 'mar'
+        ? /^[\s,.\-!?:;'"]*ma+r[\s,.\-!?:;'"]*$/i
+        : /^[\s,.\-!?:;'"]*dam+[\s,.\-!?:;'"]*$/i;
+      // If there are trailing words after 1-syllable "Dam"/"Mar", allow a single bare echo of the same wake word
+      // ("Mar, Mar,", "Dam, Dam.") — 3x+ loops are already rejected above — otherwise require a clear assistant
+      // directive/question opener ("Dam, jam berapa...", "Mar, cek status...", "Dam tolong ...").
+      if (rawTailTrimmed && /[a-z0-9]/i.test(rawTailTrimmed) && !sameWakeSingleEchoRe.test(rawTailTrimmed)) {
+        if (!inlineCommand || !SHORT_VOCATIVE_DIRECTIVE_START_RE.test(inlineCommand)) {
           return { detected: false, wakeWord: null, inlineCommand: '', normalized };
         }
       }
@@ -441,7 +473,7 @@
     sampleRate = TARGET_RATE,
     preRollMs = 280,
     silenceMs = 460,
-    minSpeechMs = 45,
+    minSpeechMs = 38,
     maxMs = 4200,
     threshold = 0.0075,
   } = {}) {
@@ -515,10 +547,15 @@
       const merged = new Float32Array(totalSamples);
       let o = 0;
       for (const c of chunks) { merged.set(c, o); o += c.length; }
-      const pcm16k = downsample(merged, sampleRate, TARGET_RATE);
+      const rawPcm16k = downsample(merged, sampleRate, TARGET_RATE);
+      const rawDurationMs = Math.round((rawPcm16k.length / TARGET_RATE) * 1000);
+      if (rawDurationMs < 260) return null;
+      if (!hasSpeechDynamicContrast(rawPcm16k)) return null;
+      // Trim excess leading/trailing room hum on all wake segments while keeping natural pre/post margins so 1-syllable calls stay crisp for STT.
+      const pcm16k = rawDurationMs > 420
+        ? trimSpeechPcm(rawPcm16k, TARGET_RATE, { prePadMs: 240, postPadMs: 260, minClipMs: 420 })
+        : rawPcm16k;
       const durationMs = Math.round((pcm16k.length / TARGET_RATE) * 1000);
-      if (durationMs < 260) return null;
-      if (!hasSpeechDynamicContrast(pcm16k)) return null;
       const wav = encodeWav(pcm16k, TARGET_RATE);
       return { wav, wavBase64: bytesToBase64(wav), durationMs };
     }
@@ -793,6 +830,12 @@
   const api = {
     TARGET_RATE,
     WAKE_PROMPT,
+    DAM_DISAMBIG_PROMPT,
+    WAKE_MIN_AVG_LOGPROB,
+    DAMAR_DISAMBIG_MAX_LOGPROB,
+    isWakeConfidenceAccepted,
+    needsDamEnglishDisambiguation,
+    isBareDamEnglishLookalike,
     downsample,
     encodeWav,
     bytesToBase64,

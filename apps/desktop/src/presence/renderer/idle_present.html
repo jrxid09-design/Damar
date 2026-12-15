@@ -1978,7 +1978,7 @@
             sampleRate,
             preRollMs: 280,
             silenceMs: 460,
-            minSpeechMs: 45,
+            minSpeechMs: 38,
             maxMs: 4200,
             threshold: 0.0075,
           });
@@ -2011,53 +2011,93 @@
               wavBase64: seg.wavBase64,
               language: lang,
               prompt: captureMod.WAKE_PROMPT,
-            }).then((res) => {
-              st.inFlight = false;
-              if (st.closed || wakeVadState !== st) return;
-              if (!res?.ok) {
-                const errCode = res?.error || '';
-                if (errCode === 'VOICE_STT_ENGINE_MISSING' || errCode === 'VOICE_STT_MODEL_MISSING' || errCode === 'VOICE_STT_UNAVAILABLE') {
-                  wakeSttProbeVerified = false;
-                  stopWakeWordRecognition({ pauseForTurn: true });
-                  reportWakeUnavailable(errCode, true);
-                  scheduleWakeWordRearm(6000);
-                } else {
-                  drainWakeTranscription();
+            }).then(async (res) => {
+              try {
+                if (st.closed || wakeVadState !== st) return;
+                if (!res?.ok) {
+                  const errCode = res?.error || '';
+                  if (errCode === 'VOICE_STT_ENGINE_MISSING' || errCode === 'VOICE_STT_MODEL_MISSING' || errCode === 'VOICE_STT_UNAVAILABLE') {
+                    wakeSttProbeVerified = false;
+                    stopWakeWordRecognition({ pauseForTurn: true });
+                    reportWakeUnavailable(errCode, true);
+                    scheduleWakeWordRearm(6000);
+                  }
+                  return;
                 }
-                return;
-              }
-              if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || damarIsSpeaking) {
-                st.pendingSeg = null;
-                return;
-              }
-              const transcript = String(res?.data?.text || res?.text || '').trim();
-              const match = captureMod.matchWakePhrase(transcript);
-              window.__DAMAR_WAKE_LAST_CHECK__ = {
-                transcript,
-                durationMs: seg.durationMs,
-                sttMs: res?.data?.sttMs ?? null,
-                detected: match.detected,
-                wakeWord: match.wakeWord,
-                inlineCommand: match.inlineCommand,
-                at: Date.now(),
-              };
-              if (match.detected) {
-                st.pendingSeg = null;
-                window.__DAMAR_WAKE_LAST__ = {
-                  trigger: 'wake-word',
-                  wakeWord: match.wakeWord,
-                  inlineCommand: match.inlineCommand,
+                if (!isIdleOrbWakeEligible() || liveMicActive || voiceTranscribing || damarIsSpeaking) {
+                  st.pendingSeg = null;
+                  return;
+                }
+                const transcript = String(res?.data?.text || res?.text || '').trim();
+                const avgLogprob = typeof res?.data?.avgLogprob === 'number' && Number.isFinite(res.data.avgLogprob) ? res.data.avgLogprob : null;
+                const noSpeechProb = typeof res?.data?.noSpeechProb === 'number' && Number.isFinite(res.data.noSpeechProb) ? res.data.noSpeechProb : null;
+                const match = captureMod.matchWakePhrase(transcript);
+                let effectiveDetected = match.detected;
+                let rejectedReason = null;
+                let disambigTranscript = null;
+
+                if (effectiveDetected && typeof captureMod.isWakeConfidenceAccepted === 'function' && !captureMod.isWakeConfidenceAccepted(avgLogprob)) {
+                  effectiveDetected = false;
+                  rejectedReason = 'low-confidence';
+                }
+
+                // Bare 1-syllable "Dam" (and low-confidence bare "Damar") phonetic disambiguation: distinguish Indonesian wake calls from English "Damn"/"Dumb"
+                const shouldDisambiguateEn = effectiveDetected && typeof captureMod.isBareDamEnglishLookalike === 'function' && (
+                  typeof captureMod.needsDamEnglishDisambiguation === 'function'
+                    ? captureMod.needsDamEnglishDisambiguation(match, avgLogprob, lang)
+                    : (match.wakeWord === 'dam' && !match.inlineCommand && lang === 'id')
+                );
+                if (shouldDisambiguateEn) {
+                  try {
+                    const enRes = await window.damarDesktop.transcribeVoice({
+                      wavBase64: seg.wavBase64,
+                      language: 'en',
+                      prompt: captureMod.DAM_DISAMBIG_PROMPT,
+                    });
+                    if (st.closed || wakeVadState !== st) return;
+                    if (enRes?.ok) {
+                      disambigTranscript = String(enRes?.data?.text || enRes?.text || '').trim();
+                      if (captureMod.isBareDamEnglishLookalike(disambigTranscript)) {
+                        effectiveDetected = false;
+                        rejectedReason = 'english-lookalike';
+                      }
+                    }
+                  } catch {}
+                }
+
+                window.__DAMAR_WAKE_LAST_CHECK__ = {
                   transcript,
+                  durationMs: seg.durationMs,
+                  sttMs: res?.data?.sttMs ?? null,
+                  avgLogprob,
+                  noSpeechProb,
+                  disambigTranscript,
+                  rejectedReason,
+                  detected: effectiveDetected,
+                  wakeWord: effectiveDetected ? match.wakeWord : null,
+                  inlineCommand: effectiveDetected ? match.inlineCommand : '',
                   at: Date.now(),
                 };
-                triggerWakeWordResponse(transcript, {
-                  trigger: 'wake-word',
-                  wakeWord: match.wakeWord,
-                  inlineCommand: match.inlineCommand,
-                });
-                return;
+                if (effectiveDetected) {
+                  st.pendingSeg = null;
+                  window.__DAMAR_WAKE_LAST__ = {
+                    trigger: 'wake-word',
+                    wakeWord: match.wakeWord,
+                    inlineCommand: match.inlineCommand,
+                    transcript,
+                    at: Date.now(),
+                  };
+                  triggerWakeWordResponse(transcript, {
+                    trigger: 'wake-word',
+                    wakeWord: match.wakeWord,
+                    inlineCommand: match.inlineCommand,
+                  });
+                  return;
+                }
+              } finally {
+                st.inFlight = false;
+                if (!st.closed && wakeVadState === st && st.pendingSeg) drainWakeTranscription();
               }
-              drainWakeTranscription();
             }).catch(() => {
               st.inFlight = false;
               if (!st.closed && wakeVadState === st) drainWakeTranscription();
@@ -4055,32 +4095,32 @@
           try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'authority-decide', ok, permissionId }, window.location.origin); } catch {}
           return;
         }
-        if (ev.data.type === 'damar-module-action' && ev.data.action === 'foundry-captures-get') {
+        if (ev.data.type === 'damar-module-action' && ev.data.action === 'foundry-terminal-get') {
           const fr = document.getElementById('damarModuleFrame');
           const stageActive = document.getElementById('moduleStage')?.classList.contains('active');
           let framePath = '';
           try { framePath = String(fr?.contentWindow?.location?.pathname || ''); } catch {}
           if (!stageActive || currentWorkspace !== 'developer' || !fr || ev.source !== fr.contentWindow || !framePath.endsWith('/damar_project_3d.html')) {
-            try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'foundry-captures-get', ok: false, error: 'FOUNDRY_NOT_OPEN', data: null }, window.location.origin); } catch {}
+            try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'foundry-terminal-get', ok: false, error: 'FOUNDRY_NOT_OPEN', data: null }, window.location.origin); } catch {}
             return;
           }
           let ok = false, data = null, error = null;
           try {
-            const reqSources = Array.isArray(ev.data.payload?.sources)
-              ? ev.data.payload.sources.filter(s => typeof s === 'string' && /^[a-z0-9_-]{1,24}$/i.test(s))
-              : [];
-            const q = reqSources.length ? ('?sources=' + encodeURIComponent(reqSources.join(','))) : '';
-            const r = await window.damarDesktop?.runtimeRequest?.({ path: '/api/ui/presence/foundry-captures' + q, method: 'GET' });
+            const r = await window.damarDesktop?.runtimeRequest?.({ path: '/api/ui/presence/terminal-tail', method: 'GET' });
             if (r && r.ok && r.data?.success === true) {
               ok = true;
               data = r.data.data || null;
             } else {
-              error = r?.error?.message || 'CAPTURE_UNAVAILABLE';
+              error = r?.error?.message || 'TERMINAL_UNAVAILABLE';
             }
           } catch (err) {
-            error = err?.message || 'CAPTURE_BRIDGE_FAILED';
+            error = err?.message || 'TERMINAL_BRIDGE_FAILED';
           }
-          try { ev.source?.postMessage({ type: 'damar-module-action-result', action: 'foundry-captures-get', ok, error, data }, window.location.origin); } catch {}
+          // Navigation may have changed the active document during the Core request.
+          if (currentWorkspace !== 'developer' || !document.getElementById('moduleStage')?.classList.contains('active')) return;
+          try {
+            if (ev.source !== fr.contentWindow || fr.contentWindow.location.pathname !== framePath) return;
+            ev.source.postMessage({ type: 'damar-module-action-result', action: 'foundry-terminal-get', ok, error, data }, window.location.origin); } catch {}
           return;
         }
         if (ev.data.type === 'damar-module-action' && ev.data.action === 'council-pick-folder') {
