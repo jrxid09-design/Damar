@@ -320,8 +320,10 @@ function configureSandbox({ python, ledger, scratch }) { sandbox.python = python
 // on each ancestor (never the drive root) of the interpreter and read dirs.
 function underUserProfile(dir) {
   try {
-    const home = path.resolve(os.homedir()).toLowerCase();
-    const target = path.resolve(dir).toLowerCase();
+    // realpath resolves 8.3 short names (RUNNER~1 on CI) that otherwise
+    // defeat the prefix check.
+    const home = fs.realpathSync.native(os.homedir()).toLowerCase();
+    const target = fs.realpathSync.native(dir).toLowerCase();
     return target === home || target.startsWith(home + path.sep);
   } catch { return false; }
 }

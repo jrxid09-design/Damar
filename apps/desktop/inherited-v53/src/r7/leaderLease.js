@@ -18,10 +18,20 @@ function processIdentity(pid = process.pid) {
       // 3s was too tight on a loaded CI runner: PowerShell cold start alone
       // can exceed it, and a timeout here kills Core before READY.
       let ticks = '';
-      for (let attempt = 0; attempt < 2 && !ticks; attempt++) {
+      // Get-Process StartTime can throw access-denied / hang on CI runners;
+      // CIM CreationDate is the reliable creation identity there.
+      const commands = [
+        `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CreationDate.ToUniversalTime().Ticks } else { 'DEAD' }`,
+        `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks } else { 'DEAD' }`,
+      ];
+      for (const command of commands) {
+        if (ticks) break;
         try {
-          ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks } else { 'DEAD' }`], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
-        } catch (error) { if (error.status === 1) return 'dead'; }
+          ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+        } catch (error) {
+          if (error.status === 1) return 'dead';
+          processIdentity.lastError = String(error.stderr || error.message || error).slice(0, 300);
+        }
       }
       if (ticks === 'DEAD') return 'dead';
       return /^\d+$/.test(ticks) ? `win:${ticks}` : null;
@@ -70,7 +80,7 @@ function createLeaderLease({ directory, onAlert = () => {}, staleGraceMs = 0 }) 
   function acquire() {
     fs.mkdirSync(directory, { recursive: true });
     const owner = { host: os.hostname(), pid: process.pid, processStart: processIdentity(), nonce: crypto.randomUUID() };
-    if (!owner.processStart) throw new Error('Cannot safely identify this process; leadership remains OFF');
+    if (!owner.processStart) throw new Error('Cannot safely identify this process; leadership remains OFF' + (processIdentity.lastError ? ': ' + processIdentity.lastError : ''));
     try {
       fs.mkdirSync(lockPath);
       fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
