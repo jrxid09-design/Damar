@@ -15,7 +15,14 @@ function processIdentity(pid = process.pid) {
   if (process.platform === 'win32') {
     try {
       if (!Number.isInteger(pid) || pid < 1) return null;
-      const ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks } else { 'DEAD' }`], { encoding: 'utf8', timeout: 3000, windowsHide: true }).trim();
+      // 3s was too tight on a loaded CI runner: PowerShell cold start alone
+      // can exceed it, and a timeout here kills Core before READY.
+      let ticks = '';
+      for (let attempt = 0; attempt < 2 && !ticks; attempt++) {
+        try {
+          ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks } else { 'DEAD' }`], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+        } catch (error) { if (error.status === 1) return 'dead'; }
+      }
       if (ticks === 'DEAD') return 'dead';
       return /^\d+$/.test(ticks) ? `win:${ticks}` : null;
     } catch (error) { return error.status === 1 ? 'dead' : null; }

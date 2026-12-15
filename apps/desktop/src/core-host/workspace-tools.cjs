@@ -8,7 +8,7 @@
 // and memory limits) so no descendant outlives the call. Child processes are NOT network-isolated (disclosed limit).
 // File writes are performed by a separate single-file writer process (workspace-writer.cjs); the Core host's own
 // scratch-only output guard stays in force. Consequential calls on one workspace are serialized.
-const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto'), { spawn } = require('node:child_process');
 const { callSignal } = require('./harness-instrumentation.cjs');
 const { organAction } = require('./organ-open.cjs');
 
@@ -318,6 +318,13 @@ function configureSandbox({ python, ledger, scratch }) { sandbox.python = python
 // main module; in a fresh clone those ancestors carry no AppContainer ACE, so
 // the writer died in package_json_reader before printing a result. Grant RX
 // on each ancestor (never the drive root) of the interpreter and read dirs.
+function underUserProfile(dir) {
+  try {
+    const home = path.resolve(os.homedir()).toLowerCase();
+    const target = path.resolve(dir).toLowerCase();
+    return target === home || target.startsWith(home + path.sep);
+  } catch { return false; }
+}
 function ancestorPackageJsons(dir) {
   // Only the package.json files Node's scope walk reads, granted flat (no
   // inheritance): a recursive grant on a repo root makes icacls crawl the
@@ -337,6 +344,11 @@ const sandboxArgs = (workspace, exe, read = [], { allowJobFallback = false, mode
   '-I', JOB_RUN, '--ledger', sandbox.ledger, '--grant-rw', workspace,
   ...[...new Set([path.dirname(exe), ...read])].flatMap(dir => ['--grant-rx', dir]),
   ...[...new Set([path.dirname(exe), ...read].flatMap(ancestorPackageJsons))].flatMap(file => ['--grant-rx-flat', file]),
+  // AppContainer tokens do not get bypass-traverse, and granting traverse
+  // ACEs on profile ancestors makes icacls crawl the whole profile tree.
+  // A workspace under the user profile therefore runs in the honest
+  // Job-Object fallback instead (containment mode is disclosed).
+  ...(underUserProfile(workspace) && allowJobFallback ? ['--force-job-fallback'] : []),
   ...(allowJobFallback ? ['--allow-job-fallback'] : []),
   ...(modeFile ? ['--mode-file', modeFile] : []),
   '--',

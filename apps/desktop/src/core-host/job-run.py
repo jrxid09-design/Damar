@@ -84,12 +84,17 @@ def parse(argv):
     opts, command = argv[:sep], argv[sep + 1:]
     ledger, rw, rx, rx_flat = None, [], [], []
     allow_job_fallback = False
+    force_job_fallback = False
     mode_file = None
     i = 0
     while i < len(opts):
         key = opts[i]
         if key == "--allow-job-fallback":
             allow_job_fallback = True
+            i += 1
+            continue
+        if key == "--force-job-fallback":
+            force_job_fallback = True
             i += 1
             continue
         if i + 1 >= len(opts) or key not in ("--ledger", "--grant-rw", "--grant-rx", "--grant-rx-flat", "--mode-file"):
@@ -108,7 +113,7 @@ def parse(argv):
         i += 2
     if not ledger or len(rw) != 1 or not command or not all(os.path.isdir(p) for p in rw + rx) or not all(os.path.exists(p) for p in rx_flat):
         return None
-    return ledger, rw[0], rx, command, allow_job_fallback, mode_file, rx_flat
+    return ledger, rw[0], rx, command, allow_job_fallback, mode_file, rx_flat, force_job_fallback
 
 
 def write_mode(mode_file, payload):
@@ -235,9 +240,10 @@ def main() -> int:
     parsed = parse(sys.argv[1:])
     if not parsed:
         return fail("SANDBOX_ARGUMENTS_INVALID")
-    ledger, workspace, readable, command, allow_job_fallback, mode_file, readable_flat = parsed
+    ledger, workspace, readable, command, allow_job_fallback, mode_file, readable_flat, force_job_fallback = parsed
     if os.environ.get("DAMAR_SANDBOX_REQUIRE_APPCONTAINER") == "1":
         allow_job_fallback = False
+        force_job_fallback = False
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     userenv = ctypes.WinDLL("userenv", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -256,6 +262,8 @@ def main() -> int:
         return fail("JOB_CONTAINMENT_UNAVAILABLE")
     if not kernel32.AssignProcessToJobObject(w.HANDLE(job), w.HANDLE(kernel32.GetCurrentProcess())):
         return fail("JOB_CONTAINMENT_UNAVAILABLE")
+    if force_job_fallback and allow_job_fallback:
+        return run_job_fallback(kernel32, job, command, mode_file, "WORKSPACE_UNDER_PROFILE")
 
     # 2. AppContainer identity and the exact grants. Creating an AppContainer process reads %LOCALAPPDATA% (fails with
     # ERROR_ENVVAR_NOT_FOUND 203 when the caller stripped it); restore it from the known folder or the process token's
