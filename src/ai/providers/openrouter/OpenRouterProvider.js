@@ -42,6 +42,13 @@ class OpenRouterProvider extends BaseAIProvider {
 
     }
 
+    // Alamat endpoint (dipakai RuntimeExecutor untuk mengenali provider lokal).
+    get baseUrl() {
+
+        return this.client?.config?.baseUrl ?? null;
+
+    }
+
     async chat(request) {
 
         const payload = this.mapper.toRequest(request);

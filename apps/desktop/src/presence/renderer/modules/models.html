@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DAMAR MODELS</title>
+  <link rel="stylesheet" href="/modules/module-shell.css" />
+  <style>
+    .stage-bars { display: flex; flex-direction: column; gap: 8px; }
+    .stage-row { display: flex; flex-direction: column; gap: 4px; }
+    .stage-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+    .stage-name { font-weight: 700; color: var(--gold-pale); letter-spacing: 0.05em; text-transform: uppercase; }
+    .stage-mode { font-size: 10.5px; color: var(--text-secondary); }
+    .bar-track {
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(212, 175, 55, 0.16);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #b38728 0%, #e5c158 65%, #f9e498 100%);
+      transition: width 260ms var(--ease-out);
+    }
+    .side-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  </style>
+</head>
+<body>
+  <div class="env-bg"></div>
+  <div class="env-grid"></div>
+  <div class="shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="topbar-title">Models</span>
+      </div>
+      <div class="topbar-right">
+        <span class="badge muted" id="inferBadge"><span class="dot"></span>Inferensi: —</span>
+        <span class="badge muted" id="freshBadge"><span class="dot"></span>Menunggu Core…</span>
+      </div>
+    </header>
+
+    <section class="kpi-row">
+      <div class="kpi"><div class="kpi-val" id="kActive">—</div><div class="kpi-lbl">Model Aktif</div></div>
+      <div class="kpi"><div class="kpi-val" id="kProv">—</div><div class="kpi-lbl">Provider</div></div>
+      <div class="kpi"><div class="kpi-val" id="kCat">—</div><div class="kpi-lbl">Katalog Model</div></div>
+      <div class="kpi"><div class="kpi-val" id="kTok">—</div><div class="kpi-lbl">Token Terpakai</div></div>
+    </section>
+
+    <main class="grid grid-2">
+      <!-- Left: Obsidian Force-Directed Model Constellation -->
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Graf Model</span>
+          <span class="panel-sub" id="constMeta"></span>
+        </div>
+        <div class="canvas-box">
+          <canvas id="constellationCanvas"></canvas>
+        </div>
+      </section>
+
+      <!-- Right: Autonomy Vector + ModelSync Provider List -->
+      <div class="side-col">
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Vektor Otonomi</span>
+            <span class="badge warn" id="autonomyBadge"><span class="dot"></span>—</span>
+          </div>
+          <div class="stage-bars" id="vectorBars"></div>
+        </section>
+
+        <section class="panel" style="flex:1;">
+          <div class="panel-head">
+            <span class="panel-title">Sinkronisasi Provider</span>
+          </div>
+          <div class="list" id="providerList"></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="prov-bar">
+      <span>/api/r9/provider · /api/r9/settings</span>
+      <span class="mono" id="provMeta">Menunggu Core…</span>
+    </footer>
+  </div>
+
+  <script src="/modules/module-shell.js"></script>
+  <script src="/modules/module-mappers.js"></script>
+  <script src="/modules/obsidian-graph.js"></script>
+  <script>
+    'use strict';
+    const { esc, formatAge, freshnessBadge, connect } = window.DamarModuleShell;
+    const { mapModels } = window.DamarModuleMappers;
+    const { mountObsidianGraph } = window.DamarObsidianGraph;
+
+    let lastTruth = null;
+    let model = null;
+    let settleTimer = null;
+
+    const graphCtrl = mountObsidianGraph(document.getElementById('constellationCanvas'), {
+      physics: { repulsion: 2400, defaultRestLength: 88, centerPull: 0.0085, anchorPull: 0.06, driftAmp: 0.05 },
+      emptyText: () => (model?.connected ? 'Belum ada provider terhubung' : 'Menunggu Core…'),
+    });
+
+    function buildGraphData() {
+      if (!model || model.empty) return { nodes: [], edges: [] };
+
+      const nodes = [];
+      const edges = [];
+      const anyPulsing = Boolean(model.activity?.pulsing);
+
+      nodes.push({
+        id: 'core:damar',
+        label: 'Damar',
+        group: 'core',
+        isCore: true,
+        radius: 19,
+        color: '#e5c158',
+        pulseColor: '#20E5A0',
+        active: anyPulsing,
+        labelAlways: true,
+      });
+
+      for (const p of model.providers) {
+        const isStale = p.sync.stale || p.sync.neverSynced;
+        const provId = 'prov:' + p.id;
+        const provPulsing = Boolean(p.pulsing);
+        const pulsingModelsSet = new Set(p.pulsingModels || []);
+
+        nodes.push({
+          id: provId,
+          label: String(p.label).slice(0, 18),
+          group: 'provider',
+          radius: provPulsing ? 14 : (p.isActive ? 12.5 : 10),
+          color: isStale ? '#4e483e' : (p.isActive ? '#e5c158' : '#b38728'),
+          pulseColor: '#20E5A0',
+          active: provPulsing,
+          faded: isStale && !provPulsing,
+          labelAlways: true,
+          data: p,
+        });
+
+        edges.push({
+          id: `core->${provId}`,
+          source: 'core:damar',
+          target: provId,
+          active: provPulsing,
+          faded: isStale && !provPulsing,
+          dashed: isStale,
+          color: p.isActive ? '#f9e498' : '#d4af37',
+          pulseColor: '#20E5A0',
+          restLength: 102,
+          width: provPulsing ? 2 : (p.isActive ? 1.5 : 1.1),
+        });
+
+        const satModels = p.namedModels.slice(0, 8);
+        for (const mName of satModels) {
+          const mdlId = `mdl:${p.id}:${mName}`;
+          const isConfiguredActive = p.isActive && mName === model.activeModel;
+          const isModelPulsing = pulsingModelsSet.has(mName);
+
+          nodes.push({
+            id: mdlId,
+            label: mName.split('/').pop().slice(0, 18),
+            group: 'model',
+            radius: isModelPulsing ? 7.5 : (isConfiguredActive ? 6 : 4.2),
+            color: isConfiguredActive ? '#20E5A0' : (isStale ? '#6e6659' : '#e5c158'),
+            pulseColor: '#20E5A0',
+            active: isModelPulsing,
+            faded: isStale && !isModelPulsing,
+            labelAlways: isConfiguredActive || isModelPulsing || satModels.length <= 4,
+            data: { provider: p.id, model: mName },
+          });
+
+          edges.push({
+            id: `${provId}->${mdlId}`,
+            source: provId,
+            target: mdlId,
+            active: isModelPulsing,
+            faded: isStale && !isModelPulsing,
+            color: isConfiguredActive ? '#20E5A0' : '#d4af37',
+            pulseColor: '#20E5A0',
+            restLength: 60,
+            width: isModelPulsing ? 1.7 : (isConfiguredActive ? 1.3 : 1),
+          });
+        }
+      }
+
+      return { nodes, edges };
+    }
+
+    function renderAll(truth) {
+      lastTruth = truth;
+      const now = Date.now();
+      model = mapModels(truth, now);
+      const fb = freshnessBadge(model.connected, model.asOf, 30000, now);
+      const freshEl = document.getElementById('freshBadge');
+      freshEl.className = 'badge ' + fb.cls;
+      freshEl.innerHTML = `<span class="dot"></span>${esc(fb.label)}`;
+
+      const inf = document.getElementById('inferBadge');
+      inf.className = 'badge ' + (model.liveInference ? 'ok' : 'muted');
+      inf.innerHTML = `<span class="dot"></span>Inferensi: ${model.liveInference ? 'Aktif' : 'Nonaktif'}`;
+
+      document.getElementById('kActive').textContent = model.activeModel ? model.activeModel.split('/').pop() : '—';
+      document.getElementById('kProv').textContent = model.connected ? String(model.providers.length) : '—';
+      document.getElementById('kCat').textContent = model.connected ? String(model.totalCatalogModels) : '—';
+      document.getElementById('kTok').textContent = model.usage?.totalTokens != null ? Number(model.usage.totalTokens).toLocaleString('id-ID') : '—';
+
+      document.getElementById('constMeta').textContent = model.activeModelMissing
+        ? `Model ${model.activeModelMissing.model} tidak ada di katalog`
+        : '';
+
+      const ab = document.getElementById('autonomyBadge');
+      ab.innerHTML = `<span class="dot"></span>${esc(model.autonomyVector.profile)}`;
+      document.getElementById('vectorBars').innerHTML = model.autonomyVector.stages.map(s => `
+        <div class="stage-row">
+          <div class="stage-head">
+            <span class="stage-name">${esc(s.label)}</span>
+            <span class="stage-mode">${esc(s.mode)} · <span class="mono">${s.level}%</span></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${s.level}%"></div></div>
+        </div>
+      `).join('');
+
+      const pList = document.getElementById('providerList');
+      if (!model.providers.length) {
+        pList.innerHTML = '<div class="empty"><strong>Belum ada provider</strong></div>';
+      } else {
+        pList.innerHTML = model.providers.map(p => {
+          const syncCls = p.sync.stale ? 'alert' : (p.sync.neverSynced ? 'muted' : 'ok');
+          const syncTxt = p.sync.syncedAt ? (p.sync.stale ? 'STALE · ' : 'Segar · ') + formatAge(p.sync.syncedAt, now) : 'Belum sinkron';
+          return `
+            <div class="row ${p.sync.stale ? 'faded' : ''}">
+              <div class="row-top">
+                <span class="row-main">${esc(p.label)} ${p.isActive ? '<span class="badge ok" style="margin-left:4px;"><span class="dot"></span>Aktif</span>' : ''}</span>
+                <span class="badge ${syncCls}"><span class="dot"></span>${esc(syncTxt)}</span>
+              </div>
+              <div class="row-sub"><span class="mono">${esc(p.model || '-')}</span> · ${p.totalModels} mdl · ${p.healthyKeys}/${p.keyCount} kunci</div>
+              ${p.sync.lastError ? `<div class="row-sub" style="color:#ffb3b7;">${esc(p.sync.lastError)}</div>` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('provMeta').textContent = model.asOf ? `Sinkron ${formatAge(model.asOf, now)}` : 'Menunggu snapshot';
+      graphCtrl.setData(buildGraphData());
+
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      if (model.activity?.pulsing && !model.activity.activeTurns && !model.activity.activePandawaRuns) {
+        settleTimer = setTimeout(() => { if (lastTruth) renderAll(lastTruth); }, 15500);
+      }
+    }
+
+    connect('models', renderAll);
+  </script>
+</body>
+</html>

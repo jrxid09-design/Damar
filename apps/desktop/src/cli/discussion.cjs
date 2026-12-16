@@ -44,10 +44,18 @@ async function runDiscussion({ client, clientId, rl, command, signal, tr }) {
   let of = d.maxRounds, final = null;
   try {
     final = await client.discussionEvents(id, async e => {
+      const who = e.memberName ? `${e.memberName}${e.memberRole ? ' (' + e.memberRole + ')' : ''}` : (e.member || 'pandawa');
       if (e.type === 'round') { of = e.of || of; add({ role: 'assistant', kind: 'notice', text: tr(`Ronde ${e.round}/${of}`, `Round ${e.round}/${of}`) }); }
-      else if (e.type === 'message') add({ role: 'assistant', kind: 'response', streaming: false, pending: false, text: `[${e.member} · ${tr('ronde', 'round')} ${e.round}/${of}] ${String(e.text || '').slice(0, 4000)}` });
-      else if (e.type === 'member_error') add({ role: 'assistant', kind: 'notice', text: `${e.member || '?'}: ${tr('tidak menjawab', 'did not reply')} (${e.error})` });
-      else if (e.type === 'synthesis') add({ role: 'assistant', kind: 'response', streaming: false, pending: false, text: tr('DAMAR · sintesis (Keputusan / Alasan / Perbedaan pendapat)\n', 'DAMAR · synthesis (Decision / Rationale / Dissent)\n') + String(e.text || '').slice(0, 8000) });
+      else if (e.type === 'chair_challenge') add({ role: 'assistant', kind: 'notice', text: `[Damar · ${tr('Tantangan Ketua', 'Chair challenge')}] ${String(e.text || '').slice(0, 1200)}` });
+      else if (e.type === 'chair_return') add({ role: 'assistant', kind: 'notice', text: `[Damar · ${tr('Kembalikan giliran', 'Chair return')} -> ${e.targetMember || e.member || '?'}] ${String(e.text || e.reason || '').slice(0, 600)}` });
+      else if (e.type === 'interjection') add({ role: 'assistant', kind: 'response', streaming: false, pending: false, text: `[⚡ ${who} · ${tr('SELAAN DI LUAR URUTAN', 'OUT-OF-ORDER INTERJECTION')}${e.targetMember ? ' -> ' + e.targetMember : ''}] ${String(e.text || '').slice(0, 4000)}` });
+      else if (e.type === 'message') {
+        const kindTag = e.turnKind === 'rebuttal' ? (tr('sanggahan', 'rebuttal') + (e.targetMember ? ' -> ' + e.targetMember : '') + ' · ') : '';
+        add({ role: 'assistant', kind: 'response', streaming: false, pending: false, text: `[${who} · ${kindTag}${tr('ronde', 'round')} ${e.round}/${of}] ${String(e.text || '').slice(0, 4000)}` });
+      }
+      else if (e.type === 'tool_step') add({ role: 'assistant', kind: 'notice', text: `[${who} · tool ${e.tool || '-'}] ${String(e.summary || (e.ok ? 'ok' : 'error')).slice(0, 500)}` });
+      else if (e.type === 'member_error') add({ role: 'assistant', kind: 'notice', text: `${who}: ${tr('tidak menjawab', 'did not reply')} (${e.error})` });
+      else if (e.type === 'synthesis') add({ role: 'assistant', kind: 'response', streaming: false, pending: false, text: tr('Damar (Ketua) · sintesis (Keputusan / Alasan / Perbedaan pendapat)\n', 'Damar (Chair) · synthesis (Decision / Rationale / Dissent)\n') + String(e.text || '').slice(0, 8000) });
       else if (e.type === 'cancel_requested') add({ role: 'assistant', kind: 'notice', text: tr('Menghentikan diskusi…', 'Stopping the discussion…') });
     }, { signal });
     const t = final?.tokens;

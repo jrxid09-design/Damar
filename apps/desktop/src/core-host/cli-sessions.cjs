@@ -36,7 +36,8 @@ function createSessionStore({ file, appendDurable, runsFor, usageFor, turnHistor
   const apply = ev => {
     if (ev.eventId) seen.add(ev.eventId);
     if (ev.type === 'OPENED') {
-      sessions.set(ev.sessionId, { sessionId: ev.sessionId, title: ev.title, cwd: ev.cwd, createdAt: ev.t, updatedAt: ev.t, provider: ev.provider || null,
+      sessions.set(ev.sessionId, { sessionId: ev.sessionId,
+        surface: ev.client === 'damar-presence' ? 'presence' : /^cli_/.test(ev.client) ? 'cli' : /^ctl_/.test(ev.client) ? 'control' : 'other', title: ev.title, cwd: ev.cwd, createdAt: ev.t, updatedAt: ev.t, provider: ev.provider || null,
         model: ev.model || null, messages: [], operations: new Map(), closed: false, closedAt: null, lastClient: ev.client || null });
       return;
     }
@@ -57,12 +58,20 @@ function createSessionStore({ file, appendDurable, runsFor, usageFor, turnHistor
     if (!OP_DONE.has(op.state)) write({ type: 'OPERATION', sessionId: s.sessionId, operationId: op.operationId, state: 'OUTCOME_UNKNOWN', reason: 'CORE_RESTARTED_DURING_OPERATION' });
 
   const leaseOf = id => { const l = leases.get(id); return l && l.until > now() ? l : null; };
+  const evictCompleted = () => {
+    for (const [id, s] of sessions) {
+      if (s.closed && !leaseOf(id) && [...s.operations.values()].every(op => OP_DONE.has(op.state)) &&
+          runsFor(id).every(run => RUN_DONE.has(run.state))) {
+        sessions.delete(id);
+      }
+    }
+  };
   // Surfaces that hold their conversation in the agent-turn journal (Presence) keep no MESSAGE rows in this
   // ledger; their transcript is bound from agent-turn-history at read time so Control can show the full record.
   const boundConversation = s => s.messages.length ? s.messages : (turnHistoryFor ? turnHistoryFor(s.sessionId) : []);
   const summary = s => {
     const ops = [...s.operations.values()].sort((a, b) => a.updatedAt - b.updatedAt), runs = runsFor(s.sessionId), usage = usageFor(s.sessionId);
-    return { sessionId: s.sessionId, title: s.title, cwd: s.cwd, createdAt: s.createdAt, updatedAt: s.updatedAt, provider: s.provider, model: s.model,
+    return { sessionId: s.sessionId, surface: s.surface, title: s.title, cwd: s.cwd, createdAt: s.createdAt, updatedAt: s.updatedAt, provider: s.provider, model: s.model,
       messages: boundConversation(s).length, closed: s.closed, attached: !!leaseOf(s.sessionId), lastOperation: ops.at(-1) || null,
       openOperations: ops.filter(o => !OP_DONE.has(o.state)), unresolvedOperations: ops.filter(o => /^OUTCOME_UNKNOWN/.test(o.state)),
       subagentRuns: runs.length, activeSubagentRuns: runs.filter(r => !RUN_DONE.has(r.state)).length,
@@ -96,6 +105,7 @@ function createSessionStore({ file, appendDurable, runsFor, usageFor, turnHistor
     requireAttached(id, client) { const s = own(id, clientOf({ client })); if (s.closed) throw fail(409, 'SESSION_CLOSED'); return true; },
     create(input) {
       const client = clientOf(input);
+      if (sessions.size >= MAX_SESSIONS) evictCompleted();
       if (sessions.size >= MAX_SESSIONS) throw fail(429, 'SESSION_LIMIT');
       if (typeof input.cwd !== 'string' || !input.cwd || input.cwd.length > 260) throw fail(400, 'CWD_REQUIRED');
       if ((input.provider !== undefined || input.model !== undefined) && !(PROVIDER.test(input.provider || '') && MODEL.test(input.model || ''))) throw fail(400, 'INVALID_MODEL');

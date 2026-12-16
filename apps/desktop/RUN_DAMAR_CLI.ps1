@@ -7,6 +7,14 @@ $ErrorActionPreference='Stop'
 # Default profile: <DAMAR_DATA_ROOT>\profile (installed product), else the development scratch folder two levels above this checkout.
 if (-not $UiProfile) { $UiProfile=if($env:DAMAR_DATA_ROOT){Join-Path $env:DAMAR_DATA_ROOT 'profile'}else{[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\r7r3-scratch\damar-cli-profile'))} }
 $Node=Join-Path $PSScriptRoot 'inherited-v53\node.exe'
+if (-not (Test-Path -LiteralPath $Node -PathType Leaf)) {
+    $Node=Join-Path $PSScriptRoot '..\..\data\tools\node\node.exe'
+    if (-not (Test-Path -LiteralPath $Node -PathType Leaf)) {
+        $SystemNode=Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $SystemNode) { throw 'Node.js tidak ditemukan. Jalankan scripts\setup.ps1 atau pasang Node.js.' }
+        $Node=$SystemNode.Source
+    }
+}
 $Entry=Join-Path $PSScriptRoot 'src\cli\w5-main.cjs'
 if ($Verb -and $Verb -notin @('resume','sessions')) { throw "Unknown command '$Verb'. Use: damar, damar resume [session-id], damar sessions." }
 if ($Target -and ($Verb -ne 'resume' -or $Target -notmatch '^[A-Fa-f0-9]{8,64}$')) { throw 'Invalid session id.' }

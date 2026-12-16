@@ -9,9 +9,7 @@ const { isValidProposalId } = require("../authority/model");
  * CANONICAL dir = <repoRoot>/DamarSelf (di-commit; identitas/jurnal/
  * konstitusi/self-model/evolution docs).
  *
- * TIDAK ADA lokasi kedua yang dianggap kanonik. migrateFromLegacy()
- * hanya menyalin byte-exact saat canonical kosong, lalu menandai folder
- * legacy dengan MIGRATED.md (best-effort) agar tidak jadi sumber ganda.
+ * TIDAK ADA lokasi kedua yang dianggap kanonik.
  *
  * SEMANTIC SEPARATION (load-bearing): seluruh isi DamarSelf adalah
  * NARASI/pemahaman diri - BUKAN sumber otorisasi. Otoritas hanya lahir
@@ -34,7 +32,6 @@ const RUNTIME_STATE_RELATIVE = path.join("self-model", "runtime-state.json");
 
 function createDamarSelfService({
     canonicalDir = process.env.DAMARSELF_DIR ?? DEFAULT_CANONICAL_DIR,
-    legacyDir = null,
     clock = null
 } = {}) {
 
@@ -44,67 +41,8 @@ function createDamarSelfService({
         return canonicalDir;
     }
 
-    /**
-     * ADOPSI DIREKTORI LAMA — AetherSelf → DamarSelf (§rename).
-     *
-     * Kontinuitas autobiografis TIDAK BOLEH putus karena rename.
-     * Setiap berkas di direktori lama yang BELUM ada di kanonik
-     * disalin apa adanya; yang sudah ada tidak pernah ditimpa —
-     * jadi jurnal append-only tetap utuh sebagai prefix.
-     *
-     * Idempoten: pemanggilan kedua tidak menyalin apa pun lagi.
-     * Direktori lama ditandai MIGRATED.md agar tidak menjadi sumber
-     * kanonik kedua.
-     */
-    function adoptLegacySelfDir(legacyPath = defaultLegacyDir()) {
-
-        if (!legacyPath || !fs.existsSync(legacyPath)) return [];
-        if (path.resolve(legacyPath) === path.resolve(canonicalDir)) return [];
-
-        const copied = [];
-
-        const walk = (fromDir, toDir) => {
-            for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
-                if (entry.name === "MIGRATED.md") continue;
-                const from = path.join(fromDir, entry.name);
-                const to = path.join(toDir, entry.name);
-                if (entry.isDirectory()) {
-                    fs.mkdirSync(to, { recursive: true });
-                    walk(from, to);
-                }
-                else if (entry.isFile() && !fs.existsSync(to)) {
-                    fs.mkdirSync(path.dirname(to), { recursive: true });
-                    fs.copyFileSync(from, to);
-                    copied.push(path.relative(canonicalDir, to));
-                }
-            }
-        };
-
-        fs.mkdirSync(canonicalDir, { recursive: true });
-        walk(legacyPath, canonicalDir);
-
-        try {
-            fs.writeFileSync(path.join(legacyPath, "MIGRATED.md"),
-                "# MIGRATED\n\nDamarSelf kanonik kini:\n" +
-                `${canonicalDir}\n\nFolder ini adalah arsip dari masa ` +
-                "ketika sistem bernama Aether; tidak lagi dipakai runtime.\n",
-                "utf8");
-        } catch { /* read-only media: marker opsional */ }
-
-        return copied;
-
-    }
-
     /** Struktur minimal idempoten; file seed dibuat hanya bila absen. */
     function ensureStructure() {
-        // Adopsi lebih dulu: seed tidak boleh menutupi narasi lama.
-        //
-        // HANYA lokasi IMPLISIT (saudara `AetherSelf`) yang diadopsi
-        // otomatis. `legacyDir` yang diberikan pemanggil tetap jalur
-        // EKSPLISIT lewat migrateFromLegacy() — supaya laporan
-        // `copied` milik pemanggil tidak dicuri oleh adopsi otomatis.
-        try { adoptLegacySelfDir(implicitLegacyDir()); }
-        catch { /* adopsi best-effort; struktur tetap dibuat */ }
         for (const parts of REQUIRED_SUBDIRS) {
             fs.mkdirSync(path.join(canonicalDir, ...parts), { recursive: true });
         }
@@ -125,48 +63,6 @@ function createDamarSelfService({
                 fs.writeFileSync(file, content, "utf8");
             }
         }
-    }
-
-    /**
-     * Migrasi dari lokasi legacy: identity.md & journal.md disalin
-     * BYTE-EXACT bila canonical belum memilikinya. Tidak pernah
-     * menimpa konten canonical yang sudah ada.
-     */
-    function migrateFromLegacy(legacyPath) {
-
-        ensureStructure();
-
-        const copied = [];
-        for (const name of ["identity.md", "journal.md"]) {
-            const src = path.join(legacyPath, name);
-            const dst = path.join(canonicalDir, name);
-            if (!fs.existsSync(src)) continue;
-            if (fs.existsSync(dst)) continue;      // jangan timpa
-            fs.copyFileSync(src, dst);
-            copied.push(name);
-        }
-
-        // Marker di lokasi legacy (best-effort) supaya tidak menjadi
-        // sumber kanonik kedua:
-        try {
-            fs.writeFileSync(path.join(legacyPath, "MIGRATED.md"),
-                "# MIGRATED\n\nCanonical DamarSelf kini:\n" +
-                `${canonicalDir}\n\nFile di folder ini adalah arsip ` +
-                "dan tidak lagi dipakai runtime.\n",
-                "utf8");
-        } catch { /* read-only media: marker opsional */ }
-
-        // Verifikasi byte-exact untuk yang disalin:
-        for (const name of copied) {
-            const a = fs.readFileSync(path.join(legacyPath, name));
-            const b = fs.readFileSync(path.join(canonicalDir, name));
-            if (!a.equals(b)) {
-                throw new Error(
-                    `MIGRASI GAGAL: ${name} tidak identik setelah salin`);
-            }
-        }
-
-        return { copied, canonicalDir };
     }
 
     /** Baca utuh (buffer) — dipakai tes byte-exactness. */
@@ -314,29 +210,8 @@ function createDamarSelfService({
         return resolved;
     }
 
-    /**
-     * Lokasi direktori EJAAN LAMA yang layak diadopsi.
-     *
-     * Urutan: `legacyDir` eksplisit → `AETHERSELF_DIR` (bila memang
-     * menunjuk tempat lain) → saudara kanonik bernama `AetherSelf`.
-     * Mengembalikan null bila hasilnya sama dengan kanonik.
-     */
-    function implicitLegacyDir() {
-        const kandidat =
-            process.env.AETHERSELF_DIR
-            ?? path.resolve(path.dirname(canonicalDir), "AetherSelf");
-        return path.resolve(kandidat) === path.resolve(canonicalDir)
-            ? null
-            : kandidat;
-    }
-
-    function defaultLegacyDir() {
-        return legacyDir ?? implicitLegacyDir();
-    }
-
     return {
-        resolveCanonical, ensureStructure, migrateFromLegacy,
-        adoptLegacySelfDir, defaultLegacyDir,
+        resolveCanonical, ensureStructure,
         readIdentityBytes, readJournalBytes, appendJournal,
         readRuntimeState, writeRuntimeState,
         writeConstitutionPrinciples, readConstitutionVersion,

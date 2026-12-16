@@ -263,39 +263,75 @@ function drawEmoteRays(ctx, x, y, color) {
 function drawOrbStandby60fps(ctx, timeSec) {
       const r = 74;
       ctx.save();
-      ctx.shadowColor = 'rgba(245, 185, 66, 0.75)';
-      ctx.shadowBlur = 28;
-      const orbGrad = ctx.createRadialGradient(-22, -24, 8, 0, 0, r);
-      orbGrad.addColorStop(0, '#33497A');
-      orbGrad.addColorStop(0.55, '#0B1226');
-      orbGrad.addColorStop(0.88, '#9A5812');
-      orbGrad.addColorStop(1, '#FFE082');
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+
+      // Potong tegas pada keliling bola: nol halo, nol bloom, nol pendaran luar
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.clip();
+
+      const orbGrad = ctx.createRadialGradient(-18, -20, 6, 0, 0, r);
+      orbGrad.addColorStop(0, '#261306');
+      orbGrad.addColorStop(0.54, '#0a0603');
+      orbGrad.addColorStop(0.85, '#4e2006');
+      orbGrad.addColorStop(1, '#c27818');
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fillStyle = orbGrad;
       ctx.fill();
-      ctx.strokeStyle = '#FFE082';
-      ctx.lineWidth = 3;
-      ctx.stroke();
 
+      // Pusaran holografik emas dan bara berlapis di dalam volume bola
+      const swirlLayers = [
+        { speed: 0.92, tilt: 0.38, rx: 0.85, ry: 0.35, color: 'rgba(228, 86, 16, 0.54)', width: 5.2, span: 1.48 },
+        { speed: -1.16, tilt: -0.72, rx: 0.77, ry: 0.44, color: 'rgba(246, 176, 46, 0.66)', width: 3.6, span: 1.42 },
+        { speed: 1.44, tilt: 1.08, rx: 0.66, ry: 0.29, color: 'rgba(255, 232, 152, 0.76)', width: 2.3, span: 1.35 },
+        { speed: -0.78, tilt: 2.05, rx: 0.54, ry: 0.24, color: 'rgba(255, 118, 26, 0.58)', width: 2.8, span: 1.30 },
+      ];
+      for (let i = 0; i < swirlLayers.length; i++) {
+        const sl = swirlLayers[i];
+        ctx.save();
+        ctx.rotate(sl.tilt + timeSec * sl.speed);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * sl.rx, r * sl.ry, 0.24 * Math.sin(timeSec * 1.1 + i), 0, Math.PI * sl.span);
+        ctx.strokeStyle = sl.color;
+        ctx.lineWidth = sl.width;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Partikel bara (gold ember) mengorbit 3D di dalam volume bola
+      for (let k = 0; k < 18; k++) {
+        const ang = timeSec * (0.74 + (k % 4) * 0.24) * (k % 2 === 0 ? 1 : -1) + k * 0.88;
+        const elev = Math.sin(timeSec * 0.95 + k * 1.37) * 0.76;
+        const rad = r * (0.20 + (k % 6) * 0.115);
+        const px = Math.cos(ang) * Math.cos(elev) * rad;
+        const py = Math.sin(elev) * rad * 0.84 + Math.sin(ang) * rad * 0.24;
+        const tw = 0.46 + 0.54 * (0.5 + 0.5 * Math.sin(timeSec * 3.4 + k * 1.7));
+        ctx.beginPath();
+        ctx.arc(px, py, 1.2 + (k % 3) * 0.65, 0, Math.PI * 2);
+        ctx.fillStyle = k % 3 === 0
+          ? `rgba(255, 238, 178, ${(tw * 0.92).toFixed(2)})`
+          : (k % 2 === 0 ? `rgba(255, 128, 32, ${(tw * 0.88).toFixed(2)})` : `rgba(246, 184, 52, ${(tw * 0.85).toFixed(2)})`);
+        ctx.fill();
+      }
+
+      // Kilau kaca lengkung & cincin Fresnel internal di dalam bola
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.86, Math.PI * 1.1, Math.PI * 1.65);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 3.5;
+      ctx.arc(0, 0, r * 0.88, Math.PI * 1.12, Math.PI * 1.62);
+      ctx.strokeStyle = 'rgba(255, 244, 206, 0.42)';
+      ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      ctx.save();
-      ctx.rotate(timeSec * 1.8);
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * 0.88, r * 0.34, 0.5, 0, Math.PI * 1.4);
-      ctx.strokeStyle = 'rgba(255, 224, 130, 0.82)';
-      ctx.lineWidth = 2.4;
+      ctx.arc(0, 0, r - 1.2, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(245, 194, 84, 0.58)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      ctx.restore();
-      ctx.restore();
 
-      drawDetailedDamarEmblem(ctx, 0, 2, 32);
+      ctx.restore();
     }
 
 function drawDamarNotchOutfit3D(ctx, outfit, eyeLX, eyeLY, eyeRX, eyeRY, mouthX, mouthY, timeSec) {

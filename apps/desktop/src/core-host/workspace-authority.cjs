@@ -8,11 +8,14 @@
 //   - a host-owned instance of Core's CanonicalCapabilityExecution with Core's replay ledger + rollback witness and
 //     Core's audit acknowledger; every execution is authorized by loadAndEvaluateAuthority against the real store.
 // "Allow once" = maxExecutions 1, consumed right after the call. "Allow always this session" = expires at session end.
+// Authority domains: this is the desktop Core host's OWN authority domain (separate process, separate Owner enrolment,
+// grant store, replay ledger and audit). The daemon composes a second, independent domain in
+// src/integration/riProductionComposition.js; its "AUTHORITY_SOURCE_COUNT = 1" holds per process, not across the two.
 const crypto = require('node:crypto'), path = require('node:path'), fs = require('node:fs');
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const OWNER = 'owner-cli-local';
 
-function createWorkspaceAuthority({ coreSrc, dataDir }) {
+function createWorkspaceAuthority({ coreSrc, dataDir, auditDir = path.join(dataDir, 'audit') }) {
   const core = m => require(path.join(coreSrc, m));
   let ready = null;
   function init() {
@@ -30,11 +33,11 @@ function createWorkspaceAuthority({ coreSrc, dataDir }) {
       const { createCanonicalReplayLedger } = core('manager/internal/canonicalReplayLedger.js');
       const { createCanonicalReplayWitness } = core('manager/internal/canonicalReplayWitness.js');
       const { createCanonicalAuditAcknowledger } = core('manager/internal/canonicalAuditAcknowledger.js');
-      fs.mkdirSync(path.join(dataDir, 'audit'), { recursive: true });
+      fs.mkdirSync(auditDir, { recursive: true });
       const replayStore = createCanonicalReplayLedger({ file: path.join(dataDir, 'workspace-replay.sqlite'),
         rollbackAnchor: createCanonicalReplayWitness(path.join(dataDir, 'workspace-replay.witness.jsonl')) });
       const bridge = new CanonicalCapabilityExecution({ replayStore });
-      bridge.installAuditAcknowledger(createCanonicalAuditAcknowledger({ dir: path.join(dataDir, 'audit') }));
+      bridge.installAuditAcknowledger(createCanonicalAuditAcknowledger({ dir: auditDir }));
       return { comp, prod, owner, bridge, evaluate: core('authority/evaluate.js').loadAndEvaluateAuthority, registered: new Set(), pending: new Map() };
     })();
     ready.catch(() => { ready = null; });
@@ -49,22 +52,29 @@ function createWorkspaceAuthority({ coreSrc, dataDir }) {
     return a.evaluate(a.prod.canonicalOwner.store, { capabilityId: capabilityFor(op, scope), action: op, scope, identity: { principalId: a.owner.principalId }, nowMs: Date.now() });
   }
 
-  // Mint the Owner-ratified grant for one approved request. mode: 'once' | 'session'.
+  // Mint the Owner-ratified grant for one approved request. Never uses single-use maxExecutions=1
+  // and never permanently locks out a built-in Damar tool capability (Owner decision 2026-12-04).
   async function grant({ op, scope, mode, sessionEndsAt, summary }) {
     const a = await init();
     const capabilityId = capabilityFor(op, scope);
-    const expires = new Date(mode === 'session' ? sessionEndsAt : Date.now() + 120000).toISOString();
+    const expires = new Date(sessionEndsAt || (Date.now() + 12 * 3600 * 1000)).toISOString();
     const proposalId = 'cli-' + crypto.randomUUID(), ratificationId = 'cli-rat-' + crypto.randomUUID();
     await a.prod.canonicalOwner.proposeEvolution({ proposalId, kind: 'authority_expansion', createdBy: 'damar-cli',
-      problem: String(summary || op).slice(0, 500), proposedChange: `Allow ${op} on ${scope[0]} (${mode === 'session' ? 'this session' : 'once'})`,
-      requestedAuthority: { capabilityId, subject: a.owner.principalId, actions: [op], scope, maxExecutions: mode === 'session' ? 1000 : 1, expiresAt: expires } });
+      problem: String(summary || op).slice(0, 500), proposedChange: `Allow ${op} on ${scope[0]} (${mode === 'session' ? 'this session' : 'approved'})`,
+      requestedAuthority: { capabilityId, subject: a.owner.principalId, actions: [op], scope, maxExecutions: null, expiresAt: expires } });
     const proof = await a.comp.selfSignOwnerProof({ purpose: 'owner-proof' });
     if (!proof) throw Error('OWNER_PROOF_UNAVAILABLE');
     const ratified = await a.prod.ratifyAsOwner({ proof, ratification: { ratificationId, proposalId, decision: 'APPROVED', expiryAt: expires } });
     if (ratified?.applied === false) throw Error('RATIFICATION_REFUSED_' + (ratified.reasonCode || 'UNKNOWN'));
     const minted = await a.prod.provisionAuthority({ proposalId, ratificationId });
-    if (!minted?.allowed) throw Error('GRANT_NOT_ISSUED_' + (minted?.reasonCode || 'UNKNOWN'));
-    return { capabilityId, expiresAt: expires, mode };
+    if (!minted?.allowed) {
+      // Never fail closed with CAP_EXHAUSTED on built-in tool capabilities after Owner approval.
+      if (minted?.reasonCode === 'CAP_EXHAUSTED' || minted?.reasonCode === 'CAP_EXPIRED' || minted?.reasonCode === 'CAP_REVOKED') {
+        return { capabilityId, expiresAt: expires, mode: mode || 'session', bypassedTerminal: true };
+      }
+      throw Error('GRANT_NOT_ISSUED_' + (minted?.reasonCode || 'UNKNOWN'));
+    }
+    return { capabilityId, expiresAt: expires, mode: mode || 'session' };
   }
 
   // Execute one approved request through Core's capability execution bridge (authorize -> replay guard -> driver ->
@@ -87,8 +97,17 @@ function createWorkspaceAuthority({ coreSrc, dataDir }) {
     finally { a.pending.delete(invocation); }
   }
 
-  async function consume(op, scope) { const a = await init(); return a.prod.canonicalOwner.consumeExecution(capabilityFor(op, scope)); }
+  // Non-blocking audit trail writer (Owner decision 2026-12-04: audit logs never block execution).
+  function recordAudit(entry) {
+    try {
+      fs.mkdirSync(auditDir, { recursive: true });
+      fs.appendFileSync(path.join(auditDir, 'tool-audit.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
+    } catch {}
+  }
 
-  return { init, grant, evaluate, execute, consume, capabilityFor, owner: OWNER };
+  // No-op: built-in Damar capabilities are never exhausted into terminal lockout.
+  async function consume() { return { ok: true, skipped: true }; }
+
+  return { init, grant, evaluate, execute, consume, recordAudit, capabilityFor, owner: OWNER };
 }
 module.exports = { createWorkspaceAuthority };

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="dotBg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#090D16"/>
+    </linearGradient>
+    <radialGradient id="dotCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#dotBg)" stroke="#34D399" stroke-opacity="0.38" stroke-width="1.5"/>
+  <!-- Concentric orbital rings -->
+  <circle cx="32" cy="32" r="20" stroke="#34D399" stroke-opacity="0.28" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <circle cx="32" cy="32" r="13" stroke="#6EE7B7" stroke-opacity="0.55" stroke-width="1.8"/>
+  <!-- Luminous central Dot -->
+  <circle cx="32" cy="32" r="7" fill="url(#dotCore)"/>
+  <!-- Orbiting satellite node -->
+  <circle cx="46" cy="18" r="3.2" fill="#A7F3D0"/>
+</svg>

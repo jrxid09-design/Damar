@@ -44,6 +44,18 @@
  *      Records: durable journal in the composed ACC store (`cyber:patrol:*`)
  *      Read seam: GET /api/ui/cyber/posture (patroli + patrolLoop)
  *      Law: assessments are read-only; action stays behind the Gate
+ *
+ * Scope of "AUTHORITY_SOURCE_COUNT = 1": it is a design law for THIS process
+ * (the daemon composed here), stated in comments; no runtime assertion
+ * enforces it. The product has TWO independent authority domains:
+ *   a. this daemon: approvals/grants via the composition above;
+ *   b. the desktop Core host (apps/desktop/src/core-host): a separate process
+ *      with its own Owner enrolment, grant store, replay ledger and audit,
+ *      composed by apps/desktop/src/core-host/workspace-authority.cjs from the
+ *      Core snapshot's authority modules. It gates the CLI/Control workspace,
+ *      shell and computer-use tools and the Gate cards.
+ * The two domains share code, not state: a grant in one is never visible to
+ * the other.
  */
 
 const { makeApprovalStore } = require("../approval/store");

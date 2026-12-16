@@ -11,7 +11,7 @@
 // MODELS_NOT_INSTALLED when they are missing. Attribution: Built with DINOv3.
 //
 // Score contract (calibrated 2026-11-28 on real NASA HLS chips of Jakarta and
-// the Nusantara capital region, see DINOV3.md): per-patch cosine distances
+// the Nusantara capital region): per-patch cosine distances
 // between the two chips are computed over MUTUALLY CLEAR land patches only
 // (a pixel cloud mask drops cloud/haze patches in either chip). The change
 // score is the mean of the top 5% patch distances minus the median patch
@@ -24,9 +24,18 @@ const fs = require('node:fs'), path = require('node:path'), { spawn } = require(
 
 const fail = (code, status = 502) => Object.assign(Error(code), { code, status });
 const PINS = Object.freeze(['onnxruntime==1.32.0', 'numpy==2.5.5', 'pillow==13.0.0', 'huggingface-hub==2.4.0']);
+// Weights are pinned to one repository commit each (not `main`), and the two ONNX files are
+// checked against the LFS sha256 the repository publishes for that commit (Hugging Face API
+// paths-info, read 2026-11-29). A mismatch deletes the file and fails the install step.
 const MODELS = Object.freeze({
-  vits16: Object.freeze({ repo: 'onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX', label: 'DINOv3 ViT-S/16 (LVD-1689M)' }),
-  vitb16: Object.freeze({ repo: 'onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX', label: 'DINOv3 ViT-B/16 (LVD-1689M)' }),
+  vits16: Object.freeze({ repo: 'onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX', label: 'DINOv3 ViT-S/16 (LVD-1689M)',
+    revision: '48988dfe73065df8d6f5ccc0edc7c8bcf307de41', sha256: Object.freeze({
+      'onnx/model.onnx': 'bb75e9e30ff382ecdbd150266445ab41272be4acc85fd3563218dd89781e36da',
+      'onnx/model.onnx_data': '1eff0bb9f4fdef831ca61c8bc2b5c88d8cc21ef4756d3b483d9b9c15d8d5d27f' }) }),
+  vitb16: Object.freeze({ repo: 'onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX', label: 'DINOv3 ViT-B/16 (LVD-1689M)',
+    revision: 'd704d636f7b114347fd2a9d6fecac5e1ef464db3', sha256: Object.freeze({
+      'onnx/model.onnx': '0d68aa8f33d21a5616a468239dbe80608abe53619a2663f05e269785eaceb746',
+      'onnx/model.onnx_data': '6f292af27497d258257d256bf5eee4151edb67d92f586196beaa182767060353' }) }),
 });
 const INSTALL_HOSTS = Object.freeze(['pypi.org', 'files.pythonhosted.org', 'huggingface.co', 'cdn-lfs.huggingface.co', 'cas-bridge.xethub.hf.co']);
 const repoDir = id => MODELS[id].repo.split('/')[1];
@@ -41,12 +50,30 @@ def ok(d):
 print(json.dumps({"onnxruntime": md.version("onnxruntime"), "numpy": md.version("numpy"), "pillow": md.version("pillow"),
   "models": {"vits16": ok(sys.argv[1]), "vitb16": ok(sys.argv[2])}}))
 `;
-// Downloads the fp32 ONNX weights + configs into models\<repo> (install step only).
+// Downloads the fp32 ONNX weights + configs into models\<repo> at the pinned revision, then
+// verifies the ONNX files' sha256 (install step only). argv[1] = JSON [{repo, revision, dest, sha256}].
 const DOWNLOAD_PY = String.raw`
-import sys, os
+import sys, os, json, hashlib
 from huggingface_hub import snapshot_download
-for repo, dest in (("onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX", sys.argv[1]), ("onnx-community/dinov3-vitb16-pretrain-lvd1689m-ONNX", sys.argv[2])):
-    snapshot_download(repo_id=repo, local_dir=dest, allow_patterns=["onnx/model.onnx", "onnx/model.onnx_data", "config.json", "preprocessor_config.json", "LICENSE.md", "README.md"])
+def sha256(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+bad = []
+for m in json.loads(sys.argv[1]):
+    snapshot_download(repo_id=m["repo"], revision=m["revision"], local_dir=m["dest"], allow_patterns=["onnx/model.onnx", "onnx/model.onnx_data", "config.json", "preprocessor_config.json", "LICENSE.md", "README.md"])
+    for rel, want in m["sha256"].items():
+        p = os.path.join(m["dest"], *rel.split("/"))
+        got = sha256(p) if os.path.isfile(p) else None
+        if got != want:
+            bad.append("%s/%s expected %s got %s" % (m["repo"], rel, want, got))
+            if got is not None:
+                os.remove(p)
+if bad:
+    sys.stderr.write("SHA256_MISMATCH (file deleted)\n" + "\n".join(bad) + "\n")
+    sys.exit(3)
 print("ok")
 `;
 // Worker: one JSON line {"a": base64 jpeg, "b": base64 jpeg} -> one JSON line of metrics (or {"error"}).
@@ -169,7 +196,7 @@ function createDinov3Engine(opts) {
         for (const sub of ['home', 'tmp', 'models']) fs.mkdirSync(path.join(D(), sub), { recursive: true });
         if (!fs.existsSync(venvPython())) step('venv', await run(basePython, ['-I', '-m', 'venv', path.join(D(), 'venv')], { timeout: 300000 }));
         step('pip', await run(venvPython(), ['-I', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', ...PINS], { timeout: 1800000 }));
-        step('models', await run(venvPython(), ['-I', '-c', DOWNLOAD_PY, modelDir('vits16'), modelDir('vitb16')], { timeout: 1800000 }));
+        step('models', await run(venvPython(), ['-I', '-c', DOWNLOAD_PY, JSON.stringify(Object.keys(MODELS).map(id => ({ repo: MODELS[id].repo, revision: MODELS[id].revision, dest: modelDir(id), sha256: MODELS[id].sha256 })))], { timeout: 1800000 }));
         state = { ...state, installing: false }; await check();
       } catch (e) { state = { ...state, installing: false, installed: false, error: e.code || 'INSTALL_FAILED' }; }
     })();

@@ -10,6 +10,9 @@ const TASKS = [
   // Payload probes (verification of what the provider actually receives): earlier user turns, or a token anywhere.
   ['probe', /\bprobe payload for ([A-Z0-9-]{6,40})\b/],
   ['skillprobe', /\bskillrouteprobe\b/i],
+  // Offered-surface probes (AUDIT3-011): one gated plugin call and one skill_search from a CLI turn.
+  ['pluginprobe', /\bpluginprobe archive (\S+) (\S+)/i],
+  ['skillsearchprobe', /\bskillsearchprobe (.{2,80})$/i],
   ['recall', /\b(what did i ask|apa yang (?:saya|tadi) (?:tanyakan|minta))\b/i],
   ['remember', /\b(?:remember that|ingat(?:lah)? bahwa|catat bahwa)\s+(.{3,300})/i],
   ['delegate', /\b(pandawa|sub-?agent|delegasi(?:kan)?|delegate)\b/i],
@@ -66,6 +69,15 @@ function baseStep(messages, offered) {
     // Earlier probe requests/answers name the token themselves; only other content counts.
     const hits = messages.filter((m, i) => i !== latest && JSON.stringify(m).includes(token) && !/probe payload for|Payload probe /.test(userText(m) || text(m))).length;
     return { content: `Payload probe ${token}: found in ${hits} earlier message(s).` };
+  }
+  if (kind === 'pluginprobe' || kind === 'skillsearchprobe') {
+    const [name, args] = kind === 'pluginprobe'
+      ? (m => ['archive__archive_create', { inputs: [m[1]], archivePath: m[2] }])(TASKS.find(([k]) => k === 'pluginprobe')[1].exec(task))
+      : ['skill_search', { query: TASKS.find(([k]) => k === 'skillsearchprobe')[1].exec(task)[1].trim() }];
+    if (!offered.has(name)) return { content: `PROBE_NOT_OFFERED ${name}` };
+    const done = steps.find(s => s.name === name);
+    if (!done) return { toolCalls: [call(name, args)] };
+    return { content: `PROBE_RESULT ${name} ${String(done.result).slice(0, 600)}` };
   }
   if (kind === 'skillprobe') {
     const routed = messages.some(m => m?.role === 'system' && text(m).includes('ROUTED_SKILL_MARKER_42'));

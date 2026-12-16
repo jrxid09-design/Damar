@@ -17,13 +17,14 @@ const { createCameras, PUBLIC_SOURCES } = require('./cameras.cjs');
 const { createAlpr, pythonEngine } = require('./alpr.cjs');
 const { createDinov3Engine } = require('./dinov3-engine.cjs');
 const { createDinov3Changes } = require('./dinov3.cjs');
+const mataQuery = require('./query.cjs');
 
 const NOTICE = Object.freeze({
-  privacy: 'Public feeds only. Aircraft are shown as broadcast on public ADS-B, except aircraft in the FAA LADD/PIA privacy programs, which are withheld. Private and unidentified vessels are anonymous. Only the latest snapshot is kept: no tracks or history.',
-  accuracy: 'Third-party observations and model estimates with their own latency and coverage. Not DAMAR sensing, not verified on the ground, not for navigation, flight planning or safety-of-life decisions.',
-  consent: 'Enabling Mata Dewa lets DAMAR Core contact only the public hosts listed here over HTTPS. Requests reveal your public IP address and the coordinates of your areas of interest to those services. Keys you add are sent only to their own provider.',
-  cctv: 'Your cameras: you are responsible for lawful use. Recording people may require signage, a lawful basis (e.g. GDPR Art. 6), data-minimisation and respect for neighbours\' privacy. Do not point cameras at public space or others\' property beyond what local law permits. Public cameras shown here are official feeds their publishers intend to be viewed; DAMAR shows the latest still only and never records them.',
-  alpr: 'Licence-plate recognition processes personal data. Use it only on your own cameras, where local law allows, with signage where required. Plates are read locally, kept for the retention period you set (default 30 days) and then deleted. DAMAR does not look up vehicle owners and never runs ALPR on public cameras.',
+  privacy: 'Hanya umpan publik. Pesawat ditampilkan sebagaimana disiarkan pada ADS-B publik, kecuali pesawat dalam program privasi FAA LADD/PIA, yang tidak ditampilkan. Kapal pribadi dan yang tidak teridentifikasi bersifat anonim. Hanya cuplikan terakhir yang disimpan: tidak ada lintasan atau riwayat.',
+  accuracy: 'Pengamatan pihak ketiga dan estimasi model dengan latensi dan cakupan masing-masing. Bukan pengindraan DAMAR, tidak terverifikasi di lapangan, tidak untuk navigasi, perencanaan penerbangan, atau keputusan yang menyangkut keselamatan jiwa.',
+  consent: 'Mengaktifkan Mata Dewa mengizinkan DAMAR Core menghubungi hanya host publik yang tercantum di sini melalui HTTPS. Permintaan mengungkapkan alamat IP publik Anda dan koordinat area minat Anda kepada layanan-layanan tersebut. Kunci yang Anda tambahkan hanya dikirim ke penyedianya sendiri.',
+  cctv: 'Kamera Anda: Anda bertanggung jawab atas penggunaan yang sah. Merekam orang dapat memerlukan rambu pemberitahuan, dasar hukum (mis. Pasal 6 GDPR), minimisasi data, dan penghormatan terhadap privasi tetangga. Jangan arahkan kamera ke ruang publik atau properti orang lain melebihi yang diizinkan hukum setempat. Kamera publik yang ditampilkan di sini adalah umpan resmi yang dimaksudkan penerbitnya untuk dilihat; DAMAR hanya menampilkan gambar diam terakhir dan tidak pernah merekamnya.',
+  alpr: 'Pengenalan pelat nomor memproses data pribadi. Gunakan hanya pada kamera Anda sendiri, di tempat yang diizinkan hukum setempat, dengan rambu pemberitahuan bila diwajibkan. Pelat dibaca secara lokal, disimpan selama masa retensi yang Anda tetapkan (bawaan 30 hari), lalu dihapus. DAMAR tidak mencari pemilik kendaraan dan tidak pernah menjalankan ALPR pada kamera publik.',
 });
 const codeOf = e => (e instanceof SyntaxError ? 'UPSTREAM_MALFORMED' : /^[A-Z0-9_]{1,64}$/.test(e?.code || '') ? e.code : 'FEED_FAILED');
 const fail = (code, status) => Object.assign(Error(code), { status });
@@ -161,7 +162,7 @@ function createMataDewa({ settings, fetch = egress.fetchPublic, ws = wsWindow, n
 
   const keyId = id => 'matadewa-' + id;
   const hasKey = id => keys.has(id) ? !!keys.get(id) : !!keyStore?.has(keyId(id));
-  function keyFor(id) { if (!keys.has(id)) keys.set(id, keyStore?.load(keyId(id)) || null); return keys.get(id); }
+  function keyFor(id) { if (!keys.has(id)) keys.set(id, mataQuery.normalizeStoredKey(keyStore?.load(keyId(id)) || null)); return keys.get(id); }
 
   function view(entry, area) {
     const good = entry.ok ? entry : entry.last;
@@ -210,6 +211,75 @@ function createMataDewa({ settings, fetch = egress.fetchPublic, ws = wsWindow, n
     if (f.credential && !hasKey(id)) throw Object.assign(fail('FEED_KEY_REQUIRED', 409), { data: { signupUrl: f.credential.signupUrl } });
     const results = await Promise.all(f.perArea ? cfg.areas.map(a => load(id, a, cfg)) : [load(id, null, cfg)]);
     return { feed: id, label: f.label, attribution: f.attribution, license: f.license, host: f.host, results };
+  }
+
+  // Place query for Damar's mata_dewa_query tool: any Indonesian city name
+  // or coordinates, answered from the real Core feeds for THAT point (not
+  // only the configured areas). Consent still gates every fetch; a feed the
+  // owner toggled off in the layer panel still answers a direct question,
+  // and a missing key / empty result is reported honestly, never filled in.
+  async function query(input = {}, who = 'requester') {
+    const cfg = config();
+    if (!cfg.consent) throw fail('MATA_DEWA_CONSENT_REQUIRED', 409);
+    const kind = mataQuery.normalizeKind(input.kind, input.text || input.query || input.place);
+    if (!kind) throw fail('MATA_DEWA_KIND_UNKNOWN', 400);
+    const place = mataQuery.resolvePlace(input) ||
+      (cfg.areas?.[0] ? { name: cfg.areas[0].name, lat: cfg.areas[0].lat, lon: cfg.areas[0].lon, via: 'area konfigurasi' } : null);
+    if (!place) throw fail('MATA_DEWA_PLACE_UNKNOWN', 400);
+    const radiusKm = Math.max(5, Math.min(460, Number(input.radiusKm) || (kind === 'petir' ? 100 : 150)));
+    const limit = Math.max(1, Math.min(50, Number(input.limit) || 10));
+    const base = { kind, label: mataQuery.KIND_LABEL[kind] || kind, place, radiusKm,
+      queriedAt: new Date(now()).toISOString() };
+    if (kind === 'tempat') return { ...base, ok: true, source: place.via, freshness: 'statis', count: 1,
+      items: [{ name: place.name, lat: place.lat, lon: place.lon }], note: 'Koordinat dari ' + place.via + '.' };
+    if (kind === 'status') { const st = status(who); return { ...base, ok: true, source: 'Mata Dewa Core', freshness: 'segar',
+      count: st.feeds.filter(f => f.enabled).length, items: st.feeds.map(f => ({ id: f.id, label: f.label, enabled: f.enabled,
+      hasKey: f.credential === 'none' ? null : !!f.credential.hasKey })), areas: st.areas, cctvSources: st.cctv.sources }; }
+    if (kind === 'cctv') return { ...base, ok: true, source: 'Mata Dewa Core (sumber CCTV publik + kamera owner)',
+      freshness: 'segar', count: (cfg.cctvSources || []).length,
+      items: (cfg.cctvSources || []).map(id => ({ id })), ownCameras: who === 'owner' ? cameras.own().length : null,
+      note: (cfg.cctvSources || []).length ? 'Sumber CCTV publik aktif di konfigurasi; buka lapisan CCTV di globe untuk titik kameranya.'
+        : 'Belum ada sumber CCTV publik yang diaktifkan di konfigurasi Mata Dewa.' };
+    const feedIds = mataQuery.KIND_FEEDS[kind] || [];
+    let lastErr = null;
+    for (const id of feedIds) {
+      const f = FEEDS[id]; if (!f) continue;
+      if (f.credential && !hasKey(id)) { lastErr = 'FEED_KEY_REQUIRED'; continue; }
+      const area = f.perArea ? { id: 'query', name: place.name, lat: place.lat, lon: place.lon, radiusKm } : null;
+      const r = await load(id, area, cfg);
+      if (r.state === 'ERROR') { lastErr = r.error || 'FEED_FAILED'; continue; }
+      let items = (r.items || []).map(it => {
+        const lat = Number(it.lat), lon = Number(it.lon);
+        return Number.isFinite(lat) && Number.isFinite(lon)
+          ? { ...it, distanceKm: mataQuery.haversineKm(place.lat, place.lon, lat, lon) } : { ...it };
+      });
+      if (kind === 'banjir') items = items.filter(it => it.type === 'FL' || /flood|banjir/i.test(String(it.name || '')));
+      if (f.perArea || kind === 'gempa' || kind === 'banjir')
+        items = items.filter(it => it.distanceKm === undefined || it.distanceKm <= Math.max(radiusKm, kind === 'gempa' ? 1000 : radiusKm));
+      const timeOf = it => Date.parse(it.time || it.acquired || it.from || it.updated || '') || 0;
+      items.sort((a, b) => kind === 'petir' ? timeOf(b) - timeOf(a)
+        : (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || timeOf(b) - timeOf(a));
+      const total = items.length;
+      items = items.slice(0, limit);
+      const latest = items.length ? items.reduce((m, it) => (timeOf(it) > timeOf(m) ? it : m), items[0]) : null;
+      const observedMs = latest ? timeOf(latest) : (r.fetchedAt ? Date.parse(r.fetchedAt) : null);
+      const ageSec = r.ageSec ?? (observedMs ? Math.max(0, Math.round((now() - observedMs) / 1000)) : null);
+      const freshness = r.state === 'STALE' ? 'basi' : total === 0 ? 'kosong' : 'segar';
+      const notes = {
+        petir: total ? 'Sambaran terdeteksi Xweather dalam radius ' + radiusKm + ' km; yang paling akhir di items[0]/latest.'
+          : 'Tidak ada sambaran terdeteksi Xweather dalam radius ' + radiusKm + ' km pada jendela pantau provider saat ini. Itu bukan bukti tidak pernah ada petir sebelumnya.',
+        cuaca: 'Cuaca titik ' + place.name + ' dari feed ' + f.label + '.',
+        gempa: total ? 'Gempa dalam radius saring dari ' + place.name + ', terdekat dulu.' : 'Tidak ada gempa tercatat dalam radius saring dari ' + place.name + ' pada feed saat ini.',
+        banjir: total ? 'Peringatan banjir GDACS dalam radius saring.' : 'Tidak ada peringatan banjir GDACS dalam radius saring saat ini; data sungai lokal hanya untuk wilayah yang punya sensor terhubung.',
+      };
+      return { ...base, ok: true, feed: id, source: f.attribution, host: f.host, freshness,
+        fetchedAt: r.fetchedAt, observedAt: observedMs ? new Date(observedMs).toISOString() : null,
+        ageSec, count: total, items, latest, note: notes[kind] || ('Data ' + f.label + ' untuk ' + place.name + '.') };
+    }
+    return { ...base, ok: false, freshness: 'error', count: 0, items: [], error: lastErr || 'FEED_UNAVAILABLE',
+      note: lastErr === 'FEED_KEY_REQUIRED'
+        ? 'Feed ' + base.label + ' butuh kunci provider yang belum tersimpan di vault Mata Dewa.'
+        : 'Feed ' + base.label + ' gagal dibaca saat ini (' + (lastErr || 'FEED_UNAVAILABLE') + '); tidak ada data pengganti yang dikarang.' };
   }
 
   function setKey(id, input) {
@@ -277,7 +347,7 @@ function createMataDewa({ settings, fetch = egress.fetchPublic, ws = wsWindow, n
   async function handle(req, res, url, json, { who = 'requester', body = null } = {}) {
     const p = url.pathname, owner = who === 'owner', cfg = config();
     // keys/<feed>: POST only. cameras, alpr: GET (read) or POST (Owner change). Everything else: GET only.
-    const allowed = /^\/api\/r9\/mata-dewa\/keys\/[A-Za-z]{1,24}(\/test)?$/.test(p) ? ['POST'] : /^\/api\/r9\/mata-dewa\/(cameras|alpr|proactive|dinov3|location\/gps|watchpoints\/import-link|watchpoints\/resolve)$/.test(p) ? ['GET', 'POST'] : ['GET'];
+    const allowed = /^\/api\/r9\/mata-dewa\/keys\/[A-Za-z]{1,24}(\/test)?$/.test(p) ? ['POST'] : /^\/api\/r9\/mata-dewa\/(cameras|alpr|proactive|dinov3|location\/gps|watchpoints\/import-link|watchpoints\/resolve|query)$/.test(p) ? ['GET', 'POST'] : ['GET'];
     const isPost = req.method === 'POST';
     // Only the public camera list takes a query (?q=<text>&page=<n>, server-side search + pagination).
     const listRoute = /^\/api\/r9\/mata-dewa\/cameras\/public\/[a-z-]{1,24}$/.test(p);
@@ -296,6 +366,7 @@ function createMataDewa({ settings, fetch = egress.fetchPublic, ws = wsWindow, n
     let m;
     try {
       if (p === '/api/r9/mata-dewa/status') return json(200, { success: true, data: status(who) });
+      if (p === '/api/r9/mata-dewa/query') { if (!body) throw fail('BODY_UNAVAILABLE', 503); return json(200, { success: true, data: await query(await body(req, 4096), who) }); }
       if ((m = /^\/api\/r9\/mata-dewa\/feeds\/([A-Za-z]{1,24})$/.exec(p)) && Object.prototype.hasOwnProperty.call(FEEDS, m[1])) return json(200, { success: true, data: await feed(m[1]) });
       if (chipRoute) {
         consent();
@@ -399,7 +470,7 @@ function createMataDewa({ settings, fetch = egress.fetchPublic, ws = wsWindow, n
     }
   }
 
-  return { handle, status, feed, setKey, testKey, cameras, alpr, wsWindow, proactive, dinov3: { engine: dinov3EngineInst, changes: dinov3Changes } };
+  return { handle, status, feed, query, setKey, testKey, cameras, alpr, wsWindow, proactive, dinov3: { engine: dinov3EngineInst, changes: dinov3Changes } };
 }
 
 module.exports = { createMataDewa, NOTICE, wsWindow };

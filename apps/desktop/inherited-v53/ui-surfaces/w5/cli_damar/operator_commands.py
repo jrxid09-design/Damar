@@ -31,7 +31,7 @@ def redact(value):
         value = re.sub(r"(https?://)[^\s/@]+:[^\s/@]+@", r"\1[REDACTED]@", value, flags=re.I)
         value = re.sub(r"([?&](?:key|api_key|token|secret|password)=)[^&#\s]*", r"\1[REDACTED]", value, flags=re.I)
         value = re.sub(r"Bearer\s+[^\s\"']+", "Bearer [REDACTED]", value, flags=re.I)
-        for name in ("DAMAR_TOKEN", "DAMAR_API_KEY", "NINEROUTER_API_KEY"):
+        for name in ("DAMAR_TOKEN", "DAMAR_API_KEY"):
             secret = os.environ.get(name)
             if secret:
                 value = value.replace(secret, "[REDACTED]")
@@ -78,7 +78,7 @@ def run(argv, *, version, load_config, provider_catalog, home_dir):
                 raise CommandError("INVALID_ARGUMENT", "Unknown command help target")
             data = {"usage": "damar <status|doctor|config [show]|providers [list]|models [list]|help|version> [--json] [--url ORIGIN]",
                     "legacy": "Use -p/--prompt for chat; --plain for a legacy REPL; --self-test for local tests.",
-                    "runtime": "http://127.0.0.1:29623", "gateway": "http://127.0.0.1:20127/v1",
+                    "runtime": "http://127.0.0.1:29623", "gateway": os.environ.get("DAMAR_BASE_URL") or "not configured (set DAMAR_BASE_URL)",
                     "policy": "Operator mutations are not implemented; diagnostics never repair or grant authority."}
         elif command == "version":
             if args.operation:

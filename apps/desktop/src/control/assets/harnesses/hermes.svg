@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="hermesBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2A1614"/>
+      <stop offset="100%" stop-color="#140B0E"/>
+    </linearGradient>
+    <linearGradient id="hermesGold" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="50%" stop-color="#E5A93B"/>
+      <stop offset="100%" stop-color="#C26D1F"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#hermesBg)" stroke="#E5A93B" stroke-opacity="0.4" stroke-width="1.5"/>
+  <!-- Winged Caduceus Staff of Hermes (Nous Research) -->
+  <path d="M32 13V51" stroke="url(#hermesGold)" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="14" r="3.5" fill="#FDE68A"/>
+  <!-- Left Wing -->
+  <path d="M29 21C22 16 14 16 11 19C15 21 18 22 21 23C16 24 13 26 12 28C17 28 22 27 28 24" fill="url(#hermesGold)"/>
+  <!-- Right Wing -->
+  <path d="M35 21C42 16 50 16 53 19C49 21 46 22 43 23C48 24 51 26 52 28C47 28 42 27 36 24" fill="url(#hermesGold)"/>
+  <!-- Intertwined Serpents / Double Helix -->
+  <path d="M25 27C21 31 39 33 39 38C39 42 26 44 26 48" stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M39 27C43 31 25 33 25 38C25 42 38 44 38 48" stroke="#FDE68A" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

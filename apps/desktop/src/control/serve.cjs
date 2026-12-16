@@ -21,6 +21,8 @@ const HEADERS = Object.freeze({
 });
 
 const VIEW = /^\/control\/views\/([a-z][a-z0-9-]{1,30})\.js$/;
+const HARNESS_ICON = /^\/control\/assets\/harnesses\/([a-z0-9-]{1,32})\.(svg|png|ico)$/;
+const ICON_MIME = Object.freeze({ svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon' });
 const viewList = () => { try { return fs.readdirSync(path.join(__dirname, 'views'), { withFileTypes: true }).filter(e => e.isFile() && /^[a-z][a-z0-9-]{1,30}\.js$/.test(e.name)).map(e => e.name.slice(0, -3)).sort(); } catch { return []; } };
 const isControlPath = pathname => pathname === '/control' || pathname.startsWith('/control/');
 
@@ -33,12 +35,16 @@ function serveControl(req, res, url) {
   if (url.pathname === '/control') { res.writeHead(308, { location: '/control/', 'cache-control': 'no-store' }); return res.end(); }
   // Separately shipped views: src/control/views/<name>.js (plain files only), loaded after control.js.
   const view = url.search ? null : VIEW.exec(url.pathname);
-  const entry = url.search ? null : view ? ['views/' + view[1] + '.js', 'text/javascript; charset=utf-8'] : FILES[url.pathname];
+  const icon = url.search ? null : HARNESS_ICON.exec(url.pathname);
+  const entry = url.search ? null
+    : view ? ['views/' + view[1] + '.js', 'text/javascript; charset=utf-8']
+    : icon ? ['assets/harnesses/' + icon[1] + '.' + icon[2], ICON_MIME[icon[2]]]
+    : FILES[url.pathname];
   if (!entry) return deny(404, 'NOT_FOUND');
   let bytes;
   try {
     const file = path.join(__dirname, entry[0]);
-    if (view && !fs.lstatSync(file).isFile()) throw 0;
+    if ((view || icon) && !fs.lstatSync(file).isFile()) throw 0;
     bytes = fs.readFileSync(file);
     if (entry[0] === 'index.html') bytes = Buffer.from(bytes.toString('utf8').replace('</body>', viewList().map(n => `  <script src="views/${n}.js"></script>
 `).join('') + '</body>'));

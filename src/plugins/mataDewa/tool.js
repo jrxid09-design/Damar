@@ -33,13 +33,65 @@ class MataDewaStatusTool extends BaseTool {
     constructor() {
         super({
             name: "mataDewa_status",
-            description: "Status Mata Dewa: mode, provider, watch, alert (read-only).",
+            description: "Status daemon spasial Mata Dewa saja: mode, provider, watch, alert (read-only). BUKAN data lapisan live; untuk gempa/CCTV/lapisan live pakai mataDewa_feed.",
             parameters: {}
         });
     }
     async execute() {
         const s = service();
         return { status: s.status() };
+    }
+}
+
+// Live layer data lives in Core's Mata Dewa feeds (the same source Presence
+// and Control draw), not in the spatial daemon above. One call returns the
+// enabled layers plus the freshest earthquake items (BMKG first, USGS
+// backfill) with honest state/error per feed, so Damar can operate this
+// organ directly instead of reporting the daemon's ZERO as "no data".
+class MataDewaFeedTool extends BaseTool {
+    constructor() {
+        super({
+            name: "mataDewa_feed",
+            description: "Data live Mata Dewa dari Core sendiri: lapisan aktif, sumber CCTV, dan gempa segar BMKG+USGS beserta state/error tiap feed (read-only). Pakai ini untuk demo/laporan Mata Dewa.",
+            parameters: {}
+        });
+    }
+    async execute() {
+        const base = "http://127.0.0.1:29623";
+        const rec = await fetch(base + "/api/r9/control/session-recover", {
+            method: "POST",
+            headers: { Origin: base, "x-damar-control-recover": "1", "sec-fetch-site": "same-origin" }
+        });
+        const token = (await rec.json().catch(() => null))?.data?.owner;
+        if (!token) return { error: "CORE_SESSION_RECOVER_FAILED", http: rec.status };
+        const get = async (p) => {
+            const r = await fetch(base + p, { headers: { Authorization: "Bearer " + token } });
+            const j = await r.json().catch(() => null);
+            return { http: r.status, data: j?.data ?? null, error: j?.error ?? null };
+        };
+        const [status, bmkg, usgs] = await Promise.all([
+            get("/api/r9/mata-dewa/status"),
+            get("/api/r9/mata-dewa/feeds/bmkgEarthquakes"),
+            get("/api/r9/mata-dewa/feeds/earthquakes")
+        ]);
+        const feedView = (f) => {
+            const r = f.data?.results?.[0] || {};
+            return {
+                http: f.http, state: r.state || null, error: r.error || f.error || null,
+                fetchedAt: r.fetchedAt || null, ageSec: r.ageSec ?? null, count: r.count ?? 0,
+                items: (r.items || []).slice(0, 5)
+            };
+        };
+        const d = status.data || {};
+        return {
+            consent: d.consent ?? null,
+            lapisanAktif: (d.feeds || []).filter(f => f.enabled).map(f => f.id),
+            cctvSources: d.cctv?.sources || [],
+            areas: (d.areas || []).length,
+            watchPoints: (d.watchPoints || []).length,
+            gempaBMKG: feedView(bmkg),
+            gempaUSGS: feedView(usgs)
+        };
     }
 }
 
@@ -110,6 +162,7 @@ class MataDewaAssetsNearTool extends BaseTool {
 }
 
 module.exports = [
+    new MataDewaFeedTool(),
     new MataDewaStatusTool(),
     new MataDewaHazardQueryTool(),
     new MataDewaTimelineQueryTool(),

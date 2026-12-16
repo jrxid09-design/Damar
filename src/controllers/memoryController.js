@@ -29,6 +29,7 @@ class MemoryController {
                 entityId: req.query.entityId ? Number(req.query.entityId) : null,
                 since: req.query.since ?? null,
                 until: req.query.until ?? null,
+                q: req.query.q ?? null,
                 pinnedOnly: req.query.pinned === "true",
                 includeSuperseded: req.query.includeSuperseded === "true",
                 limit: Math.min(Number(req.query.limit ?? 50), 200),

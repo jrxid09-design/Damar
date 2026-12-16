@@ -436,6 +436,17 @@ router.get("/cyber/posture", async (req, res, next) => {
     }
 });
 
+router.post("/cyber/patrol", async (req, res, next) => {
+    try {
+        const enabled = req.body?.enabled;
+        if (typeof enabled !== "boolean") return res.status(400).json({ success: false, error: "PATROL_ENABLED_REQUIRED" });
+        const comp = await getComposition();
+        if (!comp.patrol) return res.status(503).json({ success: false, error: "PATROL_UNAVAILABLE" });
+        if (enabled) comp.patrol.start(); else comp.patrol.stop();
+        res.json({ data: { enabled, patrolLoop: comp.patrol.state() } });
+    } catch (err) { next(err); }
+});
+
 // ---------------------------------------------------------------------------
 // 6C. AUTOMATION STATUS SEAM (scheduled brief read projection)
 // ---------------------------------------------------------------------------
@@ -555,6 +566,101 @@ router.post("/automation/run", async (req, res, next) => {
         next(err);
     }
 });
+// ---------------------------------------------------------------------------
+// 6E. MCP WORKER SESSIONS, NOTIFICATIONS & DELEGATION SEAM (ADDENDUM-14 / OE-22)
+// ---------------------------------------------------------------------------
+
+router.get("/mcp/workers", async (_req, res, next) => {
+    try {
+        const { getDefaultWorkerHub } = require("../../../mcp/workerHub");
+        const snap = getDefaultWorkerHub().snapshot();
+        let agentBindings = [];
+        let laneComposed = false;
+        try {
+            const { ensureCanonicalComposed } = require("../../../authority/ownerTrustComposition");
+            const comp = await ensureCanonicalComposed();
+            if (comp && typeof comp.listMcpGrants === "function") {
+                laneComposed = Boolean(comp.grantVerifier);
+                const nowMs = Date.now();
+                agentBindings = comp.listMcpGrants()
+                    .filter((g) => g.agentId !== null)
+                    .map((g) => ({
+                        agentId: g.agentId,
+                        grantId: g.grantId,
+                        subject: g.subject,
+                        scope: g.scope,
+                        expiresAtMs: g.expiresAtMs,
+                        state: g.revoked ? "REVOKED" : (nowMs >= g.expiresAtMs ? "EXPIRED" : "BOUND"),
+                    }));
+            }
+        } catch {
+            // Best-effort grant binding view; live MCP sessions stay unaffected.
+        }
+        res.json({
+            data: {
+                service: "mcp-workers",
+                endpointPath: "/mcp",
+                laneComposed,
+                agentBindings,
+                ...snap,
+            },
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post("/mcp/workers/delegate", async (req, res, next) => {
+    try {
+        const { getDefaultWorkerHub } = require("../../../mcp/workerHub");
+        const telemetry = require("../../../services/telemetryService");
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+        if (!body) return res.status(400).json({ success: false, code: "DELEGATION_INVALID", message: "Isi permintaan harus berupa objek JSON." });
+        const hub = getDefaultWorkerHub();
+        const delegation = hub.createDelegation({
+            sessionId: body.sessionId,
+            task: body.task,
+            context: body.context ?? null,
+            priority: body.priority || "normal",
+            requestedBy: body.requestedBy || "owner",
+        });
+        try {
+            telemetry.publish("mcp:worker:delegated", {
+                delegationId: delegation.id,
+                sessionId: delegation.sessionId,
+                harness: delegation.harness,
+                priority: delegation.priority,
+            });
+        } catch {}
+        res.json({
+            data: {
+                delegation,
+                ...hub.snapshot(),
+            },
+        });
+    } catch (err) {
+        if (err && (err.code === "WORKER_SESSION_NOT_CONNECTED" || err.code === "DELEGATION_TASK_REQUIRED")) {
+            return res.status(400).json({ success: false, code: err.code, message: err.message });
+        }
+        next(err);
+    }
+});
+
+router.post("/mcp/workers/notifications/ack", async (req, res, next) => {
+    try {
+        const { getDefaultWorkerHub } = require("../../../mcp/workerHub");
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const hub = getDefaultWorkerHub();
+        const result = hub.ackNotifications({
+            ids: Array.isArray(body.ids) ? body.ids : null,
+            sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
+        });
+        res.json({ data: { ...result, ...hub.snapshot() } });
+    } catch (err) {
+        next(err);
+    }
+});
+
 // ---------------------------------------------------------------------------
 // 7. REAL-TIME EVENT STREAM (SSE) SEAM
 // ---------------------------------------------------------------------------

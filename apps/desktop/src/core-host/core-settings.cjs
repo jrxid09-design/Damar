@@ -23,7 +23,7 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const PROFILES = ['mandat', 'tanya', 'nonaktif', 'ask', 'workspace-auto', 'full-access', 'read-only'];
 const NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 // presence: Idle Presence / Notch surface config (read by the presence surface via GET /api/r9/presence/settings).
-const PRESENCE_DEFAULTS = () => ({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: 'Maronns', salutation: '', onboardingCompleted: false });
+const PRESENCE_DEFAULTS = () => ({ idleToOrbSec: 120, orbToNotchSec: 120, notchHideSec: 1800, morphMs: 620, reducedMotion: 'system', notchEnabled: true, notificationPrivacy: 'redacted', display: 'primary', position: 'top-center', voiceEnabled: false, characterSoundEnabled: true, characterSoundVolume: 30, displayName: '', salutation: '', onboardingCompleted: false });
 const PRESENCE_RULES = {
   // Inactivity timers are stored and shown in SECONDS (Owner rule 2026-11-27: no ms in settings);
   // consumers convert to ms at their own boundary. Defaults: Presence 120 s -> orb, orb 120 s -> Notch,
@@ -41,21 +41,27 @@ const PRESENCE_RULES = {
   position: v => v === 'top-center',
   voiceEnabled: v => typeof v === 'boolean', // opt-in microphone for the presence surface (Electron 'media' audio only)
   displayName: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v),
-  salutation: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v), // how DAMAR addresses the Owner (greeting, alerts); '' = use displayName // greeting name; default is the Owner's name, '' = no name in the greeting
+  salutation: v => typeof v === 'string' && v.length <= 40 && !/[\x00-\x1f\x7f<>]/.test(v), // how DAMAR addresses the Owner (greeting, alerts); '' = use displayName // '' (default) = no name in the greeting
   onboardingCompleted: v => typeof v === 'boolean', // first-run onboarding gate: set by POST /api/r9/presence/onboarding when the first-run flow completes
 };
 // voice: Voice FX for the local Supertonic TTS output (Owner request 2026-11-26). pitchSemitones is the
 // Dashboard pitch slider (spec key voice.pitch_semitones, -12..+12 in 0.5 steps, default 0); style is the
-// voice.style selector ('normal' | 'jarvis'). Jarvis is a post-processing preset over the M1 synthesis
+// voice.style selector ('normal' | 'jarvis'). Jarvis is a post-processing preset over the Supertonic synthesis
 // (pitch offset + ring modulation + EQ + short reverb, applied in src/voice/local/voice_fx.py), so it stays
 // language-agnostic and Indonesian keeps working. The jarvis* fields are its tuning parameters.
-const VOICE_DEFAULTS = () => ({ pitchSemitones: 0, style: 'normal', jarvisPitchSemitones: -2, jarvisRingModHz: 32, jarvisRingModDepth: 0.4, jarvisReverbWet: 0.15, jarvisReverbDecayMs: 110, jarvisEqLowDb: 2, jarvisEqPresenceDb: 3, jarvisEqHighDb: 2 });
+const VOICE_DEFAULTS = () => ({ mode: 'local', providerId: '', providerTtsModel: 'tts-1', providerTtsVoice: 'alloy', providerSttModel: 'whisper-1', pitchSemitones: 0, style: 'normal', preset: 'supertonic-M2', jarvisPitchSemitones: -2, jarvisRingModHz: 32, jarvisRingModDepth: 0.4, jarvisReverbWet: 0.15, jarvisReverbDecayMs: 110, jarvisEqLowDb: 2, jarvisEqPresenceDb: 3, jarvisEqHighDb: 2 });
 const halfStep = (min, max) => v => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && Math.abs(v * 2 - Math.round(v * 2)) < 1e-9;
 const numRange = (min, max) => v => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const intRange = (min, max) => v => Number.isSafeInteger(v) && v >= min && v <= max;
 const VOICE_RULES = {
+  mode: v => ['local', 'provider', 'auto'].includes(v),
+  providerId: v => typeof v === 'string' && v.length <= 40 && /^[a-z0-9-]*$/.test(v),
+  providerTtsModel: v => typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[A-Za-z0-9._:\/@+-]+$/.test(v),
+  providerTtsVoice: v => typeof v === 'string' && v.length >= 1 && v.length <= 64 && /^[A-Za-z0-9._-]+$/.test(v),
+  providerSttModel: v => typeof v === 'string' && v.length >= 1 && v.length <= 128 && /^[A-Za-z0-9._:\/@+-]+$/.test(v),
   pitchSemitones: halfStep(-12, 12),
   style: v => ['normal', 'jarvis'].includes(v),
+  preset: v => typeof v === 'string' && /^supertonic-[MF][1-5]$/i.test(v), // Supertonic voice preset (M1-M5/F1-F5); staged to voice.json tts.voice
   jarvisPitchSemitones: halfStep(-6, 0),
   jarvisRingModHz: intRange(5, 120),
   jarvisRingModDepth: numRange(0, 0.9),
@@ -81,6 +87,9 @@ const CLI_RULES = {
 // so this is a USER setting that ships UNLIMITED (null per field = no cap).
 // Enforcement (provider-budget) reads it live; a user may set their own caps.
 const TOKEN_BUDGET_DEFAULTS = () => ({ totalTokens: null, maxOutputTokens: null, completions: null });
+const AUTOMATION_DEFAULTS = () => ({ councilAuto: true, werkudaraPatrol: true });
+const AUTOMATION_RULES = { councilAuto: v => typeof v === 'boolean', werkudaraPatrol: v => typeof v === 'boolean' };
+const sanitizeAutomation = v => { const d = AUTOMATION_DEFAULTS(); if (v && typeof v === 'object') for (const k of Object.keys(d)) if (AUTOMATION_RULES[k](v[k])) d[k] = v[k]; return d; };
 const TOKEN_BUDGET_RULES = { totalTokens: v => v === null || (Number.isSafeInteger(v) && v >= 1000), maxOutputTokens: v => v === null || (Number.isSafeInteger(v) && v >= 256), completions: v => v === null || (Number.isSafeInteger(v) && v >= 1) };
 const sanitizeTokenBudget = v => { const d = TOKEN_BUDGET_DEFAULTS(); if (v && typeof v === 'object') for (const k of Object.keys(d)) if (TOKEN_BUDGET_RULES[k](v[k])) d[k] = v[k]; return d; };
 const SELECTION = { provider: /^[a-z0-9-]{1,32}$/, model: /^[A-Za-z0-9._:\/@+-]{1,128}$/ };
@@ -91,7 +100,7 @@ const MATA_DEWA = require('../mata-dewa/feeds.cjs');
 const COGNITIVE = require('./cognitive.cjs');
 // pandawa: per-member models + discussion bounds (allowlist + validation in pandawa-team.cjs).
 const TEAM = require('./pandawa-team.cjs');
-const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'ask', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), updatedAt: null });
+const DEFAULTS = () => ({ version: 1, revision: 0, autonomy: 'mandat', extraDirs: [], pluginTrust: {}, skills: { routing: 'auto', disabled: [] }, presence: PRESENCE_DEFAULTS(), voice: VOICE_DEFAULTS(), cli: null, lastSelection: null, tokenBudget: TOKEN_BUDGET_DEFAULTS(), automation: AUTOMATION_DEFAULTS(), updatedAt: null });
 const fail = (status, error) => Object.assign(Error(error), { status });
 const lower = p => path.resolve(p).toLowerCase();
 const within = (p, root) => lower(p) === lower(root) || lower(p).startsWith(lower(root) + path.sep);
@@ -102,7 +111,7 @@ function frontMatter(text) {
   return { meta, body: m[2] };
 }
 
-function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirname(file), 'skills'), onVoiceSettings = null }) {
+function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirname(file), 'skills'), onVoiceSettings = null, onCouncilOff = null }) {
   let state = DEFAULTS();
   let loadedExisting = false, loadedPresenceHasFlag = false;
   try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); if (v && v.version === 1) { loadedExisting = true; loadedPresenceHasFlag = !!v.presence && typeof v.presence === 'object' && Object.hasOwn(v.presence, 'onboardingCompleted'); state = { ...DEFAULTS(), ...v, skills: { ...DEFAULTS().skills, ...(v.skills || {}) }, presence: { ...PRESENCE_DEFAULTS(), ...Object.fromEntries(Object.entries(v.presence || {}).filter(([k, x]) => PRESENCE_RULES[k]?.(x))) }, voice: { ...VOICE_DEFAULTS(), ...Object.fromEntries(Object.entries(v.voice || {}).filter(([k, x]) => VOICE_RULES[k]?.(x))) },
@@ -115,6 +124,7 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
   state.cognitive = COGNITIVE.sanitize(state.cognitive);
   state.pandawa = TEAM.sanitize(state.pandawa);
   state.tokenBudget = sanitizeTokenBudget(state.tokenBudget);
+  state.automation = sanitizeAutomation(state.automation);
   const save = () => { state.updatedAt = new Date().toISOString(); state.revision = (Number.isSafeInteger(state.revision) ? state.revision : 0) + 1; fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(state, null, 1)); fs.renameSync(tmp, file); };
 
   function validDir(p) {
@@ -190,10 +200,11 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
 
   const api = {
     PROFILES,
-    view: () => ({ autonomy: state.autonomy, extraDirs: [...state.extraDirs], skills: { routing: state.skills.routing, disabled: [...state.skills.disabled] }, presence: { ...state.presence }, voice: { ...state.voice }, cli: state.cli ? { ...state.cli } : null, lastSelection: state.lastSelection ? { ...state.lastSelection } : null, mataDewa: MATA_DEWA.sanitizeSettings(state.mataDewa), cognitive: { ...state.cognitive }, pandawa: TEAM.sanitize(state.pandawa), tokenBudget: { ...state.tokenBudget }, revision: state.revision, updatedAt: state.updatedAt }),
+    view: () => ({ autonomy: state.autonomy, extraDirs: [...state.extraDirs], skills: { routing: state.skills.routing, disabled: [...state.skills.disabled] }, presence: { ...state.presence }, voice: { ...state.voice }, cli: state.cli ? { ...state.cli } : null, lastSelection: state.lastSelection ? { ...state.lastSelection } : null, mataDewa: MATA_DEWA.sanitizeSettings(state.mataDewa), cognitive: { ...state.cognitive }, pandawa: TEAM.sanitize(state.pandawa), tokenBudget: { ...state.tokenBudget }, automation: { ...state.automation }, revision: state.revision, updatedAt: state.updatedAt }),
     cognitive: () => ({ ...state.cognitive }),
     pandawa: () => TEAM.sanitize(state.pandawa),
     tokenBudget: () => ({ ...state.tokenBudget }),
+    automation: () => ({ ...state.automation }),
     cli: () => ({ cli: state.cli ? { ...state.cli } : null, defaults: CLI_DEFAULTS(), lastSelection: state.lastSelection ? { ...state.lastSelection } : null, revision: state.revision, updatedAt: state.updatedAt }),
     // Called by POST /api/r9/provider after Core accepted a selection (the selection itself stays in the registry).
     recordSelection(provider, model) { if (!validSelection({ provider, model })) return; if (state.lastSelection?.provider === provider && state.lastSelection?.model === model) return; state.lastSelection = { provider, model }; save(); },
@@ -213,7 +224,7 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
       if (input.skills !== undefined) {
         const s = input.skills || {};
         if (s.routing !== undefined && !['auto', 'off'].includes(s.routing)) throw fail(400, 'SKILL_ROUTING_INVALID');
-        if (s.disabled !== undefined && (!Array.isArray(s.disabled) || s.disabled.length > 64 || s.disabled.some(n => !NAME.test(n)))) throw fail(400, 'SKILLS_INVALID');
+        if (s.disabled !== undefined && (!Array.isArray(s.disabled) || s.disabled.length > 512 || s.disabled.some(n => !NAME.test(n)))) throw fail(400, 'SKILLS_INVALID');
         next.skills = { routing: s.routing ?? next.skills.routing, disabled: s.disabled ? [...new Set(s.disabled)] : next.skills.disabled };
       }
       if (input.presence !== undefined) {
@@ -238,8 +249,14 @@ function createCoreSettings({ file, isProtected, skillsDir = path.join(path.dirn
         if (!tb || typeof tb !== 'object' || Array.isArray(tb) || Object.keys(tb).some(k => !TOKEN_BUDGET_RULES[k] || !TOKEN_BUDGET_RULES[k](tb[k]))) throw fail(400, 'TOKEN_BUDGET_INVALID');
         next.tokenBudget = { ...next.tokenBudget, ...tb };
       }
+      if (input.automation !== undefined) {
+        const a = input.automation;
+        if (!a || typeof a !== 'object' || Array.isArray(a) || Object.keys(a).some(k => !AUTOMATION_RULES[k] || !AUTOMATION_RULES[k](a[k]))) throw fail(400, 'AUTOMATION_SETTINGS_INVALID');
+        next.automation = { ...next.automation, ...a };
+      }
       if (input.cognitive !== undefined) next.cognitive = { ...next.cognitive, ...COGNITIVE.validate(input.cognitive) };
       state = next; save();
+      if (input.automation?.councilAuto === false) onCouncilOff?.();
       // Voice FX bridge: notify the host after a voice save so it can stage the
       // section into the voice runtime's configs/voice.json (voice-runtime-config.cjs).
       // Best-effort: the settings saved above stay the source of truth even if the

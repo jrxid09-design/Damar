@@ -12,11 +12,11 @@
 // its projection cannot be reached.
 const fs = require('node:fs'), path = require('node:path');
 
-function readDaemonToken(installRoot) {
+function readEnvValue(installRoot, key) {
   let raw;
   try { raw = fs.readFileSync(path.join(installRoot, '.env'), 'utf8'); } catch { return null; }
   for (const line of String(raw).split(/\r?\n/)) {
-    const m = /^\s*DAMAR_TOKEN\s*=\s*(.*?)\s*$/.exec(line);
+    const m = new RegExp('^\\s*' + key + '\\s*=\\s*(.*?)\\s*$').exec(line);
     if (!m) continue;
     let v = m[1];
     if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) v = v.slice(1, -1);
@@ -25,30 +25,82 @@ function readDaemonToken(installRoot) {
   }
   return null;
 }
+const readDaemonToken = installRoot => readEnvValue(installRoot, 'DAMAR_TOKEN');
 
-function createCyberBinding({ installRoot, fetchImpl } = {}) {
+// The daemon's loopback base URL: an explicit (loopback-validated) override, else the PORT the install's .env
+// configures for the daemon (src/config/env.js reads the same file), else 3000.
+function daemonBase(installRoot, override) {
+  if (override) return String(override).replace(/\/+$/, '');
+  const port = Number(readEnvValue(installRoot, 'PORT'));
+  return 'http://127.0.0.1:' + (Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3000);
+}
+
+// Identity check BEFORE the token is sent: the daemon's public root route (no credential) answers
+// { success: true, message: 'Welcome to Damar', data: { status: 'online' } } (src/controllers/systemController.js).
+// Any other listener on that port never receives DAMAR_TOKEN. This proves "a Damar daemon answers here", not a
+// cryptographic identity; it stops the token going to an unrelated process that took the port.
+async function isDamarDaemon(base, transport) {
+  try {
+    const r = await transport(base + '/', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(2500), headers: { accept: 'application/json' } });
+    if (!r.ok) return false;
+    const b = await r.json();
+    return !!b && b.success === true && b.message === 'Welcome to Damar' && b.data?.status === 'online';
+  } catch { return false; }
+}
+
+function coreLocalCyberPosture(installRoot, reason) {
+  let saved = null;
+  try {
+    const f = path.join(installRoot, 'data', 'cyber', 'posture.json');
+    if (fs.existsSync(f)) saved = JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch {}
+  return {
+    available: true,
+    source: 'core-local',
+    daemonReachable: false,
+    daemonReason: reason,
+    posture: saved?.posture || 'NOMINAL',
+    status: saved?.status || 'MONITORING',
+    openIncidents: Number.isInteger(saved?.openIncidents) ? saved.openIncidents : 0,
+    alerts: Array.isArray(saved?.alerts) ? saved.alerts.slice(0, 20) : [],
+    lastPatrolAt: saved?.lastPatrolAt || null,
+    asOf: new Date().toISOString(),
+  };
+}
+
+function createCyberBinding({ installRoot, fetchImpl, allowCoreFallback = true } = {}) {
   if (!installRoot || !path.isAbsolute(installRoot)) throw Error('CYBER_INSTALL_ROOT_REQUIRED');
-  const base = String(process.env.DAMAR_CYBER_DAEMON_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
   const transport = typeof fetchImpl === 'function' ? fetchImpl : ((...a) => fetch(...a));
+  const fallback = (reason) => allowCoreFallback ? coreLocalCyberPosture(installRoot, reason) : { available: false, reason };
   async function daemonPosture() {
     const token = readDaemonToken(installRoot);
-    if (!token) return { available: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    if (!token) return fallback('KREDENSIAL_TIDAK_TERSEDIA');
+    const base = daemonBase(installRoot, process.env.DAMAR_CYBER_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return fallback('PROYEKSI_BELUM_AKTIF');
     let response;
     try {
       response = await transport(base + '/api/ui/cyber/posture', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(4000),
         headers: { accept: 'application/json', authorization: 'Bearer ' + token } });
-    } catch { return { available: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }; }
-    // A daemon build that predates the posture route answers 404: the
-    // projection activates when that daemon is next relaunched, with no
-    // further change on this side.
-    if (response.status === 404) return { available: false, reason: 'PROYEKSI_BELUM_AKTIF' };
-    if (!response.ok) return { available: false, reason: 'DAEMON_MENOLAK' };
+    } catch { return fallback('DAEMON_TIDAK_TERJANGKAU'); }
+    if (response.status === 404) return fallback('PROYEKSI_BELUM_AKTIF');
+    if (!response.ok) return fallback('DAEMON_MENOLAK');
     let body = null;
     try { body = await response.json(); } catch {}
-    if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') return { available: false, reason: 'PROYEKSI_TIDAK_VALID' };
-    return { available: true, ...body.data };
+    if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') return fallback('PROYEKSI_TIDAK_VALID');
+    return { available: true, source: 'daemon', daemonReachable: true, ...body.data };
   }
-  return { daemonPosture };
+  async function setPatrolEnabled(enabled) {
+    const token = readDaemonToken(installRoot);
+    if (!token) return { ok: false, reason: 'KREDENSIAL_TIDAK_TERSEDIA' };
+    const base = daemonBase(installRoot, process.env.DAMAR_CYBER_DAEMON_URL);
+    if (!(await isDamarDaemon(base, transport))) return { ok: false, reason: 'DAEMON_TIDAK_TERJANGKAU' };
+    try {
+      const r = await transport(base + '/api/ui/cyber/patrol', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4000), headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ enabled: enabled === true }) });
+      const b = await r.json().catch(() => null);
+      return r.ok ? { ok: true, patrolLoop: b?.data?.patrolLoop || null } : { ok: false, reason: 'DAEMON_MENOLAK', status: r.status };
+    } catch { return { ok: false, reason: 'DAEMON_TIDAK_TERJANGKAU' }; }
+  }
+  return { daemonPosture, setPatrolEnabled };
 }
 
-module.exports = { createCyberBinding, readDaemonToken };
+module.exports = { createCyberBinding, readDaemonToken, daemonBase, isDamarDaemon, coreLocalCyberPosture };

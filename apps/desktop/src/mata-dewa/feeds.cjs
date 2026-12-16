@@ -107,9 +107,10 @@ const FEEDS = Object.freeze({
   // own tsunami-potential wording (`potensi`) is carried verbatim on every
   // item and relayed, never rewritten (see the tsunami-relay rule).
   bmkgEarthquakes: {
-    label: 'Gempa bumi (BMKG)', host: 'data.bmkg.go.id', perArea: false, minRefreshSec: 60, defaultRefreshSec: 300, maxBytes: 1024 * 1024,
+    label: 'Gempa bumi (BMKG)', host: 'www.bmkg.go.id', perArea: false, minRefreshSec: 60, defaultRefreshSec: 300, maxBytes: 1024 * 1024,
     attribution: 'BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)', license: 'Data terbuka BMKG', commercial: 'yes', limits: 'No key. Recent M5+ list plus the latest quake, republished by BMKG from its TEWS network.',
-    url: () => 'https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json',
+    // BMKG moved the open-data JSON here (2026-12: data.bmkg.go.id 301s to this path, same Infogempa shape)
+    url: () => 'https://www.bmkg.go.id/publik/gempa/m5',
     parse: text => normalizeBmkgQuakes(JSON.parse(text)).map(g => ({ id: g.id, lat: round(g.lat, 3), lon: round(g.lon, 3), depthKm: g.depthKm, magnitude: g.magnitude,
       place: str(g.place, 160), time: g.time, potensi: str(g.potensi, 200), source: 'BMKG' })).filter(g => g.lat !== null && g.lon !== null).slice(0, 100),
   },

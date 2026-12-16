@@ -22,14 +22,18 @@
 class DamarIslandFSM {
   constructor({
     orbMorphAfterMs = 120000,    // Owner default 2026-11-27: orb 120 detik tanpa percakapan -> notch
-    morphMs = 620,               // durasi transisi visual orb -> notch saja
+    morphMs = 620,               // durasi transisi visual orb -> notch
+    orbIntroMs = 3000,           // Owner 2026-12-08: dari orb LANGSUNG ke intro expand notch (3 detik), lalu mengecil ke compact
     notchHideAfterMs = 1800000   // Owner default 2026-11-27: notch tampil 1800 detik -> sembunyi penuh (hover wake di strip atas membangunkannya lagi)
   } = {}) {
     this.state = 'hidden';
     this.orbMorphAfterMs = orbMorphAfterMs;
     this.morphMs = morphMs;
+    this.orbIntroMs = orbIntroMs;
     this.notchHideAfterMs = notchHideAfterMs;
     this.onTransition = null;
+    this.onOrbIntroComplete = null;
+    this.canCollapseOrbIntro = null;
     this.timers = new Map();
     // Coucou alert parity: an unanswered permission PINS the island open -
     // the hide timer must not take it away before the Owner decides.
@@ -38,16 +42,18 @@ class DamarIslandFSM {
 
   setPinned(v) {
     this.pinned = !!v;
-    if (this.pinned) this.clear('notchHide');
+    if (this.pinned) { this.clear('notchHide'); this.clear('orbIntro'); }
     else if (this.state === 'compact' || this.state === 'expanded') this.scheduleNotchHide();
   }
 
-  setIntervals({ orbMorphAfterMs, morphMs, notchHideAfterMs } = {}) {
+  setIntervals({ orbMorphAfterMs, morphMs, orbIntroMs, notchHideAfterMs } = {}) {
+    const orbChanged = Number.isFinite(orbMorphAfterMs) && orbMorphAfterMs >= 0 && orbMorphAfterMs !== this.orbMorphAfterMs;
     if (Number.isFinite(orbMorphAfterMs) && orbMorphAfterMs >= 0) this.orbMorphAfterMs = orbMorphAfterMs;
     if (Number.isFinite(morphMs) && morphMs >= 0) this.morphMs = morphMs;
+    if (Number.isFinite(orbIntroMs) && orbIntroMs >= 0) this.orbIntroMs = orbIntroMs;
     if (Number.isFinite(notchHideAfterMs) && notchHideAfterMs >= 0) this.notchHideAfterMs = notchHideAfterMs;
-    // Reschedule sesuai state kini (dipakai pengujian; produksi memakai default Owner).
-    if (this.state === 'orb') this.scheduleOrbMorph();
+    // Reschedule orbMorph hanya bila durasi benar-benar berubah atau belum terjadwal (jangan me-reset hitung mundur yang sedang berjalan).
+    if (this.state === 'orb' && (orbChanged || !this.timers.has('orbMorph'))) this.scheduleOrbMorph();
     if (this.state === 'compact' || this.state === 'expanded') this.scheduleNotchHide();
   }
 
@@ -73,10 +79,15 @@ class DamarIslandFSM {
   }
 
   wakeFromOrb() {
+    // Owner 2026-12-08: dari idle orb transisi LANGSUNG ke intro expand notch,
+    // dan sesudah intro expand selesai barulah mengecil ke notch kecil (compact).
     if (this.state !== 'orb') return;
     this.cancelTimers();
-    this.transition('morph');
-    this.schedule('morph', this.morphMs, () => {
+    this.transition('expanded');
+    this.schedule('orbIntro', this.orbIntroMs, () => {
+      this.onOrbIntroComplete?.();
+      if (this.state !== 'expanded' || this.pinned) return;
+      if (typeof this.canCollapseOrbIntro === 'function' && !this.canCollapseOrbIntro()) return;
       this.transition('compact');
     });
   }
@@ -108,7 +119,11 @@ class DamarIslandFSM {
   }
 
   pointerLeft() {
-    if (this.state === 'expanded') { this.transition('compact'); this.notchActivity(); }
+    if (this.state === 'expanded') {
+      if (this.timers.has('orbIntro')) { this.notchActivity(); return; }
+      this.transition('compact');
+      this.notchActivity();
+    }
     // Compact TIDAK sembunyi karena pointer pergi: masa tampil notch diatur
     // timer notchHideSec (Owner: 1800 detik); pointer pergi hanya mengulang
     // jendela timernya. Sembunyi pasif lain: dismiss eksplisit / timer.
@@ -119,7 +134,7 @@ class DamarIslandFSM {
     if (this.state === 'hidden') this.reveal();
     else if (this.state === 'orb') this.reveal();
     else if (this.state === 'compact') { this.transition('expanded'); this.notchActivity(); }
-    else if (this.state === 'expanded') { this.transition('compact'); this.notchActivity(); }
+    else if (this.state === 'expanded') { this.clear('orbIntro'); this.transition('compact'); this.notchActivity(); }
   }
 
   dismiss() {
@@ -145,6 +160,7 @@ class DamarIslandFSM {
     if (!['hidden', 'orb', 'morph', 'compact', 'expanded'].includes(next) || this.state === next) return;
     const previous = this.state;
     this.state = next;
+    if (next !== 'expanded') this.clear('orbIntro');
     if (next === 'compact' || next === 'expanded') this.scheduleNotchHide();
     else this.clear('notchHide');
     this.onTransition?.(previous, next);

@@ -102,7 +102,7 @@ function createGateway({ file, registry, router, budget, now = Date.now }) {
       return res.end(typeof r.value.data === 'string' ? r.value.data : JSON.stringify(r.value.data));
     } catch (error) { return oaiError(res, error.status || 500, error.message, error.message); }
   }
-  async function stop() { if (!server) return; const s = server; server = null; listening = null; await new Promise(ok => s.close(() => ok())); s.closeAllConnections?.(); }
+  async function stop() { if (!server) return; const s = server; server = null; listening = null; try { s.closeIdleConnections?.(); s.closeAllConnections?.(); } catch {} await new Promise(ok => s.close(() => ok())); }
   async function start() {
     await stop();
     if (!state.settings.enabled) return null;

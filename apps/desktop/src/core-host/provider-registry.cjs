@@ -14,6 +14,7 @@ const CONNECTION_ID = /^(?!combos$)[a-z0-9](?:[a-z0-9]|-(?!-)){0,31}$/;
 const LABEL = /^[^\x00-\x1f\x7f]{1,64}$/;
 const safeModel = v => typeof v === 'string' && /^[A-Za-z0-9._:\/@+-]{1,128}$/.test(v);
 const DEFAULT_INJECTED_TOKENS = 4096, MAX_CONNECTIONS = 32, SCHEMA_VERSION = 2;
+const CATALOG_SYNC_INTERVAL_MS = 15 * 60 * 1000, SNAPSHOT_SCHEMA_VERSION = 1;
 // Static list used only to prefill the "add connection" form; never connected automatically.
 // Base URLs checked against each vendor's documentation on 2026-11-21. Unverified: LM Studio's port (1234 is the
 // documented example, not a guaranteed default; the server reuses the last port used).
@@ -33,11 +34,62 @@ const PRESETS = Object.freeze([
 ].map(Object.freeze));
 const fail = (message, status) => { throw Object.assign(Error(message), { status }); };
 
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = new Array(n + 1), curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+function modelSimilarity(target, candidate) {
+  const a = String(target || '').toLowerCase(), b = String(candidate || '').toLowerCase();
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const tokA = new Set(a.split(/[/\-_.:@+]+/).filter(Boolean));
+  const tokB = new Set(b.split(/[/\-_.:@+]+/).filter(Boolean));
+  let inter = 0;
+  for (const t of tokA) if (tokB.has(t)) inter++;
+  const dice = (tokA.size + tokB.size) ? (2 * inter) / (tokA.size + tokB.size) : 0;
+  const baseA = a.includes('/') ? a.slice(a.lastIndexOf('/') + 1) : a;
+  const baseB = b.includes('/') ? b.slice(b.lastIndexOf('/') + 1) : b;
+  const baseSim = 1 - levenshtein(baseA, baseB) / Math.max(baseA.length, baseB.length, 1);
+  const fullSim = 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
+  const prefA = a.includes('/') ? a.slice(0, a.indexOf('/')) : '';
+  const prefB = b.includes('/') ? b.slice(0, b.indexOf('/')) : '';
+  const prefBonus = prefA && prefA === prefB ? 0.05 : 0;
+  return dice * 0.45 + baseSim * 0.35 + fullSim * 0.15 + prefBonus;
+}
+function suggestModels(target, candidates, limit = 3) {
+  if (!target || !Array.isArray(candidates) || !candidates.length) return [];
+  return [...new Set(candidates)]
+    .filter(c => c && c !== target)
+    .map(c => ({ id: c, score: modelSimilarity(target, c) }))
+    .sort((x, y) => (y.score - x.score) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    .slice(0, limit)
+    .map(x => x.id);
+}
+
 async function fetchModels(baseUrl, apiKey) {
   let r;
-  try { r = await fetch(baseUrl.replace(/\/$/, '') + '/models', { redirect: 'error', signal: AbortSignal.timeout(8000), headers: apiKey ? { authorization: 'Bearer ' + apiKey } : {} }); }
+  try { r = await fetch(baseUrl.replace(/\/$/, '') + '/models', { redirect: 'error', signal: AbortSignal.timeout(8000), headers: { accept: 'application/json', 'user-agent': 'DAMAR/1.0', ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}) } }); }
   catch (error) { fail(error.name === 'TimeoutError' ? 'PROVIDER_METADATA_TIMEOUT' : 'PROVIDER_UNREACHABLE', 424); }
-  if (r.status === 401 || r.status === 403) fail('PROVIDER_AUTH_REQUIRED', 424);
+  if (r.status === 401 || r.status === 403) {
+    // Surface the provider's own verdict (e.g. omop invalid_api_key: renew
+    // subscription) instead of a generic auth error the Owner cannot act on.
+    let detail = '';
+    try { const b = JSON.parse(await r.text()); detail = String(b?.error?.message || b?.error?.code || b?.message || '').slice(0, 300); } catch {}
+    throw Object.assign(Error('PROVIDER_KEY_REJECTED'), { status: 424, detail: detail || ('HTTP ' + r.status) });
+  }
   if (!r.ok) fail('PROVIDER_METADATA_HTTP_' + r.status, 424);
   const text = await r.text(); if (text.length > 1 << 20) fail('PROVIDER_METADATA_TOO_LARGE', 424);
   let body; try { body = JSON.parse(text); } catch { fail('PROVIDER_METADATA_INVALID', 424); }
@@ -88,11 +140,40 @@ function loadConnections(file) {
     .filter(c => validConnection(c) && !seen.has(c.id) && seen.add(c.id)).slice(0, MAX_CONNECTIONS).map(c => ({ ...c, ...routerFields(c) })),
     combos: (Array.isArray(stored.combos) ? stored.combos : []).map(validCombo).filter(Boolean).slice(0, 64), routing, migration: null };
 }
+function writeCatalogSnapshots(file, snapshots) {
+  if (!file) return;
+  const out = {};
+  for (const [id, snap] of snapshots.entries()) {
+    if (!CONNECTION_ID.test(id) || !snap || snap.syncedAt === null) continue;
+    out[id] = { upstream: [...snap.upstream], vision: [...snap.vision], syncedAt: snap.syncedAt };
+  }
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ schemaVersion: SNAPSHOT_SCHEMA_VERSION, snapshots: out }), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {}
+  finally { try { fs.unlinkSync(tmp); } catch {} }
+}
+function loadCatalogSnapshots(file) {
+  const map = new Map();
+  const stored = readJson(file);
+  if (stored?.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || !stored.snapshots || typeof stored.snapshots !== 'object') return map;
+  for (const [id, raw] of Object.entries(stored.snapshots)) {
+    if (!CONNECTION_ID.test(id) || !raw || typeof raw !== 'object') continue;
+    const syncedAt = Number.isFinite(raw.syncedAt) && raw.syncedAt > 0 ? raw.syncedAt : null;
+    if (syncedAt === null) continue;
+    const upstream = [...new Set((Array.isArray(raw.upstream) ? raw.upstream : []).filter(safeModel))].slice(0, 512);
+    const vision = [...new Set((Array.isArray(raw.vision) ? raw.vision : []).filter(safeModel))].slice(0, 512);
+    map.set(id, { upstream, vision, syncedAt, lastAttemptAt: syncedAt, lastError: null });
+  }
+  return map;
+}
 // Sentinel base URL of the virtual `combos` provider: the canonical runtime is pointed here and the provider router
 // (provider-router.cjs) maps each request to the combo's real targets. Port 9 (discard) is never actually dialled.
 const COMBO_BASE = 'http://127.0.0.1:9/damar-combos/v1';
 
-function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keyStore = null, routeFile = null, modelGrants = null, now = Date.now }) {
+function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keyStore = null, routeFile = null, modelGrants = null, now = Date.now, syncIntervalMs = CATALOG_SYNC_INTERVAL_MS, defaultSelection = null }) {
   const entries = new Map();
   const liveLedger = [];
   for (const f of fixtures) entries.set(f.id, { id: f.id, label: 'Offline fixture ' + f.id.slice(-1).toUpperCase() + ' (deterministic, zero cost)', kind: 'offline-fixture', baseUrl: () => f.baseUrl(), executable: true, fixture: f, model: f.model });
@@ -103,6 +184,9 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     strategy: c.strategy || 'round-robin', maxConcurrency: c.maxConcurrency, keyMeta: c.keys || [], extraModels: c.models || [], aliases: c.aliases || {} }; entries.set(c.id, e); return e; };
   const loaded = loadConnections(routeFile);
   const healthFile = routeFile ? path.join(path.dirname(routeFile), 'provider-health.json') : null;
+  const snapshotFile = routeFile ? path.join(path.dirname(routeFile), 'provider-catalog-snapshots.json') : null;
+  const snapshots = loadCatalogSnapshots(snapshotFile);
+  const persistSnapshots = () => writeCatalogSnapshots(snapshotFile, snapshots);
   const pool = createKeyPool({ now, routing: loaded.routing, health: readJson(healthFile) || {} });
   let combos = loaded.combos;
   const live = () => [...entries.values()].filter(e => e.kind === 'live' && !e.virtual);
@@ -113,6 +197,7 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
   for (const c of loaded.connections) {
     const e = addLive(c); const k = keyStore?.load(c.id); if (k) keys.set(c.id, k);
     for (const m of e.keyMeta) { const s = keyStore?.load(c.id + '--' + m.kid); if (s) secrets.set(c.id + '--' + m.kid, s); }
+    if (snapshots.has(c.id)) modelCache.set(c.id, [...snapshots.get(c.id).upstream]);
     syncPool(c.id);
   }
   const syncCombos = () => { if (combos.length && !entries.has('combos')) entries.set('combos', { id: 'combos', label: 'Combos (virtual models with fallback)', kind: 'live', virtual: true, url: COMBO_BASE, baseUrl: () => COMBO_BASE, injectedTokens: DEFAULT_INJECTED_TOKENS, executable: false, reason: 'LIVE_INFERENCE_NOT_AUTHORIZED', model: null, ledger: liveLedger });
@@ -141,12 +226,124 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
   const modelCapabilities = new Map();
   const anyKey = id => keys.get(id) || entries.get(id)?.keyMeta?.filter(k => k.enabled).map(k => secrets.get(id + '--' + k.kid)).find(Boolean) || null;
   const hasAnyKey = id => keys.has(id) || !!entries.get(id)?.keyMeta?.some(k => secrets.has(id + '--' + k.kid));
+  const recordSnapshotSuccess = (id, ids) => {
+    const t = now();
+    const upstream = [...ids];
+    const vision = [...(ids.vision || [])];
+    snapshots.set(id, { upstream, vision, syncedAt: t, lastAttemptAt: t, lastError: null });
+    modelCache.set(id, [...upstream]);
+    persistSnapshots();
+  };
+  const recordSnapshotFailure = (id, error) => {
+    const t = now();
+    const msg = String(error?.message || 'PROVIDER_SYNC_FAILED');
+    const prev = snapshots.get(id);
+    if (prev) { prev.lastAttemptAt = t; prev.lastError = msg; }
+    else snapshots.set(id, { upstream: [], vision: [], syncedAt: null, lastAttemptAt: t, lastError: msg });
+  };
+  const snapshotIds = id => {
+    const snap = snapshots.get(id);
+    if (!snap || snap.syncedAt === null) return null;
+    const out = [...snap.upstream];
+    out.vision = new Set(snap.vision);
+    return out;
+  };
+  const catalogStatus = id => {
+    const snap = snapshots.get(id) || null;
+    const syncedAt = snap?.syncedAt ?? null;
+    const lastAttemptAt = snap?.lastAttemptAt ?? null;
+    const lastError = snap?.lastError ?? null;
+    const snapshotAgeMs = syncedAt !== null ? Math.max(0, now() - syncedAt) : null;
+    const stale = lastError !== null || (snapshotAgeMs !== null && snapshotAgeMs > syncIntervalMs);
+    return { syncedAt, lastAttemptAt, stale, snapshotAgeMs, lastError, upstreamCount: snap ? snap.upstream.length : 0 };
+  };
   // Metadata with an explicit key, or (key undefined) with the connection's keys in order until one is accepted.
   const fetchFor = async (id, url, key) => {
     const candidates = key !== undefined ? [key] : [keys.get(id), ...(entries.get(id)?.keyMeta || []).filter(k => k.enabled).map(k => secrets.get(id + '--' + k.kid))].filter(Boolean);
     let ids, last;
-    for (const k of candidates.length ? candidates : [null]) { try { ids = await fetchModels(url, k); break; } catch (e) { if (e.message !== 'PROVIDER_AUTH_REQUIRED') throw e; last = e; } }
-    if (!ids) throw last; modelCache.set(id, [...ids]); return ids; };
+    try {
+      for (const k of candidates.length ? candidates : [null]) { try { ids = await fetchModels(url, k); break; } catch (e) { if (e.message !== 'PROVIDER_AUTH_REQUIRED' && e.message !== 'PROVIDER_KEY_REJECTED') throw e; last = e; } }
+      if (!ids) throw last;
+    } catch (e) {
+      if (key === undefined && entries.has(id)) recordSnapshotFailure(id, e);
+      throw e;
+    }
+    recordSnapshotSuccess(id, ids);
+    return ids; };
+  const syncConnection = async id => {
+    const e = entries.get(id);
+    if (!e || e.kind !== 'live' || e.virtual || !e.baseUrl()) return null;
+    try {
+      await fetchFor(id, e.baseUrl());
+      return { ok: true, id, ...catalogStatus(id) };
+    } catch (error) {
+      return { ok: false, id, error: String(error?.message || 'PROVIDER_SYNC_FAILED'), ...catalogStatus(id) };
+    }
+  };
+  const syncAll = () => Promise.all(live().map(e => syncConnection(e.id)));
+  let bootSyncTimer = null, periodicSyncTimer = null, bootSyncIsImmediate = false;
+  const stopCatalogSync = () => {
+    if (bootSyncTimer !== null) {
+      if (bootSyncIsImmediate) clearImmediate(bootSyncTimer);
+      else clearTimeout(bootSyncTimer);
+      bootSyncTimer = null;
+    }
+    if (periodicSyncTimer !== null) { clearInterval(periodicSyncTimer); periodicSyncTimer = null; }
+  };
+  const startCatalogSync = ({ intervalMs = syncIntervalMs, initialDelayMs = 0 } = {}) => {
+    stopCatalogSync();
+    if (initialDelayMs > 0) {
+      bootSyncIsImmediate = false;
+      bootSyncTimer = setTimeout(() => { bootSyncTimer = null; syncAll().catch(() => {}); }, initialDelayMs);
+    } else {
+      bootSyncIsImmediate = true;
+      bootSyncTimer = setImmediate(() => { bootSyncTimer = null; syncAll().catch(() => {}); });
+    }
+    bootSyncTimer.unref?.();
+    if (Number.isFinite(intervalMs) && intervalMs > 0) {
+      periodicSyncTimer = setInterval(() => { syncAll().catch(() => {}); }, intervalMs);
+      periodicSyncTimer.unref?.();
+    }
+  };
+  const catalogEntries = id => {
+    const e = entries.get(id);
+    if (!e) return [];
+    if (e.virtual) return combos.map(c => ({ id: c.id, source: 'combo', upstreamMissing: false }));
+    if (e.kind !== 'live') return (modelCache.get(e.id) || []).map(m => ({ id: m, source: 'fixture', upstreamMissing: false }));
+    const snap = snapshots.get(e.id);
+    const hasSynced = !!snap && snap.syncedAt !== null;
+    const upstream = hasSynced ? snap.upstream : [];
+    const upstreamSet = new Set(upstream);
+    const seen = new Set();
+    const out = [];
+    for (const m of upstream) if (!seen.has(m)) { seen.add(m); out.push({ id: m, source: 'upstream', upstreamMissing: false }); }
+    for (const m of e.extraModels) if (!seen.has(m)) { seen.add(m); out.push({ id: m, source: 'extra', upstreamMissing: hasSynced && !upstreamSet.has(m) }); }
+    for (const [aliasName, target] of Object.entries(e.aliases)) {
+      if (!seen.has(aliasName)) { seen.add(aliasName); out.push({ id: aliasName, source: 'alias', target, upstreamMissing: hasSynced && !upstreamSet.has(target) }); }
+    }
+    return out;
+  };
+  const activeModelMissing = () => {
+    let checkId = null, checkModel = null, source = null;
+    const activeEntry = entries.get(active);
+    if (activeEntry && activeEntry.kind === 'live' && !activeEntry.virtual && activeEntry.model) {
+      checkId = activeEntry.id; checkModel = activeEntry.model; source = 'active';
+    } else if (typeof defaultSelection === 'function') {
+      const sel = defaultSelection();
+      if (sel && typeof sel.provider === 'string' && typeof sel.model === 'string') {
+        checkId = sel.provider; checkModel = sel.model; source = 'default';
+      }
+    }
+    if (!checkId || !checkModel) return null;
+    const e = entries.get(checkId);
+    if (!e || e.kind !== 'live' || e.virtual) return null;
+    const snap = snapshots.get(e.id);
+    if (!snap || snap.syncedAt === null) return null;
+    if (snap.upstream.includes(checkModel)) return null;
+    if (e.extraModels.includes(checkModel)) return null;
+    if (Object.hasOwn(e.aliases, checkModel)) return null;
+    return { connection: e.id, model: checkModel, source, syncedAt: snap.syncedAt, suggestions: suggestModels(checkModel, snap.upstream, 3) };
+  };
   // Selectable model ids of a connection: its /models list + Owner-added models + aliases (combos: the combo ids).
   const withCatalog = (e, ids) => { if (e.virtual) { const out = combos.map(c => c.id); out.vision = new Set(); return out; }
     const out = [...new Set([...ids, ...e.extraModels, ...Object.keys(e.aliases)])]; out.vision = ids.vision || new Set(); return out; };
@@ -159,7 +356,7 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       grant: !e.virtual && granted ? { model: g.model, expiresAt: g.expiresAt } : null, grantStatus: e.kind !== 'live' ? 'not-required' : granted ? 'granted' : g ? 'needs-new-grant' : 'none',
       reason: executable(e) ? null : e.reason || 'LIVE_MODEL_NOT_AUTHORIZED', hasKey: hasAnyKey(e.id), keyRemembered: !!keyStore?.has(e.id), model: e.model,
       ...(e.kind === 'live' && !e.virtual ? { strategy: e.strategy, maxConcurrency: e.maxConcurrency || pool.routing().maxConcurrency, keys: pool.view(e.id).keys.map(({ kid, suffix, enabled, status, health }) => ({ kid, suffix, enabled, status, lastOk: health.lastOk, lastError: health.lastError, cooldownUntil: health.cooldownUntil || null })),
-        extraModels: [...e.extraModels], aliases: { ...e.aliases } } : {}),
+        extraModels: [...e.extraModels], aliases: { ...e.aliases }, catalogSync: catalogStatus(e.id) } : {}),
       capabilities: { imageInput: modelCapabilities.get(`${e.id}/${e.model}`) || 'unverified' } }; };
   const get = id => { const e = entries.get(id); if (!e) fail('UNKNOWN_PROVIDER', 400); return e; };
   const getLive = id => { const e = get(id); if (e.kind !== 'live' || e.virtual) fail('FIXTURE_HAS_NO_CREDENTIAL', 400); return e; };
@@ -171,9 +368,11 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
   return {
     migration: loaded.migration,
     pool, persistHealth, resolveModel, comboTargets, COMBO_BASE,
+    syncConnection, syncAll, startCatalogSync, stopCatalogSync, catalogStatus, catalogEntries, activeModelMissing,
     list: () => { const selected = entries.get(active); return { active, configurationVersion: configurationVersion(), providers: [...entries.values()].map(view), presets: PRESETS,
       combos: combos.map(c => ({ ...c, available: comboTargets(c.id).map(t => t.id + '/' + t.model) })), routing: pool.routing(),
-      onboarding: entries.size ? null : 'CONNECT_A_PROVIDER', liveInferenceAuthorized: selected?.kind === 'live' && executable(selected) === true }; },
+      onboarding: entries.size ? null : 'CONNECT_A_PROVIDER', liveInferenceAuthorized: selected?.kind === 'live' && executable(selected) === true,
+      activeModelMissing: activeModelMissing() }; },
     active: () => { const e = entries.get(active); if (!e) return NONE();
       return { id: e.id, baseUrl: e.baseUrl(), model: e.model, executable: executable(e), limits: authorization(e.id, e.baseUrl(), e.model)?.limits, reason: executable(e) ? null : e.reason || 'LIVE_MODEL_NOT_AUTHORIZED', kind: e.kind, ...(e.virtual ? { virtual: true } : {}), ledger: e.fixture?.ledger || e.ledger || [], injectedTokens: e.injectedTokens ?? DEFAULT_INJECTED_TOKENS, capabilities: { imageInput: modelCapabilities.get(`${e.id}/${e.model}`) || 'unverified' } }; },
     // Routing targets for one selection: a connection (+ alias resolution) or a combo (fallback order; round-robin
@@ -187,8 +386,10 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     // Gateway catalog: `<connection>/<model>` for every grant-covered model of every connection, plus combos.
     catalog() {
       const out = [];
-      for (const e of live()) for (const m of withCatalog(e, modelCache.get(e.id) || [])) if (grantAuth(e.id, e.baseUrl(), m)) out.push({ id: e.id + '/' + m, owned_by: e.id, connection: e.id, model: m });
-      for (const c of combos) if (comboTargets(c.id).length) out.push({ id: c.id, owned_by: 'combos', connection: 'combos', model: c.id });
+      for (const e of live()) for (const entry of catalogEntries(e.id)) if (grantAuth(e.id, e.baseUrl(), entry.id)) {
+        out.push({ id: e.id + '/' + entry.id, owned_by: e.id, connection: e.id, model: entry.id, source: entry.source, upstreamMissing: entry.upstreamMissing, ...(entry.target ? { target: entry.target } : {}) });
+      }
+      for (const c of combos) if (comboTargets(c.id).length) out.push({ id: c.id, owned_by: 'combos', connection: 'combos', model: c.id, source: 'combo', upstreamMissing: false });
       return out;
     },
     // Pandawa team hook (pandawa-team.cjs): dispatch target for one connection + model; a live one is executable only
@@ -199,8 +400,17 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       if (id === 'combos') { const t = comboTargets(model)[0]; if (!t) return null; return { id: t.id, kind: 'live', baseUrl: t.baseUrl, apiKey: pool.pick(t.id)?.secret || anyKey(t.id), model: t.model, executable: true, ledger: liveLedger, via: 'combos/' + model }; }
       const e = entries.get(id); if (!e || !e.baseUrl() || !safeModel(model) || e.virtual) return null;
       return { id, kind: e.kind, baseUrl: e.baseUrl(), apiKey: e.kind === 'live' ? pool.pick(id)?.secret || anyKey(id) : null, model: resolveModel(id, model), executable: e.kind !== 'live' || !!authorization(id, e.baseUrl(), model), ledger: e.fixture?.ledger || e.ledger }; },
-    async models(id) { const e = get(id); if (!e.baseUrl()) fail('PROVIDER_NOT_CONNECTED', 409); if (e.virtual || e.kind !== 'live') return e.virtual ? withCatalog(e, []) : fetchModels(e.baseUrl(), null);
-      return withCatalog(e, await fetchFor(id, e.baseUrl())); },
+    async models(id) {
+      const e = get(id);
+      if (!e.baseUrl()) fail('PROVIDER_NOT_CONNECTED', 409);
+      if (e.virtual || e.kind !== 'live') return e.virtual ? withCatalog(e, []) : fetchModels(e.baseUrl(), null);
+      try { return withCatalog(e, await fetchFor(id, e.baseUrl())); }
+      catch (err) {
+        const cached = snapshotIds(id);
+        if (cached) return withCatalog(e, cached);
+        throw err;
+      }
+    },
     // Add a connection (unknown id + baseUrl) or change one (label, URL, key, allowance). The URL's /models metadata is
     // fetched before anything is accepted; nothing is changed on failure.
     async connect(id, { label, baseUrl, apiKey, remember, model, expectedVersion, injectedTokens } = {}) {
@@ -219,6 +429,9 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       if (remember !== undefined && typeof remember !== 'boolean') fail('CONNECT_REQUEST_INVALID', 400);
       // Rename / allowance changes on an existing connection touch no endpoint (no /models fetch).
       const metadataOnly = !!existing && baseUrl === undefined && apiKey === undefined && model === undefined && remember === undefined;
+      // Remote https endpoints need a key (new or already stored); fail clearly instead of probing /models
+      // unauthenticated and surfacing a generic upstream 401. Model stays optional at connect time.
+      if (!metadataOnly && /^https:\/\//.test(url) && apiKey === undefined && !hasAnyKey(id)) fail('PROVIDER_AUTH_REQUIRED', 424);
       const models = metadataOnly ? null : withCatalog(existing || { extraModels: [], aliases: {} }, await fetchFor(id, url, apiKey));
       checkVersion(expectedVersion);
       if (model !== undefined && !authorization(id, url, model)) fail('LIVE_MODEL_NOT_AUTHORIZED', 403);
@@ -257,12 +470,41 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       persist(live().filter(x => x.id !== id));
       revision++;
       keyStore?.forget(id); keys.delete(id); for (const k of e.keyMeta) { keyStore?.forget(id + '--' + k.kid); secrets.delete(id + '--' + k.kid); }
-      pool.drop(id); entries.delete(id); e.executable = false;
+      pool.drop(id); entries.delete(id); snapshots.delete(id); modelCache.delete(id); persistSnapshots(); e.executable = false;
       if (active === id) {
         active = fixtures[0]?.id || null;
         if (typeof applyLive === 'function') await applyLive({ id, baseUrl: e.baseUrl(), apiKey: null, model: null, revoked: true });
       }
       return { removed: id, active };
+    },
+    // Sync an OAuth subscription provider connection into the registry and ModelSync snapshot store.
+    // Never stores plaintext secrets in connections.json; uses DPAPI keyStore + in-memory pool.
+    syncOAuthConnection(id, { label, baseUrl, accessToken, models = [] } = {}) {
+      if (typeof id !== 'string' || !CONNECTION_ID.test(id)) fail('CONNECTION_ID_INVALID', 400);
+      if (typeof baseUrl !== 'string' || !BASE_URL.test(baseUrl)) fail('PROVIDER_URL_NOT_ALLOWED', 400);
+      if (!accessToken || !validKey(accessToken)) fail('INVALID_API_KEY_FORMAT', 400);
+      if (!keyStore) fail('KEY_STORE_UNAVAILABLE', 503);
+      const existing = entries.get(id);
+      if (!existing && live().length >= MAX_CONNECTIONS) fail('TOO_MANY_CONNECTIONS', 409);
+      const nextLabel = (typeof label === 'string' && LABEL.test(label.trim())) ? label.trim() : (existing?.label || id);
+      const nextTokens = existing?.injectedTokens ?? DEFAULT_INJECTED_TOKENS;
+      const cleanModels = [...new Set((Array.isArray(models) ? models : []).filter(safeModel))].slice(0, 256);
+      const pending = existing
+        ? { ...existing, label: nextLabel, url: baseUrl, injectedTokens: nextTokens }
+        : { id, label: nextLabel, url: baseUrl, injectedTokens: nextTokens, strategy: 'round-robin', keyMeta: [], extraModels: [], aliases: {} };
+      persist([...live().filter(e => e.id !== id), pending]);
+      revision++;
+      const e = existing || addLive({ id, label: nextLabel, baseUrl, injectedTokens: nextTokens });
+      Object.assign(e, { label: nextLabel, url: baseUrl, injectedTokens: nextTokens });
+      keyStore.save(id, accessToken);
+      keys.set(id, accessToken);
+      syncPool(id);
+      if (cleanModels.length) {
+        const snap = Object.assign([...cleanModels], { vision: new Set() });
+        recordSnapshotSuccess(id, snap);
+      }
+      if (!active) active = id;
+      return { ...view(e), models: cleanModels.length };
     },
     // ---- router-grade key management (secrets are write-only; views carry a masked suffix and health) ----
     addKeys(id, text) {
@@ -331,7 +573,9 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
       if (!e.baseUrl()) fail('PROVIDER_NOT_CONNECTED', 409);
       // Remote (https) endpoints need a key; local http endpoints (Ollama, LM Studio) may run without one.
       if (e.kind === 'live' && !e.virtual && typeof applyLive === 'function' && !hasAnyKey(id) && !/^http:\/\//.test(e.baseUrl())) fail('PROVIDER_AUTH_REQUIRED', 409);
-      const models = e.virtual ? withCatalog(e, []) : e.kind === 'live' ? withCatalog(e, await fetchFor(id, e.baseUrl())) : await fetchModels(e.baseUrl(), null);
+      const models = e.virtual ? withCatalog(e, []) : e.kind === 'live'
+        ? withCatalog(e, await fetchFor(id, e.baseUrl()).catch(err => { const cached = snapshotIds(id); if (cached) return cached; throw err; }))
+        : await fetchModels(e.baseUrl(), null);
       // Live models are never inferred from list order. Requiring an explicit metadata-backed id
       // prevents a credential Apply from silently authorizing whichever model the endpoint lists first.
       const chosen = model ?? (e.kind === 'live' ? null : (models.includes(e.model) ? e.model : models[0]));
@@ -355,4 +599,4 @@ function createProviderRegistry({ fixtures = [], applyFixture, applyLive, keySto
     },
   };
 }
-module.exports = { createProviderRegistry, fetchModels, loadConnections, writeConnections, validConnection, validCombo, BASE_URL, CONNECTION_ID, PRESETS, DEFAULT_INJECTED_TOKENS, COMBO_BASE };
+module.exports = { createProviderRegistry, fetchModels, loadConnections, writeConnections, loadCatalogSnapshots, writeCatalogSnapshots, suggestModels, validConnection, validCombo, BASE_URL, CONNECTION_ID, PRESETS, DEFAULT_INJECTED_TOKENS, COMBO_BASE, CATALOG_SYNC_INTERVAL_MS };

@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const path = require("node:path");
 
 const DamarError = require("./DamarError");
 
@@ -88,17 +89,34 @@ function throwLoop(toolId, kind, count, recovery) {
 
 }
 
+function formatScope(scopeOrExec = "global") {
+    if (typeof scopeOrExec === "string") {
+        const s = scopeOrExec.trim();
+        return s || "global";
+    }
+    if (!scopeOrExec || typeof scopeOrExec !== "object") return "global";
+    const base = String(scopeOrExec.sessionId ?? scopeOrExec.principalId ?? "global").trim() || "global";
+    const rawWs = scopeOrExec.workspace ?? scopeOrExec.root ?? scopeOrExec.cwd ?? null;
+    if (typeof rawWs === "string" && rawWs.trim()) {
+        const norm = path.resolve(rawWs.trim()).toLowerCase();
+        const wsHash = crypto.createHash("sha1").update(norm).digest("hex").slice(0, 12);
+        return `${base}|ws:${wsHash}`;
+    }
+    return base;
+}
+
 /**
  * Dipanggil SEBELUM eksekusi.
  * @param {string} toolId
  * @param {object} args
- * @param {string} [scope] identitas sesi/principal; default "global"
- *                         hanya untuk pemanggil non-interaktif.
+ * @param {string|object} [scope] identitas sesi/principal (atau objek { sessionId, workspace });
+ *                         default "global" hanya untuk pemanggil non-interaktif.
  */
 function assertNotLooping(toolId, args, scope = "global") {
 
     const now = Date.now();
-    const key = `${scope}::${toolId}:${hash(args)}`;
+    const resolvedScope = formatScope(scope);
+    const key = `${resolvedScope}::${toolId}:${hash(args)}`;
 
     // Sticky block aktif? → tolak tanpa mencatat ulang.
     const until = blocked.get(`call:${key}`) ?? 0;
@@ -133,7 +151,8 @@ function recordFailure(toolId, error, scope = "global") {
 
     const now = Date.now();
     const code = error?.code ?? error?.message?.slice(0, 60) ?? "unknown";
-    const key = `${scope}::${toolId}:${hash(code)}`;
+    const resolvedScope = formatScope(scope);
+    const key = `${resolvedScope}::${toolId}:${hash(code)}`;
 
     const until = blocked.get(`error:${key}`) ?? 0;
 
@@ -174,19 +193,26 @@ function reset(scope) {
         });
     }
 
-    const prefix = `${scope}::`;
+    const resolved = scope.trim();
+    const prefix = `${resolved}::`;
+    const wsPrefix = `${resolved}|ws:`;
+    const matchesScope = key => key.startsWith(prefix) || key.startsWith(wsPrefix);
 
     for (const map of [calls, errors]) {
         for (const key of [...map.keys()]) {
-            if (key.startsWith(prefix)) map.delete(key);
+            if (matchesScope(key)) map.delete(key);
         }
     }
 
-    // Kunci blocked berbentuk `${kind}:${scope}::tool:hash` — cocokkan
-    // TERSTRUKTUR per kind, bukan includes(prefix) yang bisa salah
-    // hapus bila scope muncul di tengah kunci milik scope lain.
+    // Kunci blocked berbentuk `${kind}:${scope}::tool:hash` (atau `${kind}:${session}|ws:${hash}::tool:hash`) —
+    // cocokkan TERSTRUKTUR per kind & batas delimiter agar tidak pernah menyentuh sesi lain.
     for (const key of [...blocked.keys()]) {
-        if (key.startsWith(`call:${prefix}`) || key.startsWith(`error:${prefix}`)) {
+        if (
+            key.startsWith(`call:${prefix}`) ||
+            key.startsWith(`error:${prefix}`) ||
+            key.startsWith(`call:${wsPrefix}`) ||
+            key.startsWith(`error:${wsPrefix}`)
+        ) {
             blocked.delete(key);
         }
     }
@@ -212,5 +238,5 @@ function state() {
     };
 }
 
-module.exports = { assertNotLooping, recordFailure, reset, resetAll, state };
+module.exports = { assertNotLooping, recordFailure, reset, resetAll, state, formatScope };
 

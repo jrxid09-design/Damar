@@ -11,14 +11,14 @@ const STOP_TIMEOUT_MS = 10000;
 function readStatus(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return { state: value.state, updatedAt: value.updatedAt, reason: value.reason || null, attempt: value.attempt || 0 };
-  } catch { return { state: 'UNKNOWN', updatedAt: null, reason: null, attempt: 0 }; }
+    return { state: value.state, updatedAt: value.updatedAt, reason: value.reason || null, attempt: value.attempt || 0, pid: Number.isInteger(value.pid) ? value.pid : null, previousPid: Number.isInteger(value.previousPid) ? value.previousPid : null };
+  } catch { return { state: 'UNKNOWN', updatedAt: null, reason: null, attempt: 0, pid: null, previousPid: null }; }
 }
 
 function writeStatus(file, value) {
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ state: value.state, updatedAt: new Date().toISOString(), reason: value.reason || null, attempt: value.attempt || 0 }), { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ state: value.state, updatedAt: new Date().toISOString(), reason: value.reason || null, attempt: value.attempt || 0, pid: Number.isInteger(value.pid) ? value.pid : null, previousPid: Number.isInteger(value.previousPid) ? value.previousPid : null }), { flag: 'wx', mode: 0o600 });
     fs.renameSync(tmp, file);
   } finally { try { fs.unlinkSync(tmp); } catch {} }
 }
@@ -34,6 +34,7 @@ function createChildBridge({ processRef = process, file, ackTimeoutMs = ACK_TIME
   });
   return {
     status: () => readStatus(file),
+    canRestart: () => Boolean(processRef.connected),
     reserve() {
       if (!processRef.connected) return Promise.resolve(false);
       const requestId = crypto.randomUUID();

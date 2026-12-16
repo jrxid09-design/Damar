@@ -135,7 +135,10 @@ def enumerate_windows(limit):
         if not user.IsWindowVisible(hwnd):
             return 1
         info = window_info(hwnd)
-        if info["title"].strip() or info["class"] in ("ConsoleWindowClass", "PseudoConsoleWindow"):
+        # Untitled windows are listed only when they are OWNED and enabled: dialogs some apps
+        # show without a caption (a confirmation over a document frame), not stray tool windows.
+        if (info["title"].strip() or info["class"] in ("ConsoleWindowClass", "PseudoConsoleWindow")
+                or (user.GetWindow(hwnd, GW_OWNER) and user.IsWindowEnabled(hwnd))):
             found.append(info)
         return 1
 
@@ -145,6 +148,109 @@ def enumerate_windows(limit):
 
 def foreground_info():
     return window_info(user.GetForegroundWindow())
+
+
+GW_OWNER = 4
+user.GetWindow.argtypes = [w.HWND, w.UINT]
+user.GetWindow.restype = w.HWND
+user.GetLastActivePopup.argtypes = [w.HWND]
+user.GetLastActivePopup.restype = w.HWND
+user.IsWindowEnabled.argtypes = [w.HWND]
+
+
+def _owned_by(hwnd, root):
+    """True when root is on hwnd's owner chain (dialogs owned by a frame, or by a dialog
+    owned by it). Bounded walk; a broken chain is simply not ownership."""
+    h = hwnd
+    for _ in range(8):
+        h = user.GetWindow(h, GW_OWNER)
+        if not h:
+            return False
+        if int(h) == int(root):
+            return True
+    return False
+
+
+def modal_state(hwnd):
+    """Generic modal detection for one top-level window (no title lists), read-only.
+    BLOCKED (strong signal): the window refuses input (IsWindowEnabled false), as Win32 modal
+    dialogs make their owner. The dialog holding it is the window's last active popup when that
+    is a different visible window; otherwise the enabled visible window it owns (owner chain);
+    otherwise an enabled visible window of the same process. Nested modals are followed to the
+    innermost enabled one.
+    POPUP (weak signal): the window stays enabled but its last active popup is a different
+    visible, enabled window it owns that holds the foreground. Toolkits that keep application
+    modality themselves (LibreOffice VCL dialogs are SALSUBFRAME top-levels owned by the frame)
+    look like this, and so does a non-modal tool window. The caller tells them apart by trying
+    to focus the window: a modal popup takes the foreground back (FOCUS_REFUSED); a non-modal
+    one does not."""
+    if not user.IsWindow(hwnd):
+        return {"ok": False, "error": "WINDOW_NOT_FOUND"}
+    target = window_info(hwnd)
+    target["enabled"] = bool(user.IsWindowEnabled(hwnd))
+    windows = enumerate_windows(200)
+    owned = []
+    for info in windows:
+        if info["hwnd"] != hwnd and _owned_by(info["hwnd"], hwnd):
+            info["enabled"] = bool(user.IsWindowEnabled(info["hwnd"]))
+            owned.append(info)
+    last = user.GetLastActivePopup(hwnd)
+    last = int(last) if last and int(last) != hwnd and user.IsWindowVisible(last) else None
+    blocking, how = None, None
+    if not target["enabled"]:
+        if last:
+            blocking, how = window_info(last), "last-active-popup"
+        else:
+            live = [o for o in owned if o["enabled"]]
+            if live:
+                blocking, how = live[0], "owner-chain"
+            else:
+                same = [i for i in windows if i["hwnd"] != hwnd and i["pid"] == target["pid"]
+                        and user.IsWindowEnabled(i["hwnd"])]
+                if same:
+                    blocking, how = same[0], "same-process"
+        for _ in range(4):
+            if not blocking or user.IsWindowEnabled(blocking["hwnd"]):
+                break
+            inner = user.GetLastActivePopup(blocking["hwnd"])
+            if not inner or int(inner) == blocking["hwnd"]:
+                break
+            blocking, how = window_info(int(inner)), how + "+nested"
+        if blocking is not None:
+            blocking["enabled"] = bool(user.IsWindowEnabled(blocking["hwnd"]))
+    popup = None
+    fg = int(user.GetForegroundWindow() or 0)
+    if target["enabled"] and last and user.IsWindowEnabled(last) and _owned_by(last, hwnd):
+        popup = window_info(last)
+        popup["holdsForeground"] = fg == last
+    return {"ok": True, "target": target, "blocked": not target["enabled"], "blocking": blocking,
+            "detectedBy": how, "popup": popup, "owned": [{k: o[k] for k in ("hwnd", "title", "class", "enabled")} for o in owned[:12]],
+            "foreground": fg}
+
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+kernel.OpenProcess.restype = w.HANDLE
+kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+kernel.CloseHandle.argtypes = [w.HANDLE]
+
+
+def process_image(hwnd):
+    """Executable path of the process owning one window (read-only)."""
+    info = window_info(hwnd) if user.IsWindow(hwnd) else None
+    if not info:
+        return {"ok": False, "error": "WINDOW_NOT_FOUND"}
+    handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, info["pid"])
+    if not handle:
+        return {"ok": False, "error": "PROCESS_OPEN_FAILED"}
+    try:
+        size = w.DWORD(1024)
+        buf = c.create_unicode_buffer(1024)
+        if not kernel.QueryFullProcessImageNameW(handle, 0, buf, c.byref(size)):
+            return {"ok": False, "error": "PROCESS_IMAGE_FAILED"}
+        return {"ok": True, "pid": info["pid"], "image": buf.value}
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def same_target(info, expect_hwnd, expect_title):
@@ -312,8 +418,7 @@ def _send_unicode_char(ch):
 UIA_HELPER_CANDIDATES = [
     os.environ.get("CU_UIA_HELPER") or "",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "uia-helper", "UiaHelper.exe"),
-    r"C:\Users\jrxid\cu-l5-test\tools\UiaHelper.exe",
-]
+]  # env override or the helper shipped beside this broker only; no machine-specific paths
 
 
 UIA_TIMEOUT_S = 30
@@ -608,17 +713,68 @@ def point_in_rect(rect, x, y):
     return l <= int(x) < r and t <= int(y) < b
 
 
+UOI_NAME = 2
+DESKTOP_READOBJECTS = 0x0001
+user.GetProcessWindowStation.restype = c.c_void_p
+user.GetUserObjectInformationW.argtypes = [c.c_void_p, c.c_int, c.c_void_p, w.DWORD, c.POINTER(w.DWORD)]
+user.OpenInputDesktop.restype = c.c_void_p
+user.OpenInputDesktop.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+user.CloseDesktop.argtypes = [c.c_void_p]
+
+
+def _object_name(handle):
+    if not handle:
+        return None
+    buf = c.create_unicode_buffer(256)
+    needed = w.DWORD(0)
+    if not user.GetUserObjectInformationW(handle, UOI_NAME, buf, c.sizeof(buf), c.byref(needed)):
+        return None
+    return buf.value
+
+
+def desktop_status():
+    """Whether this process can actually see and drive the user's desktop: an interactive
+    session (not Session 0), the interactive window station WinSta0, and an input desktop
+    this process may open that is the normal "Default" desktop (not the lock/UAC desktop)."""
+    session = w.DWORD(0xFFFFFFFF)
+    if not kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), c.byref(session)):
+        session = None
+    else:
+        session = int(session.value)
+    station = _object_name(user.GetProcessWindowStation())
+    handle = user.OpenInputDesktop(0, False, DESKTOP_READOBJECTS)
+    input_desktop = _object_name(handle)
+    if handle:
+        user.CloseDesktop(handle)
+    reason = None
+    if session == 0:
+        reason = "SESSION_0"
+    elif (station or "").lower() != "winsta0":
+        reason = "NON_INTERACTIVE_WINDOW_STATION"
+    elif input_desktop is None:
+        reason = "INPUT_DESKTOP_INACCESSIBLE"
+    elif input_desktop.lower() != "default":
+        reason = "INPUT_DESKTOP_NOT_DEFAULT"
+    return {"desktop": reason is None, "session": session, "station": station,
+            "inputDesktop": input_desktop, "reason": reason}
+
+
 def handle(command):
     """Execute ONE bounded broker command and return its JSON-able result dict."""
     op = command.get("op")
     try:
         if op == "hello":
-            return {"ok": True, "desktop": True,
-                              "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
+            return {"ok": True, **desktop_status(),
+                    "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]}
         elif op == "windows":
-            return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60))))}
+            return {"ok": True, "windows": enumerate_windows(min(200, int(command.get("limit", 60)))),
+                    "desktop": desktop_status()}
         elif op == "foreground":
             return {"ok": True, "foreground": foreground_info()}
+        elif op == "modal_state":
+            return modal_state(int(command["hwnd"]))
+        elif op == "process_image":
+            return process_image(int(command["hwnd"]))
         elif op == "focus":
             hwnd = int(command["hwnd"])
             bring_to_front(hwnd)
@@ -748,8 +904,10 @@ def handle(command):
             if fg is None:
                 return {"ok": False, "error": "FOREGROUND_MISMATCH",
                                   "foreground": foreground_info()}
-            typed = send_text(str(command.get("text", ""))[:2000])
-            return {"ok": True, "typed": typed, "foreground": foreground_info()}
+            text = str(command.get("text", ""))[:2000]
+            typed = send_text(text)
+            # sent: every character went out (a refused SendInput stops send_text early).
+            return {"ok": True, "sent": typed == len(text), "typed": typed, "foreground": foreground_info()}
         elif op == "paste":
             # Composite range fill: anchor-click inside the authorized window,
             # place caller-supplied text on the (write-only) clipboard, then
@@ -773,14 +931,21 @@ def handle(command):
             text = str(command.get("text", ""))[:20000]
             if not user.SetCursorPos(int(x), int(y)):
                 return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
+            # From here on input may already have reached the window: every failure says so
+            # (partial_input), so Core reports it as dispatched and never retries it blind.
             if not send_mouse("click", x, y):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.12)
+            if command.get("select_all") is True:
+                # Replace the field's content (a file-name box pre-filled by the dialog)
+                # instead of inserting at the click point.
+                send_hotkey(0x41, {"ctrl": True})
+                time.sleep(0.05)
             if not set_clipboard_text(text):
-                return {"ok": False, "error": "CLIPBOARD_SET_FAILED"}
+                return {"ok": False, "error": "CLIPBOARD_SET_FAILED", "partial_input": True}
             time.sleep(0.05)
             if not send_hotkey(0x56, {"ctrl": True}):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.25)
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
             return {"ok": True, "sent": True, "pasted_chars": len(text),
@@ -818,11 +983,13 @@ def handle(command):
             if not user.SetCursorPos(int(x), int(y)):
                 return {"ok": False, "error": "CURSOR_MOVE_FAILED"}
             if not send_mouse("dblclick", x, y):
-                return {"ok": False, "error": "DISPATCH_FAILED"}
+                return {"ok": False, "error": "DISPATCH_FAILED", "partial_input": True}
             time.sleep(0.18)
             send_hotkey(0x41, {"ctrl": True})
             time.sleep(0.05)
-            typed = send_text(str(command.get("text", ""))[:64])
+            full_text = str(command.get("text", ""))
+            field_text = full_text[:64]
+            typed = send_text(field_text)
             time.sleep(0.08)
             commit = command.get("commit", "enter")
             if commit == "enter":
@@ -842,10 +1009,11 @@ def handle(command):
             rt = max(0, min(int(y) - rect[1] - rh // 2, win_h - rh))
             readback = capture(command["path"], int(expect_hwnd), [rl, rt, rw, rh])
             if readback is None:
-                return {"ok": False, "error": "CAPTURE_FAILED"}
+                return {"ok": False, "error": "CAPTURE_FAILED", "partial_input": True}
             readback["region"] = [rl, rt, rw, rh]
             cursor = POINT(); user.GetCursorPos(c.byref(cursor))
-            return {"ok": True, "sent": True, "typed": typed,
+            # sent: the whole requested text went out (cut at 64 chars or stopped early = not sent).
+            return {"ok": True, "sent": typed == len(field_text) and len(full_text) <= 64, "typed": typed,
                               "cursor": [cursor.x, cursor.y],
                               "foreground": foreground_info(), "readback": readback}
         elif op == "ink":

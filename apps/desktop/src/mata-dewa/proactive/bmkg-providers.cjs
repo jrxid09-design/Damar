@@ -16,8 +16,8 @@
 //     catalog of major Indonesian volcanoes (public reference data,
 //     PVMBG/GVP); unknown names are dropped, never geocoded by guess.
 
-const QUAKE_URL = 'https://data.bmkg.go.id/DataMKG/TEWS/gempaterkini.json';
-const FORECAST_URL = 'https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=';
+const QUAKE_URL = 'https://www.bmkg.go.id/publik/gempa/m5'; // moved 2026-12, same Infogempa shape
+const FORECAST_URL = 'https://www.bmkg.go.id/publik/cuaca/'; // moved 2026-12: adm4 is now a path segment, same data shape
 const QUAKE_CACHE_MS = 60e3;
 
 function parseCoordinates(s) {

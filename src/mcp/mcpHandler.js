@@ -34,7 +34,9 @@ function createMcpHandler({
      * daftar peran kedua yang bisa menyimpang.
      */
     disclosureFilter = (tools, exec) =>
-        require("../ai/tools/Authorization").disclosureFilter(tools, exec)
+        require("../ai/tools/Authorization").disclosureFilter(tools, exec),
+    onInitialize = null,
+    onActivity = null
 } = {}) {
 
     if (!registry || typeof registry.describe !== "function") {
@@ -89,26 +91,42 @@ function createMcpHandler({
         const { id = null, method, params } = msg;
 
         switch (method) {
-            case "initialize":
+            case "initialize": {
+                if (typeof onInitialize === "function") {
+                    try { await onInitialize(params || {}, ctx); } catch {}
+                }
                 return rpcOk(id, {
                     protocolVersion: PROTOCOL_VERSION,
                     capabilities: { tools: {} },
                     serverInfo: { name: serverName, version }
                 });
+            }
 
             case "notifications/initialized":
             case "notifications/cancelled":
+                if (typeof onActivity === "function") {
+                    try { onActivity(method, ctx); } catch {}
+                }
                 return null;                                   // notifikasi: tanpa balasan
 
             case "ping":
+                if (typeof onActivity === "function") {
+                    try { onActivity(method, ctx); } catch {}
+                }
                 return rpcOk(id, {});
 
             case "tools/list":
+                if (typeof onActivity === "function") {
+                    try { onActivity(method, ctx); } catch {}
+                }
                 // H9: disklosur memakai identitas eksekusi yang sama
                 // dengan tools/call (ctx.exec dari tokenGuard).
                 return rpcOk(id, { tools: visibleTools(ctx?.exec) });
 
             case "tools/call": {
+                if (typeof onActivity === "function") {
+                    try { onActivity(method, ctx); } catch {}
+                }
                 const name = params?.name;
                 const args = params?.arguments ?? {};
                 if (!name || !registry.has(name)) return rpcErr(id, -32602, `Tool tidak dikenal: ${name}`);

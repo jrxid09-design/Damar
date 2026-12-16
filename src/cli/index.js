@@ -202,7 +202,7 @@ async function main() {
     }
 
     if (oneShot) {
-        await commands.chat(session, oneShot, { stream: !piped ? true : true });
+        if (!await commands.chat(session, oneShot)) process.exitCode = 1;
         process.stdout.write("\n");
         return;
     }

@@ -80,6 +80,13 @@ async function main(args=process.argv.slice(2),{prototype=false}={}){
  if(oneShot){console.log(JSON.stringify(await run(oneShot,{directory}),null,2));return;}
  // The profile remembers the last private Core data directory, so `damar resume <id>` and `damar sessions` need no flags.
  let stored={};if(profile){try{stored=new (require('./ui-settings.cjs').UISettings)(profile).load();}catch{}}
+ if(!directory && process.env.DAMAR_DATA_ROOT){
+  // A first launch has no saved CLI profile yet. Use the supervisor's live session only for our endpoint.
+  try {
+   const latest=JSON.parse(fs.readFileSync(path.join(process.env.DAMAR_DATA_ROOT,'state','last-core.json'),'utf8')).session;
+   if(path.isAbsolute(latest) && JSON.parse(fs.readFileSync(path.join(latest,'session.json'),'utf8')).address===endpoint) directory=latest;
+  } catch { /* no valid supervisor session, fall back to the remembered profile */ }
+ }
  if(!directory&&stored.core_session&&fs.existsSync(path.join(stored.core_session,'session.json')))directory=stored.core_session;
  let language=stored.language==='id'?'id':'en';
  const say=(id,en)=>language==='id'?id:en;

@@ -334,8 +334,9 @@ void main(){
 
     var token = localStorage.getItem(TOKEN_KEY);
     var devName = localStorage.getItem(NAME_KEY) || "device";
-    var settings = { ttsMode: "browser", rate: 1 };
+    var settings = { ttsMode: "server", rate: 1 };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SET_KEY) || "{}")); } catch (e) {}
+    if (settings.ttsMode === "browser") settings.ttsMode = "server";
 
     var mode = "idle";      // idle | listening | thinking | speaking
     var busy = false;       // stream berjalan
@@ -580,37 +581,14 @@ void main(){
         bubble.appendChild(a);
     }
 
-    // ================= TTS =================
+    // ================= TTS (BRIEF-VOICE3: hanya suara server Damar, tidak pernah speechSynthesis OS/Windows) =================
     var currentAudio = null;
-
-    function pickVoice() {
-        try {
-            var vs = speechSynthesis.getVoices();
-            for (var k = 0; k < vs.length; k++) if (/^id/i.test(vs[k].lang)) return vs[k];
-        } catch (e) {}
-        return null;
-    }
 
     function idleAmp() { return 0.06; }
 
     function speakText(text) {
-
         if (settings.ttsMode === "off" || !text) return Promise.resolve();
-
-        if (settings.ttsMode === "server") return speakServer(text);
-
-        // Browser TTS: tak ada node audio — orb pakai envelope sintetis.
-        return new Promise(function (resolve) {
-            try {
-                var u = new SpeechSynthesisUtterance(text);
-                u.lang = "id-ID"; u.rate = Number(settings.rate) || 1;
-                var v = pickVoice(); if (v) u.voice = v;
-                u.onstart = function () { setMode("speaking"); };
-                u.onboundary = function () { ampTarget = 0.35 + Math.random() * 0.4; };
-                u.onend = u.onerror = function () { ampTarget = idleAmp(); resolve(); };
-                speechSynthesis.speak(u);
-            } catch (e) { resolve(); }
-        });
+        return speakServer(text);
     }
 
     function speakServer(text) {
@@ -620,7 +598,7 @@ void main(){
             headers: authHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ text: text })
         })
-        .then(function (r) { if (!r.ok) throw new Error("TTS server gagal"); return r.blob(); })
+        .then(function (r) { if (!r.ok) throw new Error("TTS server gagal (" + r.status + ")"); return r.blob(); })
         .then(function (blob) {
             return new Promise(function (resolve) {
                 var url = URL.createObjectURL(blob);
@@ -635,7 +613,10 @@ void main(){
                 au.play().catch(function () { resolve(); });
             });
         })
-        .catch(function () { /* TTS gagal → diam */ });
+        .catch(function (err) {
+            ampTarget = idleAmp();
+            setHint("ucapan ditahan: sintesis suara server gagal (" + ((err && err.message) || "unavailable") + ")");
+        });
 
     }
 

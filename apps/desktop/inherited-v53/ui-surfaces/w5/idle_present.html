@@ -678,7 +678,7 @@
               <span id="statusText"></span>
             </div>
 
-            <button class="ctrl-btn" onclick="startComputerUseMode('Mengoperasikan Visual Studio Code & Browser QA untuk proyek Maronns')" title="Aktifkan Mode Computer Use (DAMAR Orb mengikuti jendela)">
+            <button class="ctrl-btn" onclick="startComputerUseMode('Mengoperasikan Visual Studio Code & Browser QA untuk proyek Anda')" title="Aktifkan Mode Computer Use (DAMAR Orb mengikuti jendela)">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             </button>
             <button class="ctrl-btn" onclick="enterStandbyMiniOrb()" title="Masuk Standby DAMAR Orb · morph menuju DAMAR Notch">
@@ -745,7 +745,7 @@
           </div>
 
           <div class="greeting" id="greetingBlock">
-            <h1 id="greetingTitle">Good morning, Maronns.</h1>
+            <h1 id="greetingTitle">Good morning.</h1>
             <p id="greetingSub" aria-hidden="true">&nbsp;</p>
           </div>
 
@@ -755,7 +755,7 @@
               <button class="capsule-close" onclick="stopLiveVoicePresence()">[TUTUP SESI âœ•]</button>
             </div>
             <canvas id="presenceVoiceCanvas" width="600" height="40"></canvas>
-            <div class="presence-transcript" id="presenceTranscript">â€œSilakan bicara, Maronns â€” Damar siap mengeksekusi melalui Computer Use...â€</div>
+            <div class="presence-transcript" id="presenceTranscript">â€œSilakan bicara â€” Damar siap mengeksekusi melalui Computer Use...â€</div>
             <div class="presence-quick-prompts">
               <button class="gold-btn" onclick="startComputerUseMode('Membuka Visual Studio Code, memeriksa repository Damar, dan menjalankan pengujian')">ðŸ–¥ â€œOperasikan Komputer &amp; Kerjakan Proyekâ€</button>
               <button class="gold-btn" onclick="simulateVoiceUtterance('Damar, pagi. Ada yang perlu aku perhatikan hari ini?')">ðŸŽ™ â€œDamar, pagi. Ada yang perlu diperhatikan?â€</button>
@@ -1288,7 +1288,7 @@
       playAcoustic('chime');
       const cleanCmd = spokenText.replace(/.*damar/i, '').trim();
       if (cleanCmd.length > 3) startComputerUseMode(cleanCmd);
-      else speakWithOrbReactivity('Ya, Maronns. Damar hadir dan mendengarkan instruksimu.');
+      else speakWithOrbReactivity('Ya. Damar hadir dan mendengarkan instruksimu.');
     }
 
     // ============================================================================

@@ -1,9 +1,8 @@
-// Scaffold. tool.js masih kosong, jadi plugin ini sengaja
-// mendaftar tanpa tool agar loader tidak gagal. Isi `tools`
-// begitu implementasinya siap.
+const tools = require("./tool");
+
 module.exports = {
 
-    tools: [],
+    tools,
 
     skills: [],
 

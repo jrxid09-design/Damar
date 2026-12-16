@@ -15,7 +15,41 @@ function processIdentity(pid = process.pid) {
   if (process.platform === 'win32') {
     try {
       if (!Number.isInteger(pid) || pid < 1) return null;
-      const ticks = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks } else { 'DEAD' }`], { encoding: 'utf8', timeout: 3000, windowsHide: true }).trim();
+      // 3s was too tight on a loaded CI runner: PowerShell cold start alone
+      // can exceed it, and a timeout here kills Core before READY.
+      let ticks = '';
+      // PowerShell spawn can hang inside the Core child on CI runners;
+      // Python ctypes GetProcessTimes is fast and reliable there.
+      const pyCode = "import ctypes,sys; k=ctypes.WinDLL('kernel32',use_last_error=True); h=k.OpenProcess(0x1000,False,int(sys.argv[1])); print('DEAD') if not h else None; c=ctypes.c_ulonglong(); e=ctypes.c_ulonglong(); s=ctypes.c_ulonglong(); u=ctypes.c_ulonglong(); ok=k.GetProcessTimes(h,ctypes.byref(c),ctypes.byref(e),ctypes.byref(s),ctypes.byref(u)) if h else 0; print(c.value+504911232000000000 if ok else 'DEAD')";
+      const pyCandidates = [];
+      if (process.env.DAMAR_PYTHON) pyCandidates.push(process.env.DAMAR_PYTHON);
+      for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+        if (dir && !/WindowsApps/i.test(dir)) pyCandidates.push(path.join(dir, 'python.exe'));
+      }
+      try {
+        const cache = 'C:\\hostedtoolcache\\windows\\Python';
+        for (const ver of fs.readdirSync(cache)) pyCandidates.push(path.join(cache, ver, 'x64', 'python.exe'));
+      } catch {}
+      for (const py of pyCandidates) {
+        if (ticks) break;
+        try {
+          if (!fs.existsSync(py)) continue;
+          ticks = execFileSync(py, ['-I', '-c', pyCode, String(pid)], { encoding: 'utf8', timeout: 10000, windowsHide: true }).trim().split(/\s+/).pop();
+        } catch (error) { processIdentity.lastError = String(error.stderr || error.message || error).slice(0, 300); }
+      }
+      if (!ticks) {
+        const commands = [
+          `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CreationDate.ToUniversalTime().Ticks } else { 'DEAD' }`,
+        ];
+        for (const command of commands) {
+          try {
+            ticks = execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+          } catch (error) {
+            if (error.status === 1) return 'dead';
+            processIdentity.lastError = String(error.stderr || error.message || error).slice(0, 300);
+          }
+        }
+      }
       if (ticks === 'DEAD') return 'dead';
       return /^\d+$/.test(ticks) ? `win:${ticks}` : null;
     } catch (error) { return error.status === 1 ? 'dead' : null; }
@@ -63,7 +97,7 @@ function createLeaderLease({ directory, onAlert = () => {}, staleGraceMs = 0 }) 
   function acquire() {
     fs.mkdirSync(directory, { recursive: true });
     const owner = { host: os.hostname(), pid: process.pid, processStart: processIdentity(), nonce: crypto.randomUUID() };
-    if (!owner.processStart) throw new Error('Cannot safely identify this process; leadership remains OFF');
+    if (!owner.processStart) throw new Error('Cannot safely identify this process; leadership remains OFF' + (processIdentity.lastError ? ': ' + processIdentity.lastError : ''));
     try {
       fs.mkdirSync(lockPath);
       fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify(owner), { flag: 'wx', mode: 0o600 });

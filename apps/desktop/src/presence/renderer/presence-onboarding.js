@@ -40,7 +40,8 @@
       noteAntigravity: 'Belum bisa dihubungkan: tidak ada login pihak ketiga dan tidak ada endpoint kunci API resmi.',
       endpointPlaceholder: 'https://… /v1', apiKeyPlaceholder: 'API key',
       connecting: 'Menghubungi endpoint…',
-      connectedDisclosure: 'Terhubung. Aku memakai {model}, paling seimbang di endpoint ini.',
+      connectedDisclosure: 'Terhubung. Aku memakai {model}, model paling mampu yang menjawab cukup cepat di endpoint ini.',
+      tokenHeavyNote: ' Catatan: model ini memakai token besar per putaran; dipilih karena tidak ada model lain yang menjawab. Bisa diganti kapan saja di Control Dashboard.',
       connectedPlain: 'Terhubung.',
       connectFail: 'Belum terhubung, {error}. Periksa lagi endpoint atau kuncinya, atau lanjut tanpa model.',
       skipConnect: 'Lewati dulu', toTemplate: 'Lanjut tanpa model',
@@ -88,7 +89,8 @@
       noteAntigravity: 'Cannot be connected yet: no third-party login and no official API-key endpoint.',
       endpointPlaceholder: 'https://… /v1', apiKeyPlaceholder: 'API key',
       connecting: 'Contacting the endpoint…',
-      connectedDisclosure: 'Connected. I am using {model}, the most balanced on this endpoint.',
+      connectedDisclosure: 'Connected. I am using {model}, the most capable model that answered fast enough on this endpoint.',
+      tokenHeavyNote: ' Note: this model uses many tokens per turn; it was chosen because no other model answered. You can change it any time in the Control Dashboard.',
       connectedPlain: 'Connected.',
       connectFail: 'Not connected yet, {error}. Check the endpoint or the key, or continue without a model.',
       skipConnect: 'Skip for now', toTemplate: 'Continue without a model',
@@ -240,7 +242,6 @@
     .dob2-field .dob2-line { height: 1px; width: 100%;
       background: linear-gradient(90deg, transparent, rgba(255,196,86,.75) 22%, rgba(255,214,130,.95) 50%, rgba(255,196,86,.75) 78%, transparent);
       box-shadow: 0 6px 24px rgba(255,176,66,.25); }
-    .dob2-mode { font-size: 11px; letter-spacing: .5em; text-transform: uppercase; color: rgba(240,232,214,.34); margin-bottom: 18px; }
     .dob2-oke { margin-top: 24px; font-size: 18px; font-weight: 300; letter-spacing: .04em; min-height: 24px;
       color: rgba(255,217,138,.85); opacity: 0; transform: translateY(4px); transition: opacity .5s ease, transform .5s ease; }
     .dob2-oke.show { opacity: 1; transform: translateY(0); }
@@ -302,7 +303,6 @@
         </div>
       </div>
       <div class="dob2-view off" data-view="name">
-        <div class="dob2-mode" id="dobNameMode" hidden></div>
         <div class="dob2-spoken" id="dobNameSpoken"></div>
         <div class="dob2-q" id="dobNameQ"></div>
         <div class="dob2-sub" id="dobNameSub"></div>
@@ -533,7 +533,7 @@
     }
     connState = 'connected'; branch = 'live'; connModel = r.model || null;
     setBottomLink('', false);
-    setStatus(r.probeUnavailable ? C().connectedPlain : C().connectedDisclosure.replace('{model}', String(r.model || '')));
+    setStatus(r.probeUnavailable ? C().connectedPlain : C().connectedDisclosure.replace('{model}', String(r.model || '')) + (r.brainTokenHeavy === true ? C().tokenHeavyNote : ''));
     orb.set('damarIsSpeaking', false); orb.set('pulseWave', 0.75);
     setTimeout(() => beginTransition('live'), 1500);
   }
@@ -568,9 +568,6 @@
     orb.set('damarState', 'IDLE'); orb.palette(GOLD);
     setStatus('');
     show('name');
-    const mode = document.getElementById('dobNameMode');
-    mode.hidden = dest !== 'template';
-    mode.textContent = dest === 'template' ? C().templateMode : '';
     document.getElementById('dobNameSpoken').textContent = dest === 'live' ? C().voiceGreeting : C().intro;
     if (dest === 'live') announce(C().voiceGreeting); else announce(C().intro);
     orb.set('pulseWave', 0.75);

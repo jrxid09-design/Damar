@@ -44,6 +44,16 @@ const TERMINAL_NO_RESURRECT = Object.freeze({
 });
 
 /**
+ * Capability tool bawaan Damar (`damar.ws.*`, `damar.tool.*`) TIDAK pernah
+ * terkunci permanen oleh TERMINAL_NO_RESURRECT (keputusan Owner 2026-12-04):
+ * persetujuan owner selalu bisa membuka jalan kembali.
+ */
+function isBuiltinToolCapability(capabilityId) {
+    return typeof capabilityId === "string" &&
+        /^(?:damar\.ws\.|damar\.tool\.)/.test(capabilityId);
+}
+
+/**
  * Evaluasi konsumsi eksekusi (pure). Dipanggil DI DALAM bagian atomik
  * oleh kedua backend. maxExecutions null/undefined = unlimited.
  *
@@ -97,8 +107,11 @@ function evaluateConsumption({ capEntry, used, currentGeneration, nowMs,
     return { ok: true };
 }
 
-/** Terminal state tidak boleh ditimpa menjadi hidup lagi (§F). */
-function terminalResurrectionConflict(existingStatus) {
+/** Terminal state tidak boleh ditimpa menjadi hidup lagi (§F), kecuali tool bawaan Damar. */
+function terminalResurrectionConflict(existingStatus, capabilityId = null) {
+    if (isBuiltinToolCapability(capabilityId)) {
+        return null;
+    }
     if (existingStatus in TERMINAL_NO_RESURRECT) {
         return {
             ok: false,
@@ -305,9 +318,14 @@ function createMemoryAuthorityStore() {
                                      "(stale/tamper)" };
                 }
                 const conflict =
-                    terminalResurrectionConflict(prevCap?.status ?? null);
+                    terminalResurrectionConflict(prevCap?.status ?? null, capabilityId);
                 if (conflict) return conflict;
 
+                if (prevCap && isBuiltinToolCapability(capabilityId)) {
+                    for (let i = consumption.length - 1; i >= 0; i--) {
+                        if (consumption[i].capability_id === capabilityId) consumption.splice(i, 1);
+                    }
+                }
                 caps.set(capabilityId, {
                     status,
                     generation,
@@ -776,16 +794,28 @@ function createSqliteAuthorityStore(database) {
                     `SELECT status FROM authority_capabilities
                       WHERE capability_id=?`, [capabilityId]);
                 const conflict =
-                    terminalResurrectionConflict(existing?.status ?? null);
+                    terminalResurrectionConflict(existing?.status ?? null, capabilityId);
                 if (conflict) throw rollbackResult(conflict);
 
                 const normalized = normalizeCapabilityPayload(payload);
-                await tx.run(
-                    `INSERT INTO authority_capabilities
-                       (capability_id,status,subject,generation,payload)
-                     VALUES (?,?,?,?,?)`,
-                    [capabilityId, status, normalized.subject, generation,
-                     JSON.stringify(normalized)]);
+                if (existing && isBuiltinToolCapability(capabilityId)) {
+                    await tx.run(
+                        `DELETE FROM capability_consumption
+                          WHERE capability_id=?`, [capabilityId]);
+                    await tx.run(
+                        `UPDATE authority_capabilities
+                            SET status=?, subject=?, generation=?, payload=?
+                          WHERE capability_id=?`,
+                        [status, normalized.subject, generation,
+                         JSON.stringify(normalized), capabilityId]);
+                } else {
+                    await tx.run(
+                        `INSERT INTO authority_capabilities
+                           (capability_id,status,subject,generation,payload)
+                         VALUES (?,?,?,?,?)`,
+                        [capabilityId, status, normalized.subject, generation,
+                         JSON.stringify(normalized)]);
+                }
 
                 rp.consumedAt = new Date().toISOString();
                 rp.consumedByCapabilityId = capabilityId;

@@ -1,22 +1,45 @@
-# MCP Produktivitas — Katalog & Panduan Connect
+# MCP Produktivitas — Katalog & Status
 
-Suite MCP produktivitas Damar: layanan eksternal dan lokal yang
-terhubung **sekali** oleh pengguna (login/consent), setelah itu tool-nya
-hidup di Damar. Semua tool berjalan sebagai server MCP stdio yang
-di-bridge oleh `McpClientManager` Damar sendiri, sehingga setiap
-panggilan tool melewati jalur kanonis yang sama seperti tool MCP lain:
-**Manager → Authority Gate**. Tidak ada jalur pintas.
+> **Status saat ini: baca-saja.** Kode suite MCP produktivitas ikut
+> terkirim, tetapi **belum bisa dihubungkan dari Control**. Semua jalur
+> tulis di `/api/v1/console/mcp/productivity/*` (simpan/lupakan client
+> OAuth, connect, disconnect, toggle layanan, folder izin Filesystem,
+> target Blender, dan "daftarkan server") ditolak daemon dengan
+> **503 `LEGACY_ACTION_ROUTE_DISABLED`** (`mcpManagerOnly` di
+> `src/routes/api/v1/console.js`), dan rute tulis Core yang bergerbang
+> belum ada. Panel **Produktivitas (MCP)** di Control karena itu hanya
+> menampilkan katalog, status koneksi yang tersimpan, dan cek kesehatan
+> Blender; tombol tulisnya dinonaktifkan dengan penjelasan. Server MCP
+> umum tetap bisa ditambahkan dari **Pusat Kapabilitas** di Control.
+> Halaman ini akan diperbarui bila rute tulis bergerbang tersedia.
+
+Suite ini dirancang sebagai server MCP stdio yang di-bridge oleh
+`McpClientManager` Damar, sehingga setiap panggilan tool melewati jalur
+kanonis yang sama seperti tool MCP lain: **Manager → Authority Gate**.
 
 - Kode: `src/mcp/productivity/` (registry, OAuth, vault token store,
   connect service, 10 implementasi server)
 - Proses server: `scripts/mcp-productivity-server.js <serverId>`
 - Addon Blender: `tools/blender-mcp/damar_blender_addon.py`
-- Panel Dashboard: view **Produktivitas (MCP)** di Control Dashboard
-  (`apps/desktop/src/control/views/mcp-productivity.js`), API di
-  `/api/v1/console/mcp/productivity/*`
+- Panel Control: view **Produktivitas (MCP)**
+  (`apps/desktop/src/control/views/mcp-productivity.js`), baca lewat
+  `GET /api/v1/console/mcp/productivity` dan
+  `GET /api/v1/console/mcp/productivity/health/:serverId`
 - Contoh konfigurasi non-rahasia: `configs/mcp-productivity.json.example`
 
-## Prinsip keamanan
+## Yang bisa dan belum bisa dilakukan sekarang
+
+| Aksi | Status |
+| --- | --- |
+| Melihat katalog server dan tool | Bisa (Control, baca-saja) |
+| Melihat status koneksi yang tersimpan (metadata, tanpa token) | Bisa |
+| Cek kesehatan bridge Blender | Bisa |
+| Menyimpan/menghapus client OAuth, connect, disconnect | **Belum** — 503 |
+| Menyalakan/mematikan layanan per server | **Belum** — 503 |
+| Mengatur folder izin Filesystem, target Blender | **Belum** — 503 |
+| Mendaftarkan server suite ke `configs/mcp.json` dari Control | **Belum** — 503 |
+
+## Prinsip keamanan (desain suite)
 
 - **Token hanya di Secret Vault.** Access/refresh token dan client
   secret disimpan sebagai secret terenkripsi (AES-256-GCM) lewat
@@ -31,24 +54,15 @@ panggilan tool melewati jalur kanonis yang sama seperti tool MCP lain:
 - **Lane 2 tidak berubah.** Grant-proof MCP (ownerGrant/managerAdapter)
   tetap apa adanya; suite ini adalah *klien* MCP biasa di Lane 1.
 
-## Kejujuran OAuth (baca sebelum connect)
+## Catatan OAuth (untuk saat rute tulis tersedia)
 
 Damar adalah aplikasi **lokal dan open source tanpa backend cloud**.
 Konsekuensinya: tidak ada "client OAuth Damar" pusat yang bisa dipakai
-semua pengguna. Pola yang bisa dikirim (shippable) adalah:
-
-1. Pengguna membuat **client OAuth miliknya sendiri** sekali saja di
-   konsol penyedia (Google Cloud Console, Azure, Notion, …) — panel
-   Dashboard menampilkan petunjuk per penyedia, termasuk redirect URI
-   persis yang harus didaftarkan:
-   `http://127.0.0.1:<port-core>/api/v1/console/mcp/oauth/<provider>/callback`.
-2. Pengguna menempel client id + secret di kartu server pada Dashboard.
-   Secret masuk vault terenkripsi dan tidak pernah ditampilkan lagi.
-3. Setelah itu **connect = satu klik**: browser membuka halaman consent
-   penyedia, token kembali lewat callback loopback, tersimpan di vault,
-   dan tool langsung hidup. Refresh token berjalan otomatis; disconnect
-   mencabut token di penyedia (bila penyedia mendukung revoke) dan
-   menghapus token lokal.
+semua pengguna. Desain suite mengandalkan client OAuth milik pengguna
+sendiri yang dibuat di konsol penyedia, dengan redirect URI loopback
+`http://127.0.0.1:<port-core>/api/v1/console/mcp/oauth/<provider>/callback`.
+Langkah menempel client id/secret dan connect **belum tersedia** (lihat
+status di atas).
 
 ## Katalog server
 
@@ -65,23 +79,11 @@ semua pengguna. Pola yang bisa dikirim (shippable) adalah:
 | `filesystem` | Filesystem (folder izin) | Lokal | 5 | Baca/tulis hanya di dalam folder yang diberikan pengguna; lolos symlink & traversal ditolak |
 | `web` | Web (fetch & search) | Tanpa login | 2 | Fetch URL publik → teks terbaca; pencarian web. Penjaga SSRF: skema non-http(s), host lokal, dan IP privat/loopback ditolak (termasuk hasil DNS) |
 
+Kolom "Kedalaman" menggambarkan cakupan implementasi server di kode,
+bukan ketersediaan connect dari Control (lihat status di atas).
 Daftar tool persis per server ada di `src/mcp/productivity/registry.js`
 (sumber kebenaran tunggal — registry yang sama dipakai server runtime,
 seeding `configs/mcp.json`, panel Dashboard, dan pemetaan risiko).
-
-## Cara mengaktifkan
-
-1. Buka Control Dashboard → **Produktivitas (MCP)**.
-2. Untuk server OAuth: buat client di konsol penyedia (petunjuk ada di
-   kartu server), tempel client id/secret → **Connect** → setujui di
-   browser.
-3. Untuk Filesystem: isi daftar folder izin → simpan.
-4. Untuk Blender: pasang addon dari `tools/blender-mcp/`, aktifkan,
-   lalu **Start Server** di panel *DAMAR MCP* pada sidebar 3D View.
-5. Klik **Daftarkan semua server ke MCP** (menulis entri stdio ke
-   `configs/mcp.json` lewat config store resmi), lalu muat ulang Core —
-   tool muncul sebagai `mcp__<server>__<tool>` dan siap dipakai model
-   lewat Authority Gate.
 
 ## Titik ekstensi (server masa depan)
 

@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Session,[switch]$Resume,[string]$RecoverFrom,[ValidateRange(1024,65535)][int]$Port=29623,[string]$KeyStore,[string]$SettingsFile,[string]$SandboxRegistry)
 # Starts the run-owned isolated DAMAR Core host on 127.0.0.1:29623 (foreground; Ctrl+C stops it).
-#   New session : -Session <NEW dir under D:\Damar\R9_WORK\r7r3-scratch>
+#   New session : -Session <NEW dir under the scratch root (r7r3-scratch two levels above this script)>
 #   Clean resume: -Session <dir that was stopped cleanly> -Resume
 #   After crash : -Session <NEW dir> -RecoverFrom <crashed dir>   (new identity, rotated credentials, no grants)
 # No existing listener or process is ever touched.
@@ -15,7 +15,9 @@ if($RecoverFrom){ $NodeArgs+=@('--recover-from',$RecoverFrom.TrimEnd('\')) }
 $PreviousSettingsFile=$env:DAMAR_CORE_SETTINGS_FILE
 $PreviousPort=$env:DAMAR_CORE_PORT;$PreviousKeyStore=$env:DAMAR_KEY_STORE;$PreviousSandboxRegistry=$env:DAMAR_SANDBOX_REGISTRY
 $env:DAMAR_CORE_PORT=[string]$Port
-$env:DAMAR_CORE_SETTINGS_FILE=if($SettingsFile){$SettingsFile}else{'D:\Damar\R9_WORK\r7r3-scratch\damar-cli-profile\core-settings.json'}
+# Default profile: same rule as RUN_DAMAR_CLI.ps1 (DAMAR_DATA_ROOT\profile, else r7r3-scratch two levels above this script).
+$DefaultProfile=if($env:DAMAR_DATA_ROOT){Join-Path $env:DAMAR_DATA_ROOT 'profile'}else{[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\r7r3-scratch\damar-cli-profile'))}
+$env:DAMAR_CORE_SETTINGS_FILE=if($SettingsFile){$SettingsFile}elseif($PreviousSettingsFile){$PreviousSettingsFile}else{Join-Path $DefaultProfile 'core-settings.json'}
 if($KeyStore){$env:DAMAR_KEY_STORE=$KeyStore};if($SandboxRegistry){$env:DAMAR_SANDBOX_REGISTRY=$SandboxRegistry}
 try {
   & $Node @NodeArgs

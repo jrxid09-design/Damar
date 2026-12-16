@@ -10,10 +10,18 @@
   // the signal combinations and the priority order below.
   //
   // Priorities (highest first): alert > approval > failure > completion >
-  // mission > PC-idle rest > Mata Dewa mode > PC context class > media >
-  // idle default. Urgent and event decisions preempt immediately; calm
-  // context changes are held by a dwell window so the character never
-  // flickers between costumes while signals jitter.
+  // mission / searching / Mata Dewa mode > PC-idle rest > PC context
+  // class > media > idle default. Urgent and event decisions preempt
+  // immediately; calm context changes are held by a dwell window so the
+  // character never flickers between costumes while signals jitter.
+  //
+  // Costume priority (Owner assignments, 2026-12-02): Mata Dewa mode
+  // (matadewa, the binoculars) > searching (detective, the magnifier;
+  // sig.searching from search chat-steps or a PC search app) > an active
+  // Core mission (chef) > PC foreground-app class (security tools are
+  // cyber work -> hacker; design -> artist; engineering -> engineer;
+  // search apps -> detective). Rest yields to mission, searching and
+  // Mata Dewa mode: the character only rests when nothing is working.
   //
   // Speaking is a PARALLEL channel, not an emote: while the Core voice is
   // active (sig.speaking, driven by real TTS/voice events) the decision
@@ -27,17 +35,19 @@
 
   // PC foreground-app category -> costume class (the character dresses for
   // the kind of work on screen, whether or not a Core mission is running).
+  // 'security' is cyber work (Burp, Ghidra, Wireshark) -> hacker (Owner,
+  // 2026-12-02). 'search' is a file-search app in front -> detective.
   const CATEGORY_COSTUME = {
-    code: 'hacker',
     design: 'artist',
     engineering: 'engineer',
-    security: 'detective',
+    security: 'hacker',
+    search: 'detective',
   };
 
   function decideBehavior(sig, prev, now) {
     sig = sig || {};
     const pc = sig.pc || null;
-    let emote = 'senang', costume = null, gesture = null, celebrate = false, kind = 'context';
+    let emote = 'pulih', costume = null, gesture = null, celebrate = false, kind = 'context'; // owner 2026-12-02: default idle = wajah tenang (modul memetakan pulih ke video intro kiriman owner); senang hanya untuk penyelesaian segar
 
     if (sig.alertActive) {
       emote = 'siaga'; gesture = 'point'; kind = 'urgent';
@@ -49,15 +59,18 @@
       emote = 'pulih'; kind = 'event';
     } else if (sig.recentCompletion) {
       emote = 'senang'; gesture = 'wave'; celebrate = true; kind = 'event';
-    } else if (pc && pc.idleMs >= PC_REST_IDLE_MS) {
+    } else if (pc && pc.idleMs >= PC_REST_IDLE_MS && !sig.missionActive && !sig.searching && !sig.matadewaMode) {
       emote = 'pulih'; kind = 'context';
     } else {
-      // Context layer: costume follows Mata Dewa mode first, then the PC
-      // app class; the face follows the mission / media / costume context.
+      // Context layer: costume by the Owner's priority (Mata Dewa mode,
+      // then searching, then an active mission, then the PC app class);
+      // the face follows the mission / search / media / costume context.
       if (sig.matadewaMode) costume = 'matadewa';
+      else if (sig.searching) costume = 'detective';
+      else if (sig.missionActive) costume = 'chef';
       else if (pc && CATEGORY_COSTUME[pc.category]) costume = CATEGORY_COSTUME[pc.category];
-      if (sig.missionActive) emote = 'berpikir';
-      else if (sig.mediaPlaying || (pc && pc.category === 'media')) emote = 'senang';
+      if (sig.missionActive || sig.searching) emote = 'berpikir';
+      else if (sig.mediaPlaying || (pc && pc.category === 'media')) emote = 'pulih'; // owner 2026-12-02: media tidak lagi mengubah wajah (love dan senang dicabut dari konteks media)
       else if (costume) emote = 'berpikir';
       kind = 'context';
     }

@@ -34,7 +34,9 @@ function writeVoiceRuntimeConfig(file, voice) {
   let existing = {};
   try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); if (v && typeof v === 'object' && !Array.isArray(v)) existing = v; } catch {}
   const prevRuntime = existing.runtime && typeof existing.runtime === 'object' && !Array.isArray(existing.runtime) ? existing.runtime : {};
-  const next = { ...existing, runtime: { ...prevRuntime, ...picked }, updatedAt: new Date().toISOString() };
+  const prevTts = existing.tts && typeof existing.tts === 'object' && !Array.isArray(existing.tts) ? existing.tts : {};
+  const preset = voice && typeof voice.preset === 'string' ? voice.preset : null;
+  const next = { ...existing, runtime: { ...prevRuntime, ...picked }, ...(preset ? { tts: { ...prevTts, voice: preset } } : {}), updatedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));

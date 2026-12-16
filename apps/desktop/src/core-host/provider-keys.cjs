@@ -1,7 +1,10 @@
 'use strict';
-// Per-connection API-key pool: rotation strategy, per-key health and cooldown. Pure (no I/O); the registry owns the
+// Per-connection API-key pool: rotation strategy and per-key health. Pure (no I/O); the registry owns the
 // secrets (DPAPI key store) and the router reports every upstream outcome here. Secrets never leave pick().
 const STRATEGIES = Object.freeze(['round-robin', 'fill-first', 'lru']);
+// cooldownMs/maxCooldownMs are legacy stored settings, kept only so old configs and Control payloads still parse.
+// There is NO cooldown gate: a failed key is never parked, because parking a healthy connection's only key
+// (e.g. 9router after one model's 503) blocks every other model on that connection and lowers capability.
 const ROUTING_DEFAULTS = Object.freeze({ cooldownMs: 30000, maxCooldownMs: 600000, maxConcurrency: 8, maxPerKey: 8 });
 // Statuses that move on to the next key / target. Other 4xx (bad request, unknown model) are the caller's problem.
 const retryable = status => status === 'network' || status === 401 || status === 403 || status === 408 || status === 429 || (Number.isInteger(status) && status >= 500);
@@ -28,14 +31,14 @@ function createKeyPool({ now = Date.now, routing = ROUTING_DEFAULTS, health = {}
       if (!STRATEGIES.includes(strategy)) throw Object.assign(Error('KEY_STRATEGY_INVALID'), { status: 400 });
       const old = pool(id);
       pools.set(id, { strategy, cursor: old.cursor, keys: entries.map(e => ({ kid: e.kid, secret: e.secret, suffix: suffixOf(e.secret), enabled: e.enabled !== false,
-        health: old.keys.find(k => k.kid === e.kid)?.health || { ...blank(), ...(health[id]?.[e.kid] || {}) } })) });
+        health: { ...(old.keys.find(k => k.kid === e.kid)?.health || { ...blank(), ...(health[id]?.[e.kid] || {}) }), cooldownUntil: 0 } })) });
     },
     drop(id) { pools.delete(id); },
     size: id => pool(id).keys.length,
-    // Next usable key per strategy, skipping disabled and cooling-down keys (and `exclude`d ones already tried).
+    // Next usable key per strategy, skipping disabled keys (and `exclude`d ones already tried this request).
     pick(id, exclude = new Set()) {
       const p = pool(id), t = now();
-      const ready = p.keys.filter(k => k.enabled && k.health.cooldownUntil <= t && !exclude.has(k.kid));
+      const ready = p.keys.filter(k => k.enabled && !exclude.has(k.kid));
       // Soft per-key concurrency: prefer keys below maxPerKey; when all are busy, still use one (the connection queue is the hard cap).
       const free = ready.filter(k => (k.inFlight || 0) < settings.maxPerKey), usable = free.length ? free : ready;
       if (!usable.length) return null;
@@ -47,23 +50,25 @@ function createKeyPool({ now = Date.now, routing = ROUTING_DEFAULTS, health = {}
       return { kid: k.kid, secret: k.secret };
     },
     done(id, kid) { const k = pool(id).keys.find(x => x.kid === kid); if (k && k.inFlight > 0) k.inFlight--; },
-    // outcome: 'ok' | HTTP status | 'network'. Returns whether the caller should fail over.
+    // outcome: 'ok' | 'cancelled' | HTTP status | 'network'. Returns whether the caller should fail over.
     report(id, kid, outcome) {
+      if (outcome === 'cancelled' || outcome === 'aborted') return false;
       const k = pool(id).keys.find(x => x.kid === kid); const t = now();
       if (!k) return retryable(outcome);
       if (outcome === 'ok') { Object.assign(k.health, { lastOk: t, failures: 0, cooldownUntil: 0 }); return false; }
       k.health.lastError = String(outcome); k.health.lastErrorAt = t;
       if (!retryable(outcome)) return false;
       k.health.failures++;
-      // Auth failures park the key for the maximum; rate limits / 5xx / network back off exponentially.
-      const wait = outcome === 401 || outcome === 403 ? settings.maxCooldownMs : Math.min(settings.maxCooldownMs, settings.cooldownMs * 2 ** (k.health.failures - 1));
-      k.health.cooldownUntil = t + wait;
+      // No cooldown: record the failure for health/diagnostics and fail over within this request only.
+      // The next request may use this key again immediately (upstream 503/429 are often transient, and
+      // one model's quota error must not block other models sharing this connection key).
+      k.health.cooldownUntil = 0;
       return true;
     },
     // Metadata only (never secrets).
-    view(id) { const p = pool(id), t = now(); return { strategy: p.strategy, keys: p.keys.map(k => ({ kid: k.kid, suffix: k.suffix, enabled: k.enabled,
-      status: !k.enabled ? 'disabled' : k.health.cooldownUntil > t ? 'cooldown' : k.health.lastError && !k.health.lastOk ? 'error' : k.health.lastOk ? 'ok' : 'untested', inFlight: k.inFlight || 0, health: { ...k.health } })) }; },
-    healthSnapshot() { return Object.fromEntries([...pools].map(([id, p]) => [id, Object.fromEntries(p.keys.map(k => [k.kid, { ...k.health }]))])); },
+    view(id) { const p = pool(id); return { strategy: p.strategy, keys: p.keys.map(k => ({ kid: k.kid, suffix: k.suffix, enabled: k.enabled,
+      status: !k.enabled ? 'disabled' : k.health.lastError && !k.health.lastOk ? 'error' : k.health.lastOk ? 'ok' : 'untested', inFlight: k.inFlight || 0, health: { ...k.health, cooldownUntil: 0 } })) }; },
+    healthSnapshot() { return Object.fromEntries([...pools].map(([id, p]) => [id, Object.fromEntries(p.keys.map(k => [k.kid, { ...k.health, cooldownUntil: 0 }]))])); },
   };
 }
 module.exports = { createKeyPool, retryable, validRouting, STRATEGIES, ROUTING_DEFAULTS, suffixOf };

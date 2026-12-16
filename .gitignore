@@ -36,8 +36,9 @@ ROADMAP.md
 check-*.sh
 scripts/attack-*.sh
 
-# Model bobot lokal (GGUF) — jangan commit, unduh sendiri
-models/
+# Model bobot lokal (GGUF, unduhan npm run model:pull ke <repo>/models) — jangan commit.
+# Hanya folder akar: src/*/models berisi kode yang terlacak.
+/models/
 *.gguf
 
 # util lokal ekstrak cookie (jangan publish)
@@ -53,7 +54,7 @@ AetherSelf/
 *.acc-scratch/
 
 # --- MATA DEWA — DATA PRIBADI SPASIAL: LOKAL SAJA, JANGAN PERNAH COMMIT ---
-# Peta menara PLN UPT Bogor milik pengguna (My Maps) dan seluruh hasil
+# Peta aset pribadi milik pengguna (mis. ekspor My Maps) dan seluruh hasil
 # ekstraksinya — koordinat, nama menara, metadata situs, layer, deskripsi —
 # adalah DATA PRIBADI PENGGUNA. Tidak boleh masuk git / source / tests /
 # fixtures / docs / contoh / screenshot / log / artefak rilis. Hanya impor
@@ -101,7 +102,7 @@ data/uix-w4-*.json
 /apps/desktop/docs/engineering-history/
 
 # Runtime-only publish (2026-11-27): tests, prototypes, build traces and owner plugins
-# live in the local archive (D:\Damar\sisa-workspace-c-20261126), not in the public tree.
+# live in the owner's local archive, not in the public tree.
 /apps/desktop/inherited-v53/cc2/
 /apps/desktop/scripts/notch-rig/
 /apps/desktop/scripts/owner/

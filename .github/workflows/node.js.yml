@@ -2,6 +2,9 @@
 # booted end to end. This replaces the old `npm test` job: the runtime-only
 # tree no longer ships the root tests/ folder, so `npm test` has nothing to
 # run. The gate mirrors the manual fresh-clone check (setup + boot smoke).
+# Unit suites are not published (runtime-only tree), so CI also runs the one check a clone
+# can run honestly: `node --check` on every tracked JavaScript file plus a Python compile of every
+# tracked .py file (scripts/check-syntax.js).
 
 name: Fresh-clone gate
 
@@ -24,11 +27,20 @@ jobs:
       with:
         node-version: 24.x
 
+    - name: Syntax check (node --check on tracked .js/.cjs/.mjs, Python compile on tracked .py)
+      run: node scripts/check-syntax.js
+
     - name: Setup from a fresh clone
       shell: pwsh
       run: |
         & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 --skip-voice
         if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed with exit code $LASTEXITCODE" }
+
+    - name: Verify desktop snapshot source hash
+      run: node apps/desktop/scripts/build-core-snapshot.cjs src
+
+    - name: Desktop Core, Control and Presence contracts
+      run: npm test
 
     - name: Boot smoke (wait for the listening banner)
       shell: pwsh
@@ -64,7 +76,7 @@ jobs:
     # with its no-model response ("Berkas model tidak ditemukan"), which is
     # what the CLI assertion keys on: it proves CLI -> daemon reachability
     # plus token auth without any provider. The assertion keys on output
-    # content; the CLI's exit code is not reliable for this.
+    # content and the nonzero exit for a failed one-shot request.
     - name: First-run flow (stats auth probe + CLI reaches daemon)
       shell: pwsh
       run: |
@@ -100,6 +112,7 @@ jobs:
           if ($noAuth -ne 401) { throw "stats without a token returned $noAuth, expected 401" }
           $env:DAMAR_URL = $base
           $cliOut = ("halo" | damar 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 1) { throw 'Expected CLI exit 1 for a missing model.' }
           Write-Host $cliOut
           if ($cliOut -match 'Unauthorized') { throw 'CLI was rejected as Unauthorized: the setup-seeded token did not carry through to the CLI.' }
           if ($cliOut -notmatch 'Berkas model tidak ditemukan') { throw 'CLI did not receive the daemon no-model response; it may not have reached the daemon.' }

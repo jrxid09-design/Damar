@@ -13,6 +13,13 @@
 // "ready" (siap diaktifkan); send() itself also refuses to transmit in
 // that state. Nothing here ever sends to a test address on its own -
 // sends happen only for real alerts the engine composed.
+// Platform limit (WhatsApp Cloud API): a free-text message is accepted only inside the
+// 24-hour customer-service window opened by the recipient's last message; outside it the
+// platform requires a registered (and billable) message template, which this channel does not
+// send. Such a send is refused by the platform; the refusal is returned as delivered:false with
+// the HTTP status and the platform's error code, and the engine records it as an error. A send
+// the API accepts can still fail later; that status arrives only by webhook, which DAMAR does
+// not receive, so 'sent' means accepted by the platform API.
 
 const TELEGRAM_API = 'https://api.telegram.org';
 const WHATSAPP_API = 'https://graph.facebook.com/v21.0';
@@ -21,7 +28,9 @@ function createExternalChannels({ getChannelsConfig, resolveSecret, http } = {})
   if (typeof getChannelsConfig !== 'function') throw Error('CHANNELS_CONFIG_REQUIRED');
   const post = typeof http === 'function' ? http : async (url, { method, headers, body }) => {
     const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(10000) });
-    return { ok: res.ok, status: res.status };
+    let platformCode = null;
+    if (!res.ok) { try { const j = await res.json(); platformCode = j?.error?.code ?? j?.error_code ?? null; } catch { platformCode = null; } }
+    return { ok: res.ok, status: res.status, platformCode };
   };
   const cfg = () => { try { return (getChannelsConfig() || {}).channelTargets || {}; } catch { return {}; } };
   const secret = (name) => { try { const v = typeof resolveSecret === 'function' ? resolveSecret(name) : null; return typeof v === 'string' && v ? v : null; } catch { return null; } };
@@ -49,7 +58,7 @@ function createExternalChannels({ getChannelsConfig, resolveSecret, http } = {})
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ chat_id: c.chatId, text: String(message) }),
       });
-      return r.ok ? { delivered: true, status: 'sent' } : { delivered: false, status: 'error', httpStatus: r.status };
+      return r.ok ? { delivered: true, status: 'sent' } : { delivered: false, status: 'error', httpStatus: r.status, ...(r.platformCode != null ? { platformCode: r.platformCode } : {}) };
     },
   };
   const whatsapp = {
@@ -61,7 +70,7 @@ function createExternalChannels({ getChannelsConfig, resolveSecret, http } = {})
         method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.token },
         body: JSON.stringify({ messaging_product: 'whatsapp', to: c.to, type: 'text', text: { body: String(message) } }),
       });
-      return r.ok ? { delivered: true, status: 'sent' } : { delivered: false, status: 'error', httpStatus: r.status };
+      return r.ok ? { delivered: true, status: 'sent' } : { delivered: false, status: 'error', httpStatus: r.status, ...(r.platformCode != null ? { platformCode: r.platformCode } : {}) };
     },
   };
   return Object.freeze({ telegram, whatsapp });
