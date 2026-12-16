@@ -61,6 +61,9 @@ Two minute test, no install: open Live Chat above, ask one concrete question abo
 
 Local install: see Getting Started below. It needs Windows 10 or later, x64, and Git, and it takes more than two minutes. Safe first task in a scratch folder: summarize these files, suggest one next step, and ask before changing anything.
 
+Choose one setup path. Path A is the installer, with Presence. Path B is clone plus setup.ps1, which is CLI and local services only, with no Presence, so the Presence shortcut will not open. The CLI may start in Indonesian. With a local model on CPU, the first reply can take up to 10 minutes, so it may look frozen when it is not.
+
+
 <img src="docs/assets/readme/divider-ember.svg" alt="Divider" width="100%" />
 
 ## About DAMAR
