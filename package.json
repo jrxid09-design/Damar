@@ -29,16 +29,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jrxid09-design/Damar.git"
+    "url": "git+https://github.com/wises-tech/Damar.git"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/jrxid09-design/Damar/issues"
+    "url": "https://github.com/wises-tech/Damar/issues"
   },
-  "homepage": "https://github.com/jrxid09-design/Damar#readme",
+  "homepage": "https://github.com/wises-tech/Damar#readme",
   "engines": {
     "node": ">=20"
   },

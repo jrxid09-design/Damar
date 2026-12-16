@@ -16,10 +16,10 @@
     <img src="https://img.shields.io/badge/NODE.JS-20%2B-D4AF37?style=for-the-badge&logo=nodedotjs&logoColor=F5D78E&labelColor=0D0D12" alt="Node.js 20 or newer" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/jrxid09-design/Damar?style=for-the-badge&color=D4AF37&labelColor=0D0D12" alt="MIT License" />
+    <img src="https://img.shields.io/github/license/wises-tech/Damar?style=for-the-badge&color=D4AF37&labelColor=0D0D12" alt="MIT License" />
   </a>
-  <a href="https://github.com/jrxid09-design/Damar/commits/develop">
-    <img src="https://img.shields.io/github/last-commit/jrxid09-design/Damar/develop?style=for-the-badge&color=D4AF37&labelColor=0D0D12" alt="Last Commit" />
+  <a href="https://github.com/wises-tech/Damar/commits/develop">
+    <img src="https://img.shields.io/github/last-commit/wises-tech/Damar/develop?style=for-the-badge&color=D4AF37&labelColor=0D0D12" alt="Last Commit" />
   </a>
 </p>
 
@@ -356,7 +356,7 @@ Every consequential tool call (writes, commands, plugins) is evaluated and recor
 Windows 10 (1809+) or later, x64, and Git. Installer: run `DAMAR-Setup-<version>.exe` from a published release — see [INSTALL.md](apps/desktop/release/docs/INSTALL.md). The installer is built by a release pipeline whose build driver and bundled runtimes are not in this repository, so it cannot be reproduced from a clone. From source:
 
 ```powershell
-git clone https://github.com/jrxid09-design/Damar.git
+git clone https://github.com/wises-tech/Damar.git
 cd Damar
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 npm run damar
@@ -442,9 +442,9 @@ Automated tests are not included in the public source tree (runtime-only publish
 
 ## Project Status and License
 
-* **Status:** Released and actively maintained. Check [GitHub Actions](https://github.com/jrxid09-design/Damar/actions) before relying on a build.
+* **Status:** Released and actively maintained. Check [GitHub Actions](https://github.com/wises-tech/Damar/actions) before relying on a build.
 * **License:** [MIT License](LICENSE). The installer ships `THIRD_PARTY_LICENSES.txt`, generated at release build time from the bundled packages. In the source tree, third-party notices are in [`apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md`](apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md), [`apps/desktop/src/presence/THIRD_PARTY_NOTICES.md`](apps/desktop/src/presence/THIRD_PARTY_NOTICES.md) and each vendored package's own license file.
-* **Support:** [Discussions](https://github.com/jrxid09-design/Damar/discussions) for questions, [Issues](https://github.com/jrxid09-design/Damar/issues) for bugs. Security issues: report privately per [SECURITY.md](apps/desktop/release/docs/SECURITY.md).
+* **Support:** [Discussions](https://github.com/wises-tech/Damar/discussions) for questions, [Issues](https://github.com/wises-tech/Damar/issues) for bugs. Security issues: report privately per [SECURITY.md](apps/desktop/release/docs/SECURITY.md).
 
 <br />
 

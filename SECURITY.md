@@ -5,7 +5,7 @@
 Please report security vulnerabilities privately through GitHub Security
 Advisories:
 
-https://github.com/jrxid09-design/Damar/security/advisories/new
+https://github.com/wises-tech/Damar/security/advisories/new
 
 Do not open a public issue, discussion, or pull request for a
 vulnerability, and please do not disclose details publicly until a fix is
