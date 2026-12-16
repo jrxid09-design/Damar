@@ -73,7 +73,7 @@ DAMAR is a local AI agent for Windows. One local service (**DAMAR Core**) runs u
 Bring your own model: connect any OpenAI-compatible provider (cloud API or a local OpenAI-compatible server), grant the models Core may use, and choose how the Authority Gate asks before DAMAR acts (see **Authority Gate modes** below).
 
 > [!NOTE]
-> Under active development. Source or docs here do not mean a feature is production-ready.
+> Released and running. Damar is maintained and keeps evolving, so source or docs here do not mean every feature is finished. Check GitHub Actions before relying on a build.
 
 <br />
 
@@ -442,7 +442,7 @@ Automated tests are not included in the public source tree (runtime-only publish
 
 ## Project Status and License
 
-* **Status:** Active development — check [GitHub Actions](https://github.com/jrxid09-design/Damar/actions) before relying on a build.
+* **Status:** Released and actively maintained. Check [GitHub Actions](https://github.com/jrxid09-design/Damar/actions) before relying on a build.
 * **License:** [MIT License](LICENSE). The installer ships `THIRD_PARTY_LICENSES.txt`, generated at release build time from the bundled packages. In the source tree, third-party notices are in [`apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md`](apps/desktop/src/mata-dewa/THIRD_PARTY_NOTICES.md), [`apps/desktop/src/presence/THIRD_PARTY_NOTICES.md`](apps/desktop/src/presence/THIRD_PARTY_NOTICES.md) and each vendored package's own license file.
 * **Support:** [Discussions](https://github.com/jrxid09-design/Damar/discussions) for questions, [Issues](https://github.com/jrxid09-design/Damar/issues) for bugs. Security issues: report privately per [SECURITY.md](apps/desktop/release/docs/SECURITY.md).
 
