@@ -51,6 +51,16 @@
 
 <br />
 
+## Start here
+
+Who it is for: solo builders and founders on Windows who want a personal AI agent for local files and apps, not only chat in a browser tab.
+
+What works now: a terminal CLI, a browser Control dashboard, a desktop Presence with Notch, an Authority Gate, resumable sessions, undo and redo, and bring your own OpenAI compatible model.
+
+Two minute test, no install: open Live Chat above, ask one concrete question about your own work, and note where the answer stops being useful.
+
+Local install: see Getting Started below. It needs Windows 10 or later, x64, and Git, and it takes more than two minutes. Safe first task in a scratch folder: summarize these files, suggest one next step, and ask before changing anything.
+
 <img src="docs/assets/readme/divider-ember.svg" alt="Divider" width="100%" />
 
 ## About DAMAR
